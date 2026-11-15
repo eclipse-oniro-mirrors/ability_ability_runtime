@@ -1806,7 +1806,8 @@ HWTEST_F(AbilityManagerClientBranchThirdTest, NotifyInsightIntentExecute_0100, T
 {
     ErrorTestBoardDisable();
 
-    EXPECT_EQ(client_->NotifyInsightIntentExecute(123), ABILITY_SERVICE_NOT_CONNECTED);
+    EXPECT_EQ(client_->NotifyInsightIntentExecute(123, sptr<IRemoteObject>()),
+        ABILITY_SERVICE_NOT_CONNECTED);
 }
 
 /**

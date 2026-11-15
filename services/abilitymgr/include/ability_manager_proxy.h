@@ -1901,7 +1901,9 @@ public:
     virtual int32_t NotifySkillFunctionInvoked(const sptr<IRemoteObject> &token,
         const std::string &requestCode) override;
 
-    virtual int32_t NotifyInsightIntentExecute(uint64_t intentId) override;
+    virtual int32_t NotifyInsightIntentExecute(uint64_t intentId, const sptr<IRemoteObject> &cancelListener) override;
+
+    virtual int32_t CancelInsightIntent(const std::string &signalId) override;
 
     virtual int32_t RegisterWillInsightIntentExecuteCallback(const sptr<IRemoteObject> &callback) override;
 

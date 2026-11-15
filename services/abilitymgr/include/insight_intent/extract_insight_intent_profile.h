@@ -100,6 +100,7 @@ struct ExtractInsightIntentGenericInfo {
     std::string intentName;
     std::string displayName;
     std::string decoratorType;
+    bool cancellable = false;
 
     std::variant<
         InsightIntentLinkInfo,
@@ -184,6 +185,7 @@ struct ExtractInsightIntentInfo {
     std::string example;
     std::string arkTSMode;
     bool exported = false;
+    bool cancellable = false;
 
     ExtractInsightIntentInfo() = default;
 };
@@ -229,6 +231,7 @@ struct ExtractInsightIntentProfileInfo {
     std::string formName;
     std::string arkTSMode;
     bool exported = false;
+    bool cancellable = false;
 };
 
 struct ExtractInsightIntentProfileInfoVec {

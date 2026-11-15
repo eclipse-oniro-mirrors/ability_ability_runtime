@@ -7545,7 +7545,7 @@ HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_NotifyInsightIntentExecuteIn
     ASSERT_TRUE(data.WriteUint64(789));
     MessageParcel reply;
     MessageOption option;
-    EXPECT_CALL(*stub_, NotifyInsightIntentExecute(789)).Times(1).WillOnce(Return(ERR_PERMISSION_DENIED));
+    EXPECT_CALL(*stub_, NotifyInsightIntentExecute(789, _)).Times(1).WillOnce(Return(ERR_PERMISSION_DENIED));
     int res = stub_->OnRemoteRequest(
         static_cast<uint32_t>(AbilityManagerInterfaceCode::NOTIFY_INSIGHT_INTENT_EXECUTE),
         data, reply, option);

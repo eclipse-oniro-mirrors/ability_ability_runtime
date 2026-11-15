@@ -150,6 +150,11 @@ enum {
      * Result (35700026): The caller is not the session owner (cancelSession only).
      */
     ERR_CLI_NOT_SESSION_OWNER = 35700026,
+
+    /*
+     * Result (35700027): Function execute canceled.
+     */
+    ERR_FUNCTION_EXECUTE_CANCELED = 35700027,
 };
 
 } // namespace CliTool

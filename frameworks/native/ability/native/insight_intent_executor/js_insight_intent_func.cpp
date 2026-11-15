@@ -20,6 +20,7 @@
 #include "hilog_tag_wrapper.h"
 #include "insight_intent_constant.h"
 #include "insight_intent_execute_result.h"
+#include "js_insight_intent_context.h"
 #include "js_insight_intent_utils.h"
 #include "js_runtime.h"
 #include "js_runtime_utils.h"
@@ -90,9 +91,23 @@ bool JsInsightIntentFunc::HandleExecuteIntent(
     }
 
     callback_ = std::move(callback);
+    if (IsCanceled()) {
+        TAG_LOGI(AAFwkTag::INTENT, "canceled before execution");
+        ReplyFailedInner();
+        return false;
+    }
     bool successful = ExecuteInsightIntent(executeParam);
     isAsync = isAsync_;
     return successful;
+}
+
+void JsInsightIntentFunc::Cancel(int32_t reason)
+{
+    TAG_LOGI(AAFwkTag::INTENT, "JsInsightIntentFunc::Cancel, reason: %{public}d", reason);
+    // Only flip the atomic flag here. This method runs on the IPC thread while
+    // execution proceeds on the JS/worker thread; state_ and callback_ are only
+    // touched by the execution thread at its IsCanceled checkpoints.
+    InsightIntentExecutor::Cancel(reason);
 }
 
 bool JsInsightIntentFunc::LoadJsCode(const InsightIntentExecutorInfo& info, JsRuntime& runtime)
@@ -141,6 +156,10 @@ void JsInsightIntentFunc::ReplySucceededInner(std::shared_ptr<AppExecFwk::Insigh
 bool JsInsightIntentFunc::HandleResultReturnedFromJsFunc(napi_value resultJs)
 {
     TAG_LOGD(AAFwkTag::INTENT, "handle result returned");
+    if (IsCanceled()) {
+        TAG_LOGI(AAFwkTag::INTENT, "canceled, drop result");
+        return ExecuteIntentCheckError();
+    }
     HandleScope handleScope(runtime_);
     auto* env = runtime_.GetNapiEnv();
     if (resultJs == nullptr) {
@@ -275,18 +294,44 @@ bool JsInsightIntentFunc::ExecuteInsightIntent(std::shared_ptr<InsightIntentExec
         return ExecuteIntentCheckError();
     }
 
+    if (!AppendExecutionContextIfCancellable(executeParam, env, argv, argc)) {
+        return ExecuteIntentCheckError();
+    }
+
+    return InvokeJsFunc(env, srcEntrance, className, methodName, argc, argv);
+}
+
+bool JsInsightIntentFunc::AppendExecutionContextIfCancellable(
+    std::shared_ptr<InsightIntentExecuteParam> executeParam, napi_env env,
+    std::vector<napi_value> &argv, size_t &argc)
+{
+    if (!executeParam->cancellable_) {
+        return true;
+    }
+    auto context = GetContext();
+    if (context == nullptr) {
+        TAG_LOGE(AAFwkTag::INTENT, "null context");
+        return false;
+    }
+    argv.resize(argc + 1);
+    argv[argc] = CreateJsInsightIntentExecutionContext(env, context->GetCancellationSignal());
+    ++argc;
+    return true;
+}
+
+bool JsInsightIntentFunc::InvokeJsFunc(napi_env env, const std::string &srcEntrance, const std::string &className,
+    const std::string &methodName, size_t argc, std::vector<napi_value> &argv)
+{
     napi_value constructor = runtime_.GetExportObjectFromOhmUrl(srcEntrance, className);
     if (constructor == nullptr) {
         TAG_LOGE(AAFwkTag::INTENT, "get class %{public}s failed", className.c_str());
         return ExecuteIntentCheckError();
     }
-
     auto method = GetTargetMethod(env, constructor, methodName);
     if (method == nullptr) {
         TAG_LOGE(AAFwkTag::INTENT, "get target method %{public}s failed", methodName.c_str());
         return ExecuteIntentCheckError();
     }
-
     // Call target method
     napi_value result;
     auto status = napi_call_function(env, constructor, method, argc, argv.data(), &result);
@@ -294,7 +339,6 @@ bool JsInsightIntentFunc::ExecuteInsightIntent(std::shared_ptr<InsightIntentExec
         TAG_LOGE(AAFwkTag::INTENT, "call function failed %{public}d", status);
         return ExecuteIntentCheckError();
     }
-
     return HandleResultReturnedFromJsFunc(result);
 }
 

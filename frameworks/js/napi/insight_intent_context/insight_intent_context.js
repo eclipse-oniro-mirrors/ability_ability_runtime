@@ -42,6 +42,11 @@ class InsightIntentContext {
     hilog.sLogI(domainID, TAG, 'insightIntentExecutionInfo');
     return this.__context_impl__.insightIntentExecutionInfo;
   }
+
+  isExecutionCancelled() {
+    hilog.sLogI(domainID, TAG, 'isExecutionCancelled');
+    return this.__context_impl__.isExecutionCancelled();
+  }
 }
 
 export default InsightIntentContext;

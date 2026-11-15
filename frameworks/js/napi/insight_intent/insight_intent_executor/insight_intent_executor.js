@@ -21,14 +21,14 @@ let TAG = 'JSENV';
 class InsightIntentExecutor {
   constructor() {}
 
-  onExecuteInUIAbilityForegroundMode(name, param, pageLoader) {
+  onExecuteInUIAbilityForegroundMode(name, param, pageLoader, executionContext) {
     hilog.sLogI(domainID, TAG, `onExecuteInUIAbilityForegroundMode ${name}`);
     return {
       'code': 0
     };
   }
 
-  onExecuteInUIAbilityBackgroundMode(name, param) {
+  onExecuteInUIAbilityBackgroundMode(name, param, executionContext) {
     hilog.sLogI(domainID, TAG, `onExecuteInUIAbilityForegroundMode ${name}`);
     return {
       'code': 0
@@ -42,7 +42,7 @@ class InsightIntentExecutor {
     };
   }
 
-  onExecuteInServiceExtensionAbility(name, param) {
+  onExecuteInServiceExtensionAbility(name, param, executionContext) {
     hilog.sLogI(domainID, TAG, `onExecuteInServiceExtensionAbility ${name}`);
     return {
       'code': 0

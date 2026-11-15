@@ -2404,7 +2404,9 @@ public:
     int32_t NotifySkillFunctionInvoked(const sptr<IRemoteObject> &token,
         const std::string &requestCode) override;
 
-    int32_t NotifyInsightIntentExecute(uint64_t intentId) override;
+    int32_t NotifyInsightIntentExecute(uint64_t intentId, const sptr<IRemoteObject> &cancelListener) override;
+
+    int32_t CancelInsightIntent(const std::string &signalId) override;
 
     int32_t GetDynamicAgentCardsForMigration(std::string &jsonStr) override;
 
@@ -3983,6 +3985,18 @@ private:
     int32_t ExecuteIntentCommon(const sptr<IRemoteObject> &callerToken,
         const std::shared_ptr<InsightIntentExecuteParam> &param, const std::string &callerBundleName,
         AbilityRuntime::ExecuteIntentCommonOptions &options, bool recordAcquired = false);
+    // Distributed route of ExecuteIntent: validates the distributed-intent permissions
+    // and dispatches via DMS. The caller must have passed a non-empty deviceId.
+    int32_t ExecuteDistributedIntent(uint64_t key, const sptr<IRemoteObject> &callerToken,
+        const std::shared_ptr<InsightIntentExecuteParam> &param, const std::string &callerBundlename,
+        bool ignoreAbilityName, const std::string &deviceId,
+        const AbilityRuntime::ExtractInsightIntentGenericInfo &infos,
+        const AbilityRuntime::ExtractInsightIntentInfo &extractInfo);
+    // Pre-flight checks for the distributed route: caller permission, flood control,
+    // distributed-intent permission, and the no-cancellation-signal restriction. Runs
+    // before the execute record is acquired so a failed attempt leaves no stale record.
+    int32_t ValidateDistributedIntent(const std::shared_ptr<InsightIntentExecuteParam> &param,
+        const std::string &callerBundlename);
     // Resolve the caller ability token carried by the function-call execution
     // entry (ADR-10). System app / SA: the passed token is used as-is, an absent
     // token resolves to null. Third-party: the token must be non-null and belong

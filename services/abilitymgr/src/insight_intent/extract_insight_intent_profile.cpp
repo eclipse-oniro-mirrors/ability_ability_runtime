@@ -73,6 +73,7 @@ const std::string INSIGHT_INTENT_ENTITY_CATEGORY = "entityCategory";
 const std::string INSIGHT_INTENT_ENTITY_PARENT_CLASS_NAME = "parentClassName";
 const std::string INSIGHT_INTENT_ENTITY_PARAMETERS = "parameters";
 const std::string INSIGHT_INTENT_ARKTS_MODE = "arkTSMode";
+const std::string INSIGHT_INTENT_CANCELLABLE = "cancellable";
 const std::string INSIGHT_INTENT_ENTITY_SUPPORTED_QUERY_PROPERTIES = "supportedQueryProperties";
 const std::string INSIGHT_INTENT_EXPORTED = "exported";
 
@@ -429,6 +430,12 @@ void from_json(const nlohmann::json &jsonObject, ExtractInsightIntentProfileInfo
         insightIntentInfo.arkTSMode,
         false,
         g_extraParseResult);
+    AppExecFwk::BMSJsonUtil::GetBoolValueIfFindKey(jsonObject,
+        jsonObjectEnd,
+        INSIGHT_INTENT_CANCELLABLE,
+        insightIntentInfo.cancellable,
+        false,
+        g_extraParseResult);
 
     if (jsonObject.find(INSIGHT_INTENT_EXPORTED) != jsonObjectEnd) {
         const auto &exportedJson = jsonObject.at(INSIGHT_INTENT_EXPORTED);
@@ -540,7 +547,8 @@ void to_json(nlohmann::json& jsonObject, const ExtractInsightIntentProfileInfo& 
         {INSIGHT_INTENT_FORM_NAME, info.formName},
         {INSIGHT_INTENT_ENTITES, info.entities},
         {INSIGHT_INTENT_ARKTS_MODE, info.arkTSMode},
-        {INSIGHT_INTENT_EXPORTED, info.exported}
+        {INSIGHT_INTENT_EXPORTED, info.exported},
+        {INSIGHT_INTENT_CANCELLABLE, info.cancellable}
     };
 
     if (!SetJsonFieldIfNotEmpty(jsonObject, INSIGHT_INTENT_PARAMETERS, info.parameters, "discarded parameters")) {
@@ -779,6 +787,7 @@ bool ExtractInsightIntentProfile::ProfileInfoFormat(const ExtractInsightIntentPr
     info.keywords.assign(insightIntent.keywords.begin(), insightIntent.keywords.end());
     info.permissions.assign(insightIntent.permissions.begin(), insightIntent.permissions.end());
     info.arkTSMode = insightIntent.arkTSMode;
+    info.cancellable = insightIntent.cancellable;
     info.entities = insightIntent.entities;
     DecoratorType decoratorType = StringToEnum(insightIntent.decoratorType);
     if (decoratorType != DecoratorType::DECORATOR_FORM && !IsUIExtensionIntent(insightIntent)) {
@@ -804,6 +813,7 @@ bool ExtractInsightIntentProfile::ProfileInfoFormat(const ExtractInsightIntentPr
     TAG_LOGD(AAFwkTag::INTENT, "displayName: %{public}s", info.genericInfo.displayName.c_str());
     info.genericInfo.decoratorType = insightIntent.decoratorType;
     TAG_LOGD(AAFwkTag::INTENT, "decoratorType: %{public}s", info.genericInfo.decoratorType.c_str());
+    info.genericInfo.cancellable = insightIntent.cancellable;
 
     switch (StringToEnum(insightIntent.decoratorType)) {
         case DecoratorType::DECORATOR_LINK:

@@ -16,6 +16,7 @@
 #include "js_insight_intent.h"
 
 #include "hilog_tag_wrapper.h"
+#include "insight_intent_cancel_listener_interface.h"
 #include "js_error_utils.h"
 #include "js_runtime_utils.h"
 #include "native_engine/native_value.h"
@@ -98,6 +99,25 @@ napi_value QueryTypeInit(napi_env env)
     return handleEscape.Escape(objValue);
 }
 
+napi_value CancelReasonInit(napi_env env)
+{
+    if (env == nullptr) {
+        TAG_LOGE(AAFwkTag::INTENT, "null env");
+        return nullptr;
+    }
+    HandleEscape handleEscape(env);
+    napi_value objValue = nullptr;
+    napi_create_object(env, &objValue);
+
+    // Keep in sync with AAFwk::InsightIntentCancelReason (insight_intent_cancel_listener_interface.h).
+    napi_set_named_property(env, objValue, "USER_CANCELLED",
+        CreateJsValue(env, static_cast<int32_t>(AAFwk::InsightIntentCancelReason::USER_CANCELLED)));
+    napi_set_named_property(env, objValue, "SYSTEM",
+        CreateJsValue(env, static_cast<int32_t>(AAFwk::InsightIntentCancelReason::SYSTEM)));
+
+    return handleEscape.Escape(objValue);
+}
+
 napi_value JS_constructor(napi_env env, napi_callback_info info)
 {
     napi_value thisVar = nullptr;
@@ -150,6 +170,7 @@ napi_value JsInsightIntentInit(napi_env env, napi_value exportObj)
     napi_set_named_property(env, exportObj, "ExecuteMode", ExecuteModeInit(env));
     napi_set_named_property(env, exportObj, "ReturnMode", ReturnModeInit(env));
     napi_set_named_property(env, exportObj, "QueryType", QueryTypeInit(env));
+    napi_set_named_property(env, exportObj, "CancelReason", CancelReasonInit(env));
     NAPIAppIntentEntityExport(env, exportObj);
     return exportObj;
 }

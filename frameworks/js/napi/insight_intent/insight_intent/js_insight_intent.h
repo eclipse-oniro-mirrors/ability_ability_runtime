@@ -22,6 +22,7 @@ namespace OHOS {
 namespace AbilityRuntime {
 
 napi_value ExecuteModeInit(napi_env env);
+napi_value CancelReasonInit(napi_env env);
 napi_value JsInsightIntentInit(napi_env env, napi_value exportObj);
 } // namespace AbilityRuntime
 } // namespace OHOS

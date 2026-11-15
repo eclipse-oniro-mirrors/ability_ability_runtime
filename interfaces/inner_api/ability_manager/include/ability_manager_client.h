@@ -3285,7 +3285,9 @@ public:
      * @param intentId The insight intent id.
      * @return Returns ERR_OK on success, others on failure.
      */
-    ErrCode NotifyInsightIntentExecute(uint64_t intentId);
+    ErrCode NotifyInsightIntentExecute(uint64_t intentId, const sptr<IRemoteObject> &cancelListener);
+
+    ErrCode CancelInsightIntent(const std::string &signalId);
 
     ErrCode GetDynamicAgentCardsForMigration(std::string &jsonStr);
 
