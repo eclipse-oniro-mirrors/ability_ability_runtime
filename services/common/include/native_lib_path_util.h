@@ -16,25 +16,12 @@
 #ifndef OHOS_ABILITY_RUNTIME_NATIVE_LIB_PATH_UTIL_H
 #define OHOS_ABILITY_RUNTIME_NATIVE_LIB_PATH_UTIL_H
 
-#include <map>
 #include <string>
-#include <vector>
-
-#include "base_shared_bundle_info.h"
-#include "bundle_info.h"
 
 namespace OHOS {
 namespace AppExecFwk {
 
-using LibPathMap = std::map<std::string, std::vector<std::string>>;
-
 std::string GetDefaultAppLibPath(const std::string &nativeLibraryPath);
-
-void GetDefaultNamespacePaths(const BundleInfo &bundleInfo, LibPathMap &appLibPaths);
-
-void GetModuleSoPaths(const BundleInfo &bundleInfo,
-    const std::vector<BaseSharedBundleInfo> &hspList,
-    LibPathMap &appLibPaths);
 
 } // namespace AppExecFwk
 } // namespace OHOS
