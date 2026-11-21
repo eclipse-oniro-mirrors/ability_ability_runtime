@@ -68,6 +68,18 @@ private:
     pid_t DoCreateSubSpawn(int32_t uid, const std::string &bundleName,
                            const AppSpawnStartMsg &startMsg);
 
+    bool RegisterCreatingRecord(int32_t uid, const std::string &bundleName,
+                                const AppSpawnStartMsg &startMsg);
+
+    void CleanupCreateFailure(int32_t uid, pid_t subSpawnPid, const std::string &killReason);
+
+    bool FinalizeCreatedRecord(int32_t uid, pid_t subSpawnPid, const std::string &socketName);
+
+    std::string GetForkSocketName(int32_t uid, bool &needAsyncCreate);
+
+    pid_t SendForkRequest(int32_t uid, const std::string &socketName,
+                          const AppSpawnStartMsg &startMsg);
+
     std::map<int32_t /*uid*/, std::shared_ptr<SubSpawnRecord>> subSpawnMap_;
     std::map<pid_t /*subSpawnPid*/, std::shared_ptr<SubSpawnRecord>> pidToRecordMap_;
     std::mutex mutex_;
