@@ -652,6 +652,16 @@ bool PermissionVerification::VerifySuperviseKiaServicePermission() const
     return false;
 }
 
+bool PermissionVerification::VerifySAInterceptorPermission() const
+{
+    if (IsSACall() && VerifyCallingPermission(PermissionConstants::PERMISSION_SA_INTERCEPTOR)) {
+        TAG_LOGD(AAFwkTag::DEFAULT, "Permission granted");
+        return true;
+    }
+    TAG_LOGE(AAFwkTag::DEFAULT, "Permission denied");
+    return false;
+}
+
 bool PermissionVerification::VerifyStartLocalDebug(int32_t tokenId) const
 {
     if (VerifyPermissionByTokenId(tokenId, PermissionConstants::PERMISSION_PERFORM_LOCAL_DEBUG)) {
@@ -737,6 +747,17 @@ bool PermissionVerification::IsCustomSandboxCall(const uint32_t specifyTokenId, 
     }
     TAG_LOGE(AAFwkTag::DEFAULT, "Custom sandbox permission denied");
     return false;
+}
+
+bool PermissionVerification::CheckPermissionForForceStopProcess(int32_t targetUserId) const
+{
+    // ForceStopProcess serves only the aa force-stop source: shell callers or debug tool callers
+    // admitted by IsLocalDebugOtherAppsCall/IsCustomSandboxCall (developer mode + permission,
+    // with the cross-user check when an explicit target user is given); SA calls are not exempt
+    auto isShellCall = IsShellCall();
+    auto isLocalDebugCall = IsLocalDebugOtherAppsCall(0, targetUserId);
+    auto isCustomSandboxCall = IsCustomSandboxCall(0, targetUserId);
+    return isShellCall || isLocalDebugCall || isCustomSandboxCall;
 }
 
 bool PermissionVerification::IsCrossUserForSandboxCall(int32_t targetUserId) const

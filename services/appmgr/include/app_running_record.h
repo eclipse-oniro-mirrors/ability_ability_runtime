@@ -956,7 +956,7 @@ public:
      *
      * @return Is the status change completed.
      */
-    int32_t ChangeAppGcState(int32_t state, uint64_t tid = 0);
+    int32_t ChangeAppGcState(int32_t state, uint64_t tid = 0, bool ipcPrioTrans = false);
 
     void SetAttachDebug(bool isAttachDebug, bool isDebugFromLocal);
     bool IsAttachDebug() const;
@@ -1181,6 +1181,7 @@ public:
     void SetUserRequestCleaning();
     bool IsUserRequestCleaning() const;
     bool IsAllAbilityReadyToCleanedByUserRequest();
+    bool IsAllAbilityReadyToCleanedByClearSession();
     bool IsProcessAttached() const;
     // records whether uiability has launched before.
     void SetUIAbilityLaunched(bool hasLaunched);

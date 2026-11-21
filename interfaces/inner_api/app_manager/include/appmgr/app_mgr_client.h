@@ -149,6 +149,16 @@ public:
     virtual AppMgrResultCode RegisterAppStateCallback(const sptr<IAppStateCallback> &callback);
 
     /**
+     * Register the task-state callback used by the ability runtime to receive
+     * task-finished notifications from TaskManagerService.
+     * Internal use: called once by AppScheduler during abilitymgr startup.
+     *
+     * @param callback ITaskStateCallback to register, must not be null.
+     * @return RESULT_OK if dispatched, otherwise ERROR_SERVICE_NOT_CONNECTED.
+     */
+    virtual AppMgrResultCode RegisterTaskStateCallback(const sptr<ITaskStateCallback> &callback);
+
+    /**
      * Explicitly connect to the AppMgrService system ability. Usually not needed:
      * every interface call performs a lazy connect. Provided for callers that
      * want to fail fast during startup.
@@ -992,7 +1002,7 @@ public:
      * @return ERR_OK on success, server error code otherwise;
      *         ERROR_SERVICE_NOT_CONNECTED when the service is unavailable.
      */
-    int32_t ChangeAppGcState(pid_t pid, int32_t state, uint64_t tid = 0);
+    int32_t ChangeAppGcState(pid_t pid, int32_t state, uint64_t tid = 0, bool ipcPrioTrans = false);
 
     /**
      * Register a listener receiving app debug attach/detach notifications.

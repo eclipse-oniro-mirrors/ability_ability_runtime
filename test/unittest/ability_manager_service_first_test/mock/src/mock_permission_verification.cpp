@@ -14,6 +14,7 @@
  */
 
 #include "ability_manager_errors.h"
+#include "permission_constants.h"
 #include "permission_verification.h"
 #include "hilog_tag_wrapper.h"
 #include "mock_my_flag.h"
@@ -304,6 +305,12 @@ bool PermissionVerification::VerifySuperviseKiaServicePermission() const
     return true;
 }
 
+bool PermissionVerification::VerifySAInterceptorPermission() const
+{
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s enter", __func__);
+    return IsSACall() && VerifyCallingPermission(PermissionConstants::PERMISSION_SA_INTERCEPTOR);
+}
+
 bool PermissionVerification::VerifyStartLocalDebug(int32_t tokenId) const
 {
     TAG_LOGI(AAFwkTag::TEST, "%{public}s enter", __func__);
@@ -351,6 +358,11 @@ bool PermissionVerification::IsLocalDebugOtherAppsCall(const uint32_t specifyTok
 bool PermissionVerification::IsCustomSandboxCall(const uint32_t specifyTokenId, int32_t targetUserId) const
 {
     return g_isCustomSandboxCall;
+}
+
+bool PermissionVerification::CheckPermissionForForceStopProcess(int32_t targetUserId) const
+{
+    return IsShellCall() || IsLocalDebugOtherAppsCall(0, targetUserId) || IsCustomSandboxCall(0, targetUserId);
 }
 }  // namespace AAFwk
 }  // namespace OHOS

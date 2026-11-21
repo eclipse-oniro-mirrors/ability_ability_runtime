@@ -2418,6 +2418,44 @@ int32_t AbilityManagerProxy::KillCollaboratorProcess(int32_t collaboratorType,
     return reply.ReadInt32();
 }
 
+int32_t AbilityManagerProxy::ForceStopProcess(const std::string &bundleName, const std::string &reason,
+    int32_t userId, int32_t exitReason, int32_t recordPid)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option;
+
+    if (!WriteInterfaceToken(data)) {
+        return INNER_ERR;
+    }
+    if (!data.WriteString16(Str8ToStr16(bundleName))) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "bundleName write fail");
+        return ERR_INVALID_VALUE;
+    }
+    if (!data.WriteString16(Str8ToStr16(reason))) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "reason write fail");
+        return ERR_INVALID_VALUE;
+    }
+    if (!data.WriteInt32(userId)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "userId write fail");
+        return ERR_INVALID_VALUE;
+    }
+    if (!data.WriteInt32(exitReason)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "exitReason write fail");
+        return ERR_INVALID_VALUE;
+    }
+    if (!data.WriteInt32(recordPid)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "recordPid write fail");
+        return ERR_INVALID_VALUE;
+    }
+    int error = SendRequest(AbilityManagerInterfaceCode::FORCE_STOP_PROCESS, data, reply, option);
+    if (error != NO_ERROR) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "request error:%{public}d", error);
+        return error;
+    }
+    return reply.ReadInt32();
+}
+
 void AbilityManagerProxy::ScheduleClearRecoveryPageStack()
 {
     MessageParcel data;
@@ -3234,6 +3272,11 @@ int AbilityManagerProxy::RegisterMissionListener(const std::string &deviceId,
     MessageParcel data;
     MessageParcel reply;
     MessageOption option;
+    if (!listener) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "listener null");
+        return ERR_INVALID_VALUE;
+    }
+
     if (!WriteInterfaceToken(data)) {
         return INNER_ERR;
     }
@@ -7926,6 +7969,32 @@ int32_t AbilityManagerProxy::SetAppServiceExtensionKeepAlive(const std::string &
     return reply.ReadInt32();
 }
 
+int32_t AbilityManagerProxy::QueryKeepAliveAppServiceExtensions(std::vector<KeepAliveInfo> &list)
+{
+    MessageParcel data;
+    if (!WriteInterfaceToken(data)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "writeInterfaceToken fail");
+        return INNER_ERR;
+    }
+
+    MessageParcel reply;
+    MessageOption option;
+    auto ret = SendRequest(AbilityManagerInterfaceCode::GET_APP_SERVICE_EXTENSIONS_KEEP_ALIVE,
+        data, reply, option);
+    if (ret != NO_ERROR) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "request error: %{public}d", ret);
+        return ret;
+    }
+
+    ret = GetParcelableInfos<KeepAliveInfo>(reply, list);
+    if (ret != NO_ERROR) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "GetParcelableInfos error: %{public}d", ret);
+        return ret;
+    }
+
+    return reply.ReadInt32();
+}
+
 int32_t AbilityManagerProxy::UpdateKioskApplicationList(const std::vector<std::string> &appList)
 {
     MessageParcel data;
@@ -8158,32 +8227,6 @@ ErrCode AbilityManagerProxy::UnregisterSAInterceptor(sptr<IRemoteObject> interce
         TAG_LOGE(AAFwkTag::ABILITYMGR, "Send request error: %{public}d", error);
         return error;
     }
-    return reply.ReadInt32();
-}
-
-int32_t AbilityManagerProxy::QueryKeepAliveAppServiceExtensions(std::vector<KeepAliveInfo> &list)
-{
-    MessageParcel data;
-    if (!WriteInterfaceToken(data)) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "writeInterfaceToken fail");
-        return INNER_ERR;
-    }
-
-    MessageParcel reply;
-    MessageOption option;
-    auto ret = SendRequest(AbilityManagerInterfaceCode::GET_APP_SERVICE_EXTENSIONS_KEEP_ALIVE,
-        data, reply, option);
-    if (ret != NO_ERROR) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "request error: %{public}d", ret);
-        return ret;
-    }
-
-    ret = GetParcelableInfos<KeepAliveInfo>(reply, list);
-    if (ret != NO_ERROR) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "GetParcelableInfos error: %{public}d", ret);
-        return ret;
-    }
-
     return reply.ReadInt32();
 }
 

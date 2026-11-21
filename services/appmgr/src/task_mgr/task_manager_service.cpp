@@ -236,6 +236,7 @@ int32_t TaskManagerService::FinishTaskInner(const std::string &taskId, TaskFinis
     int32_t taskUserId = -1;
     std::unique_ptr<TimeoutContext> timerCtx;
     std::vector<pid_t> managedPids;
+    sptr<ITaskStateCallback> callback;
     {
         std::lock_guard<ffrt::mutex> lock(tasksMutex_);
         auto it = tasks_.find(taskId);
@@ -283,11 +284,17 @@ int32_t TaskManagerService::FinishTaskInner(const std::string &taskId, TaskFinis
         if (!creatorHasTask) {
             TaskPriorityJudge::GetInstance().UntrackForeground(creatorPid);
         }
+        // Snapshot the callback under the mutex so the notification cannot be lost
+        // to a concurrent SetTaskStateCallback, and the IPC runs lock-free below.
+        callback = taskStateCallback_;
     }
     if (reason == TaskFinishReason::FINISHED_BY_TIMEOUT) {
         timerCtx.reset();
     } else {
         ReleaseTimeoutContext(std::move(timerCtx));
+    }
+    if (callback) {
+        callback->OnTaskFinished(taskId, taskUserId);
     }
     NotifyTaskFinished(taskId, taskUserId, reason);
     return ERR_OK;
@@ -509,11 +516,11 @@ void TaskManagerService::SetPidValidator(std::function<bool(pid_t)> validator)
     TAG_LOGI(AAFwkTag::APPMGR, "pid validator %{public}s", validator ? "wired" : "unwired");
 }
 
-void TaskManagerService::SetTaskFinishedCallback(TaskFinishedCallback callback)
+void TaskManagerService::SetTaskStateCallback(const sptr<ITaskStateCallback> &callback)
 {
     std::lock_guard<ffrt::mutex> lock(tasksMutex_);
-    taskFinishedCallback_ = std::move(callback);
-    TAG_LOGI(AAFwkTag::APPMGR, "task finished callback %{public}s", taskFinishedCallback_ ? "wired" : "unwired");
+    taskStateCallback_ = callback;
+    TAG_LOGI(AAFwkTag::APPMGR, "task state callback %{public}s", taskStateCallback_ ? "wired" : "unwired");
 }
 
 bool TaskManagerService::IsLiveManagedProcess(pid_t pid)
@@ -778,28 +785,41 @@ void TaskManagerService::NotifyTaskFinished(const std::string &taskId, int32_t u
 {
     TAG_LOGD(AAFwkTag::APPMGR, "task end notified, taskId: %{public}s, userId: %{public}d, reason: %{public}s",
         taskId.c_str(), userId, TaskFinishReasonToString(reason));
-    if (taskFinishedCallback_) {
-        taskFinishedCallback_(taskId, userId);
-    }
 }
 
-std::string TaskManagerService::DumpActiveTasks()
+// Shared by the all-tasks and single-task dump paths; the field layout is fixed so
+// scripts can rely on it.
+static std::string FormatTaskRecord(const TaskRecord &record, int64_t now)
+{
+    int64_t remainSeconds = std::max((record.deadlineMillis - now) / MILLIS_PER_SECOND,
+        static_cast<int64_t>(0));
+    std::string result = "      task ID #" + record.taskId + "\n";
+    result += std::string("        priority [") + TaskPriorityToString(record.priority) + "]\n";
+    result += "        creator uid [" + std::to_string(record.creatorUid) + "] pid [" +
+        std::to_string(record.creatorPid) + "] bundle [" + record.creatorBundleName + "]\n";
+    result += "        managed processes [" + AttributionsToString(record.attributions) + "]\n";
+    result += std::string("        sched level [task:") + TaskPriorityToString(record.priority) + "]\n";
+    result += "        remain timeout [" + std::to_string(remainSeconds) + "s]\n";
+    result += "        create time [" + FormatCreateTime(record.createTimeMillis) + "]\n";
+    return result;
+}
+
+std::string TaskManagerService::DumpActiveTasks(const std::string &taskId)
 {
     std::lock_guard<ffrt::mutex> lock(tasksMutex_);
-    std::string result = "TaskManager active tasks: total=" + std::to_string(tasks_.size()) + "\n";
     int64_t now = NowMillis();
+    if (!taskId.empty()) {
+        // Exact-id filter: only the task whose id equals the text is dumped.
+        auto it = tasks_.find(taskId);
+        if (it == tasks_.end()) {
+            TAG_LOGW(AAFwkTag::APPMGR, "task not found, taskId: %{public}s", taskId.c_str());
+            return "TaskManager task not found, taskId: " + taskId + "\n";
+        }
+        return "TaskManager matched tasks: total=1\n" + FormatTaskRecord(it->second, now);
+    }
+    std::string result = "TaskManager active tasks: total=" + std::to_string(tasks_.size()) + "\n";
     for (const auto &item : tasks_) {
-        const TaskRecord &record = item.second;
-        int64_t remainSeconds = std::max((record.deadlineMillis - now) / MILLIS_PER_SECOND,
-            static_cast<int64_t>(0));
-        result += "      task ID #" + record.taskId + "\n";
-        result += std::string("        priority [") + TaskPriorityToString(record.priority) + "]\n";
-        result += "        creator uid [" + std::to_string(record.creatorUid) + "] pid [" +
-            std::to_string(record.creatorPid) + "] bundle [" + record.creatorBundleName + "]\n";
-        result += "        managed processes [" + AttributionsToString(record.attributions) + "]\n";
-        result += std::string("        sched level [task:") + TaskPriorityToString(record.priority) + "]\n";
-        result += "        remain timeout [" + std::to_string(remainSeconds) + "s]\n";
-        result += "        create time [" + FormatCreateTime(record.createTimeMillis) + "]\n";
+        result += FormatTaskRecord(item.second, now);
     }
     return result;
 }

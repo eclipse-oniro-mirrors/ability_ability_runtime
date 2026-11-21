@@ -33,7 +33,6 @@
 #include "agent_card.h"
 #include "agent_extension_connection_constants.h"
 #include "agent_manager_client.h"
-#include "ams_want_param_filter.h"
 #include "app_utils.h"
 #include "app_exit_reason_data_manager.h"
 #include "app_mgr_constants.h"
@@ -46,6 +45,7 @@
 #include "config_policy_utils.h"
 #include "connection_state_manager.h"
 #include "c/executor_task.h"
+#include "daemon_service_manager_client.h"
 #include "display_manager.h"
 #include "display_util.h"
 #include "distributed_client.h"
@@ -126,7 +126,6 @@
 #include "string_wrapper.h"
 #include "array_wrapper.h"
 #include "support_system_ability_permission.h"
-#include "task_mgr/task_manager_service.h"
 #include "time_util.h"
 #include "tokenid_kit.h"
 #include "ui_extension_wrapper.h"
@@ -492,7 +491,6 @@ void AbilityManagerService::OnStart()
         return;
     }
     state_ = ServiceRunningState::STATE_RUNNING;
-    AMSWantParamFilter::GetInstance()->InstallFilter();
     /* Publish service maybe failed, so we need call this function at the last,
      * so it can't affect the TDD test program */
     instance_ = DelayedSingleton<AbilityManagerService>::GetInstance().get();
@@ -507,6 +505,8 @@ void AbilityManagerService::OnStart()
     bool ret = Publish(instance_);
     if (!ret) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "publish failed");
+        state_ = ServiceRunningState::STATE_NOT_START;
+        instance_ = nullptr;
         return;
     }
 
@@ -577,10 +577,6 @@ bool AbilityManagerService::Init()
     InitWantAgentAppStateObserver();
     DelayedSingleton<AAFwk::ExtensionRunningTimeoutMonitor>::GetInstance()->StartMonitor();
     DelayedSingleton<AAFwk::BackgroundUserExtensionMonitor>::GetInstance()->StartMonitor();
-    AppExecFwk::TaskManagerService::GetInstance().SetTaskFinishedCallback(
-        [this](const std::string &taskId, int32_t userId) {
-            OnTaskFinished(taskId, userId);
-        });
 #ifdef RESOURCE_SCHEDULE_SERVICE_ENABLE
     ResourceSchedule::ResSchedClient::GetInstance().InitKillReasonListener();
 #endif
@@ -895,7 +891,7 @@ int AbilityManagerService::StartAbility(const Want &want, int32_t userId, int re
     int32_t ret = StartAbilityInner(startAbilityWrapParam);
     AAFWK::ContinueRadar::GetInstance().ClickIconStartAbility("StartAbilityInner", want.GetFlags(), ret);
     if (ret != ERR_OK) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "StartAbilityError:%{public}d", eventInfo->errCode);
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "StartAbilityError:%{public}d", ret);
     }
     return ret;
 }
@@ -1847,6 +1843,7 @@ int AbilityManagerService::StartAbilityInner(StartAbilityWrapParam &param)
                 .Context<AbilityInterceptorParam::EcologicalCtx>(
                     {param.isStartAsCaller, isTargetPlugin, param.hostBundleName})
                 .Context<AbilityInterceptorParam::DisposedCtx>({appIndex, nullptr})
+                .GamePrelaunch(param.isGamePrelaunch)
                 .BlockAllEscapeCheck(MakeBlockAllEscapeCheck(abilityRequest))
                 .StartAbilityCtx(param.startAbilityCtx).DirectBootStartup(param.isDirectBootStartup).Build();
             result = interceptorExecuter_ == nullptr ? ERR_NULL_INTERCEPTOR_EXECUTER :
@@ -4429,6 +4426,7 @@ void AbilityManagerService::UnSubscribeBackgroundTask()
     if (!bgtaskObserver_) {
         return;
     }
+    bgtaskObserver_ = nullptr;
     TAG_LOGI(AAFwkTag::ABILITYMGR, "%{public}s success", __func__);
 #endif
 }
@@ -4442,6 +4440,12 @@ void AbilityManagerService::SubscribeBundleEventCallback()
         taskHandler_->SubmitTask(startResidentAppsTask, "StartResidentApps");
     }
 
+    auto bms = AbilityUtil::GetBundleManagerHelper();
+    if (!bms) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "get bundleManager failed");
+        return;
+    }
+
     if (abilityBundleEventCallback_) {
         return;
     }
@@ -4452,18 +4456,13 @@ void AbilityManagerService::SubscribeBundleEventCallback()
     if (abilityBundleEventCallback_ != nullptr) {
         abilityBundleEventCallback_->SetNotifyAllUsers(true);
     }
-    auto bms = AbilityUtil::GetBundleManagerHelper();
-    if (bms) {
-        bool ret = IN_PROCESS_CALL(bms->RegisterBundleEventCallback(abilityBundleEventCallback_));
-        if (!ret) {
-            TAG_LOGE(AAFwkTag::ABILITYMGR, "registerBundleEventCallback failed");
-        }
-        auto pluginRet = IN_PROCESS_CALL(bms->RegisterPluginEventCallback(abilityBundleEventCallback_));
-        if (pluginRet != ERR_OK) {
-            TAG_LOGE(AAFwkTag::ABILITYMGR, "RegisterPluginEventCallback failed %{public}d", pluginRet);
-        }
-    } else {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "get bundleManager failed");
+    bool ret = IN_PROCESS_CALL(bms->RegisterBundleEventCallback(abilityBundleEventCallback_));
+    if (!ret) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "registerBundleEventCallback failed");
+    }
+    auto pluginRet = IN_PROCESS_CALL(bms->RegisterPluginEventCallback(abilityBundleEventCallback_));
+    if (pluginRet != ERR_OK) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "RegisterPluginEventCallback failed %{public}d", pluginRet);
     }
     TAG_LOGD(AAFwkTag::ABILITYMGR, "SubscribeBundleEventCallback success.");
 }
@@ -6521,6 +6520,10 @@ int32_t AbilityManagerService::ConnectAbilityCommon(
         }
         return eventInfo->errCode;
     }
+    // only report event, do not return when caller is invalid.
+    if (callerToken != nullptr && !VerificationAllToken(callerToken)) {
+        ReportConnectWithInvalidCaller(eventInfo);
+    }
     eventInfo->errCode = ConnectLocalAbility(abilityWant, validUserId, connect, callerToken, extensionType, nullptr,
         isQueryExtensionOnly, nullptr, specifiedFullTokenId, loadTimeout, indirectCallerInfo);
     if (eventInfo->errCode != ERR_OK) {
@@ -6532,6 +6535,18 @@ int32_t AbilityManagerService::ConnectAbilityCommon(
         }
     }
     return eventInfo->errCode;
+}
+
+void AbilityManagerService::ReportConnectWithInvalidCaller(const std::shared_ptr<EventInfo> &eventInfo)
+{
+    if (eventInfo == nullptr) {
+        TAG_LOGE(AAFwkTag::SERVICE_EXT, "eventInfo is null");
+        return;
+    }
+    TAG_LOGW(AAFwkTag::SERVICE_EXT, "connectAbility with invalid caller context, report only");
+    eventInfo->callerBundleName = InsightIntentGetcallerBundleName();
+    eventInfo->moduleName = "connect with invalid caller token";
+    EventReport::SendStartAbilityOtherExtensionEvent(EventName::START_ABILITY_OTHER_EXTENSION, *eventInfo);
 }
 
 int AbilityManagerService::ConnectUIExtensionAbility(const Want &want, const sptr<IAbilityConnection> &connect,
@@ -9308,7 +9323,7 @@ int AbilityManagerService::StartHighestPriorityAbility(int32_t userId, uint64_t 
     int32_t ret = StartAbilityInner(startAbilityWrapParam);
     AAFWK::ContinueRadar::GetInstance().ClickIconStartAbility("StartAbilityInner", abilityWant.GetFlags(), ret);
     if (ret != ERR_OK) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "StartAbilityError:%{public}d", eventInfo->errCode);
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "StartAbilityError:%{public}d", ret);
     }
     return ret;
 }
@@ -9690,6 +9705,13 @@ int AbilityManagerService::KillProcess(const std::string &bundleName, bool clear
 int AbilityManagerService::KillProcessWithUserId(const std::string &bundleName, bool clearPageStack, int32_t appIndex,
     const std::string& reason, int32_t userId)
 {
+    return KillProcessWithUserIdInner(bundleName, clearPageStack, appIndex, reason, userId);
+}
+
+int32_t AbilityManagerService::KillProcessWithUserIdInner(const std::string &bundleName, bool clearPageStack,
+    int32_t appIndex, const std::string &reason, int32_t userId, bool isForceStop, int32_t recordPid,
+    int32_t exitReason, int32_t callerPid)
+{
     TAG_LOGI(AAFwkTag::ABILITYMGR, "Kill process, bundleName: %{public}s, clearPageStack: %{public}d"
         "callingUid: %{public}d, callingPid: %{public}d  appindex %{public}d", bundleName.c_str(), clearPageStack,
         IPCSkeleton::GetCallingUid(), IPCSkeleton::GetCallingPid(), appIndex);
@@ -9742,6 +9764,15 @@ int AbilityManagerService::KillProcessWithUserId(const std::string &bundleName, 
         TAG_LOGE(AAFwkTag::ABILITYMGR, "no kill alive process");
         return KILL_PROCESS_KEEP_ALIVE;
     }
+    if (isForceStop) {
+        // all gates passed: report/stamp right before the kill; best effort, never blocks the kill
+        if (appExitReasonHelper_ != nullptr) {
+            appExitReasonHelper_->ReportForceStopKillId(bundleName, appIndex, userId, originUserId, recordPid,
+                exitReason, callerPid);
+        } else {
+            TAG_LOGE(AAFwkTag::ABILITYMGR, "report force stop killId failed, appExitReasonHelper null");
+        }
+    }
     int ret = DelayedSingleton<AppScheduler>::GetInstance()->KillApplication(
         bundleName, clearPageStack, appIndex, reason, originUserId);
     return ret == ERR_OK ? ERR_OK : KILL_PROCESS_FAILED;
@@ -9755,6 +9786,33 @@ int32_t AbilityManagerService::KillCollaboratorProcess(int32_t collaboratorType,
         return ERR_PERMISSION_DENIED;
     }
     return KillProcessForCollaborator(collaboratorType, bundleName, userId);
+}
+
+int32_t AbilityManagerService::ForceStopProcess(const std::string &bundleName, const std::string &reason,
+    int32_t userId, int32_t exitReason, int32_t recordPid)
+{
+    // check permission first
+    if (!AAFwk::PermissionVerification::GetInstance()->CheckPermissionForForceStopProcess(userId)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "ForceStopProcess permission verification fail");
+        return ERR_PERMISSION_DENIED;
+    }
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "ForceStopProcess, bundleName: %{public}s, userId: %{public}d, "
+        "exitReason: %{public}d, recordPid: %{public}d, callingPid: %{public}d",
+        bundleName.c_str(), userId, exitReason, recordPid, IPCSkeleton::GetCallingPid());
+    if (bundleName.empty()) {
+        return ERR_INVALID_VALUE;
+    }
+    if (exitReason < REASON_MIN || exitReason > REASON_MAX) {
+        exitReason = static_cast<int32_t>(Reason::REASON_UNKNOWN);
+    }
+    // the declared exit reason value is preserved end-to-end; the full-record KV persistence
+    // (declared reason + killId) is gated in ForPid by valid -p AND valid -r, while the killId
+    // alone is persisted in every scenario; the kill reason text and the PROCESS_KILL event
+    // killId are unaffected
+    // killId is fixed server-side (SEC-01); callerPid is captured at the transaction boundary,
+    // the report/stamp runs inside the common body right before the kill, after all gates
+    return KillProcessWithUserIdInner(bundleName, false, 0, reason, userId, true, recordPid, exitReason,
+        IPCSkeleton::GetCallingPid());
 }
 
 int32_t AbilityManagerService::KillProcessForCollaborator(int32_t collaboratorType,
@@ -10356,6 +10414,13 @@ void AbilityManagerService::StartResidentApps(int32_t userId)
         }
 #endif
         residentProcessManager->StartResidentProcess(bundleInfos);
+    }
+    if (userId == U0_USER_ID) {
+        auto result = IN_PROCESS_CALL(
+            AbilityRuntime::DaemonServiceManagerClient::GetInstance().NotifyResidentStartupCompleted());
+        if (result != ERR_OK) {
+            TAG_LOGE(AAFwkTag::ABILITYMGR, "notify resident startup completed failed: %{public}d", result);
+        }
     }
 }
 
@@ -12043,7 +12108,11 @@ void AbilityManagerService::ScheduleRecoverAbility(const sptr<IRemoteObject>& to
 
         ReportAppRecoverResult(record->GetUid(), appInfo, abilityInfo.name, "SUCCESS");
     }
+#ifdef APP_NO_RESPONSE_DIALOG
+    RestartApp(curWant, true, record->GetPid());
+#else
     RestartAppWithWindowForRecovery(curWant, record);
+#endif
 }
 
 void AbilityManagerService::RestartAppWithWindowForRecovery(
@@ -12338,7 +12407,7 @@ int AbilityManagerService::SetAbilityController(const sptr<IAbilityController> &
         return CHECK_PERMISSION_FAILED;
     }
 
-    std::lock_guard<ffrt::mutex> guard(globalLock_);
+    std::lock_guard<ffrt::mutex> guard(abilityControllerLock_);
     abilityController_ = abilityController;
     controllerIsAStabilityTest_ = imAStabilityTest;
     TAG_LOGD(AAFwkTag::ABILITYMGR, "%{public}s, end", __func__);
@@ -12347,7 +12416,7 @@ int AbilityManagerService::SetAbilityController(const sptr<IAbilityController> &
 
 bool AbilityManagerService::IsRunningInStabilityTest()
 {
-    std::lock_guard<ffrt::mutex> guard(globalLock_);
+    std::lock_guard<ffrt::mutex> guard(abilityControllerLock_);
     bool ret = abilityController_ != nullptr && controllerIsAStabilityTest_;
     TAG_LOGD(AAFwkTag::ABILITYMGR, "%{public}s, IsRunningInStabilityTest: %{public}d", __func__, ret);
     return ret;
@@ -12356,14 +12425,21 @@ bool AbilityManagerService::IsRunningInStabilityTest()
 bool AbilityManagerService::IsAbilityControllerStart(const Want &want, const std::string &bundleName)
 {
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
-    TAG_LOGD(AAFwkTag::ABILITYMGR, "method call, controllerIsAStabilityTest_: %{public}d", controllerIsAStabilityTest_);
-    if (abilityController_ == nullptr) {
+    sptr<AppExecFwk::IAbilityController> controller;
+    bool isStabilityTest = false;
+    {
+        std::lock_guard<ffrt::mutex> guard(abilityControllerLock_);
+        controller = abilityController_;
+        isStabilityTest = controllerIsAStabilityTest_;
+    }
+    TAG_LOGD(AAFwkTag::ABILITYMGR, "method call, controllerIsAStabilityTest_: %{public}d", isStabilityTest);
+    if (controller == nullptr) {
         TAG_LOGD(AAFwkTag::ABILITYMGR, "abilityController_ is nullptr");
         return true;
     }
 
-    if (controllerIsAStabilityTest_) {
-        bool isStart = abilityController_->AllowAbilityStart(want, bundleName);
+    if (isStabilityTest) {
+        bool isStart = controller->AllowAbilityStart(want, bundleName);
         if (!isStart) {
             TAG_LOGI(AAFwkTag::ABILITYMGR,
                 "controller starting can't start ability:%{public}s", bundleName.c_str());
@@ -12375,14 +12451,21 @@ bool AbilityManagerService::IsAbilityControllerStart(const Want &want, const std
 
 bool AbilityManagerService::IsAbilityControllerForeground(const std::string &bundleName)
 {
-    TAG_LOGD(AAFwkTag::ABILITYMGR, "method call, controllerIsAStabilityTest_: %{public}d", controllerIsAStabilityTest_);
-    if (abilityController_ == nullptr) {
+    sptr<AppExecFwk::IAbilityController> controller;
+    bool isStabilityTest = false;
+    {
+        std::lock_guard<ffrt::mutex> guard(abilityControllerLock_);
+        controller = abilityController_;
+        isStabilityTest = controllerIsAStabilityTest_;
+    }
+    TAG_LOGD(AAFwkTag::ABILITYMGR, "method call, controllerIsAStabilityTest_: %{public}d", isStabilityTest);
+    if (controller == nullptr) {
         TAG_LOGD(AAFwkTag::ABILITYMGR, "abilityController_ is nullptr");
         return true;
     }
 
-    if (controllerIsAStabilityTest_) {
-        bool isResume = abilityController_->AllowAbilityBackground(bundleName);
+    if (isStabilityTest) {
+        bool isResume = controller->AllowAbilityBackground(bundleName);
         if (!isResume) {
             TAG_LOGI(AAFwkTag::ABILITYMGR,
                 "controller resuming can't terminate ability:%{public}s", bundleName.c_str());
@@ -12641,7 +12724,6 @@ int AbilityManagerService::DoAbilityForeground(const sptr<IRemoteObject> &token,
         return ERR_INVALID_VALUE;
     }
 
-    std::lock_guard<ffrt::mutex> guard(globalLock_);
     auto abilityRecord = Token::GetAbilityRecordByToken(token);
     CHECK_POINTER_AND_RETURN(abilityRecord, ERR_INVALID_VALUE);
     if (!JudgeSelfCalled(abilityRecord)) {
@@ -13422,13 +13504,13 @@ int AbilityManagerService::PrepareTerminateAbility(const sptr<IRemoteObject> &to
         callback->DoPrepareTerminate();
         return ERR_OK;
     }
-    std::lock_guard<std::mutex> guard(prepareTermiationCallbackMutex_);
+    std::lock_guard<std::mutex> guard(prepareTerminationCallbackMutex_);
     auto abilityRecordId = std::to_string(abilityRecord->GetAbilityRecordId());
-    if (prepareTermiationCallbacks_.find(abilityRecordId) != prepareTermiationCallbacks_.end()) {
+    if (prepareTerminationCallbacks_.find(abilityRecordId) != prepareTerminationCallbacks_.end()) {
         TAG_LOGI(AAFwkTag::ABILITYMGR, "abilityRecordId=%{public}s already exists", abilityRecordId.c_str());
         return ERR_OK;
     }
-    prepareTermiationCallbacks_[abilityRecordId] = callback;
+    prepareTerminationCallbacks_[abilityRecordId] = callback;
 
     auto timeoutTask = [callback]() {
         if (callback != nullptr) {
@@ -13458,9 +13540,9 @@ void AbilityManagerService::PrepareTerminateAbilityDone(const sptr<IRemoteObject
         return;
     }
     auto abilityRecordId = std::to_string(abilityRecord->GetAbilityRecordId());
-    std::lock_guard<std::mutex> guard(prepareTermiationCallbackMutex_);
-    auto iter = prepareTermiationCallbacks_.find(abilityRecordId);
-    if (iter == prepareTermiationCallbacks_.end()) {
+    std::lock_guard<std::mutex> guard(prepareTerminationCallbackMutex_);
+    auto iter = prepareTerminationCallbacks_.find(abilityRecordId);
+    if (iter == prepareTerminationCallbacks_.end()) {
         TAG_LOGI(AAFwkTag::ABILITYMGR, "scb call, abilityRecordId=%{public}s not found", abilityRecordId.c_str());
         uiAbilityManager->PrepareTerminateAbilityDone(
             std::static_pointer_cast<UIAbilityRecord>(abilityRecord), isTerminate);
@@ -13470,7 +13552,7 @@ void AbilityManagerService::PrepareTerminateAbilityDone(const sptr<IRemoteObject
         TAG_LOGI(AAFwkTag::ABILITYMGR, "abilityRecordId=%{public}s, calling callback", abilityRecordId.c_str());
         iter->second->DoPrepareTerminate();
     }
-    prepareTermiationCallbacks_.erase(iter);
+    prepareTerminationCallbacks_.erase(iter);
     if (taskHandler_) {
         taskHandler_->CancelTask("PrepareTerminate_" + abilityRecordId);
     }
@@ -15640,7 +15722,7 @@ int32_t AbilityManagerService::StartAbilityWithServiceMatch(const InsightIntentE
     int32_t ret = StartAbilityInner(startAbilityWrapParam);
     AAFWK::ContinueRadar::GetInstance().ClickIconStartAbility("StartAbilityInner", want.GetFlags(), ret);
     if (ret != ERR_OK) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "StartAbilityError:%{public}d", eventInfo->errCode);
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "StartAbilityError:%{public}d", ret);
     }
     return ret;
 
@@ -20019,8 +20101,9 @@ int32_t AbilityManagerService::RegisterSAInterceptor(sptr<AbilityRuntime::ISAInt
 {
     TAG_LOGI(AAFwkTag::ABILITYMGR, "call RegisterSaInterceptor, callingPid:%{public}d", IPCSkeleton::GetCallingPid());
     auto callingUid = IPCSkeleton::GetCallingUid();
-    if (callingUid != PENG_LAI_UID && callingUid != TASKMGR_UID && callingUid != ERECT_SAFE_UID &&
-        callingUid != AbilityRuntime::GlobalConstant::GAME_SA_UID) {
+    bool isAllowCaller = callingUid == PENG_LAI_UID || callingUid == TASKMGR_UID ||
+        callingUid == ERECT_SAFE_UID || callingUid == AbilityRuntime::GlobalConstant::GAME_SA_UID;
+    if (!isAllowCaller && !AAFwk::PermissionVerification::GetInstance()->VerifySAInterceptorPermission()) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "no permission call");
         return CHECK_PERMISSION_FAILED;
     }
@@ -20032,7 +20115,9 @@ int32_t AbilityManagerService::UnregisterSAInterceptor(sptr<IRemoteObject> inter
 {
     TAG_LOGI(AAFwkTag::ABILITYMGR, "call UnregisterSaInterceptor");
     auto callingUid = IPCSkeleton::GetCallingUid();
-    if (callingUid != TASKMGR_UID && callingUid != AbilityRuntime::GlobalConstant::GAME_SA_UID) {
+    bool isAllowCaller = callingUid == TASKMGR_UID ||
+        callingUid == AbilityRuntime::GlobalConstant::GAME_SA_UID;
+    if (!isAllowCaller && !AAFwk::PermissionVerification::GetInstance()->VerifySAInterceptorPermission()) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "no permission call");
         return CHECK_PERMISSION_FAILED;
     }

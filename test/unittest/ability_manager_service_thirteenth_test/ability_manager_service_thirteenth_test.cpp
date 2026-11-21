@@ -21,6 +21,7 @@
 
 #include "global_constant.h"
 #include "hilog_tag_wrapper.h"
+#include "event_report.h"
 #include "insight_intent_db_cache.h"
 #include "insight_intent_execute_manager.h"
 #include "dialog_session_manager.h"
@@ -150,6 +151,85 @@ HWTEST_F(AbilityManagerServiceThirteenthTest, ConnectAbilityCommon_001, TestSize
     EXPECT_TRUE(status.fimConnectLocalDeviceId_.empty());
 }
 #endif // SUPPORT_RECORDER_DSOFTBUS
+
+/*
+ * Feature: AbilityManagerService
+ * Name: ReportConnectWithInvalidCaller_001
+ * Function: ReportConnectWithInvalidCaller
+ * SubFunction: NA
+ * FunctionPoints: Verify caller info is populated when reporting an invalid(stale) caller context.
+ */
+HWTEST_F(AbilityManagerServiceThirteenthTest, ReportConnectWithInvalidCaller_001, TestSize.Level1)
+{
+    auto &status = MyStatus::GetInstance();
+    status.ipcGetCallingUid_ = 2333;
+
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs, nullptr);
+    auto eventInfo = std::make_shared<EventInfo>();
+    ASSERT_NE(eventInfo, nullptr);
+    eventInfo->bundleName = "com.test.target";
+    eventInfo->abilityName = "TargetExtAbility";
+
+    abilityMs->ReportConnectWithInvalidCaller(eventInfo);
+
+    EXPECT_EQ(eventInfo->callerUid, 2333);
+    EXPECT_EQ(eventInfo->callerPid, 2333);
+    EXPECT_EQ(eventInfo->errReason, "connect with invalid(stale) caller token");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Name: ReportConnectWithInvalidCaller_002
+ * Function: ReportConnectWithInvalidCaller
+ * SubFunction: NA
+ * FunctionPoints: Verify null eventInfo is guarded and does not crash.
+ */
+HWTEST_F(AbilityManagerServiceThirteenthTest, ReportConnectWithInvalidCaller_002, TestSize.Level1)
+{
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs, nullptr);
+
+    abilityMs->ReportConnectWithInvalidCaller(nullptr);
+
+    EXPECT_TRUE(true);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Name: ConnectAbilityCommon_InvalidCaller_ReportOnly_001
+ * Function: ConnectAbilityCommon
+ * SubFunction: ReportConnectWithInvalidCaller
+ * FunctionPoints: Verify ConnectAbilityCommon reports an invalid caller context without blocking
+ *   the connection (unlike StartAbility which returns ERR_APP_CONTROLLED for an invalid caller).
+ */
+HWTEST_F(AbilityManagerServiceThirteenthTest, ConnectAbilityCommon_InvalidCaller_ReportOnly_001, TestSize.Level1)
+{
+    auto &status = MyStatus::GetInstance();
+    bool savedTokenFlag = status.smhVerificationAllToken_;
+    status.smhVerificationAllToken_ = false;
+    status.perJudgeCallerIsAllowedToUseSystemAPI_ = true;
+
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs, nullptr);
+    abilityMs->interceptorExecuter_ = std::make_shared<AbilityInterceptorExecuter>();
+
+    Want want;
+    ElementName element("", "com.test.demo", "MainAbility");
+    want.SetElement(element);
+    auto connect = sptr<InsightIntentExecuteConnection>::MakeSptr();
+    auto callerToken = MockToken(AbilityType::PAGE);
+    ASSERT_NE(callerToken, nullptr);
+
+    auto ret = abilityMs->ConnectAbilityCommon(
+        want, connect, callerToken, ExtensionAbilityType::SERVICE, DEFAULT_INVAL_VALUE, false);
+    // "report only, not blocking": must not return the caller-validity blocking codes
+    // that StartAbility(2097204)/ConnectUIExtensionAbility(2097205) return for an invalid caller.
+    EXPECT_NE(ret, ERR_APP_CONTROLLED);
+    EXPECT_NE(ret, ERR_INVALID_CALLER);
+
+    status.smhVerificationAllToken_ = savedTokenFlag;
+}
 
 /*
  * Feature: AbilityManagerService
@@ -3593,6 +3673,7 @@ HWTEST_F(AbilityManagerServiceThirteenthTest, RegisterSAInterceptor_001, TestSiz
     ASSERT_NE(interceptor, nullptr);
     auto abilityManagerService = std::make_shared<AbilityManagerService>();
     ASSERT_NE(abilityManagerService, nullptr);
+    MyStatus::GetInstance().permPermission_ = 0;
     auto result = abilityManagerService->RegisterSAInterceptor(interceptor);
     EXPECT_EQ(result, CHECK_PERMISSION_FAILED);
 }
@@ -3625,6 +3706,7 @@ HWTEST_F(AbilityManagerServiceThirteenthTest, RegisterSAInterceptor_003, TestSiz
     auto abilityManagerService = std::make_shared<AbilityManagerService>();
     ASSERT_NE(abilityManagerService, nullptr);
     MyStatus::GetInstance().ipcGetCallingUid_ = ERECT_SAFE_UID;
+    MyStatus::GetInstance().permPermission_ = 0;
     auto result = abilityManagerService->RegisterSAInterceptor(interceptor);
     EXPECT_EQ(result, ERR_OK);
 }
@@ -3640,6 +3722,7 @@ HWTEST_F(AbilityManagerServiceThirteenthTest, UnregisterSAInterceptor_001, TestS
     ASSERT_NE(interceptor, nullptr);
     auto abilityManagerService = std::make_shared<AbilityManagerService>();
     ASSERT_NE(abilityManagerService, nullptr);
+    MyStatus::GetInstance().permPermission_ = 0;
     auto result = abilityManagerService->UnregisterSAInterceptor(interceptor->AsObject());
     EXPECT_EQ(result, CHECK_PERMISSION_FAILED);
 }
@@ -3658,6 +3741,93 @@ HWTEST_F(AbilityManagerServiceThirteenthTest, UnregisterSAInterceptor_002, TestS
     MyStatus::GetInstance().ipcGetCallingUid_ = TASKMGR_UID;
     auto result = abilityManagerService->UnregisterSAInterceptor(interceptor->AsObject());
     EXPECT_EQ(result, ERR_NULL_SA_INTERCEPTOR_EXECUTER);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: RegisterSAInterceptor
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService RegisterSAInterceptor
+ */
+HWTEST_F(AbilityManagerServiceThirteenthTest, RegisterSAInterceptor_004, TestSize.Level1) {
+    sptr<AbilityRuntime::ISAInterceptor> interceptor = new (std::nothrow) MockISAInterceptor();
+    ASSERT_NE(interceptor, nullptr);
+    auto abilityManagerService = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityManagerService, nullptr);
+    MyStatus::GetInstance().ipcGetCallingUid_ = 1;
+    MyStatus::GetInstance().permPermission_ = 1;
+    auto result = abilityManagerService->RegisterSAInterceptor(interceptor);
+    EXPECT_EQ(result, ERR_OK);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: UnregisterSAInterceptor
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService UnregisterSAInterceptor
+ */
+HWTEST_F(AbilityManagerServiceThirteenthTest, UnregisterSAInterceptor_003, TestSize.Level1) {
+    sptr<AbilityRuntime::ISAInterceptor> interceptor = new (std::nothrow) MockISAInterceptor();
+    ASSERT_NE(interceptor, nullptr);
+    auto abilityManagerService = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityManagerService, nullptr);
+    MyStatus::GetInstance().ipcGetCallingUid_ = 1;
+    MyStatus::GetInstance().permPermission_ = 1;
+    auto result = abilityManagerService->UnregisterSAInterceptor(interceptor->AsObject());
+    EXPECT_EQ(result, ERR_NULL_SA_INTERCEPTOR_EXECUTER);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: UnregisterSAInterceptor
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService UnregisterSAInterceptor
+ */
+HWTEST_F(AbilityManagerServiceThirteenthTest, UnregisterSAInterceptor_004, TestSize.Level1) {
+    sptr<AbilityRuntime::ISAInterceptor> interceptor = new (std::nothrow) MockISAInterceptor();
+    ASSERT_NE(interceptor, nullptr);
+    auto abilityManagerService = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityManagerService, nullptr);
+    MyStatus::GetInstance().ipcGetCallingUid_ = TASKMGR_UID;
+    MyStatus::GetInstance().permPermission_ = 0;
+    auto result = abilityManagerService->UnregisterSAInterceptor(interceptor->AsObject());
+    EXPECT_EQ(result, ERR_NULL_SA_INTERCEPTOR_EXECUTER);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: RegisterSAInterceptor
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService RegisterSAInterceptor
+ */
+HWTEST_F(AbilityManagerServiceThirteenthTest, RegisterSAInterceptor_005, TestSize.Level1) {
+    sptr<AbilityRuntime::ISAInterceptor> interceptor = new (std::nothrow) MockISAInterceptor();
+    ASSERT_NE(interceptor, nullptr);
+    auto abilityManagerService = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityManagerService, nullptr);
+    MyStatus::GetInstance().ipcGetCallingUid_ = 1;
+    MyStatus::GetInstance().permPermission_ = 2;
+    auto result = abilityManagerService->RegisterSAInterceptor(interceptor);
+    EXPECT_EQ(result, CHECK_PERMISSION_FAILED);
+    MyStatus::GetInstance().permPermission_ = 1;
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: UnregisterSAInterceptor
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService UnregisterSAInterceptor
+ */
+HWTEST_F(AbilityManagerServiceThirteenthTest, UnregisterSAInterceptor_005, TestSize.Level1) {
+    sptr<AbilityRuntime::ISAInterceptor> interceptor = new (std::nothrow) MockISAInterceptor();
+    ASSERT_NE(interceptor, nullptr);
+    auto abilityManagerService = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityManagerService, nullptr);
+    MyStatus::GetInstance().ipcGetCallingUid_ = 1;
+    MyStatus::GetInstance().permPermission_ = 2;
+    auto result = abilityManagerService->UnregisterSAInterceptor(interceptor->AsObject());
+    EXPECT_EQ(result, CHECK_PERMISSION_FAILED);
+    MyStatus::GetInstance().permPermission_ = 1;
 }
 
 /*
