@@ -54,6 +54,9 @@ enum class SubSpawnErrorCode : int32_t {
 
 class SubSpawnRecord {
 public:
+    SubSpawnRecord(int32_t uid, const std::string &bundleName,
+        const AppSpawnStartMsg &startMsg);
+
     static std::shared_ptr<SubSpawnRecord> CreateSubSpawnRecord(int32_t uid,
         const std::string &bundleName, const AppSpawnStartMsg &startMsg);
 
@@ -86,8 +89,6 @@ public:
     std::string GetKillReason() const;
 
 private:
-    SubSpawnRecord(int32_t uid, const std::string &bundleName,
-        const AppSpawnStartMsg &startMsg);
     DISALLOW_COPY_AND_MOVE(SubSpawnRecord);
 
     pid_t subSpawnPid_ = 0;

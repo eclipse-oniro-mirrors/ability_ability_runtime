@@ -27,7 +27,7 @@ std::shared_ptr<SubSpawnRecord> SubSpawnRecord::CreateSubSpawnRecord(int32_t uid
         TAG_LOGE(AAFwkTag::APPMGR, "Invalid uid or bundleName");
         return nullptr;
     }
-    return std::shared_ptr<SubSpawnRecord>(new (std::nothrow) SubSpawnRecord(uid, bundleName, startMsg));
+    return std::make_shared<SubSpawnRecord>(uid, bundleName, startMsg);
 }
 
 SubSpawnRecord::SubSpawnRecord(int32_t uid, const std::string &bundleName,
