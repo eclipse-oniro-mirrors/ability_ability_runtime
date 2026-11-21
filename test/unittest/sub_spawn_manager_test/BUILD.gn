@@ -48,6 +48,7 @@ ohos_unittest("sub_spawn_manager_test") {
   ]
 
   external_deps = [
+    "appspawn:appspawn_client",
     "bundle_framework:appexecfwk_base",
     "bundle_framework:appexecfwk_core",
     "c_utils:utils",

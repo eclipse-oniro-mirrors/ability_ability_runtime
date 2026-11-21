@@ -14,27 +14,20 @@
  */
 
 #include <cstdint>
-#include <cstring>
 
-using AppSpawnClientHandle = void *;
-using AppSpawnReqMsgHandle = void *;
-
-struct AppSpawnResult {
-    int result = 0;
-    int pid = 0;
-    uint64_t checkPointId = 0;
-};
-
-extern "C" {
+#include "appspawn.h"
 
 int AppSpawnClientInit(const char *serviceName, AppSpawnClientHandle *handle)
 {
     return -1;
 }
 
-void AppSpawnClientDestroy(AppSpawnClientHandle handle) {}
+int AppSpawnClientDestroy(AppSpawnClientHandle handle)
+{
+    return 0;
+}
 
-int AppSpawnReqMsgCreate(uint32_t msgType, const char *processName,
+int AppSpawnReqMsgCreate(AppSpawnMsgType msgType, const char *processName,
     AppSpawnReqMsgHandle *reqHandle)
 {
     return -1;
@@ -71,5 +64,4 @@ int AppSpawnClientInitSubspawn(const char *socketName, AppSpawnClientHandle *han
 bool IsSupportSubSpawn(void)
 {
     return false;
-}
 }
