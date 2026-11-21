@@ -238,22 +238,6 @@ HWTEST_F(SubSpawnManagerTest, SubSpawnRecord_Diagnostics_001, TestSize.Level1)
     EXPECT_EQ(record->GetKillReason(), "app_died");
 }
 
-/**
- * @tc.name: SubSpawnRecord_CreatedNotified_001
- * @tc.desc: Test SubSpawnRecord created-notified flag defaults false and toggles
- */
-HWTEST_F(SubSpawnManagerTest, SubSpawnRecord_CreatedNotified_001, TestSize.Level1)
-{
-    AppSpawnStartMsg startMsg;
-    auto record = SubSpawnRecord::CreateSubSpawnRecord(20000, "com.test.app", startMsg);
-    ASSERT_NE(record, nullptr);
-    EXPECT_FALSE(record->IsCreatedNotified());
-    record->SetCreatedNotified(true);
-    EXPECT_TRUE(record->IsCreatedNotified());
-    record->SetCreatedNotified(false);
-    EXPECT_FALSE(record->IsCreatedNotified());
-}
-
 // ======================== helper for found-path tests ========================
 
 namespace {
@@ -269,7 +253,6 @@ std::shared_ptr<SubSpawnRecord> MakeReadyRecord(int32_t uid, const std::string &
     record->SetSubSpawnPid(subSpawnPid);
     record->SetSocketName(socketName);
     record->SetState(SubSpawnState::READY);
-    record->SetCreatedNotified(true);
     return record;
 }
 
@@ -303,7 +286,7 @@ void CleanupMaps()
 
 /**
  * @tc.name: OnSubSpawnExited_002
- * @tc.desc: Record found, CreatedNotified=true → Died notify dispatched, record erased from both maps
+ * @tc.desc: Record found → record erased from both maps
  */
 HWTEST_F(SubSpawnManagerTest, OnSubSpawnExited_002, TestSize.Level1)
 {
@@ -315,27 +298,6 @@ HWTEST_F(SubSpawnManagerTest, OnSubSpawnExited_002, TestSize.Level1)
     SubSpawnManager::GetInstance().OnSubSpawnExited(5000);
 
     EXPECT_EQ(SubSpawnManager::GetInstance().subSpawnMap_.find(20001),
-        SubSpawnManager::GetInstance().subSpawnMap_.end());
-    EXPECT_EQ(SubSpawnManager::GetInstance().pidToRecordMap_.find(5000),
-        SubSpawnManager::GetInstance().pidToRecordMap_.end());
-    CleanupMaps();
-}
-
-/**
- * @tc.name: OnSubSpawnExited_003
- * @tc.desc: Record found, CreatedNotified=false → Died notify skipped, record still erased
- */
-HWTEST_F(SubSpawnManagerTest, OnSubSpawnExited_003, TestSize.Level1)
-{
-    CleanupMaps();
-    auto record = MakeReadyRecord(20002, "com.test.skipnotify");
-    ASSERT_NE(record, nullptr);
-    record->SetCreatedNotified(false);
-    InsertRecord(20002, record);
-
-    SubSpawnManager::GetInstance().OnSubSpawnExited(5000);
-
-    EXPECT_EQ(SubSpawnManager::GetInstance().subSpawnMap_.find(20002),
         SubSpawnManager::GetInstance().subSpawnMap_.end());
     EXPECT_EQ(SubSpawnManager::GetInstance().pidToRecordMap_.find(5000),
         SubSpawnManager::GetInstance().pidToRecordMap_.end());
@@ -568,7 +530,6 @@ HWTEST_F(SubSpawnManagerTest, OnAppProcessDied_004, TestSize.Level1)
     auto record = SubSpawnRecord::CreateSubSpawnRecord(20014, "com.test.creatingdied", g_testStartMsg);
     ASSERT_NE(record, nullptr);
     record->SetState(SubSpawnState::CREATING);
-    record->SetCreatedNotified(true);
     // Do NOT set subSpawnPid (stays 0) → no pidToRecordMap_ insertion
     {
         auto &mgr = SubSpawnManager::GetInstance();

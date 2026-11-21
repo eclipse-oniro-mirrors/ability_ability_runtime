@@ -16,19 +16,16 @@
 #include "sub_spawn_manager.h"
 
 #include "app_pidfd_manager.h"
-#include "app_state_observer_manager.h"
 #include "appspawn.h"
 #include "child_process_info.h"
 #include "ffrt_inner.h"
 #include "hilog_tag_wrapper.h"
-#include "singleton.h"
 #include "task_handler_wrap.h"
 
 namespace OHOS {
 namespace AppExecFwk {
 
 namespace {
-constexpr const char* SUBSPAWN_PROCESS_NAME_SUFFIX = ":subspawn";
 constexpr const char* IDLE_TIMER_PREFIX = "SubSpawnIdle_";
 }
 
@@ -227,19 +224,6 @@ void SubSpawnManager::AsyncCreateSubSpawn(int32_t uid,
             return;
         }
 
-        {
-            std::lock_guard<std::mutex> lock(GetInstance().mutex_);
-            auto it = GetInstance().subSpawnMap_.find(uid);
-            if (it == GetInstance().subSpawnMap_.end()) {
-                TAG_LOGW(AAFwkTag::APPMGR, "record removed before created notify, skip notify, pid:%{public}d",
-                    subSpawnPid);
-                return;
-            }
-            it->second->SetCreatedNotified(true);
-        }
-        DelayedSingleton<AppStateObserverManager>::GetInstance()->OnSubSpawnProcessCreated(
-            subSpawnPid, bundleNameCopy, uid, bundleNameCopy + SUBSPAWN_PROCESS_NAME_SUFFIX);
-
         TAG_LOGI(AAFwkTag::APPMGR, "subspawn ready, pid:%{public}d, uid:%{public}d",
             subSpawnPid, uid);
     });
@@ -338,13 +322,6 @@ void SubSpawnManager::OnSubSpawnExited(pid_t subSpawnPid)
         pidToRecordMap_.erase(pidIt);
         subSpawnMap_.erase(record->GetUid());
     }
-    if (record->IsCreatedNotified()) {
-        DelayedSingleton<AppStateObserverManager>::GetInstance()->OnSubSpawnProcessDied(
-            subSpawnPid, record->GetBundleName(), record->GetUid(),
-            record->GetBundleName() + SUBSPAWN_PROCESS_NAME_SUFFIX);
-    } else {
-        TAG_LOGD(AAFwkTag::APPMGR, "skip died notify, created not sent, pid:%{public}d", subSpawnPid);
-    }
     if (record->GetKillReason().empty()) {
         record->SetKillReason("external kill");
     }
@@ -409,13 +386,6 @@ void SubSpawnManager::OnAppProcessDied(int32_t uid)
             subSpawnPid, uid);
     }
 
-    if (record->IsCreatedNotified()) {
-        DelayedSingleton<AppStateObserverManager>::GetInstance()->OnSubSpawnProcessDied(
-            subSpawnPid, record->GetBundleName(), record->GetUid(),
-            record->GetBundleName() + SUBSPAWN_PROCESS_NAME_SUFFIX);
-    } else {
-        TAG_LOGD(AAFwkTag::APPMGR, "skip died notify, created not sent, pid:%{public}d", subSpawnPid);
-    }
     TAG_LOGI(AAFwkTag::APPMGR, "subspawn cleanup done for uid:%{public}d, killReason:%{public}s",
         uid, record->GetKillReason().c_str());
 }
@@ -476,13 +446,6 @@ void SubSpawnManager::HandleIdleTimeout(int32_t uid)
             subSpawnPid, uid);
     }
 
-    if (record->IsCreatedNotified()) {
-        DelayedSingleton<AppStateObserverManager>::GetInstance()->OnSubSpawnProcessDied(
-            subSpawnPid, record->GetBundleName(), record->GetUid(),
-            record->GetBundleName() + SUBSPAWN_PROCESS_NAME_SUFFIX);
-    } else {
-        TAG_LOGD(AAFwkTag::APPMGR, "skip died notify, created not sent, pid:%{public}d", subSpawnPid);
-    }
     TAG_LOGI(AAFwkTag::APPMGR, "subspawn idle timeout cleanup done, uid:%{public}d, killReason:%{public}s",
         uid, record->GetKillReason().c_str());
 }
