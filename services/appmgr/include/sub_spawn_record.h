@@ -13,8 +13,8 @@
  * limitations under the License.
  */
 
-#ifndef OHOS_SUB_SPAWN_RECORD_H
-#define OHOS_SUB_SPAWN_RECORD_H
+#ifndef OHOS_ABILITY_RUNTIME_SUB_SPAWN_RECORD_H
+#define OHOS_ABILITY_RUNTIME_SUB_SPAWN_RECORD_H
 
 #include <atomic>
 #include <chrono>
@@ -79,9 +79,6 @@ public:
     bool IsIdleTimerActive() const;
     void SetIdleTimerActive(bool active);
 
-    bool IsCreatedNotified() const;
-    void SetCreatedNotified(bool notified);
-
     std::chrono::system_clock::time_point GetStartTime() const;
     const AppSpawnStartMsg &GetStartMsg() const;
 
@@ -99,7 +96,6 @@ private:
     std::string socketName_;
     std::set<pid_t> childPids_;
     bool idleTimerActive_ = false;
-    std::atomic<bool> createdNotified_ {false};
     std::atomic<SubSpawnState> state_ {SubSpawnState::NONE};
     std::chrono::system_clock::time_point startTime_;
     AppSpawnStartMsg startMsg_;
@@ -108,4 +104,4 @@ private:
 
 } // namespace AppExecFwk
 } // namespace OHOS
-#endif // OHOS_SUB_SPAWN_RECORD_H
+#endif // OHOS_ABILITY_RUNTIME_SUB_SPAWN_RECORD_H

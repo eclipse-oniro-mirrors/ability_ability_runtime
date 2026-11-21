@@ -13,8 +13,8 @@
  * limitations under the License.
  */
 
-#ifndef OHOS_SUB_SPAWN_MANAGER_H
-#define OHOS_SUB_SPAWN_MANAGER_H
+#ifndef OHOS_ABILITY_RUNTIME_SUB_SPAWN_MANAGER_H
+#define OHOS_ABILITY_RUNTIME_SUB_SPAWN_MANAGER_H
 
 #include <chrono>
 #include <map>
@@ -76,4 +76,4 @@ private:
 } // namespace AppExecFwk
 } // namespace OHOS
 
-#endif // OHOS_SUB_SPAWN_MANAGER_H
+#endif // OHOS_ABILITY_RUNTIME_SUB_SPAWN_MANAGER_H
