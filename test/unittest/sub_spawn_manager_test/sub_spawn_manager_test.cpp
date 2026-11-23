@@ -22,6 +22,7 @@
 #include "sub_spawn_record.h"
 
 using namespace testing;
+using namespace testing::ext;
 using namespace OHOS;
 using namespace OHOS::AppExecFwk;
 
