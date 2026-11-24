@@ -193,41 +193,42 @@ int32_t AppPidFdManager::IsWatchedProcessAlive(pid_t pid)
     return ESRCH;
 }
 
-bool AppPidFdManager::KillWatchedProcess(pid_t pid)
+int32_t AppPidFdManager::GetWatchedPidFd(pid_t pid)
 {
-    if (pid <= 0) {
-        TAG_LOGE(AAFwkTag::APPMGR, "invalid pid");
-        return false;
+    std::lock_guard<std::mutex> lock(mapMutex_);
+    auto it = pidfdMap_.find(pid);
+    if (it == pidfdMap_.end()) {
+        return -1;
     }
-    int32_t pidfd = -1;
-    {
-        std::lock_guard<std::mutex> lock(mapMutex_);
-        auto it = pidfdMap_.find(pid);
-        if (it != pidfdMap_.end()) {
-            pidfd = it->second.pidfd;
-            int ret = syscall(SYS_pidfd_send_signal, pidfd, SIGKILL, nullptr, 0);
-            if (ret == 0) {
-                TAG_LOGI(AAFwkTag::APPMGR, "kill by watcher pidfd, pid:%{public}d, pidfd:%{public}d", pid, pidfd);
-                return true;
-            }
-            TAG_LOGW(AAFwkTag::APPMGR, "pidfd_send_signal fail, pid:%{public}d, errno:%{public}d", pid, errno);
-            return false;
-        }
-    }
-    pidfd = OpenPidFd(pid, 0);
+    return it->second.pidfd;
+}
+
+bool AppPidFdManager::KillWatchedProcess(pid_t pid, int32_t pidfd)
+{
     if (pidfd < 0) {
-        TAG_LOGW(AAFwkTag::APPMGR, "transient pidfd_open fail (already dead), pid:%{public}d, errno:%{public}d",
-            pid, errno);
+        // -1 is a normal outcome, not an error: AddWatcher reports an ESRCH exit
+        // as success without a fd, and the record only stores a fd when a
+        // watcher entry actually exists.
+        TAG_LOGW(AAFwkTag::APPMGR, "no pidfd (already exited), pid:%{public}d", pid);
         return false;
     }
-    fdsan_exchange_owner_tag(pidfd, 0, static_cast<uint32_t>(AAFwkTag::APPMGR));
+    std::lock_guard<std::mutex> lock(mapMutex_);
+    // Match the (pid, pidfd) pair stored in the SubSpawnRecord: the entry is
+    // removed and the fd closed by OnPidfdFired when the process exits, so a
+    // lookup miss — or an fd mismatch, meaning the fd number was reused by a
+    // newer watcher — must never be signaled.
+    auto it = pidfdMap_.find(pid);
+    if (it == pidfdMap_.end() || it->second.pidfd != pidfd) {
+        TAG_LOGW(AAFwkTag::APPMGR, "no watcher for pid:%{public}d, pidfd:%{public}d (already cleaned)",
+            pid, pidfd);
+        return false;
+    }
     int ret = syscall(SYS_pidfd_send_signal, pidfd, SIGKILL, nullptr, 0);
-    fdsan_close_with_tag(pidfd, static_cast<uint32_t>(AAFwkTag::APPMGR));
     if (ret == 0) {
-        TAG_LOGI(AAFwkTag::APPMGR, "kill by transient pidfd, pid:%{public}d", pid);
+        TAG_LOGI(AAFwkTag::APPMGR, "kill by pidfd, pid:%{public}d, pidfd:%{public}d", pid, pidfd);
         return true;
     }
-    TAG_LOGW(AAFwkTag::APPMGR, "transient pidfd_send_signal fail, pid:%{public}d, errno:%{public}d", pid, errno);
+    TAG_LOGW(AAFwkTag::APPMGR, "pidfd_send_signal fail, pid:%{public}d, errno:%{public}d", pid, errno);
     return false;
 }
 

@@ -21,22 +21,22 @@ namespace OHOS {
 namespace AppExecFwk {
 
 std::shared_ptr<SubSpawnRecord> SubSpawnRecord::CreateSubSpawnRecord(int32_t uid,
-    const std::string &bundleName, const AppSpawnStartMsg &startMsg)
+    const std::string &bundleName)
 {
     if (uid <= 0 || bundleName.empty()) {
         TAG_LOGE(AAFwkTag::APPMGR, "Invalid uid or bundleName");
         return nullptr;
     }
-    return std::make_shared<SubSpawnRecord>(uid, bundleName, startMsg);
+    return std::make_shared<SubSpawnRecord>(uid, bundleName);
 }
 
-SubSpawnRecord::SubSpawnRecord(int32_t uid, const std::string &bundleName,
-    const AppSpawnStartMsg &startMsg)
-    : uid_(uid), bundleName_(bundleName), startTime_(std::chrono::system_clock::now()),
-      startMsg_(startMsg) {}
+SubSpawnRecord::SubSpawnRecord(int32_t uid, const std::string &bundleName)
+    : uid_(uid), bundleName_(bundleName), startTime_(std::chrono::system_clock::now()) {}
 
 pid_t SubSpawnRecord::GetSubSpawnPid() const { return subSpawnPid_; }
 void SubSpawnRecord::SetSubSpawnPid(pid_t pid) { subSpawnPid_ = pid; }
+int32_t SubSpawnRecord::GetPidFd() const { return pidfd_; }
+void SubSpawnRecord::SetPidFd(int32_t pidfd) { pidfd_ = pidfd; }
 int32_t SubSpawnRecord::GetUid() const { return uid_; }
 std::string SubSpawnRecord::GetBundleName() const { return bundleName_; }
 
@@ -44,7 +44,6 @@ SubSpawnState SubSpawnRecord::GetState() const { return state_.load(); }
 void SubSpawnRecord::SetState(SubSpawnState state) { state_.store(state); }
 bool SubSpawnRecord::IsReady() const { return state_.load() == SubSpawnState::READY; }
 bool SubSpawnRecord::IsCreating() const { return state_.load() == SubSpawnState::CREATING; }
-bool SubSpawnRecord::IsTerminating() const { return state_.load() == SubSpawnState::TERMINATING; }
 
 std::string SubSpawnRecord::GetSocketName() const { return socketName_; }
 void SubSpawnRecord::SetSocketName(const std::string &name) { socketName_ = name; }
@@ -58,7 +57,6 @@ bool SubSpawnRecord::IsIdleTimerActive() const { return idleTimerActive_; }
 void SubSpawnRecord::SetIdleTimerActive(bool active) { idleTimerActive_ = active; }
 
 std::chrono::system_clock::time_point SubSpawnRecord::GetStartTime() const { return startTime_; }
-const AppSpawnStartMsg &SubSpawnRecord::GetStartMsg() const { return startMsg_; }
 
 void SubSpawnRecord::SetKillReason(const std::string &reason) { killReason_ = reason; }
 std::string SubSpawnRecord::GetKillReason() const { return killReason_; }

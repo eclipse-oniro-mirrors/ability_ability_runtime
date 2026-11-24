@@ -66,11 +66,11 @@ std::string SerializePreloadSoList(const std::vector<std::string>& soPaths,
             continue;
         }
         if (soPath.find("..") != std::string::npos) {
-            TAG_LOGE(AAFwkTag::APPMGR, "invalid so path (traversal): %{public}s", soPath.c_str());
+            TAG_LOGE(AAFwkTag::APPMGR, "invalid so path (traversal): %{private}s", soPath.c_str());
             continue;
         }
         if (soPath[0] == '/') {
-            TAG_LOGE(AAFwkTag::APPMGR, "invalid so path (absolute): %{public}s", soPath.c_str());
+            TAG_LOGE(AAFwkTag::APPMGR, "invalid so path (absolute): %{private}s", soPath.c_str());
             continue;
         }
         std::string absSoPath = libPath + "/" + soPath;

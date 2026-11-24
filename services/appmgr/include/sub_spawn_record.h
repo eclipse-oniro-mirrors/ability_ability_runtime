@@ -22,7 +22,6 @@
 #include <set>
 #include <string>
 
-#include "app_spawn_client.h"
 #include "nocopyable.h"
 
 namespace OHOS {
@@ -32,7 +31,6 @@ enum class SubSpawnState : int32_t {
     NONE,
     CREATING,
     READY,
-    TERMINATING,
 };
 
 enum class SubSpawnErrorCode : int32_t {
@@ -41,7 +39,6 @@ enum class SubSpawnErrorCode : int32_t {
     ERR_PRELOAD_SO_LIST_EMPTY,
     ERR_NOT_ISOLATED_MODE,
     ERR_CREATING,
-    ERR_TERMINATING,
     ERR_SOCKET_NAME_EMPTY,
     ERR_SOCKET_CONNECT_FAILED,
     ERR_MSG_CREATE_FAILED,
@@ -54,14 +51,15 @@ enum class SubSpawnErrorCode : int32_t {
 
 class SubSpawnRecord {
 public:
-    SubSpawnRecord(int32_t uid, const std::string &bundleName,
-        const AppSpawnStartMsg &startMsg);
+    SubSpawnRecord(int32_t uid, const std::string &bundleName);
 
     static std::shared_ptr<SubSpawnRecord> CreateSubSpawnRecord(int32_t uid,
-        const std::string &bundleName, const AppSpawnStartMsg &startMsg);
+        const std::string &bundleName);
 
     pid_t GetSubSpawnPid() const;
     void SetSubSpawnPid(pid_t pid);
+    int32_t GetPidFd() const;
+    void SetPidFd(int32_t pidfd);
     int32_t GetUid() const;
     std::string GetBundleName() const;
 
@@ -69,7 +67,6 @@ public:
     void SetState(SubSpawnState state);
     bool IsReady() const;
     bool IsCreating() const;
-    bool IsTerminating() const;
 
     std::string GetSocketName() const;
     void SetSocketName(const std::string &name);
@@ -83,7 +80,6 @@ public:
     void SetIdleTimerActive(bool active);
 
     std::chrono::system_clock::time_point GetStartTime() const;
-    const AppSpawnStartMsg &GetStartMsg() const;
 
     void SetKillReason(const std::string &reason);
     std::string GetKillReason() const;
@@ -92,6 +88,7 @@ private:
     DISALLOW_COPY_AND_MOVE(SubSpawnRecord);
 
     pid_t subSpawnPid_ = 0;
+    int32_t pidfd_ = -1;
     int32_t uid_ = 0;
     std::string bundleName_;
     std::string socketName_;
@@ -99,7 +96,6 @@ private:
     bool idleTimerActive_ = false;
     std::atomic<SubSpawnState> state_ {SubSpawnState::NONE};
     std::chrono::system_clock::time_point startTime_;
-    AppSpawnStartMsg startMsg_;
     std::string killReason_;
 };
 

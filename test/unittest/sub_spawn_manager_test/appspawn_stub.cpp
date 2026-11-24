@@ -40,6 +40,10 @@ int AppSpawnClientSendMsg(AppSpawnClientHandle handle,
     return -1;
 }
 
+void AppSpawnReqMsgFree(AppSpawnReqMsgHandle reqHandle)
+{
+}
+
 int AppSpawnReqMsgAddStringInfo(AppSpawnReqMsgHandle reqHandle,
     const char *name, const char *value)
 {

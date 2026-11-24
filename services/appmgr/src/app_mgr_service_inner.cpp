@@ -11220,6 +11220,10 @@ int32_t AppMgrServiceInner::StartChildProcessImpl(const std::shared_ptr<ChildPro
                 TAG_LOGI(AAFwkTag::APPMGR, "child started via subspawn, pid:%{public}d", subSpawnChildPid);
                 return ERR_OK;
             }
+            // Subspawn not ready yet (absent or still creating): trigger its async
+            // creation for subsequent requests and fall back to nativespawn now.
+            SubSpawnManager::GetInstance().AsyncCreateSubSpawn(
+                appRecord->GetUid(), startMsg.bundleName, startMsg);
             TAG_LOGW(AAFwkTag::APPMGR, "subspawn not available, fallback to nativespawn");
         }
         ErrCode errCode = spawnClient->StartProcess(startMsg, pid);

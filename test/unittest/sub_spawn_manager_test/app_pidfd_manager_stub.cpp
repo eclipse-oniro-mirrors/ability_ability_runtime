@@ -42,7 +42,12 @@ bool AppPidFdManager::AddWatcher(pid_t pid, PidFdType type)
     return true;
 }
 
-bool AppPidFdManager::KillWatchedProcess(pid_t pid)
+int32_t AppPidFdManager::GetWatchedPidFd(pid_t pid)
+{
+    return -1;
+}
+
+bool AppPidFdManager::KillWatchedProcess(pid_t pid, int32_t pidfd)
 {
     return true;
 }

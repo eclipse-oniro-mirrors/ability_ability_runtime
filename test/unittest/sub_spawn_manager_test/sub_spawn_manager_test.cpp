@@ -144,6 +144,10 @@ HWTEST_F(SubSpawnManagerTest, StartChildViaSubSpawn_001, TestSize.Level1)
     startMsg.uid = 10000;
     pid_t result = SubSpawnManager::GetInstance().StartChildViaSubSpawn(10000, startMsg);
     EXPECT_LE(result, 0);
+    // Pure create entry: an absent record must not trigger an async create
+    // (the caller decides that through AsyncCreateSubSpawn).
+    EXPECT_EQ(SubSpawnManager::GetInstance().subSpawnMap_.find(10000),
+        SubSpawnManager::GetInstance().subSpawnMap_.end());
 }
 
 /**
@@ -162,8 +166,7 @@ HWTEST_F(SubSpawnManagerTest, HandleIdleTimeout_001, TestSize.Level1)
  */
 HWTEST_F(SubSpawnManagerTest, SubSpawnRecord_Create_001, TestSize.Level1)
 {
-    AppSpawnStartMsg startMsg;
-    auto record = SubSpawnRecord::CreateSubSpawnRecord(20000, "com.test.app", startMsg);
+    auto record = SubSpawnRecord::CreateSubSpawnRecord(20000, "com.test.app");
     EXPECT_NE(record, nullptr);
     EXPECT_EQ(record->GetUid(), 20000);
     EXPECT_EQ(record->GetBundleName(), "com.test.app");
@@ -175,9 +178,8 @@ HWTEST_F(SubSpawnManagerTest, SubSpawnRecord_Create_001, TestSize.Level1)
  */
 HWTEST_F(SubSpawnManagerTest, SubSpawnRecord_Create_002, TestSize.Level1)
 {
-    AppSpawnStartMsg startMsg;
-    EXPECT_EQ(SubSpawnRecord::CreateSubSpawnRecord(0, "com.test.app", startMsg), nullptr);
-    EXPECT_EQ(SubSpawnRecord::CreateSubSpawnRecord(20000, "", startMsg), nullptr);
+    EXPECT_EQ(SubSpawnRecord::CreateSubSpawnRecord(0, "com.test.app"), nullptr);
+    EXPECT_EQ(SubSpawnRecord::CreateSubSpawnRecord(20000, ""), nullptr);
 }
 
 /**
@@ -186,21 +188,16 @@ HWTEST_F(SubSpawnManagerTest, SubSpawnRecord_Create_002, TestSize.Level1)
  */
 HWTEST_F(SubSpawnManagerTest, SubSpawnRecord_State_001, TestSize.Level1)
 {
-    AppSpawnStartMsg startMsg;
-    auto record = SubSpawnRecord::CreateSubSpawnRecord(20000, "com.test.app", startMsg);
+    auto record = SubSpawnRecord::CreateSubSpawnRecord(20000, "com.test.app");
     ASSERT_NE(record, nullptr);
     EXPECT_FALSE(record->IsReady());
     EXPECT_FALSE(record->IsCreating());
-    EXPECT_FALSE(record->IsTerminating());
     record->SetState(SubSpawnState::CREATING);
     EXPECT_TRUE(record->IsCreating());
     EXPECT_FALSE(record->IsReady());
     record->SetState(SubSpawnState::READY);
     EXPECT_TRUE(record->IsReady());
     EXPECT_FALSE(record->IsCreating());
-    record->SetState(SubSpawnState::TERMINATING);
-    EXPECT_TRUE(record->IsTerminating());
-    EXPECT_FALSE(record->IsReady());
 }
 
 /**
@@ -209,8 +206,7 @@ HWTEST_F(SubSpawnManagerTest, SubSpawnRecord_State_001, TestSize.Level1)
  */
 HWTEST_F(SubSpawnManagerTest, SubSpawnRecord_ChildPids_001, TestSize.Level1)
 {
-    AppSpawnStartMsg startMsg;
-    auto record = SubSpawnRecord::CreateSubSpawnRecord(20000, "com.test.app", startMsg);
+    auto record = SubSpawnRecord::CreateSubSpawnRecord(20000, "com.test.app");
     ASSERT_NE(record, nullptr);
     EXPECT_EQ(record->GetChildProcessCount(), 0u);
     EXPECT_FALSE(record->HasChildProcesses());
@@ -231,8 +227,7 @@ HWTEST_F(SubSpawnManagerTest, SubSpawnRecord_ChildPids_001, TestSize.Level1)
  */
 HWTEST_F(SubSpawnManagerTest, SubSpawnRecord_Diagnostics_001, TestSize.Level1)
 {
-    AppSpawnStartMsg startMsg;
-    auto record = SubSpawnRecord::CreateSubSpawnRecord(20000, "com.test.app", startMsg);
+    auto record = SubSpawnRecord::CreateSubSpawnRecord(20000, "com.test.app");
     ASSERT_NE(record, nullptr);
     EXPECT_EQ(record->GetKillReason(), "");
     record->SetKillReason("app_died");
@@ -242,12 +237,10 @@ HWTEST_F(SubSpawnManagerTest, SubSpawnRecord_Diagnostics_001, TestSize.Level1)
 // ======================== helper for found-path tests ========================
 
 namespace {
-AppSpawnStartMsg g_testStartMsg;
-
 std::shared_ptr<SubSpawnRecord> MakeReadyRecord(int32_t uid, const std::string &bundleName,
     pid_t subSpawnPid = 5000, const std::string &socketName = "test_socket")
 {
-    auto record = SubSpawnRecord::CreateSubSpawnRecord(uid, bundleName, g_testStartMsg);
+    auto record = SubSpawnRecord::CreateSubSpawnRecord(uid, bundleName);
     if (!record) {
         return nullptr;
     }
@@ -350,31 +343,13 @@ HWTEST_F(SubSpawnManagerTest, OnSubSpawnExited_005, TestSize.Level1)
 HWTEST_F(SubSpawnManagerTest, StartChildViaSubSpawn_002, TestSize.Level1)
 {
     CleanupMaps();
-    auto record = SubSpawnRecord::CreateSubSpawnRecord(20005, "com.test.creating", g_testStartMsg);
+    auto record = SubSpawnRecord::CreateSubSpawnRecord(20005, "com.test.creating");
     ASSERT_NE(record, nullptr);
     record->SetState(SubSpawnState::CREATING);
     InsertRecord(20005, record);
 
     AppSpawnStartMsg startMsg;
     pid_t result = SubSpawnManager::GetInstance().StartChildViaSubSpawn(20005, startMsg);
-    EXPECT_EQ(result, -1);
-    CleanupMaps();
-}
-
-/**
- * @tc.name: StartChildViaSubSpawn_003
- * @tc.desc: Record in TERMINATING state → return -1 (ERR_TERMINATING)
- */
-HWTEST_F(SubSpawnManagerTest, StartChildViaSubSpawn_003, TestSize.Level1)
-{
-    CleanupMaps();
-    auto record = MakeReadyRecord(20006, "com.test.term");
-    ASSERT_NE(record, nullptr);
-    record->SetState(SubSpawnState::TERMINATING);
-    InsertRecord(20006, record);
-
-    AppSpawnStartMsg startMsg;
-    pid_t result = SubSpawnManager::GetInstance().StartChildViaSubSpawn(20006, startMsg);
     EXPECT_EQ(result, -1);
     CleanupMaps();
 }
@@ -425,7 +400,7 @@ HWTEST_F(SubSpawnManagerTest, OnChildProcessCreated_002, TestSize.Level1)
 HWTEST_F(SubSpawnManagerTest, OnChildProcessCreated_003, TestSize.Level1)
 {
     CleanupMaps();
-    auto record = SubSpawnRecord::CreateSubSpawnRecord(20009, "com.test.notready", g_testStartMsg);
+    auto record = SubSpawnRecord::CreateSubSpawnRecord(20009, "com.test.notready");
     ASSERT_NE(record, nullptr);
     record->SetState(SubSpawnState::CREATING);
     InsertRecord(20009, record);
@@ -480,26 +455,6 @@ HWTEST_F(SubSpawnManagerTest, OnChildProcessExited_003, TestSize.Level1)
 // ======================== OnAppProcessDied found-path ========================
 
 /**
- * @tc.name: OnAppProcessDied_002
- * @tc.desc: Record already TERMINATING → early return, record NOT erased
- */
-HWTEST_F(SubSpawnManagerTest, OnAppProcessDied_002, TestSize.Level1)
-{
-    CleanupMaps();
-    auto record = MakeReadyRecord(20012, "com.test.alreadyterm");
-    ASSERT_NE(record, nullptr);
-    record->SetState(SubSpawnState::TERMINATING);
-    InsertRecord(20012, record);
-
-    SubSpawnManager::GetInstance().OnAppProcessDied(20012);
-
-    // Record should still exist (early return, no cleanup)
-    EXPECT_NE(SubSpawnManager::GetInstance().subSpawnMap_.find(20012),
-        SubSpawnManager::GetInstance().subSpawnMap_.end());
-    CleanupMaps();
-}
-
-/**
  * @tc.name: OnAppProcessDied_003
  * @tc.desc: READY record with valid pid → record erased from both maps, killReason=app_died
  */
@@ -517,7 +472,6 @@ HWTEST_F(SubSpawnManagerTest, OnAppProcessDied_003, TestSize.Level1)
     EXPECT_EQ(SubSpawnManager::GetInstance().pidToRecordMap_.find(5000),
         SubSpawnManager::GetInstance().pidToRecordMap_.end());
     EXPECT_EQ(record->GetKillReason(), "app_died");
-    EXPECT_EQ(record->GetState(), SubSpawnState::TERMINATING);
     CleanupMaps();
 }
 
@@ -528,7 +482,7 @@ HWTEST_F(SubSpawnManagerTest, OnAppProcessDied_003, TestSize.Level1)
 HWTEST_F(SubSpawnManagerTest, OnAppProcessDied_004, TestSize.Level1)
 {
     CleanupMaps();
-    auto record = SubSpawnRecord::CreateSubSpawnRecord(20014, "com.test.creatingdied", g_testStartMsg);
+    auto record = SubSpawnRecord::CreateSubSpawnRecord(20014, "com.test.creatingdied");
     ASSERT_NE(record, nullptr);
     record->SetState(SubSpawnState::CREATING);
     // Do NOT set subSpawnPid (stays 0) → no pidToRecordMap_ insertion
@@ -589,26 +543,6 @@ HWTEST_F(SubSpawnManagerTest, HandleIdleTimeout_003, TestSize.Level1)
 }
 
 /**
- * @tc.name: HandleIdleTimeout_004
- * @tc.desc: Record already TERMINATING → skip, preserved
- */
-HWTEST_F(SubSpawnManagerTest, HandleIdleTimeout_004, TestSize.Level1)
-{
-    CleanupMaps();
-    auto record = MakeReadyRecord(20017, "com.test.idleterm");
-    ASSERT_NE(record, nullptr);
-    record->SetIdleTimerActive(true);
-    record->SetState(SubSpawnState::TERMINATING);
-    InsertRecord(20017, record);
-
-    SubSpawnManager::GetInstance().HandleIdleTimeout(20017);
-
-    EXPECT_NE(SubSpawnManager::GetInstance().subSpawnMap_.find(20017),
-        SubSpawnManager::GetInstance().subSpawnMap_.end());
-    CleanupMaps();
-}
-
-/**
  * @tc.name: HandleIdleTimeout_005
  * @tc.desc: Valid timeout: no children, timer active → record erased, killReason=idle_timeout
  */
@@ -627,7 +561,6 @@ HWTEST_F(SubSpawnManagerTest, HandleIdleTimeout_005, TestSize.Level1)
     EXPECT_EQ(SubSpawnManager::GetInstance().pidToRecordMap_.find(5000),
         SubSpawnManager::GetInstance().pidToRecordMap_.end());
     EXPECT_EQ(record->GetKillReason(), "idle_timeout");
-    EXPECT_EQ(record->GetState(), SubSpawnState::TERMINATING);
     CleanupMaps();
 }
 
@@ -639,8 +572,7 @@ HWTEST_F(SubSpawnManagerTest, HandleIdleTimeout_005, TestSize.Level1)
  */
 HWTEST_F(SubSpawnManagerTest, SubSpawnRecord_SocketName_001, TestSize.Level1)
 {
-    AppSpawnStartMsg startMsg;
-    auto record = SubSpawnRecord::CreateSubSpawnRecord(20019, "com.test.sock", startMsg);
+    auto record = SubSpawnRecord::CreateSubSpawnRecord(20019, "com.test.sock");
     ASSERT_NE(record, nullptr);
     EXPECT_EQ(record->GetSocketName(), "");
     record->SetSocketName("test_socket_name");
@@ -653,8 +585,7 @@ HWTEST_F(SubSpawnManagerTest, SubSpawnRecord_SocketName_001, TestSize.Level1)
  */
 HWTEST_F(SubSpawnManagerTest, SubSpawnRecord_SubSpawnPid_001, TestSize.Level1)
 {
-    AppSpawnStartMsg startMsg;
-    auto record = SubSpawnRecord::CreateSubSpawnRecord(20020, "com.test.pid", startMsg);
+    auto record = SubSpawnRecord::CreateSubSpawnRecord(20020, "com.test.pid");
     ASSERT_NE(record, nullptr);
     EXPECT_EQ(record->GetSubSpawnPid(), 0);
     record->SetSubSpawnPid(12345);
@@ -667,8 +598,7 @@ HWTEST_F(SubSpawnManagerTest, SubSpawnRecord_SubSpawnPid_001, TestSize.Level1)
  */
 HWTEST_F(SubSpawnManagerTest, SubSpawnRecord_IdleTimer_001, TestSize.Level1)
 {
-    AppSpawnStartMsg startMsg;
-    auto record = SubSpawnRecord::CreateSubSpawnRecord(20021, "com.test.idle", startMsg);
+    auto record = SubSpawnRecord::CreateSubSpawnRecord(20021, "com.test.idle");
     ASSERT_NE(record, nullptr);
     EXPECT_FALSE(record->IsIdleTimerActive());
     record->SetIdleTimerActive(true);
@@ -683,9 +613,8 @@ HWTEST_F(SubSpawnManagerTest, SubSpawnRecord_IdleTimer_001, TestSize.Level1)
  */
 HWTEST_F(SubSpawnManagerTest, SubSpawnRecord_StartTime_001, TestSize.Level1)
 {
-    AppSpawnStartMsg startMsg;
     auto before = std::chrono::system_clock::now();
-    auto record = SubSpawnRecord::CreateSubSpawnRecord(20022, "com.test.time", startMsg);
+    auto record = SubSpawnRecord::CreateSubSpawnRecord(20022, "com.test.time");
     auto after = std::chrono::system_clock::now();
     ASSERT_NE(record, nullptr);
     EXPECT_GE(record->GetStartTime(), before);
@@ -693,16 +622,14 @@ HWTEST_F(SubSpawnManagerTest, SubSpawnRecord_StartTime_001, TestSize.Level1)
 }
 
 /**
- * @tc.name: SubSpawnRecord_StartMsg_001
- * @tc.desc: StartMsg is stored and retrievable
+ * @tc.name: SubSpawnRecord_PidFd_001
+ * @tc.desc: PidFd defaults to -1 and is settable
  */
-HWTEST_F(SubSpawnManagerTest, SubSpawnRecord_StartMsg_001, TestSize.Level1)
+HWTEST_F(SubSpawnManagerTest, SubSpawnRecord_PidFd_001, TestSize.Level1)
 {
-    AppSpawnStartMsg startMsg;
-    startMsg.procName = "test_proc";
-    startMsg.uid = 20023;
-    auto record = SubSpawnRecord::CreateSubSpawnRecord(20023, "com.test.msg", startMsg);
+    auto record = SubSpawnRecord::CreateSubSpawnRecord(20023, "com.test.pidfd");
     ASSERT_NE(record, nullptr);
-    EXPECT_EQ(record->GetStartMsg().procName, "test_proc");
-    EXPECT_EQ(record->GetStartMsg().uid, 20023);
+    EXPECT_EQ(record->GetPidFd(), -1);
+    record->SetPidFd(100);
+    EXPECT_EQ(record->GetPidFd(), 100);
 }

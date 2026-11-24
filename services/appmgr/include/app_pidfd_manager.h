@@ -70,12 +70,24 @@ public:
     bool AddWatcher(pid_t pid, PidFdType type);
 
     /**
-     * @brief Kill a process by pidfd (pidfd_send_signal), safe against pid reuse.
+     * @brief Return the registered watcher pidfd for the given pid, or -1.
      *
-     * Uses the registered watcher pidfd when available; otherwise opens a
-     * transient pidfd. Returns false if the process is already gone.
+     * The fd is owned by the manager; the caller must not close it. A -1 result
+     * means the process is not being watched (already exited and cleaned).
      */
-    bool KillWatchedProcess(pid_t pid);
+    int32_t GetWatchedPidFd(pid_t pid);
+
+    /**
+     * @brief Kill a watched process by pidfd (pidfd_send_signal), safe against pid reuse.
+     *
+     * Matches the (pid, pidfd) pair captured when the caller stored the fd.
+     * The signal is always sent through the pidfd, never by pid. A lookup miss
+     * or an fd mismatch means the watcher entry is already gone (the process
+     * exited and OnPidfdFired closed the fd), in which case the fd number may
+     * have been reused by a new watcher and must not be signaled.
+     */
+    bool KillWatchedProcess(pid_t pid, int32_t pidfd);
+
     int32_t IsWatchedProcessAlive(pid_t pid);
 
 private:

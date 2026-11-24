@@ -15,6 +15,8 @@
 
 #include "sub_spawn_manager.h"
 
+#include <csignal>
+
 #include "app_pidfd_manager.h"
 #include "appspawn.h"
 #include "child_process_info.h"
@@ -100,6 +102,7 @@ pid_t SubSpawnManager::DoCreateSubSpawn(int32_t uid,
     if (ret != 0) {
         TAG_LOGE(AAFwkTag::APPMGR, "AppSpawnReqMsgCreate fail, errCode:%{public}d, ret:%{public}d",
             static_cast<int32_t>(SubSpawnErrorCode::ERR_MSG_CREATE_FAILED), ret);
+        AppSpawnClientDestroy(handle);
         return -1;
     }
 
@@ -115,21 +118,27 @@ pid_t SubSpawnManager::DoCreateSubSpawn(int32_t uid,
     if (ret != 0) {
         TAG_LOGE(AAFwkTag::APPMGR, "AppspawnCreateDefaultMsg fail, errCode:%{public}d, ret:%{public}d",
             static_cast<int32_t>(SubSpawnErrorCode::ERR_MSG_FILL_FAILED), ret);
+        AppSpawnReqMsgFree(reqHandle);
+        AppSpawnClientDestroy(handle);
         return -1;
     }
 
     AppSpawnResult result = {0};
     TAG_LOGD(AAFwkTag::APPMGR, "DoCreateSubSpawn: sending MSG_SUBSPAWN_CREATE to appspawn");
+    // AppSpawnClientSendMsg frees reqHandle on all of its exits, so reqHandle must
+    // not be touched afterwards; the client handle is released by the caller.
     ret = AppSpawnClientSendMsg(handle, reqHandle, &result);
     if (ret != 0) {
         TAG_LOGE(AAFwkTag::APPMGR, "AppSpawnClientSendMsg fail, errCode:%{public}d, ret:%{public}d",
             static_cast<int32_t>(SubSpawnErrorCode::ERR_SEND_FAILED), ret);
+        AppSpawnClientDestroy(handle);
         return -1;
     }
 
     if (result.pid <= 0) {
         TAG_LOGE(AAFwkTag::APPMGR, "subspawn create fail, errCode:%{public}d, result:%{public}d",
             static_cast<int32_t>(SubSpawnErrorCode::ERR_CREATE_FAILED), result.result);
+        AppSpawnClientDestroy(handle);
         return -1;
     }
 
@@ -137,11 +146,11 @@ pid_t SubSpawnManager::DoCreateSubSpawn(int32_t uid,
         std::chrono::system_clock::now() - startTime).count();
     TAG_LOGI(AAFwkTag::APPMGR, "subspawn created, pid:%{public}d, cost:%{public}lld ms",
         result.pid, costMs);
+    AppSpawnClientDestroy(handle);
     return result.pid;
 }
 
-bool SubSpawnManager::RegisterCreatingRecord(int32_t uid,
-    const std::string &bundleName, const AppSpawnStartMsg &startMsg)
+bool SubSpawnManager::AddCreatingRecord(int32_t uid, const std::string &bundleName)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     auto it = subSpawnMap_.find(uid);
@@ -150,7 +159,7 @@ bool SubSpawnManager::RegisterCreatingRecord(int32_t uid,
             it->second->IsReady() ? "ready" : "creating", uid);
         return false;
     }
-    auto record = SubSpawnRecord::CreateSubSpawnRecord(uid, bundleName, startMsg);
+    auto record = SubSpawnRecord::CreateSubSpawnRecord(uid, bundleName);
     if (!record) {
         TAG_LOGE(AAFwkTag::APPMGR, "Failed to create SubSpawnRecord for uid:%{public}d", uid);
         return false;
@@ -160,11 +169,8 @@ bool SubSpawnManager::RegisterCreatingRecord(int32_t uid,
     return true;
 }
 
-void SubSpawnManager::CleanupCreateFailure(int32_t uid, pid_t subSpawnPid, const std::string &killReason)
+void SubSpawnManager::HandleCreateFailure(int32_t uid, pid_t subSpawnPid, const std::string &killReason)
 {
-    if (subSpawnPid > 0) {
-        AppPidFdManager::GetInstance().KillWatchedProcess(subSpawnPid);
-    }
     std::lock_guard<std::mutex> lock(mutex_);
     auto it = subSpawnMap_.find(uid);
     if (it == subSpawnMap_.end()) {
@@ -177,17 +183,18 @@ void SubSpawnManager::CleanupCreateFailure(int32_t uid, pid_t subSpawnPid, const
     subSpawnMap_.erase(it);
 }
 
-bool SubSpawnManager::FinalizeCreatedRecord(int32_t uid, pid_t subSpawnPid, const std::string &socketName)
+bool SubSpawnManager::MarkRecordReady(int32_t uid, pid_t subSpawnPid, int32_t pidfd,
+    const std::string &socketName)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     auto it = subSpawnMap_.find(uid);
-    if (it == subSpawnMap_.end() || it->second->IsTerminating()) {
-        TAG_LOGW(AAFwkTag::APPMGR, "record removed or terminating during async create, pid:%{public}d",
-            subSpawnPid);
+    if (it == subSpawnMap_.end()) {
+        TAG_LOGW(AAFwkTag::APPMGR, "record removed during async create, pid:%{public}d", subSpawnPid);
         return false;
     }
     auto &record = it->second;
     record->SetSubSpawnPid(subSpawnPid);
+    record->SetPidFd(pidfd);
     record->SetSocketName(socketName);
     record->SetState(SubSpawnState::READY);
     pidToRecordMap_[subSpawnPid] = record;
@@ -197,36 +204,42 @@ bool SubSpawnManager::FinalizeCreatedRecord(int32_t uid, pid_t subSpawnPid, cons
 void SubSpawnManager::AsyncCreateSubSpawn(int32_t uid,
     const std::string &bundleName, const AppSpawnStartMsg &startMsg)
 {
-    if (!RegisterCreatingRecord(uid, bundleName, startMsg)) {
+    if (!AddCreatingRecord(uid, bundleName)) {
         return;
     }
 
-    auto startMsgCopy = std::make_shared<AppSpawnStartMsg>(startMsg);
+    AppSpawnStartMsg startMsgCopy = startMsg;
     ffrt::submit([=]() {
-        pid_t subSpawnPid = GetInstance().DoCreateSubSpawn(uid, bundleName, *startMsgCopy);
+        pid_t subSpawnPid = SubSpawnManager::GetInstance().DoCreateSubSpawn(uid, bundleName, startMsgCopy);
         if (subSpawnPid <= 0) {
             TAG_LOGE(AAFwkTag::APPMGR, "async create subspawn failed, errCode:%{public}d, uid:%{public}d",
                 static_cast<int32_t>(SubSpawnErrorCode::ERR_CREATE_FAILED), uid);
-            GetInstance().CleanupCreateFailure(uid, subSpawnPid, "create_failed");
-            return;
-        }
-
-        std::string socketName = GetInstance().QuerySocketNameByUid(uid);
-        if (socketName.empty()) {
-            TAG_LOGE(AAFwkTag::APPMGR, "socketName empty after create, killing subspawn pid:%{public}d",
-                subSpawnPid);
-            GetInstance().CleanupCreateFailure(uid, subSpawnPid, "socket_name_empty");
-            return;
-        }
-
-        if (!GetInstance().FinalizeCreatedRecord(uid, subSpawnPid, socketName)) {
-            GetInstance().CleanupCreateFailure(uid, subSpawnPid, "terminated_during_create");
+            SubSpawnManager::GetInstance().HandleCreateFailure(uid, subSpawnPid, "create_failed");
             return;
         }
 
         if (!AppPidFdManager::GetInstance().AddWatcher(subSpawnPid, PidFdType::SUBSPAWN)) {
-            TAG_LOGE(AAFwkTag::APPMGR, "pidfd register failed, killing subspawn pid:%{public}d", subSpawnPid);
-            GetInstance().CleanupCreateFailure(uid, subSpawnPid, "pidfd_failed");
+            TAG_LOGE(AAFwkTag::APPMGR, "pidfd register failed, kill subspawn directly, pid:%{public}d",
+                subSpawnPid);
+            // No pidfd available here (registration failed); pid is the only remaining cleanup handle.
+            kill(subSpawnPid, SIGKILL);
+            SubSpawnManager::GetInstance().HandleCreateFailure(uid, subSpawnPid, "pidfd_failed");
+            return;
+        }
+        int32_t pidfd = AppPidFdManager::GetInstance().GetWatchedPidFd(subSpawnPid);
+
+        std::string socketName = SubSpawnManager::GetInstance().QuerySocketNameByUid(uid);
+        if (socketName.empty()) {
+            TAG_LOGE(AAFwkTag::APPMGR, "socketName empty after create, killing subspawn pid:%{public}d",
+                subSpawnPid);
+            AppPidFdManager::GetInstance().KillWatchedProcess(subSpawnPid, pidfd);
+            SubSpawnManager::GetInstance().HandleCreateFailure(uid, subSpawnPid, "socket_name_empty");
+            return;
+        }
+
+        if (!SubSpawnManager::GetInstance().MarkRecordReady(uid, subSpawnPid, pidfd, socketName)) {
+            AppPidFdManager::GetInstance().KillWatchedProcess(subSpawnPid, pidfd);
+            SubSpawnManager::GetInstance().HandleCreateFailure(uid, subSpawnPid, "terminated_during_create");
             return;
         }
 
@@ -235,22 +248,16 @@ void SubSpawnManager::AsyncCreateSubSpawn(int32_t uid,
     });
 }
 
-std::string SubSpawnManager::GetForkSocketName(int32_t uid, bool &needAsyncCreate)
+std::string SubSpawnManager::GetForkSocketName(int32_t uid)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     auto it = subSpawnMap_.find(uid);
     if (it == subSpawnMap_.end()) {
-        needAsyncCreate = true;
         return "";
     }
     if (it->second->IsCreating()) {
         TAG_LOGD(AAFwkTag::APPMGR, "subspawn creating, errCode:%{public}d, uid:%{public}d",
             static_cast<int32_t>(SubSpawnErrorCode::ERR_CREATING), uid);
-        return "";
-    }
-    if (it->second->IsTerminating()) {
-        TAG_LOGD(AAFwkTag::APPMGR, "subspawn terminating, errCode:%{public}d, uid:%{public}d",
-            static_cast<int32_t>(SubSpawnErrorCode::ERR_TERMINATING), uid);
         return "";
     }
     if (it->second->GetSocketName().empty()) {
@@ -261,13 +268,13 @@ std::string SubSpawnManager::GetForkSocketName(int32_t uid, bool &needAsyncCreat
     return it->second->GetSocketName();
 }
 
-pid_t SubSpawnManager::SendForkRequest(int32_t uid, const std::string &socketName,
+pid_t SubSpawnManager::StartProcessBySubSpawn(int32_t uid, const std::string &socketName,
     const AppSpawnStartMsg &startMsg)
 {
     auto forkStartTime = std::chrono::system_clock::now();
-    AppSpawnClientHandle handle = nullptr;
-    TAG_LOGD(AAFwkTag::APPMGR, "StartChildViaSubSpawn: connecting to subspawn socket: %{public}s",
+    TAG_LOGD(AAFwkTag::APPMGR, "StartProcessBySubSpawn: connecting to subspawn socket: %{public}s",
         socketName.c_str());
+    AppSpawnClientHandle handle = nullptr;
     int ret = AppSpawnClientInitSubspawn(socketName.c_str(), &handle);
     if (ret != 0) {
         TAG_LOGE(AAFwkTag::APPMGR, "AppSpawnClientInitSubspawn fail, errCode:%{public}d, ret:%{public}d",
@@ -280,6 +287,7 @@ pid_t SubSpawnManager::SendForkRequest(int32_t uid, const std::string &socketNam
     if (ret != 0) {
         TAG_LOGE(AAFwkTag::APPMGR, "AppSpawnReqMsgCreate fail, errCode:%{public}d, ret:%{public}d",
             static_cast<int32_t>(SubSpawnErrorCode::ERR_MSG_CREATE_FAILED), ret);
+        AppSpawnClientDestroy(handle);
         return -1;
     }
 
@@ -291,17 +299,22 @@ pid_t SubSpawnManager::SendForkRequest(int32_t uid, const std::string &socketNam
     if (ret != 0) {
         TAG_LOGE(AAFwkTag::APPMGR, "AppspawnCreateDefaultMsg fail, errCode:%{public}d, ret:%{public}d",
             static_cast<int32_t>(SubSpawnErrorCode::ERR_MSG_FILL_FAILED), ret);
+        AppSpawnReqMsgFree(reqHandle);
+        AppSpawnClientDestroy(handle);
         return -1;
     }
 
     AppSpawnResult result = {0};
-    TAG_LOGD(AAFwkTag::APPMGR, "StartChildViaSubSpawn: sending MSG_APP_SPAWN to subspawn");
+    TAG_LOGD(AAFwkTag::APPMGR, "StartProcessBySubSpawn: sending MSG_APP_SPAWN to subspawn");
     TAG_LOGD(AAFwkTag::APPMGR, "fork msg: procName:%{public}s, uid:%{public}d, gid:%{public}d, fds:%{public}zu",
         childMsg.procName.c_str(), childMsg.uid, childMsg.gid, childMsg.fds.size());
+    // AppSpawnClientSendMsg frees reqHandle on all of its exits, so reqHandle must
+    // not be touched afterwards; the client handle is released by the caller.
     ret = AppSpawnClientSendMsg(handle, reqHandle, &result);
     if (ret != 0 || result.pid <= 0) {
         TAG_LOGE(AAFwkTag::APPMGR, "subspawn fork child fail, errCode:%{public}d, ret:%{public}d, pid:%{public}d",
             static_cast<int32_t>(SubSpawnErrorCode::ERR_FORK_FAILED), ret, result.pid);
+        AppSpawnClientDestroy(handle);
         return -1;
     }
 
@@ -309,22 +322,18 @@ pid_t SubSpawnManager::SendForkRequest(int32_t uid, const std::string &socketNam
         std::chrono::system_clock::now() - forkStartTime).count();
     TAG_LOGI(AAFwkTag::APPMGR, "child created via subspawn, pid:%{public}d, uid:%{public}d, cost:%{public}lld ms",
         result.pid, uid, costMs);
+    AppSpawnClientDestroy(handle);
     return result.pid;
 }
 
 pid_t SubSpawnManager::StartChildViaSubSpawn(int32_t uid, const AppSpawnStartMsg &startMsg)
 {
-    bool needAsyncCreate = false;
-    std::string socketName = GetForkSocketName(uid, needAsyncCreate);
-    if (needAsyncCreate) {
-        TAG_LOGD(AAFwkTag::APPMGR, "no subspawn for uid:%{public}d, trigger async create", uid);
-        AsyncCreateSubSpawn(uid, startMsg.bundleName, startMsg);
-        return -1;
-    }
+    std::string socketName = GetForkSocketName(uid);
     if (socketName.empty()) {
+        TAG_LOGD(AAFwkTag::APPMGR, "no ready subspawn for uid:%{public}d", uid);
         return -1;
     }
-    return SendForkRequest(uid, socketName, startMsg);
+    return StartProcessBySubSpawn(uid, socketName, startMsg);
 }
 
 void SubSpawnManager::OnSubSpawnExited(pid_t subSpawnPid)
@@ -386,11 +395,6 @@ void SubSpawnManager::OnAppProcessDied(int32_t uid)
             return;
         }
         record = it->second;
-        if (record->IsTerminating()) {
-            TAG_LOGD(AAFwkTag::APPMGR, "subspawn already terminating, uid:%{public}d", uid);
-            return;
-        }
-        record->SetState(SubSpawnState::TERMINATING);
         record->SetKillReason("app_died");
         pidToRecordMap_.erase(record->GetSubSpawnPid());
         subSpawnMap_.erase(it);
@@ -399,8 +403,9 @@ void SubSpawnManager::OnAppProcessDied(int32_t uid)
     CancelIdleTimer(record);
 
     pid_t subSpawnPid = record->GetSubSpawnPid();
-    if (subSpawnPid > 0) {
-        AppPidFdManager::GetInstance().KillWatchedProcess(subSpawnPid);
+    int32_t pidfd = record->GetPidFd();
+    if (pidfd >= 0) {
+        AppPidFdManager::GetInstance().KillWatchedProcess(subSpawnPid, pidfd);
         TAG_LOGI(AAFwkTag::APPMGR, "killed subspawn pid:%{public}d for uid:%{public}d",
             subSpawnPid, uid);
     }
@@ -447,11 +452,6 @@ void SubSpawnManager::HandleIdleTimeout(int32_t uid)
                 record->GetChildProcessCount(), record->IsIdleTimerActive());
             return;
         }
-        if (record->IsTerminating()) {
-            TAG_LOGD(AAFwkTag::APPMGR, "HandleIdleTimeout: already terminating, uid:%{public}d", uid);
-            return;
-        }
-        record->SetState(SubSpawnState::TERMINATING);
         record->SetKillReason("idle_timeout");
         record->SetIdleTimerActive(false);
         pidToRecordMap_.erase(record->GetSubSpawnPid());
@@ -459,8 +459,9 @@ void SubSpawnManager::HandleIdleTimeout(int32_t uid)
     }
 
     pid_t subSpawnPid = record->GetSubSpawnPid();
-    if (subSpawnPid > 0) {
-        AppPidFdManager::GetInstance().KillWatchedProcess(subSpawnPid);
+    int32_t pidfd = record->GetPidFd();
+    if (pidfd >= 0) {
+        AppPidFdManager::GetInstance().KillWatchedProcess(subSpawnPid, pidfd);
         TAG_LOGI(AAFwkTag::APPMGR, "idle timeout, killed subspawn pid:%{public}d for uid:%{public}d",
             subSpawnPid, uid);
     }
