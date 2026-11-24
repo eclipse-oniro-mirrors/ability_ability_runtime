@@ -217,9 +217,9 @@ int32_t TaskManagerService::StartTask(const std::string &taskId, const AppExecFw
         return INVALID_PARAMETERS_ERR;
     }
     TaskCallerInfo caller = GetCallerInfo();
-    std::vector<int32_t> authToken;
+    std::vector<uint8_t> authToken;
     int32_t safRet = OHOS::Security::SAF::SafAgentFence::RetrieveAuthTokenByTaskId(
-        static_cast<int32_t>(caller.tokenId), taskId, authToken);
+        static_cast<uint32_t>(caller.uid), taskId, authToken);
     if (safRet != SAF_SUCCESS) {
         TAG_LOGW(AAFwkTag::APPMGR, "task rejected by security fence, ret: %{public}d", safRet);
         return INVALID_PARAMETERS_ERR;
@@ -234,37 +234,21 @@ int32_t TaskManagerService::StartTask(const std::string &taskId, const AppExecFw
     if (ret != ERR_OK) {
         return ret;
     }
-    ret = DecryptEl5Files(caller, std::move(authToken));
+    // The fence emits an empty token for low-risk tasks: nothing to unlock, and a
+    // token-less unlock would be rejected by the storage manager anyway.
+    if (caller.userId <= 0 || authToken.empty()) {
+        return ERR_OK;
+    }
+    ret = CryptoHelper::GetInstance().DecryptUserKey(
+        static_cast<uint32_t>(caller.userId), authToken);
+    WipeTokenBytes(authToken.data(), authToken.size() * sizeof(uint8_t));
     if (ret != ERR_OK) {
+        TAG_LOGE(AAFwkTag::APPMGR, "unlock el5 failed, userId: %{public}d, ret: %{public}d",
+            caller.userId, ret);
         // Roll the record back: a token-bearing task that cannot unlock its el5 files
         // must not run; nothing was decrypted, so the rollback skips re-locking.
         FinishTaskInner(taskId, TaskFinishReason::FINISHED_BY_START_FAILED, SYSTEM_INITIATED_UID,
             SYSTEM_INITIATED_PID, SKIP_DEADLINE_CHECK);
-        return INNER_ERR;
-    }
-    return ERR_OK;
-}
-
-int32_t TaskManagerService::DecryptEl5Files(const TaskCallerInfo &caller, std::vector<int32_t> authToken)
-{
-    // The fence emits an empty token for low-risk tasks: no el5 material to unlock, and
-    // a token-less unlock would be rejected by the storage manager anyway.
-    if (caller.userId <= 0 || authToken.empty()) {
-        return ERR_OK;
-    }
-    // SAF hands out token bytes, one byte per int32 element; narrow element-wise.
-    std::vector<uint8_t> token;
-    token.reserve(authToken.size());
-    for (int32_t byte : authToken) {
-        token.push_back(static_cast<uint8_t>(byte));
-    }
-    int32_t ret = CryptoHelper::GetInstance().DecryptUserKey(
-        static_cast<uint32_t>(caller.userId), token);
-    WipeTokenBytes(token.data(), token.size() * sizeof(uint8_t));
-    WipeTokenBytes(authToken.data(), authToken.size() * sizeof(int32_t));
-    if (ret != ERR_OK) {
-        TAG_LOGE(AAFwkTag::APPMGR, "unlock el5 failed, userId: %{public}d, ret: %{public}d",
-            caller.userId, ret);
         return INNER_ERR;
     }
     TAG_LOGI(AAFwkTag::APPMGR, "el5 user key unlocked, userId: %{public}d", caller.userId);

@@ -25,7 +25,7 @@ namespace SAF {
 // Test seam: controls the return value of the mocked SafAgentFence::RetrieveAuthTokenByTaskId.
 void SetMockFenceResult(int32_t result);
 // Test seam: controls the auth token emitted by the mocked fence (default: empty).
-void SetMockFenceToken(const std::vector<int32_t> &token);
+void SetMockFenceToken(const std::vector<uint8_t> &token);
 }  // namespace SAF
 }  // namespace Security
 }  // namespace OHOS
