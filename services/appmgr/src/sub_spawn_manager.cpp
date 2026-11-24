@@ -89,6 +89,16 @@ pid_t SubSpawnManager::DoCreateSubSpawn(int32_t uid,
     TAG_LOGI(AAFwkTag::APPMGR, "DoCreateSubSpawn uid:%{public}d, bundle:%{public}s",
         uid, bundleName.c_str());
 
+    // Defense-in-depth: appUid is inherited by copy from the caller's startMsg and has no
+    // default initializer in AppSpawnStartMsg; a caller that assembles startMsg without
+    // going through SetAppInfo would silently forward a garbage ownership uid to appspawn.
+    // Reject it here so the create fails cleanly and falls back to nativespawn.
+    if (startMsg.appUid <= 0) {
+        TAG_LOGE(AAFwkTag::APPMGR, "invalid appUid:%{public}d, abort subspawn create, uid:%{public}d",
+            startMsg.appUid, uid);
+        return -1;
+    }
+
     AppSpawnClientHandle handle = nullptr;
     ErrCode ret = AppSpawnClientInit(APPSPAWN_SERVER_NAME, &handle);
     if (ret != 0) {
