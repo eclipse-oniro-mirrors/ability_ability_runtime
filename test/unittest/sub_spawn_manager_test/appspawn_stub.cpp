@@ -15,6 +15,7 @@
 
 #include <cstdint>
 
+#include "app_spawn_client.h"
 #include "appspawn.h"
 
 int AppSpawnClientInit(const char *serviceName, AppSpawnClientHandle *handle)
@@ -65,3 +66,54 @@ bool IsSupportSubSpawn(void)
 {
     return false;
 }
+
+namespace OHOS {
+namespace AppExecFwk {
+
+// Link-level stubs for the appspawn C++ wrapper used by SubSpawnManager.
+// The stubbed C API fails every create or fork attempt before these methods
+// run, so the bodies are inert; they only satisfy the symbol references of
+// sub_spawn_manager.cpp. Every virtual must be defined because the destructor
+// definition emits the vtable, whose slots address all virtual functions.
+AppSpawnClient::AppSpawnClient(bool isNWebSpawn)
+{
+}
+
+AppSpawnClient::AppSpawnClient(const char *serviceName)
+{
+}
+
+AppSpawnClient::~AppSpawnClient()
+{
+}
+
+int32_t AppSpawnClient::PreStartNWebSpawnProcess()
+{
+    return 0;
+}
+
+int32_t AppSpawnClient::StartProcess(const AppSpawnStartMsg &startMsg, pid_t &pid)
+{
+    return -1;
+}
+
+int32_t AppSpawnClient::StartImageProcess(const AppSpawnStartMsg &startMsg,
+    pid_t &pid, uint64_t &checkpointId)
+{
+    return -1;
+}
+
+int32_t AppSpawnClient::GetRenderProcessTerminationStatus(const AppSpawnStartMsg &startMsg,
+    int &status)
+{
+    return -1;
+}
+
+int32_t AppSpawnClient::AppspawnCreateDefaultMsg(const AppSpawnStartMsg &startMsg,
+    AppSpawnReqMsgHandle reqHandle)
+{
+    return 0;
+}
+
+} // namespace AppExecFwk
+} // namespace OHOS
