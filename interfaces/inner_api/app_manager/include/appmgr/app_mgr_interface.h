@@ -42,6 +42,7 @@
 #include "iapp_state_callback.h"
 #include "iapplication_state_observer.h"
 #include "ichild_process_state_observer.h"
+#include "isub_spawn_state_observer.h"
 #include "iconfiguration_observer.h"
 #include "image_error_handler_interface.h"
 #include "image_process_state_observer_interface.h"
@@ -1027,6 +1028,27 @@ public:
      * @return Returns ERR_OK on success, others on failure.
      */
     virtual int32_t UnregisterChildProcessStateObserver(const sptr<IChildProcessStateObserver> &observer)
+    {
+        return 0;
+    }
+
+    /**
+     * Register subspawn state observer, only system ability with
+     * RUNNING_STATE_OBSERVER permission can register.
+     * @param observer Subspawn state observer.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    virtual int32_t RegisterSubSpawnStateObserver(const sptr<ISubSpawnStateObserver> &observer)
+    {
+        return 0;
+    }
+
+    /**
+     * Unregister subspawn state observer.
+     * @param observer Subspawn state observer.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    virtual int32_t UnregisterSubSpawnStateObserver(const sptr<ISubSpawnStateObserver> &observer)
     {
         return 0;
     }

@@ -71,6 +71,10 @@ private:
 
     std::string QuerySocketNameByUid(int32_t uid);
 
+    // mutex_ must be held: submit the died notification only after the created
+    // notification has been submitted, keeping the per-subspawn order CREATED -> DIED.
+    void NotifySubSpawnDiedLocked(const std::shared_ptr<SubSpawnRecord> &record, pid_t subSpawnPid);
+
     pid_t DoCreateSubSpawn(int32_t uid, AppSpawnStartMsg startMsg,
         const std::shared_ptr<AppSpawnClient> &spawnClient);
 

@@ -539,6 +539,10 @@ int32_t AppMgrStub::OnRemoteRequestLaunchService(uint32_t code, MessageParcel &d
             return HandleRegisterChildProcessStateObserver(data, reply);
         case static_cast<uint32_t>(AppMgrInterfaceCode::UNREGISTER_CHILD_PROCESS_STATE_OBSERVER):
             return HandleUnregisterChildProcessStateObserver(data, reply);
+        case static_cast<uint32_t>(AppMgrInterfaceCode::REGISTER_SUB_SPAWN_STATE_OBSERVER):
+            return HandleRegisterSubSpawnStateObserver(data, reply);
+        case static_cast<uint32_t>(AppMgrInterfaceCode::UNREGISTER_SUB_SPAWN_STATE_OBSERVER):
+            return HandleUnregisterSubSpawnStateObserver(data, reply);
         case static_cast<uint32_t>(AppMgrInterfaceCode::ATTRIBUTE_TASK_FOR_A2A):
             return HandleAttributeTaskForA2A(data, reply);
         case static_cast<uint32_t>(AppMgrInterfaceCode::UNREGISTER_TASK_FOR_A2A):
@@ -2421,6 +2425,38 @@ int32_t AppMgrStub::HandleUnregisterChildProcessStateObserver(MessageParcel &dat
         return ERR_INVALID_VALUE;
     }
     int32_t result = UnregisterChildProcessStateObserver(callback);
+    if (!reply.WriteInt32(result)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Fail to write result.");
+        return ERR_INVALID_VALUE;
+    }
+    return NO_ERROR;
+}
+
+int32_t AppMgrStub::HandleRegisterSubSpawnStateObserver(MessageParcel &data, MessageParcel &reply)
+{
+    TAG_LOGD(AAFwkTag::APPMGR, "called");
+    auto callback = iface_cast<AppExecFwk::ISubSpawnStateObserver>(data.ReadRemoteObject());
+    if (callback == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Callback is null.");
+        return ERR_INVALID_VALUE;
+    }
+    int32_t result = RegisterSubSpawnStateObserver(callback);
+    if (!reply.WriteInt32(result)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Fail to write result.");
+        return ERR_INVALID_VALUE;
+    }
+    return NO_ERROR;
+}
+
+int32_t AppMgrStub::HandleUnregisterSubSpawnStateObserver(MessageParcel &data, MessageParcel &reply)
+{
+    TAG_LOGD(AAFwkTag::APPMGR, "called");
+    auto callback = iface_cast<AppExecFwk::ISubSpawnStateObserver>(data.ReadRemoteObject());
+    if (callback == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Callback is null.");
+        return ERR_INVALID_VALUE;
+    }
+    int32_t result = UnregisterSubSpawnStateObserver(callback);
     if (!reply.WriteInt32(result)) {
         TAG_LOGE(AAFwkTag::APPMGR, "Fail to write result.");
         return ERR_INVALID_VALUE;

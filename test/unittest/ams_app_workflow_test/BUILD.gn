@@ -20,6 +20,7 @@ ohos_unittest("AmsWorkFlowTest") {
   module_out_path = module_output_path
   cflags_cc = []
   include_dirs = [
+    "${ability_runtime_innerkits_path}/app_manager/include/appmgr",
     "${distributedschedule_path}/samgr/interfaces/innerkits/samgr_proxy/include/",
     "${distributedschedule_path}/samgr/adapter/interfaces/innerkits/include/",
     "${distributedschedule_path}/samgr/interfaces/innerkits/samgr_proxy/include/",
@@ -47,6 +48,9 @@ ohos_unittest("AmsWorkFlowTest") {
     "${ability_runtime_services_path}/appmgr/src/child_process_state_observer_manager.cpp",
     "${ability_runtime_services_path}/appmgr/src/sub_spawn_manager.cpp",
     "${ability_runtime_services_path}/appmgr/src/sub_spawn_record.cpp",
+    "${ability_runtime_services_path}/appmgr/src/sub_spawn_state_observer_manager.cpp",
+    "${ability_runtime_innerkits_path}/app_manager/src/appmgr/sub_spawn_state_data.cpp",
+    "${ability_runtime_innerkits_path}/app_manager/src/appmgr/sub_spawn_state_observer_proxy.cpp",
     "${ability_runtime_services_path}/appmgr/src/fork_image_info.cpp",
     "${ability_runtime_services_path}/appmgr/src/killing_process_manager.cpp",
     "${ability_runtime_services_path}/appmgr/src/launch_service_manager.cpp",
