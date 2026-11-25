@@ -280,7 +280,7 @@ void CleanupMaps()
 
 /**
  * @tc.name: OnSubSpawnExited_002
- * @tc.desc: Record found → record erased from both maps
+ * @tc.desc: Record found -> record erased from both maps
  */
 HWTEST_F(SubSpawnManagerTest, OnSubSpawnExited_002, TestSize.Level1)
 {
@@ -300,7 +300,7 @@ HWTEST_F(SubSpawnManagerTest, OnSubSpawnExited_002, TestSize.Level1)
 
 /**
  * @tc.name: OnSubSpawnExited_004
- * @tc.desc: Record found, killReason empty → set to "external kill"
+ * @tc.desc: Record found, killReason empty -> set to "external kill"
  */
 HWTEST_F(SubSpawnManagerTest, OnSubSpawnExited_004, TestSize.Level1)
 {
@@ -318,7 +318,7 @@ HWTEST_F(SubSpawnManagerTest, OnSubSpawnExited_004, TestSize.Level1)
 
 /**
  * @tc.name: OnSubSpawnExited_005
- * @tc.desc: Record found, killReason already set → preserved, not overwritten
+ * @tc.desc: Record found, killReason already set -> preserved, not overwritten
  */
 HWTEST_F(SubSpawnManagerTest, OnSubSpawnExited_005, TestSize.Level1)
 {
@@ -338,7 +338,7 @@ HWTEST_F(SubSpawnManagerTest, OnSubSpawnExited_005, TestSize.Level1)
 
 /**
  * @tc.name: StartChildViaSubSpawn_002
- * @tc.desc: Record in CREATING state → return -1 (ERR_CREATING)
+ * @tc.desc: Record in CREATING state -> return -1 (ERR_CREATING)
  */
 HWTEST_F(SubSpawnManagerTest, StartChildViaSubSpawn_002, TestSize.Level1)
 {
@@ -356,7 +356,7 @@ HWTEST_F(SubSpawnManagerTest, StartChildViaSubSpawn_002, TestSize.Level1)
 
 /**
  * @tc.name: StartChildViaSubSpawn_004
- * @tc.desc: Record READY but socketName empty → return -1 (ERR_SOCKET_NAME_EMPTY)
+ * @tc.desc: Record READY but socketName empty -> return -1 (ERR_SOCKET_NAME_EMPTY)
  */
 HWTEST_F(SubSpawnManagerTest, StartChildViaSubSpawn_004, TestSize.Level1)
 {
@@ -375,7 +375,7 @@ HWTEST_F(SubSpawnManagerTest, StartChildViaSubSpawn_004, TestSize.Level1)
 
 /**
  * @tc.name: OnChildProcessCreated_002
- * @tc.desc: READY record → child pid added, idle timer cancelled
+ * @tc.desc: READY record -> child pid added, idle timer cancelled
  */
 HWTEST_F(SubSpawnManagerTest, OnChildProcessCreated_002, TestSize.Level1)
 {
@@ -395,7 +395,7 @@ HWTEST_F(SubSpawnManagerTest, OnChildProcessCreated_002, TestSize.Level1)
 
 /**
  * @tc.name: OnChildProcessCreated_003
- * @tc.desc: Record in CREATING (not READY) → no-op, child pid not added
+ * @tc.desc: Record in CREATING (not READY) -> no-op, child pid not added
  */
 HWTEST_F(SubSpawnManagerTest, OnChildProcessCreated_003, TestSize.Level1)
 {
@@ -413,7 +413,7 @@ HWTEST_F(SubSpawnManagerTest, OnChildProcessCreated_003, TestSize.Level1)
 
 /**
  * @tc.name: OnChildProcessExited_002
- * @tc.desc: READY record, last child exits → idle timer started
+ * @tc.desc: READY record, last child exits -> idle timer started
  */
 HWTEST_F(SubSpawnManagerTest, OnChildProcessExited_002, TestSize.Level1)
 {
@@ -433,7 +433,7 @@ HWTEST_F(SubSpawnManagerTest, OnChildProcessExited_002, TestSize.Level1)
 
 /**
  * @tc.name: OnChildProcessExited_003
- * @tc.desc: READY record, other children remain → no idle timer
+ * @tc.desc: READY record, other children remain -> no idle timer
  */
 HWTEST_F(SubSpawnManagerTest, OnChildProcessExited_003, TestSize.Level1)
 {
@@ -456,7 +456,7 @@ HWTEST_F(SubSpawnManagerTest, OnChildProcessExited_003, TestSize.Level1)
 
 /**
  * @tc.name: OnAppProcessDied_003
- * @tc.desc: READY record with valid pid → record erased from both maps, killReason=app_died
+ * @tc.desc: READY record with valid pid -> record erased from both maps, killReason=app_died
  */
 HWTEST_F(SubSpawnManagerTest, OnAppProcessDied_003, TestSize.Level1)
 {
@@ -477,7 +477,7 @@ HWTEST_F(SubSpawnManagerTest, OnAppProcessDied_003, TestSize.Level1)
 
 /**
  * @tc.name: OnAppProcessDied_004
- * @tc.desc: Record with subSpawnPid=0 (CREATING) → no kill attempt, record erased
+ * @tc.desc: Record with subSpawnPid=0 (CREATING) -> no kill attempt, record erased
  */
 HWTEST_F(SubSpawnManagerTest, OnAppProcessDied_004, TestSize.Level1)
 {
@@ -485,7 +485,7 @@ HWTEST_F(SubSpawnManagerTest, OnAppProcessDied_004, TestSize.Level1)
     auto record = SubSpawnRecord::CreateSubSpawnRecord(20014, "com.test.creatingdied");
     ASSERT_NE(record, nullptr);
     record->SetState(SubSpawnState::CREATING);
-    // Do NOT set subSpawnPid (stays 0) → no pidToRecordMap_ insertion
+    // Do NOT set subSpawnPid (stays 0) -> no pidToRecordMap_ insertion
     {
         auto &mgr = SubSpawnManager::GetInstance();
         std::lock_guard<std::mutex> lock(mgr.mutex_);
@@ -504,7 +504,7 @@ HWTEST_F(SubSpawnManagerTest, OnAppProcessDied_004, TestSize.Level1)
 
 /**
  * @tc.name: HandleIdleTimeout_002
- * @tc.desc: Record has children → skip, record preserved
+ * @tc.desc: Record has children -> skip, record preserved
  */
 HWTEST_F(SubSpawnManagerTest, HandleIdleTimeout_002, TestSize.Level1)
 {
@@ -525,7 +525,7 @@ HWTEST_F(SubSpawnManagerTest, HandleIdleTimeout_002, TestSize.Level1)
 
 /**
  * @tc.name: HandleIdleTimeout_003
- * @tc.desc: Record has no children but idle timer inactive → skip
+ * @tc.desc: Record has no children but idle timer inactive -> skip
  */
 HWTEST_F(SubSpawnManagerTest, HandleIdleTimeout_003, TestSize.Level1)
 {
@@ -544,7 +544,7 @@ HWTEST_F(SubSpawnManagerTest, HandleIdleTimeout_003, TestSize.Level1)
 
 /**
  * @tc.name: HandleIdleTimeout_005
- * @tc.desc: Valid timeout: no children, timer active → record erased, killReason=idle_timeout
+ * @tc.desc: Valid timeout: no children, timer active -> record erased, killReason=idle_timeout
  */
 HWTEST_F(SubSpawnManagerTest, HandleIdleTimeout_005, TestSize.Level1)
 {

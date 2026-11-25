@@ -74,12 +74,12 @@ private:
 
     bool MarkRecordReady(int32_t uid, pid_t subSpawnPid, int32_t pidfd, const std::string &socketName);
 
-    std::string GetForkSocketName(int32_t uid);
+    std::string GetReadySocketName(int32_t uid);
 
     static AppSpawnStartMsg BuildSubSpawnChildMsg(const AppSpawnStartMsg &startMsg);
 
-    pid_t StartProcessBySubSpawn(int32_t uid, const std::string &socketName,
-                                  const AppSpawnStartMsg &startMsg);
+    pid_t ForkChildOnSubSpawn(int32_t uid, const std::string &socketName,
+                               const AppSpawnStartMsg &startMsg);
 
     std::map<int32_t /*uid*/, std::shared_ptr<SubSpawnRecord>> subSpawnMap_;
     std::map<pid_t /*subSpawnPid*/, std::shared_ptr<SubSpawnRecord>> pidToRecordMap_;
