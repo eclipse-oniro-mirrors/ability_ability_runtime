@@ -53,7 +53,6 @@ constexpr size_t INDEX_TWO = 2;
 constexpr size_t INDEX_THREE = 3;
 constexpr size_t INDEX_FOUR = 4;
 constexpr int32_t CONNECTION_ERROR = 16000050;
-constexpr int32_t USER_ID_RANGE = 200000;
 constexpr int32_t ALL_USER_ID = -3;
 constexpr int32_t MAX_APP_INDEX = 1000;
 constexpr const char *REGISTER_DAEMON_PERMISSION = "ohos.permission.REGISTER_DAEMON_SERVICE";
@@ -134,7 +133,6 @@ public:
 
     void Disable()
     {
-        active_.store(false);
         std::lock_guard<std::mutex> lock(observerMutex_);
         observers_.clear();
     }
@@ -168,13 +166,10 @@ private:
     void Schedule(
         const char *method, const LaunchServiceDescriptor &descriptor, int32_t state, int32_t pid, bool processData)
     {
-        if (!active_.load()) {
-            return;
-        }
         wptr<JsLaunchServiceObserver> weak = this;
         auto notify = [weak, methodName = std::string(method), descriptor, state, pid, processData]() {
             auto self = weak.promote();
-            if (self == nullptr || !self->active_.load()) {
+            if (self == nullptr) {
                 return;
             }
             HandleScope scope(self->env_);
@@ -220,7 +215,6 @@ private:
     }
 
     napi_env env_ = nullptr;
-    std::atomic_bool active_ = true;
     std::mutex observerMutex_;
     std::map<int32_t, std::shared_ptr<NativeReference>> observers_;
 };
@@ -359,8 +353,6 @@ bool UnwrapDescriptor(napi_env env, napi_value value, LaunchServiceDescriptor &d
     if (!GetRequiredString(env, value, "serviceName", descriptor.serviceName)) {
         return false;
     }
-    descriptor.userId = getuid() / USER_ID_RANGE;
-    descriptor.appIndex = 0;
     bool hasUserId = false;
     bool hasAppIndex = false;
     if (!GetOptionalInt(env, value, "userId", hasUserId, descriptor.userId)) {
@@ -815,49 +807,37 @@ public:
         active_.store(false);
     }
 
-    void OnConnect(const AAFwk::LaunchServiceDescriptor &descriptor,
+    void OnConnect(const AbilityRuntime::LaunchServiceDescriptor &descriptor,
         sptr<IRemoteObject> remote) override
     {
         if (!active_.load()) {
             return;
         }
-        LaunchServiceDescriptor runtimeDescriptor;
-        runtimeDescriptor.bundleName = descriptor.bundleName;
-        runtimeDescriptor.moduleName = descriptor.moduleName;
-        runtimeDescriptor.serviceName = descriptor.serviceName;
-        runtimeDescriptor.userId = descriptor.userId;
-        runtimeDescriptor.appIndex = descriptor.appIndex;
         wptr<JsLaunchServiceConnectCallback> weak = this;
-        auto asyncTask = [weak, runtimeDescriptor, remote]() {
+        auto asyncTask = [weak, descriptor, remote]() {
             auto self = weak.promote();
             if (self == nullptr || !self->active_.load()) {
                 return;
             }
-            self->CallOnConnect(self->env_, runtimeDescriptor, remote);
+            self->CallOnConnect(self->env_, descriptor, remote);
         };
         if (napi_send_event(env_, asyncTask, napi_eprio_immediate) != napi_ok) {
             TAG_LOGE(AAFwkTag::APPMGR, "napi_send_event OnConnect failed");
         }
     }
 
-    void OnDisconnect(const AAFwk::LaunchServiceDescriptor &descriptor) override
+    void OnDisconnect(const AbilityRuntime::LaunchServiceDescriptor &descriptor) override
     {
         if (!active_.load()) {
             return;
         }
-        LaunchServiceDescriptor runtimeDescriptor;
-        runtimeDescriptor.bundleName = descriptor.bundleName;
-        runtimeDescriptor.moduleName = descriptor.moduleName;
-        runtimeDescriptor.serviceName = descriptor.serviceName;
-        runtimeDescriptor.userId = descriptor.userId;
-        runtimeDescriptor.appIndex = descriptor.appIndex;
         wptr<JsLaunchServiceConnectCallback> weak = this;
-        auto asyncTask = [weak, runtimeDescriptor]() {
+        auto asyncTask = [weak, descriptor]() {
             auto self = weak.promote();
             if (self == nullptr || !self->active_.load()) {
                 return;
             }
-            self->CallOnDisconnect(self->env_, runtimeDescriptor);
+            self->CallOnDisconnect(self->env_, descriptor);
         };
         if (napi_send_event(env_, asyncTask, napi_eprio_immediate) != napi_ok) {
             TAG_LOGE(AAFwkTag::APPMGR, "napi_send_event OnDisconnect failed");

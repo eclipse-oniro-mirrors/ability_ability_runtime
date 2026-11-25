@@ -1147,6 +1147,7 @@ public:
     int32_t NotifyChildProcessState(int32_t pid, int32_t state) override;
 
 private:
+    static void IAMReadyParameterCallback(const char *key, const char *value, void *context);
     int32_t ScheduleLaunchServicesAfterIAMReady();
     /**
      * Init, Initialize application services.
@@ -1334,10 +1335,10 @@ private:
 
     bool IsDelayedProcessEnabled(int32_t pid) override;
 
-    int32_t RegisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor) override;
-    int32_t UnregisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor) override;
-    int32_t StartDaemon(const AAFwk::LaunchServiceDescriptor &descriptor) override;
-    int32_t StopDaemon(const AAFwk::LaunchServiceDescriptor &descriptor) override;
+    int32_t RegisterDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor) override;
+    int32_t UnregisterDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor) override;
+    int32_t StartDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor) override;
+    int32_t StopDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor) override;
     int32_t GetLaunchServiceInformation(const AbilityRuntime::LaunchServiceDescriptor &descriptor,
         AbilityRuntime::LaunchServiceInformation &information) override;
     int32_t GetAllRegisteredInformation(
@@ -1349,7 +1350,7 @@ private:
     int32_t RegisterLaunchServiceObserver(const sptr<AbilityRuntime::ILaunchServiceObserver> &observer) override;
     int32_t UnregisterLaunchServiceObserver(const sptr<AbilityRuntime::ILaunchServiceObserver> &observer) override;
 
-    int32_t ConnectLaunchService(const AAFwk::LaunchServiceDescriptor &descriptor,
+    int32_t ConnectLaunchService(const AbilityRuntime::LaunchServiceDescriptor &descriptor,
         sptr<IRemoteObject> callback) override;
     int32_t DisconnectLaunchService(sptr<IRemoteObject> callback) override;
     int32_t PublishLaunchService(sptr<IRemoteObject> scheduler) override;

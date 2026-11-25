@@ -17,8 +17,6 @@
 
 #include <memory>
 
-#include "daemon_service_info.h"
-
 namespace OHOS {
 namespace AbilityRuntime {
 namespace {
@@ -52,9 +50,10 @@ bool LaunchServiceDescriptor::Marshalling(Parcel &parcel) const
 
 bool LaunchServiceDescriptor::IsValid() const
 {
-    return (userId >= 0) &&
-        AAFwk::LaunchServiceDescriptor::IsValidIdentity(
-            bundleName, moduleName, serviceName, userId, appIndex);
+    constexpr size_t maxFieldLength = 512;
+    return !bundleName.empty() && bundleName.size() <= maxFieldLength && !moduleName.empty() &&
+        moduleName.size() <= maxFieldLength && !serviceName.empty() && serviceName.size() <= maxFieldLength &&
+        userId >= -1 && appIndex >= 0;
 }
 
 LaunchServiceDescriptor *LaunchServiceDescriptor::Unmarshalling(Parcel &parcel)

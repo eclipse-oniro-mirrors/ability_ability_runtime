@@ -1087,10 +1087,10 @@ public:
      * @param taskId Attribution key of the task.
      * @return ERR_OK on success; ERR_TASK_NOT_FOUND if the task does not exist.
      */
-    int32_t RegisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor) override;
-    int32_t UnregisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor) override;
-    int32_t StartDaemon(const AAFwk::LaunchServiceDescriptor &descriptor) override;
-    int32_t StopDaemon(const AAFwk::LaunchServiceDescriptor &descriptor) override;
+    int32_t RegisterDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor) override;
+    int32_t UnregisterDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor) override;
+    int32_t StartDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor) override;
+    int32_t StopDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor) override;
     int32_t GetLaunchServiceInformation(const AbilityRuntime::LaunchServiceDescriptor &descriptor,
         AbilityRuntime::LaunchServiceInformation &information) override;
     int32_t GetAllRegisteredInformation(
@@ -1101,7 +1101,7 @@ public:
 
     int32_t RegisterLaunchServiceObserver(const sptr<AbilityRuntime::ILaunchServiceObserver> &observer) override;
     int32_t UnregisterLaunchServiceObserver(const sptr<AbilityRuntime::ILaunchServiceObserver> &observer) override;
-    int32_t ConnectLaunchService(const AAFwk::LaunchServiceDescriptor &descriptor,
+    int32_t ConnectLaunchService(const AbilityRuntime::LaunchServiceDescriptor &descriptor,
         sptr<IRemoteObject> callback) override;
     int32_t DisconnectLaunchService(sptr<IRemoteObject> callback) override;
     int32_t PublishLaunchService(sptr<IRemoteObject> scheduler) override;
@@ -1116,7 +1116,7 @@ public:
         int32_t callerUid) override;
 private:
     int32_t SendDaemonRequest(
-        AppMgrInterfaceCode code, const AAFwk::LaunchServiceDescriptor &descriptor, const char *operation);
+        AppMgrInterfaceCode code, const AbilityRuntime::LaunchServiceDescriptor &descriptor, const char *operation);
     bool SendTransactCmd(AppMgrInterfaceCode code, MessageParcel &data, MessageParcel &reply);
     bool WriteInterfaceToken(MessageParcel &data);
     int32_t SendRequest(AppMgrInterfaceCode code, MessageParcel &data, MessageParcel &reply,

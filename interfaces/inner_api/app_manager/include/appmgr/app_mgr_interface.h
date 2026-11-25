@@ -36,7 +36,6 @@
 #ifdef SUPPORT_CHILD_PROCESS
 #include "child_process_request.h"
 #endif // SUPPORT_CHILD_PROCESS
-#include "daemon_service_info.h"
 #include "fault_data.h"
 #include "kia_interceptor_interface.h"
 #include "iapp_state_callback.h"
@@ -1386,22 +1385,22 @@ public:
         return false;
     }
 
-    virtual int32_t RegisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor)
+    virtual int32_t RegisterDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor)
     {
         return ERR_OK;
     }
 
-    virtual int32_t UnregisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor)
+    virtual int32_t UnregisterDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor)
     {
         return ERR_OK;
     }
 
-    virtual int32_t StartDaemon(const AAFwk::LaunchServiceDescriptor &descriptor)
+    virtual int32_t StartDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor)
     {
         return ERR_OK;
     }
 
-    virtual int32_t StopDaemon(const AAFwk::LaunchServiceDescriptor &descriptor)
+    virtual int32_t StopDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor)
     {
         return ERR_OK;
     }
@@ -1435,7 +1434,7 @@ public:
         return ERR_OK;
     }
 
-    virtual int32_t ConnectLaunchService(const AAFwk::LaunchServiceDescriptor &descriptor,
+    virtual int32_t ConnectLaunchService(const AbilityRuntime::LaunchServiceDescriptor &descriptor,
         sptr<IRemoteObject> callback)
     {
         return ERR_OK;

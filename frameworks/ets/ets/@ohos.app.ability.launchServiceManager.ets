@@ -27,9 +27,44 @@ import { AbilityUtils } from './utils/AbilityUtils';
 
 const ERROR_CODE_INVALID_PARAM: int = 401;
 
+function checkNonEmptyString(value: string, name: string): void
+{
+    if (value.length == 0) {
+        throw AbilityUtils.createBusinessError(
+            ERROR_CODE_INVALID_PARAM, `Parameter error. ${name} must not be empty.`);
+    }
+}
+
+function checkNonNegative(value: int, name: string): void
+{
+    if (value < 0) {
+        throw AbilityUtils.createBusinessError(
+            ERROR_CODE_INVALID_PARAM, `Parameter error. ${name} must not be negative.`);
+    }
+}
+
+function checkAppIndex(value: int, name: string): void
+{
+    checkNonNegative(value, name);
+    if (value > 1000) {
+        throw AbilityUtils.createBusinessError(
+            ERROR_CODE_INVALID_PARAM, `Parameter error. ${name} must not exceed 1000.`);
+    }
+}
+
+function checkDescriptor(descriptor: _LaunchServiceDescriptor): void
+{
+    checkNonEmptyString(descriptor.bundleName, 'descriptor.bundleName');
+    checkNonEmptyString(descriptor.moduleName, 'descriptor.moduleName');
+    checkNonEmptyString(descriptor.serviceName, 'descriptor.serviceName');
+    checkNonNegative(descriptor.userId ?? 0, 'descriptor.userId');
+    checkAppIndex(descriptor.appIndex ?? 0, 'descriptor.appIndex');
+}
+
 function invokeLaunchServiceOperation(descriptor: _LaunchServiceDescriptor,
     operation: (descriptor: _LaunchServiceDescriptor, callback: AsyncCallbackWrapper<void>) => void): Promise<void>
 {
+    checkDescriptor(descriptor);
     return new Promise<void>((resolve: (data: undefined) => void,
         reject: (reason: BusinessError) => void): void => {
         const callback = new AsyncCallbackWrapper<void>((error: BusinessError | null): void => {
@@ -57,8 +92,9 @@ export default namespace launchServiceManager {
         callback: AsyncCallbackWrapper<LaunchServiceInformation>): void;
     export native function nativeGetAllRegisteredInformation(userId: int,
         callback: AsyncCallbackWrapper<Array<LaunchServiceInformation>>): void;
+    export native function nativeCheckToken(token: Uint8Array): boolean;
     export native function nativeSetLaunchServicesEnabled(bundleName: string, userId: int, appIndex: int,
-        enable: boolean, token: Uint8Array, callback: AsyncCallbackWrapper<void>): void;
+        enable: boolean, token: Uint8Array | undefined, callback: AsyncCallbackWrapper<void>): void;
     export native function nativeOnLaunchServiceObserver(observer: LaunchServiceObserver): int;
     export native function nativeOffLaunchServiceObserver(observerId: int,
         callback: AsyncCallbackWrapper<void>): void;
@@ -107,6 +143,7 @@ export default namespace launchServiceManager {
 
     export function getInformation(descriptor: LaunchServiceDescriptor): Promise<LaunchServiceInformation>
     {
+        checkDescriptor(descriptor);
         return new Promise<LaunchServiceInformation>((resolve: (value: LaunchServiceInformation) => void,
             reject: (reason: BusinessError) => void): void => {
             const callback = new AsyncCallbackWrapper<LaunchServiceInformation>(
@@ -124,13 +161,11 @@ export default namespace launchServiceManager {
     export function getAllRegisteredInformation(userId?: int): Promise<Array<LaunchServiceInformation>>
     {
         const resolvedUserId: int = userId ?? -3;
+        if (userId !== undefined) {
+            checkNonNegative(resolvedUserId, 'userId');
+        }
         return new Promise<Array<LaunchServiceInformation>>((resolve: (value: Array<LaunchServiceInformation>) => void,
             reject: (reason: BusinessError) => void): void => {
-            if (userId !== undefined && resolvedUserId < 0) {
-                reject(AbilityUtils.createBusinessError(
-                    ERROR_CODE_INVALID_PARAM, 'Parameter error. userId must not be negative.'));
-                return;
-            }
             const callback = new AsyncCallbackWrapper<Array<LaunchServiceInformation>>(
                 (error: BusinessError | null, value: Array<LaunchServiceInformation> | undefined): void => {
                     if (error == null || error.code == 0) {
@@ -146,6 +181,13 @@ export default namespace launchServiceManager {
     export function setLaunchServicesEnabled(bundleName: string, userId: int, appIndex: int,
         enabled: boolean, token?: Uint8Array): Promise<void>
     {
+        checkNonEmptyString(bundleName, 'bundleName');
+        checkNonNegative(userId, 'userId');
+        checkAppIndex(appIndex, 'appIndex');
+        if (token !== undefined && !launchServiceManager.nativeCheckToken(token)) {
+            throw AbilityUtils.createBusinessError(
+                ERROR_CODE_INVALID_PARAM, 'Parameter error. token must be a valid Uint8Array.');
+        }
         return new Promise<void>((resolve: (data: undefined) => void,
             reject: (reason: BusinessError) => void): void => {
             const callback = new AsyncCallbackWrapper<void>((error: BusinessError | null): void => {
@@ -157,7 +199,7 @@ export default namespace launchServiceManager {
             });
             taskpool.execute((): void =>
                 launchServiceManager.nativeSetLaunchServicesEnabled(
-                    bundleName, userId, appIndex, enabled, token ?? new Uint8Array(0), callback));
+                    bundleName, userId, appIndex, enabled, token, callback));
         });
     }
 
@@ -184,6 +226,7 @@ export default namespace launchServiceManager {
     export function connectService(descriptor: LaunchServiceDescriptor,
         callback: LaunchServiceConnectCallback): int
     {
+        checkDescriptor(descriptor);
         return launchServiceManager.nativeConnectService(descriptor, callback);
     }
 

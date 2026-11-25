@@ -59,9 +59,6 @@ constexpr const char *SERVICE_STATE_ENUM =
 constexpr const char *PROCESS_STATE_ENUM =
     "@ohos.app.ability.launchServiceManager.launchServiceManager.LaunchServiceProcessState";
 constexpr int32_t CONNECTION_ERROR = 16000050;
-constexpr int32_t MAX_APP_INDEX = 1000;
-constexpr int32_t USER_ID_RANGE = 200000;
-constexpr int32_t ALL_USER_ID = -3;
 constexpr int32_t ARGC_ONE = 1;
 constexpr int32_t ARGC_TWO = 2;
 constexpr const char *REGISTER_DAEMON_PERMISSION = "ohos.permission.REGISTER_DAEMON_SERVICE";
@@ -121,92 +118,38 @@ ani_object NewObject(ani_env *env, const char *className)
     return object;
 }
 
-bool CheckNonNegative(int32_t value, const std::string &name, std::string &error)
-{
-    if (value < 0) {
-        error = "Parameter error. " + name + " must not be negative.";
-        return false;
-    }
-    return true;
-}
-
-bool CheckAppIndex(int32_t appIndex, const std::string &name, std::string &error)
-{
-    if (!CheckNonNegative(appIndex, name, error)) {
-        return false;
-    }
-    if (appIndex > MAX_APP_INDEX) {
-        error = "Parameter error. " + name + " must not exceed 1000.";
-        return false;
-    }
-    return true;
-}
-
-bool GetRequiredString(ani_env *env, ani_object object, const char *name, std::string &value, std::string &error)
-{
-    const std::string fieldName = std::string("descriptor.") + name;
-    if (!AppExecFwk::GetStringProperty(env, object, name, value)) {
-        error = "Parameter error. " + fieldName + " must be a string.";
-        return false;
-    }
-    if (value.empty()) {
-        error = "Parameter error. " + fieldName + " must not be empty.";
-        return false;
-    }
-    return true;
-}
-
-bool GetOptionalInt(
-    ani_env *env, ani_object object, const char *name, int32_t &value, std::string &error)
+bool GetOptionalInt(ani_env *env, ani_object object, const char *name, int32_t &value)
 {
     ani_ref ref = nullptr;
     ani_boolean isUndefined = false;
     if (env->Object_GetPropertyByName_Ref(object, name, &ref) != ANI_OK ||
         env->Reference_IsUndefined(ref, &isUndefined) != ANI_OK) {
-        error = std::string("Parameter error. descriptor.") + name + " must be an int.";
         return false;
     }
-    if (isUndefined) {
-        return true;
-    }
-    if (!AppExecFwk::GetIntPropertyObject(env, object, name, value)) {
-        error = std::string("Parameter error. descriptor.") + name + " must be an int.";
-        return false;
-    }
-    return true;
+    return isUndefined || AppExecFwk::GetIntPropertyObject(env, object, name, value);
 }
 
-bool UnwrapDescriptor(ani_env *env, ani_object object, LaunchServiceDescriptor &descriptor, std::string &error)
+bool UnwrapDescriptor(ani_env *env, ani_object object, LaunchServiceDescriptor &descriptor)
 {
-    if (object == nullptr) {
-        error = "Parameter error. descriptor must be an object.";
-        return false;
-    }
-    if (!GetRequiredString(env, object, "bundleName", descriptor.bundleName, error)) {
-        return false;
-    }
-    if (!GetRequiredString(env, object, "moduleName", descriptor.moduleName, error)) {
-        return false;
-    }
-    if (!GetRequiredString(env, object, "serviceName", descriptor.serviceName, error)) {
-        return false;
-    }
-    descriptor.userId = getuid() / USER_ID_RANGE;
-    descriptor.appIndex = 0;
-    if (!GetOptionalInt(env, object, "userId", descriptor.userId, error) ||
-        !CheckNonNegative(descriptor.userId, "descriptor.userId", error)) {
-        return false;
-    }
-    if (!GetOptionalInt(env, object, "appIndex", descriptor.appIndex, error) ||
-        !CheckAppIndex(descriptor.appIndex, "descriptor.appIndex", error)) {
-        return false;
-    }
-    return true;
+    return object != nullptr &&
+        AppExecFwk::GetStringProperty(env, object, "bundleName", descriptor.bundleName) &&
+        AppExecFwk::GetStringProperty(env, object, "moduleName", descriptor.moduleName) &&
+        AppExecFwk::GetStringProperty(env, object, "serviceName", descriptor.serviceName) &&
+        GetOptionalInt(env, object, "userId", descriptor.userId) &&
+        GetOptionalInt(env, object, "appIndex", descriptor.appIndex);
 }
 
-void CompleteInvalidParam(ani_env *env, ani_object callback, const std::string &error)
+ani_boolean CheckToken(ani_env *env, ani_object token)
 {
-    AppExecFwk::AsyncCallback(env, callback, EtsErrorUtil::CreateInvalidParamError(env, error), nullptr);
+    std::vector<uint8_t> bytes;
+    if (GetUint8Array(env, token, bytes)) {
+        return ANI_TRUE;
+    }
+    // Let the ETS caller create the parameter error instead of propagating a conversion exception.
+    if (env->ResetError() != ANI_OK) {
+        TAG_LOGE(AAFwkTag::ANI, "reset token conversion error failed");
+    }
+    return ANI_FALSE;
 }
 
 ani_object CreateDescriptor(ani_env *env, const LaunchServiceDescriptor &descriptor)
@@ -527,41 +470,29 @@ public:
         }
     }
 
-    void OnConnect(const AAFwk::LaunchServiceDescriptor &descriptor,
+    void OnConnect(const AbilityRuntime::LaunchServiceDescriptor &descriptor,
         sptr<IRemoteObject> remote) override
     {
         if (!active_.load()) {
             return;
         }
-        LaunchServiceDescriptor runtimeDescriptor;
-        runtimeDescriptor.bundleName = descriptor.bundleName;
-        runtimeDescriptor.moduleName = descriptor.moduleName;
-        runtimeDescriptor.serviceName = descriptor.serviceName;
-        runtimeDescriptor.userId = descriptor.userId;
-        runtimeDescriptor.appIndex = descriptor.appIndex;
-        PostTask([weak = wptr<EtsLaunchServiceConnectCallback>(this), runtimeDescriptor, remote]() {
+        PostTask([weak = wptr<EtsLaunchServiceConnectCallback>(this), descriptor, remote]() {
             auto self = weak.promote();
             if (self != nullptr) {
-                self->HandleOnConnect(runtimeDescriptor, remote);
+                self->HandleOnConnect(descriptor, remote);
             }
         });
     }
 
-    void OnDisconnect(const AAFwk::LaunchServiceDescriptor &descriptor) override
+    void OnDisconnect(const AbilityRuntime::LaunchServiceDescriptor &descriptor) override
     {
         if (!active_.load()) {
             return;
         }
-        LaunchServiceDescriptor runtimeDescriptor;
-        runtimeDescriptor.bundleName = descriptor.bundleName;
-        runtimeDescriptor.moduleName = descriptor.moduleName;
-        runtimeDescriptor.serviceName = descriptor.serviceName;
-        runtimeDescriptor.userId = descriptor.userId;
-        runtimeDescriptor.appIndex = descriptor.appIndex;
-        PostTask([weak = wptr<EtsLaunchServiceConnectCallback>(this), runtimeDescriptor]() {
+        PostTask([weak = wptr<EtsLaunchServiceConnectCallback>(this), descriptor]() {
             auto self = weak.promote();
             if (self != nullptr) {
-                self->HandleOnDisconnect(runtimeDescriptor);
+                self->HandleOnDisconnect(descriptor);
             }
         });
     }
@@ -793,9 +724,9 @@ void InvokeLaunchServiceCall(ani_env *env, ani_object descriptorObject, ani_obje
         return;
     }
     LaunchServiceDescriptor descriptor;
-    std::string error;
-    if (!UnwrapDescriptor(env, descriptorObject, descriptor, error)) {
-        CompleteInvalidParam(env, callback, error);
+    if (!UnwrapDescriptor(env, descriptorObject, descriptor)) {
+        AppExecFwk::AsyncCallback(env, callback,
+            EtsErrorUtil::CreateError(env, AbilityErrorCode::ERROR_CODE_INNER), nullptr);
         return;
     }
     int32_t ret = (DaemonServiceManagerClient::GetInstance().*call)(descriptor);
@@ -834,9 +765,9 @@ void GetInformation(ani_env *env, ani_object descriptorObject, ani_object callba
         return;
     }
     LaunchServiceDescriptor descriptor;
-    std::string error;
-    if (!UnwrapDescriptor(env, descriptorObject, descriptor, error)) {
-        CompleteInvalidParam(env, callback, error);
+    if (!UnwrapDescriptor(env, descriptorObject, descriptor)) {
+        AppExecFwk::AsyncCallback(env, callback,
+            EtsErrorUtil::CreateError(env, AbilityErrorCode::ERROR_CODE_INNER), nullptr);
         return;
     }
     LaunchServiceInformation information;
@@ -854,11 +785,6 @@ void GetInformation(ani_env *env, ani_object descriptorObject, ani_object callba
 
 void GetAllRegisteredInformation(ani_env *env, ani_int userId, ani_object callback)
 {
-    if (userId < 0 && userId != ALL_USER_ID) {
-        AppExecFwk::AsyncCallback(env, callback,
-            EtsErrorUtil::CreateInvalidParamError(env, "Parameter error. userId must not be negative."), nullptr);
-        return;
-    }
     std::vector<LaunchServiceInformation> informations;
     int32_t ret = DaemonServiceManagerClient::GetInstance().GetAllRegisteredInformation(userId, informations);
     if (ret != ERR_OK) {
@@ -951,26 +877,13 @@ void SetLaunchServicesEnabled(ani_env *env, ani_string aniBundleName, ani_int us
         return;
     }
     std::string bundleName;
-    if (!AppExecFwk::GetStdString(env, aniBundleName, bundleName)) {
-        CompleteInvalidParam(env, callback, "Parameter error. bundleName must be a string.");
-        return;
-    }
-    if (bundleName.empty()) {
-        CompleteInvalidParam(env, callback, "Parameter error. bundleName must not be empty.");
-        return;
-    }
-    std::string error;
-    if (!CheckNonNegative(userId, "userId", error)) {
-        CompleteInvalidParam(env, callback, error);
-        return;
-    }
-    if (!CheckAppIndex(appIndex, "appIndex", error)) {
-        CompleteInvalidParam(env, callback, error);
-        return;
-    }
     std::vector<uint8_t> token;
-    if (!GetUint8Array(env, aniToken, token)) {
-        CompleteInvalidParam(env, callback, "Parameter error. token must be a valid Uint8Array.");
+    ani_boolean isTokenUndefined = ANI_FALSE;
+    if (!AppExecFwk::GetStdString(env, aniBundleName, bundleName) ||
+        env->Reference_IsUndefined(aniToken, &isTokenUndefined) != ANI_OK ||
+        (!isTokenUndefined && !GetUint8Array(env, aniToken, token))) {
+        AppExecFwk::AsyncCallback(env, callback,
+            EtsErrorUtil::CreateError(env, AbilityErrorCode::ERROR_CODE_INNER), nullptr);
         return;
     }
     auto request = std::make_shared<PendingEnableRequest>();
@@ -1131,9 +1044,8 @@ ani_int NativeConnectService(ani_env *env, ani_object descriptorObject, ani_obje
         return 0;
     }
     LaunchServiceDescriptor descriptor;
-    std::string error;
-    if (!UnwrapDescriptor(env, descriptorObject, descriptor, error)) {
-        EtsErrorUtil::ThrowInvalidParamError(env, error);
+    if (!UnwrapDescriptor(env, descriptorObject, descriptor)) {
+        EtsErrorUtil::ThrowError(env, AbilityErrorCode::ERROR_CODE_INNER);
         return 0;
     }
     if (!CheckConnectCallback(env, callback)) {
@@ -1246,6 +1158,7 @@ void EtsLaunchServiceManagerInit(ani_env *env)
         return;
     }
     std::array methods = {
+        ani_native_function{"nativeCheckToken", "C{escompat.Uint8Array}:z", reinterpret_cast<void *>(CheckToken)},
         ani_native_function{"nativeRegister", DESCRIPTOR_CALL_SIGNATURE, reinterpret_cast<void *>(Register)},
         ani_native_function{"nativeUnregister", DESCRIPTOR_CALL_SIGNATURE, reinterpret_cast<void *>(Unregister)},
         ani_native_function{"nativeStart", DESCRIPTOR_CALL_SIGNATURE, reinterpret_cast<void *>(Start)},

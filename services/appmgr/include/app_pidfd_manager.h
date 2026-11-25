@@ -93,15 +93,13 @@ public:
     bool KillWatchedProcess(pid_t pid, int32_t pidfd);
 
     /**
-     * @brief Kill a process by pid: prefer the registered watcher pidfd,
-     * fall back to a transient pidfd_open for processes never watched.
+     * @brief Check liveness through the caller's registered (pid, pidfd) pair.
      *
-     * Used by the launch-service stop path, which may run before a watcher
-     * is registered; the transient fallback keeps that upstream behavior.
+     * A missing entry or mismatched descriptor is treated as not alive. This
+     * prevents a recycled pid or fd from being mistaken for the recorded
+     * process.
      */
-    bool KillWatchedProcess(pid_t pid);
-
-    int32_t IsWatchedProcessAlive(pid_t pid);
+    bool IsWatchedProcessAlive(pid_t pid, int32_t pidfd);
 
 private:
     AppPidFdManager();

@@ -54,7 +54,6 @@ private:
         int32_t userId = 0;
         int32_t callerUid = INVALID_CALLER_UID;
         std::mutex mutex;
-        bool active = true;
     };
 
     LaunchServiceObserverManager() = default;

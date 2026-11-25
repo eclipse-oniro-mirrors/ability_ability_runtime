@@ -130,10 +130,6 @@ int32_t LaunchServiceObserverManager::UnregisterObserver(const sptr<AbilityRunti
     if (record == nullptr) {
         return ERR_INVALID_VALUE;
     }
-    {
-        std::lock_guard<std::mutex> lock(record->mutex);
-        record->active = false;
-    }
     auto remote = record->observer->AsObject();
     if (remote != nullptr && remote->IsProxyObject()) {
         remote->RemoveDeathRecipient(record->deathRecipient);
@@ -153,10 +149,6 @@ void LaunchServiceObserverManager::RemoveObserver(int32_t observerId)
         record = iter->second;
         observers_.erase(iter);
     }
-    {
-        std::lock_guard<std::mutex> lock(record->mutex);
-        record->active = false;
-    }
     auto remote = record->observer->AsObject();
     if (remote != nullptr && remote->IsProxyObject()) {
         remote->RemoveDeathRecipient(record->deathRecipient);
@@ -175,7 +167,7 @@ void LaunchServiceObserverManager::NotifyStatusChanged(const AbilityRuntime::Lau
     }
     for (const auto &record : observers) {
         std::lock_guard<std::mutex> lock(record->mutex);
-        if (record->active && ShouldNotifyObserver(record->userId, stateData.descriptor, enterpriseSpaceEnabled)) {
+        if (ShouldNotifyObserver(record->userId, stateData.descriptor, enterpriseSpaceEnabled)) {
             record->observer->OnLaunchServiceStatusChanged(stateData);
         }
     }
@@ -194,8 +186,7 @@ void LaunchServiceObserverManager::NotifyProcessStateChanged(
     }
     for (const auto &record : observers) {
         std::lock_guard<std::mutex> lock(record->mutex);
-        if (record->active &&
-            ShouldNotifyObserver(record->userId, processStateData.descriptor, enterpriseSpaceEnabled)) {
+        if (ShouldNotifyObserver(record->userId, processStateData.descriptor, enterpriseSpaceEnabled)) {
             record->observer->OnLaunchServiceProcessStateChanged(processStateData);
         }
     }

@@ -20,7 +20,7 @@
 #include <memory>
 #include <mutex>
 
-#include "daemon_service_info.h"
+#include "launch_service_info.h"
 #include "iremote_object.h"
 #include "launch_service_key.h"
 #include "launch_service_service_record.h"
@@ -46,7 +46,7 @@ public:
 
     void SetTaskHandler(std::shared_ptr<AAFwk::TaskHandlerWrap> taskHandler);
 
-    int32_t Connect(const LaunchServiceKey &key, const AAFwk::LaunchServiceDescriptor &descriptor,
+    int32_t Connect(const LaunchServiceKey &key, const AbilityRuntime::LaunchServiceDescriptor &descriptor,
         sptr<IRemoteObject> callback);
     int32_t OnServicePublished(const LaunchServiceKey &key, sptr<IRemoteObject> scheduler);
     int32_t OnStubReady(const LaunchServiceKey &key, sptr<IRemoteObject> stub);

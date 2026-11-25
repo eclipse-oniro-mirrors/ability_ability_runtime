@@ -19,7 +19,7 @@
 #include <mutex>
 #include <vector>
 
-#include "daemon_service_info.h"
+#include "launch_service_info.h"
 
 #include "iremote_broker.h"
 #include "iremote_object.h"
@@ -39,9 +39,9 @@ public:
         ON_FAILED,
     };
 
-    virtual void OnConnect(const AAFwk::LaunchServiceDescriptor &descriptor,
+    virtual void OnConnect(const AbilityRuntime::LaunchServiceDescriptor &descriptor,
         sptr<IRemoteObject> remote) = 0;
-    virtual void OnDisconnect(const AAFwk::LaunchServiceDescriptor &descriptor) = 0;
+    virtual void OnDisconnect(const AbilityRuntime::LaunchServiceDescriptor &descriptor) = 0;
     virtual void OnFailed(int32_t code) = 0;
 };
 
@@ -52,9 +52,9 @@ public:
     {
     }
 
-    void OnConnect(const AAFwk::LaunchServiceDescriptor &descriptor,
+    void OnConnect(const AbilityRuntime::LaunchServiceDescriptor &descriptor,
         sptr<IRemoteObject> remote) override;
-    void OnDisconnect(const AAFwk::LaunchServiceDescriptor &descriptor) override;
+    void OnDisconnect(const AbilityRuntime::LaunchServiceDescriptor &descriptor) override;
     void OnFailed(int32_t code) override;
 
 private:
@@ -90,9 +90,9 @@ private:
 
 class ILaunchServiceConnectCallback : public RefBase {
 public:
-    virtual void OnConnect(const AAFwk::LaunchServiceDescriptor &descriptor,
+    virtual void OnConnect(const AbilityRuntime::LaunchServiceDescriptor &descriptor,
         sptr<IRemoteObject> remote) = 0;
-    virtual void OnDisconnect(const AAFwk::LaunchServiceDescriptor &descriptor) = 0;
+    virtual void OnDisconnect(const AbilityRuntime::LaunchServiceDescriptor &descriptor) = 0;
     virtual void OnFailed(int32_t code) = 0;
 };
 
@@ -100,9 +100,9 @@ class LaunchServiceConnection final : public IRemoteStub<ILaunchServiceConnectio
 public:
     int OnRemoteRequest(uint32_t code, MessageParcel &data, MessageParcel &reply,
         MessageOption &option) override;
-    void OnConnect(const AAFwk::LaunchServiceDescriptor &descriptor,
+    void OnConnect(const AbilityRuntime::LaunchServiceDescriptor &descriptor,
         sptr<IRemoteObject> remote) override;
-    void OnDisconnect(const AAFwk::LaunchServiceDescriptor &descriptor) override;
+    void OnDisconnect(const AbilityRuntime::LaunchServiceDescriptor &descriptor) override;
     void OnFailed(int32_t code) override;
 
     void AddConnectCallback(sptr<ILaunchServiceConnectCallback> callback);
@@ -115,7 +115,7 @@ private:
     mutable std::mutex mutex_;
     State state_ = State::DISCONNECTED;
     sptr<IRemoteObject> remoteObject_;
-    AAFwk::LaunchServiceDescriptor descriptor_;
+    AbilityRuntime::LaunchServiceDescriptor descriptor_;
 };
 } // namespace AbilityRuntime
 } // namespace OHOS

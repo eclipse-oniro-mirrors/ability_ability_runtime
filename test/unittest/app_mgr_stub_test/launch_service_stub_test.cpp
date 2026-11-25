@@ -31,10 +31,10 @@ using namespace testing::ext;
 namespace OHOS::AppExecFwk {
 class LaunchServiceStubMock : public MockAppMgrService {
 public:
-    MOCK_METHOD1(RegisterDaemon, int32_t(const AAFwk::LaunchServiceDescriptor &));
-    MOCK_METHOD1(UnregisterDaemon, int32_t(const AAFwk::LaunchServiceDescriptor &));
-    MOCK_METHOD1(StartDaemon, int32_t(const AAFwk::LaunchServiceDescriptor &));
-    MOCK_METHOD1(StopDaemon, int32_t(const AAFwk::LaunchServiceDescriptor &));
+    MOCK_METHOD1(RegisterDaemon, int32_t(const AbilityRuntime::LaunchServiceDescriptor &));
+    MOCK_METHOD1(UnregisterDaemon, int32_t(const AbilityRuntime::LaunchServiceDescriptor &));
+    MOCK_METHOD1(StartDaemon, int32_t(const AbilityRuntime::LaunchServiceDescriptor &));
+    MOCK_METHOD1(StopDaemon, int32_t(const AbilityRuntime::LaunchServiceDescriptor &));
     MOCK_METHOD2(GetLaunchServiceInformation, int32_t(const AbilityRuntime::LaunchServiceDescriptor &,
         AbilityRuntime::LaunchServiceInformation &));
     MOCK_METHOD2(GetAllRegisteredInformation, int32_t(int32_t,
@@ -328,14 +328,13 @@ HWTEST_F(LaunchServiceStubTest, ObserverMissing_001, TestSize.Level1)
  */
 HWTEST_F(LaunchServiceStubTest, InterfaceDefaults_001, TestSize.Level1)
 {
-    AAFwk::LaunchServiceDescriptor daemon;
     AbilityRuntime::LaunchServiceDescriptor descriptor;
     AbilityRuntime::LaunchServiceInformation information;
     std::vector<AbilityRuntime::LaunchServiceInformation> list;
-    EXPECT_EQ(stub_->IAppMgr::RegisterDaemon(daemon), ERR_OK);
-    EXPECT_EQ(stub_->IAppMgr::UnregisterDaemon(daemon), ERR_OK);
-    EXPECT_EQ(stub_->IAppMgr::StartDaemon(daemon), ERR_OK);
-    EXPECT_EQ(stub_->IAppMgr::StopDaemon(daemon), ERR_OK);
+    EXPECT_EQ(stub_->IAppMgr::RegisterDaemon(descriptor), ERR_OK);
+    EXPECT_EQ(stub_->IAppMgr::UnregisterDaemon(descriptor), ERR_OK);
+    EXPECT_EQ(stub_->IAppMgr::StartDaemon(descriptor), ERR_OK);
+    EXPECT_EQ(stub_->IAppMgr::StopDaemon(descriptor), ERR_OK);
     EXPECT_EQ(stub_->IAppMgr::GetLaunchServiceInformation(descriptor, information), ERR_OK);
     EXPECT_EQ(stub_->IAppMgr::GetAllRegisteredInformation(100, list), ERR_OK);
     EXPECT_EQ(stub_->IAppMgr::SetLaunchServicesEnabled("bundle", 100, 0, {}, true, nullptr), ERR_INVALID_OPERATION);

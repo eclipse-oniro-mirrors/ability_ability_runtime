@@ -62,7 +62,7 @@ void LaunchServiceConnectManager::SetTaskHandler(std::shared_ptr<AAFwk::TaskHand
 }
 
 int32_t LaunchServiceConnectManager::Connect(const LaunchServiceKey &key,
-    const AAFwk::LaunchServiceDescriptor &descriptor, sptr<IRemoteObject> callback)
+    const AbilityRuntime::LaunchServiceDescriptor &descriptor, sptr<IRemoteObject> callback)
 {
     if (callback == nullptr) {
         TAG_LOGE(AAFwkTag::APPMGR, "Connect invalid callback");
