@@ -2624,7 +2624,7 @@ private:
     int32_t SubmitAppFault(FaultData& faultData, const std::shared_ptr<AppRunningRecord>& appRecord,
         int32_t pid, int64_t receiveTime);
     AppfreezeAppInfo GetAppfreezeAppInfo(const std::shared_ptr<AppRunningRecord>& record);
-    __attribute__((visibility("hidden"))) void HandleFaultDisposition(const FaultData& faultData,
+    void HandleFaultDisposition(const FaultData& faultData,
         const std::shared_ptr<AppRunningRecord>& record, bool saTimeout, bool focusFlag);
     void AddAbilityStageForSpecified(std::shared_ptr<AppRunningRecord> appRecord);
     void ReportAbilityStartInfoForSpecified(std::shared_ptr<AppRunningRecord> appRecord,

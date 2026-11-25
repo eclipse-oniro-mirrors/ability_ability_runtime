@@ -71,5 +71,148 @@ HWTEST_F(AppFreezeStateTest, AppfreezeStateTest_001, TestSize.Level0)
     EXPECT_TRUE(inner->IsHandleAppfreeze());
     GTEST_LOG_(INFO) << "AppfreezeStateTest_001 end";
 }
+
+/**
+ * @tc.number: AppfreezeStateTest_002
+ * @tc.desc: Verify SetAppFreezeState with DEBUG_LAUNCH_MODE flag
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppFreezeStateTest, AppfreezeStateTest_002, TestSize.Level1)
+{
+    auto appFreezeState = std::make_shared<AbilityRuntime::AppFreezeState>();
+    ASSERT_NE(appFreezeState, nullptr);
+    auto inner = AppfreezeInner::GetInstance();
+    ASSERT_NE(inner, nullptr);
+    appFreezeState->SetAppFreezeState(AppFreezeState::DEBUG_LAUNCH_MODE);
+    EXPECT_FALSE(inner->IsHandleAppfreeze());
+    appFreezeState->CancelAppFreezeState(AppFreezeState::DEBUG_LAUNCH_MODE);
+    EXPECT_TRUE(inner->IsHandleAppfreeze());
+}
+
+/**
+ * @tc.number: AppfreezeStateTest_003
+ * @tc.desc: Verify SetAppFreezeState with ATTACH_DEBUG_MODE flag
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppFreezeStateTest, AppfreezeStateTest_003, TestSize.Level1)
+{
+    auto appFreezeState = std::make_shared<AbilityRuntime::AppFreezeState>();
+    ASSERT_NE(appFreezeState, nullptr);
+    auto inner = AppfreezeInner::GetInstance();
+    ASSERT_NE(inner, nullptr);
+    appFreezeState->SetAppFreezeState(AppFreezeState::ATTACH_DEBUG_MODE);
+    EXPECT_FALSE(inner->IsHandleAppfreeze());
+    appFreezeState->CancelAppFreezeState(AppFreezeState::ATTACH_DEBUG_MODE);
+    EXPECT_TRUE(inner->IsHandleAppfreeze());
+}
+
+/**
+ * @tc.number: AppfreezeStateTest_004
+ * @tc.desc: Verify SetAppFreezeState with ASSERT_DEBUG_MODE flag
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppFreezeStateTest, AppfreezeStateTest_004, TestSize.Level1)
+{
+    auto appFreezeState = std::make_shared<AbilityRuntime::AppFreezeState>();
+    ASSERT_NE(appFreezeState, nullptr);
+    auto inner = AppfreezeInner::GetInstance();
+    ASSERT_NE(inner, nullptr);
+    appFreezeState->SetAppFreezeState(AppFreezeState::ASSERT_DEBUG_MODE);
+    EXPECT_FALSE(inner->IsHandleAppfreeze());
+    appFreezeState->CancelAppFreezeState(AppFreezeState::ASSERT_DEBUG_MODE);
+    EXPECT_TRUE(inner->IsHandleAppfreeze());
+}
+
+/**
+ * @tc.number: AppfreezeStateTest_005
+ * @tc.desc: Verify multiple flags set and partial cancel keeps debug mode
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppFreezeStateTest, AppfreezeStateTest_005, TestSize.Level1)
+{
+    auto appFreezeState = std::make_shared<AbilityRuntime::AppFreezeState>();
+    ASSERT_NE(appFreezeState, nullptr);
+    auto inner = AppfreezeInner::GetInstance();
+    ASSERT_NE(inner, nullptr);
+    appFreezeState->SetAppFreezeState(AppFreezeState::DEBUG_LAUNCH_MODE);
+    appFreezeState->SetAppFreezeState(AppFreezeState::ATTACH_DEBUG_MODE);
+    EXPECT_FALSE(inner->IsHandleAppfreeze());
+    appFreezeState->CancelAppFreezeState(AppFreezeState::DEBUG_LAUNCH_MODE);
+    EXPECT_FALSE(inner->IsHandleAppfreeze());
+    appFreezeState->CancelAppFreezeState(AppFreezeState::ATTACH_DEBUG_MODE);
+    EXPECT_TRUE(inner->IsHandleAppfreeze());
+}
+
+/**
+ * @tc.number: AppfreezeStateTest_006
+ * @tc.desc: Verify SetAppFreezeState with flag 0 does not enable debug
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppFreezeStateTest, AppfreezeStateTest_006, TestSize.Level1)
+{
+    auto appFreezeState = std::make_shared<AbilityRuntime::AppFreezeState>();
+    ASSERT_NE(appFreezeState, nullptr);
+    auto inner = AppfreezeInner::GetInstance();
+    ASSERT_NE(inner, nullptr);
+    appFreezeState->SetAppFreezeState(0);
+    EXPECT_TRUE(inner->IsHandleAppfreeze());
+    appFreezeState->CancelAppFreezeState(0);
+    EXPECT_TRUE(inner->IsHandleAppfreeze());
+}
+
+/**
+ * @tc.number: AppfreezeStateTest_007
+ * @tc.desc: Verify all three flags set and cancel one by one
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppFreezeStateTest, AppfreezeStateTest_007, TestSize.Level1)
+{
+    auto appFreezeState = std::make_shared<AbilityRuntime::AppFreezeState>();
+    ASSERT_NE(appFreezeState, nullptr);
+    auto inner = AppfreezeInner::GetInstance();
+    ASSERT_NE(inner, nullptr);
+    appFreezeState->SetAppFreezeState(AppFreezeState::DEBUG_LAUNCH_MODE);
+    appFreezeState->SetAppFreezeState(AppFreezeState::ATTACH_DEBUG_MODE);
+    appFreezeState->SetAppFreezeState(AppFreezeState::ASSERT_DEBUG_MODE);
+    EXPECT_FALSE(inner->IsHandleAppfreeze());
+    appFreezeState->CancelAppFreezeState(AppFreezeState::ASSERT_DEBUG_MODE);
+    EXPECT_FALSE(inner->IsHandleAppfreeze());
+    appFreezeState->CancelAppFreezeState(AppFreezeState::ATTACH_DEBUG_MODE);
+    EXPECT_FALSE(inner->IsHandleAppfreeze());
+    appFreezeState->CancelAppFreezeState(AppFreezeState::DEBUG_LAUNCH_MODE);
+    EXPECT_TRUE(inner->IsHandleAppfreeze());
+}
+
+/**
+ * @tc.number: AppfreezeStateTest_008
+ * @tc.desc: Verify cancel when no flag is set does not crash
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppFreezeStateTest, AppfreezeStateTest_008, TestSize.Level1)
+{
+    auto appFreezeState = std::make_shared<AbilityRuntime::AppFreezeState>();
+    ASSERT_NE(appFreezeState, nullptr);
+    EXPECT_NO_FATAL_FAILURE(appFreezeState->CancelAppFreezeState(AppFreezeState::DEBUG_LAUNCH_MODE));
+    EXPECT_NO_FATAL_FAILURE(appFreezeState->CancelAppFreezeState(0xFFFFFFFF));
+}
+
+/**
+ * @tc.number: AppfreezeStateTest_009
+ * @tc.desc: Verify repeated set and cancel of the same flag
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppFreezeStateTest, AppfreezeStateTest_009, TestSize.Level1)
+{
+    auto appFreezeState = std::make_shared<AbilityRuntime::AppFreezeState>();
+    ASSERT_NE(appFreezeState, nullptr);
+    auto inner = AppfreezeInner::GetInstance();
+    ASSERT_NE(inner, nullptr);
+    for (int i = 0; i < 3; i++) {
+        appFreezeState->SetAppFreezeState(AppFreezeState::DEBUG_LAUNCH_MODE);
+        EXPECT_FALSE(inner->IsHandleAppfreeze());
+        appFreezeState->CancelAppFreezeState(AppFreezeState::DEBUG_LAUNCH_MODE);
+        EXPECT_TRUE(inner->IsHandleAppfreeze());
+    }
+}
 }  // namespace AbilityRuntime
 }  // namespace OHOS
