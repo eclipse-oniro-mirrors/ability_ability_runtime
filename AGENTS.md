@@ -97,9 +97,14 @@
 
 2）涉及编译/构建/BUILD.gn 配置/重构公共头文件/修改公共接口/新增源文件到测试 target 时，须额外检索 abilitykit_sdd/special-projects/build/build-guide.md 确认构建规范、依赖模式和调试策略。
 
-3）所有业务代码修改都需要包含测试用例的同步编写和生成，其中ArkTS 接口的XTS可参考[ArkTS XTS 生成Skill](https://gitcode.com/openharmony-ai-testdesign/oh-test-skills/tree/main/ohos-test-design/skills-refactor/ohos-test-arkts-xts-generation)生成，CAPI接口的XTS可参考[CAPI XTS 生成Skill](https://gitcode.com/openharmony-ai-testdesign/oh-test-skills/tree/main/ohos-test-design/skills-refactor/ohos-test-capi-xts-generation)
+3）**ArkTS/C 接口 XTS 自动生成**（触发判定：变更涉及 `.d.ts` / `.d.ets` / `.h` 公共或 System API 声明的新增/修改——以 proposal.md `API/SDK` = 是且 spec.md 接口变更分析含对应语言接口为准）：
 
-3）**InnerAPI 自动 UT 生成**（触发判定：变更涉及位于 `interfaces/inner_api/` 且无 d.ts/NAPI 适配层的 C++ 接口，消费方为命令行工具或系统 SA——按新增/变更的 client/proxy 公开方法逐个判定）：
+   - **生成时机在本阶段（与代码同步编写）**：自动加载 [ArkTS XTS 生成Skill](https://gitcode.com/openharmony-ai-testdesign/oh-test-skills/tree/main/ohos-test-design/skills-refactor/ohos-test-arkts-xts-generation)或[CAPI XTS 生成Skill](https://gitcode.com/openharmony-ai-testdesign/oh-test-skills/tree/main/ohos-test-design/skills-refactor/ohos-test-capi-xts-generation)，按技能步骤生成 XTS 测试套（每方法覆盖 PARAM/ERROR/BOUNDARY 用例 + List.test.ets 注册 + BUILD.gn）并完成编译验证；
+   - **Plan 约束**：若 proposal.md `API/SDK` = 是且涉及 ArkTS/C 接口，执行计划**必须在功能实现任务之后追加一个 XTS 用例生成任务**，该任务须含技能可用性确认、OH_ROOT 配置、Flow C/D 补测口径、XTS 编译验证完成判据；产物路径列入代码范围映射，执行证据回填 Task Verification；
+   - **技能路由**：ArkTS 接口 → ohos-test-arkts-xts-generation（解析 `.d.ts` 生成 Hypium 用例）；C 接口 → ohos-test-capi-xts-generation（`.h` → N-API 封装 → ETS 测试）；技能缺失时先从本地仓 `oh-test-skills/ohos-test-design/skills-refactor/<技能名>/` 安装或按 configured-skills 规程处理，不得静默跳过；
+   - **执行归 3.2 Verify**：生成的 XTS 测试套纳入模拟器执行集（经 XTS 构建系统编译 + 热替换部署），结果按技能要求回填测试目录下的验证报告。
+
+4）**InnerAPI 自动 UT 生成**（触发判定：变更涉及位于 `interfaces/inner_api/` 且无 d.ts/NAPI 适配层的 C++ 接口，消费方为命令行工具或系统 SA——按新增/变更的 client/proxy 公开方法逐个判定）：
 
    - **生成时机在本阶段（与代码同步编写）**：自动加载 `abilitykit_sdd/suits/ohos-innerapi-ut-gen` skill，按其步骤生成**专用 UT 目标**（mock 基础设施 + 每方法至少三类用例：null proxy / 失败传播 / 成功转发 + BUILD.gn）并完成 ninja 编译验证；
    - **模式约束**：必须采用该 skill 的「client .cpp 编入测试 + samgr 链 shadow（iservice_registry.h 同名替换）」专用目标模式——自包含单一宏视图，规避跨库虚调用 CFI 陷阱；禁止依赖"测试二进制内 mock + 真实 .so 内分发"的跨 DSO 模式（__cfi_check 会拦截，本仓已实证）；测试目标的 `defines` 必须与被测库 TU 的 define 集合对齐（防止 vtable 槽位错位）；
