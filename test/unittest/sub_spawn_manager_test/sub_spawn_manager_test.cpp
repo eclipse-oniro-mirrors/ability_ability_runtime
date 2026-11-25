@@ -633,3 +633,37 @@ HWTEST_F(SubSpawnManagerTest, SubSpawnRecord_PidFd_001, TestSize.Level1)
     record->SetPidFd(100);
     EXPECT_EQ(record->GetPidFd(), 100);
 }
+
+/**
+ * @tc.name: BuildSubSpawnChildMsg_001
+ * @tc.desc: Fork msg carries the isolated uid as appUid, clears spawner-owned paths, passes the rest through
+ */
+HWTEST_F(SubSpawnManagerTest, BuildSubSpawnChildMsg_001, TestSize.Level1)
+{
+    AppSpawnStartMsg startMsg = {};
+    startMsg.uid = 99001;
+    startMsg.gid = 99001;
+    startMsg.appUid = 20010034;
+    startMsg.procName = "com.test.app:isolated_child";
+    startMsg.bundleName = "com.test.app";
+    startMsg.preloadSoList = {"libentry.so"};
+    startMsg.appLibPath = "/data/app/el1/bundle/libs/arm64";
+    startMsg.fds = {{"code", 1}};
+
+    AppSpawnStartMsg childMsg = SubSpawnManager::BuildSubSpawnChildMsg(startMsg);
+    // The fork message reports the isolated uid as the ownership uid.
+    EXPECT_EQ(childMsg.appUid, startMsg.uid);
+    EXPECT_EQ(childMsg.uid, startMsg.uid);
+    EXPECT_EQ(childMsg.gid, startMsg.gid);
+    // The spawner owns the preload list and so search path, not the child.
+    EXPECT_TRUE(childMsg.preloadSoList.empty());
+    EXPECT_TRUE(childMsg.appLibPath.empty());
+    // Everything else is passed through untouched.
+    EXPECT_EQ(childMsg.procName, "com.test.app:isolated_child");
+    EXPECT_EQ(childMsg.bundleName, "com.test.app");
+    EXPECT_EQ(childMsg.fds.size(), static_cast<size_t>(1));
+    // The caller's message must stay intact: the builder only touches its own copy.
+    EXPECT_EQ(startMsg.appUid, 20010034);
+    EXPECT_EQ(startMsg.preloadSoList.size(), static_cast<size_t>(1));
+    EXPECT_EQ(startMsg.appLibPath, "/data/app/el1/bundle/libs/arm64");
+}

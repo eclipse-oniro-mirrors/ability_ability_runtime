@@ -76,6 +76,8 @@ private:
 
     std::string GetForkSocketName(int32_t uid);
 
+    static AppSpawnStartMsg BuildSubSpawnChildMsg(const AppSpawnStartMsg &startMsg);
+
     pid_t StartProcessBySubSpawn(int32_t uid, const std::string &socketName,
                                   const AppSpawnStartMsg &startMsg);
 

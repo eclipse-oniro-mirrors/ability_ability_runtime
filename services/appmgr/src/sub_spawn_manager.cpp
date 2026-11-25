@@ -278,6 +278,19 @@ std::string SubSpawnManager::GetForkSocketName(int32_t uid)
     return it->second->GetSocketName();
 }
 
+AppSpawnStartMsg SubSpawnManager::BuildSubSpawnChildMsg(const AppSpawnStartMsg &startMsg)
+{
+    AppSpawnStartMsg childMsg = startMsg;
+    childMsg.preloadSoList.clear();
+    childMsg.appLibPath.clear();
+    // The isolated child runs under its per-process isolated uid (startMsg.uid has already
+    // been overridden by the caller), and per alignment with appspawn the fork message also
+    // carries that uid as the ownership uid. Scoped to the subspawn fork message only: the
+    // spawner creation message and any nativespawn fallback keep the app's original uid.
+    childMsg.appUid = childMsg.uid;
+    return childMsg;
+}
+
 pid_t SubSpawnManager::StartProcessBySubSpawn(int32_t uid, const std::string &socketName,
     const AppSpawnStartMsg &startMsg)
 {
@@ -301,9 +314,7 @@ pid_t SubSpawnManager::StartProcessBySubSpawn(int32_t uid, const std::string &so
         return -1;
     }
 
-    AppSpawnStartMsg childMsg = startMsg;
-    childMsg.preloadSoList.clear();
-    childMsg.appLibPath.clear();
+    AppSpawnStartMsg childMsg = BuildSubSpawnChildMsg(startMsg);
     AppSpawnClient spawnClient(APPSPAWN_SERVER_NAME);
     ret = spawnClient.AppspawnCreateDefaultMsg(childMsg, reqHandle);
     if (ret != 0) {
