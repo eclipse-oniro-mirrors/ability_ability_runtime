@@ -1022,6 +1022,9 @@ HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_GetElementNameByTokenInner_0
 {
     MessageParcel data;
     MessageParcel reply;
+    sptr<IRemoteObject> token = sptr<AppExecFwk::MockAbilityToken>(new (std::nothrow) AppExecFwk::MockAbilityToken());
+    data.WriteRemoteObject(token);
+    data.WriteBool(false);
     auto res = stub_->GetElementNameByTokenInner(data, reply);
     EXPECT_EQ(res, NO_ERROR);
 }
@@ -1827,6 +1830,47 @@ HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_StartAbilityForOptionsInner_
     MessageParcel reply;
     auto res = stub_->StartAbilityForOptionsInner(data, reply);
     EXPECT_EQ(res, ERR_INVALID_VALUE);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartUIAbilityWithDisplayIdPassthroughInner
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerStub StartUIAbilityWithDisplayIdPassthroughInner
+ * EnvConditions: NA
+ * CaseDescription: Verify the uid gate rejects non-softbus_service callers before parcel parsing.
+ */
+HWTEST_F(AbilityManagerStubTest, StartUIAbilityPassthroughInner_RejectNonSoftbus_001, TestSize.Level1)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    auto res = stub_->StartUIAbilityWithDisplayIdPassthroughInner(data, reply);
+    EXPECT_EQ(res, ERR_PERMISSION_DENIED);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartUIAbilityWithDisplayIdPassthroughInner
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerStub StartUIAbilityWithDisplayIdPassthroughInner
+ * EnvConditions: NA
+ * CaseDescription: Verify the uid gate fires before parcel parsing; a non-softbus caller is
+ *                 rejected even when the parcel carries a valid Want/StartOptions.
+ */
+HWTEST_F(AbilityManagerStubTest, StartUIAbilityPassthroughInner_RejectNonSoftbus_002, TestSize.Level1)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    Want want;
+    want.SetElementName("test.bundle", "test.ability");
+    data.WriteParcelable(&want);
+    StartOptions startOptions;
+    data.WriteParcelable(&startOptions);
+    data.WriteBool(false);
+    data.WriteInt32(0);
+    data.WriteInt32(0);
+    auto res = stub_->StartUIAbilityWithDisplayIdPassthroughInner(data, reply);
+    EXPECT_EQ(res, ERR_PERMISSION_DENIED);
 }
 
 /*
@@ -3578,6 +3622,66 @@ HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_KillAppWithReasonInner_001, 
     data.WriteParcelable(&exitReason);
     res = stub_->KillAppWithReasonInner(data, reply);
     EXPECT_EQ(res, NO_ERROR);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: ForceStopProcessInner
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService ForceStopProcessInner
+ * EnvConditions: NA
+ * CaseDescription: Verify the function ForceStopProcessInner is normal flow.
+ */
+HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_ForceStopProcessInner_001, TestSize.Level1)
+{
+    // scenario 1: empty parcel, bundleName read fails
+    MessageParcel data;
+    MessageParcel reply;
+    auto res = stub_->ForceStopProcessInner(data, reply);
+    EXPECT_EQ(res, ERR_INVALID_VALUE);
+
+    // scenario 2: bundleName only, reason read fails
+    data.WriteString16(u"com.example.test");
+    res = stub_->ForceStopProcessInner(data, reply);
+    EXPECT_EQ(res, ERR_INVALID_VALUE);
+
+    // scenario 3: bundleName + reason, userId read fails
+    data.WriteString16(u"aa force-stop");
+    res = stub_->ForceStopProcessInner(data, reply);
+    EXPECT_EQ(res, ERR_INVALID_VALUE);
+
+    // scenario 4: userId written, exitReason read fails
+    data.WriteInt32(-1);
+    res = stub_->ForceStopProcessInner(data, reply);
+    EXPECT_EQ(res, ERR_INVALID_VALUE);
+
+    // scenario 5: exitReason written, recordPid read fails
+    data.WriteInt32(0);
+    res = stub_->ForceStopProcessInner(data, reply);
+    EXPECT_EQ(res, ERR_INVALID_VALUE);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: ForceStopProcessInner
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService ForceStopProcessInner
+ * EnvConditions: NA
+ * CaseDescription: Verify ForceStopProcessInner parses a complete parcel and dispatches with
+ *                   all five fields (stub layer returns NO_ERROR, dispatch result in reply).
+ */
+HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_ForceStopProcessInner_002, TestSize.Level1)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    data.WriteString16(u"com.example.test");
+    data.WriteString16(u"aa force-stop");
+    data.WriteInt32(-1);
+    data.WriteInt32(0);
+    data.WriteInt32(-1);
+    auto res = stub_->ForceStopProcessInner(data, reply);
+    EXPECT_EQ(res, NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), 0);
 }
 
 /*
@@ -6506,10 +6610,10 @@ public:
     bool called = false;
 
     int32_t ExecuteIntentByFunctionCall(uint64_t key, const sptr<IRemoteObject> &callerToken,
-        const std::string &bundleName, const std::string &intentName, const WantParams &wantParam) override
+        const AppExecFwk::FunctionCallExecuteParam &param) override
     {
         called = true;
-        capturedWantParam = wantParam;
+        capturedWantParam = param.wantParam;
         return 0;
     }
 };
@@ -6528,10 +6632,10 @@ HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_ExecuteIntentByFunctionCall_
     sptr<IRemoteObject> token = sptr<AppExecFwk::MockAbilityToken>(new (std::nothrow) AppExecFwk::MockAbilityToken());
     data.WriteUint64(1);
     data.WriteRemoteObject(token);
-    data.WriteString("test.bundleName");
-    data.WriteString("PlayMusic");
-    WantParams wantParam;
-    data.WriteParcelable(&wantParam);
+    AppExecFwk::FunctionCallExecuteParam funcParam;
+    funcParam.bundleName = "test.bundleName";
+    funcParam.intentName = "PlayMusic";
+    data.WriteParcelable(&funcParam);
     auto res = stub->ExecuteIntentByFunctionCallInner(data, reply);
     EXPECT_EQ(res, NO_ERROR);
     EXPECT_TRUE(capture->called);
@@ -6552,12 +6656,12 @@ HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_ExecuteIntentByFunctionCall_
     sptr<IRemoteObject> token = sptr<AppExecFwk::MockAbilityToken>(new (std::nothrow) AppExecFwk::MockAbilityToken());
     data.WriteUint64(1);
     data.WriteRemoteObject(token);
-    data.WriteString("test.bundleName");
-    data.WriteString("PlayMusic");
-    WantParams wantParam;
-    wantParam.SetParam(AppExecFwk::INSIGHT_INTENT_TOOL_CALL_ID, String::Box("tc-003"));
-    wantParam.SetParam("city", String::Box("Shanghai"));
-    data.WriteParcelable(&wantParam);
+    AppExecFwk::FunctionCallExecuteParam funcParam;
+    funcParam.bundleName = "test.bundleName";
+    funcParam.intentName = "PlayMusic";
+    funcParam.wantParam.SetParam(AppExecFwk::INSIGHT_INTENT_TOOL_CALL_ID, String::Box("tc-003"));
+    funcParam.wantParam.SetParam("city", String::Box("Shanghai"));
+    data.WriteParcelable(&funcParam);
     auto res = stub->ExecuteIntentByFunctionCallInner(data, reply);
     EXPECT_EQ(res, NO_ERROR);
     EXPECT_TRUE(capture->called);
@@ -6883,6 +6987,183 @@ HWTEST_F(AbilityManagerStubTest, BackToCallerAbilityWithResult_FalseFlag, TestSi
 }
 
 /*
+ * Feature: AbilityManagerService
+ * Function: GetInsightIntentCallerBundleNameInner
+ * SubFunction: NA
+ * FunctionPoints: unmarshal intentId and marshal the caller bundle name back
+ * CaseDescription: Verify the query reply round trips a non-empty caller bundle name
+ */
+HWTEST_F(AbilityManagerStubTest, GetInsightIntentCallerBundleNameInner_0100, TestSize.Level1)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    int32_t intentId = 100;
+    ASSERT_TRUE(data.WriteInt32(intentId));
+
+    EXPECT_CALL(*stub_, GetInsightIntentCallerBundleName(intentId, _))
+        .WillOnce(DoAll(SetArgReferee<1>("caller.bundle"), Return(ERR_OK)));
+
+    EXPECT_EQ(stub_->GetInsightIntentCallerBundleNameInner(data, reply), NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), ERR_OK);
+    EXPECT_EQ(reply.ReadString(), "caller.bundle");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: PreRegisterIntentRecordInner
+ * SubFunction: NA
+ * FunctionPoints: unmarshal bundleName/intentName, marshal result + output intentId back
+ * CaseDescription: Verify the pre-registration reply round trips the result and output id
+ */
+HWTEST_F(AbilityManagerStubTest, PreRegisterIntentRecordInner_0100, TestSize.Level1)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    ASSERT_TRUE(data.WriteString("test.bundle"));
+    ASSERT_TRUE(data.WriteString("TestIntent"));
+
+    EXPECT_CALL(*stub_, PreRegisterIntentRecord("test.bundle", "TestIntent", _))
+        .WillOnce(DoAll(SetArgReferee<2>(123), Return(ERR_OK)));
+
+    EXPECT_EQ(stub_->PreRegisterIntentRecordInner(data, reply), NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), ERR_OK);
+    EXPECT_EQ(reply.ReadInt32(), 123);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: PreRegisterIntentRecordInner
+ * SubFunction: NA
+ * FunctionPoints: empty bundleName is rejected before dispatch
+ * CaseDescription: Verify an empty bundleName fails with ERR_INVALID_VALUE
+ */
+HWTEST_F(AbilityManagerStubTest, PreRegisterIntentRecordInner_0200, TestSize.Level1)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    ASSERT_TRUE(data.WriteString(""));
+    ASSERT_TRUE(data.WriteString("TestIntent"));
+
+    EXPECT_EQ(stub_->PreRegisterIntentRecordInner(data, reply), ERR_INVALID_VALUE);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: PreRegisterIntentRecordInner
+ * SubFunction: NA
+ * FunctionPoints: empty intentName is rejected before dispatch
+ * CaseDescription: Verify an empty intentName fails with ERR_INVALID_VALUE
+ */
+HWTEST_F(AbilityManagerStubTest, PreRegisterIntentRecordInner_0300, TestSize.Level1)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    ASSERT_TRUE(data.WriteString("test.bundle"));
+    ASSERT_TRUE(data.WriteString(""));
+
+    EXPECT_EQ(stub_->PreRegisterIntentRecordInner(data, reply), ERR_INVALID_VALUE);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: RemoveIntentRecordInner
+ * SubFunction: NA
+ * FunctionPoints: unmarshal intentId and marshal the remove result back
+ * CaseDescription: Verify the remove reply round trips the result code
+ */
+HWTEST_F(AbilityManagerStubTest, RemoveIntentRecordInner_0100, TestSize.Level1)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    int32_t intentId = 100;
+    ASSERT_TRUE(data.WriteInt32(intentId));
+
+    EXPECT_CALL(*stub_, RemoveIntentRecord(intentId)).WillOnce(Return(ERR_OK));
+
+    EXPECT_EQ(stub_->RemoveIntentRecordInner(data, reply), NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), ERR_OK);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: OnRemoteRequest -> GetInsightIntentCallerBundleNameInner
+ * SubFunction: NA
+ * FunctionPoints: route GET_INSIGHT_INTENT_CALLER_BUNDLE_NAME to the query Inner method
+ * CaseDescription: Verify the IPC code routes to the Inner method and round trips the reply
+ */
+HWTEST_F(AbilityManagerStubTest, GetInsightIntentCallerBundleName_OnRemoteRequest_0100, TestSize.Level1)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option;
+    WriteInterfaceToken(data);
+    int32_t intentId = 100;
+    ASSERT_TRUE(data.WriteInt32(intentId));
+
+    EXPECT_CALL(*stub_, GetInsightIntentCallerBundleName(intentId, _))
+        .WillOnce(DoAll(SetArgReferee<1>("caller.bundle"), Return(ERR_OK)));
+
+    int res = stub_->OnRemoteRequest(
+        static_cast<uint32_t>(AbilityManagerInterfaceCode::GET_INSIGHT_INTENT_CALLER_BUNDLE_NAME),
+        data, reply, option);
+    EXPECT_EQ(res, NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), ERR_OK);
+    EXPECT_EQ(reply.ReadString(), "caller.bundle");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: OnRemoteRequest -> PreRegisterIntentRecordInner
+ * SubFunction: NA
+ * FunctionPoints: route PRE_REGISTER_INTENT_RECORD to the pre-register Inner method
+ * CaseDescription: Verify the IPC code routes to the Inner method and round trips result + id
+ */
+HWTEST_F(AbilityManagerStubTest, PreRegisterIntentRecord_OnRemoteRequest_0100, TestSize.Level1)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option;
+    WriteInterfaceToken(data);
+    ASSERT_TRUE(data.WriteString("test.bundle"));
+    ASSERT_TRUE(data.WriteString("TestIntent"));
+
+    EXPECT_CALL(*stub_, PreRegisterIntentRecord("test.bundle", "TestIntent", _))
+        .WillOnce(DoAll(SetArgReferee<2>(123), Return(ERR_OK)));
+
+    int res = stub_->OnRemoteRequest(
+        static_cast<uint32_t>(AbilityManagerInterfaceCode::PRE_REGISTER_INTENT_RECORD),
+        data, reply, option);
+    EXPECT_EQ(res, NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), ERR_OK);
+    EXPECT_EQ(reply.ReadInt32(), 123);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: OnRemoteRequest -> RemoveIntentRecordInner
+ * SubFunction: NA
+ * FunctionPoints: route REMOVE_INTENT_RECORD to the remove Inner method
+ * CaseDescription: Verify the IPC code routes to the Inner method and round trips the result
+ */
+HWTEST_F(AbilityManagerStubTest, RemoveIntentRecord_OnRemoteRequest_0100, TestSize.Level1)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option;
+    WriteInterfaceToken(data);
+    int32_t intentId = 100;
+    ASSERT_TRUE(data.WriteInt32(intentId));
+
+    EXPECT_CALL(*stub_, RemoveIntentRecord(intentId)).WillOnce(Return(ERR_OK));
+
+    int res = stub_->OnRemoteRequest(
+        static_cast<uint32_t>(AbilityManagerInterfaceCode::REMOVE_INTENT_RECORD),
+        data, reply, option);
+    EXPECT_EQ(res, NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), ERR_OK);
+}
+
+/*
  * Feature: AbilityManagerStub
  * Function: OnRemoteRequest
  * SubFunction: NA
@@ -6968,5 +7249,50 @@ HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_StartPrelaunchAbility_OnRemo
     TAG_LOGI(AAFwkTag::TEST, "AbilityManagerStub_StartPrelaunchAbility_OnRemote_WithUserId_0200 end");
 }
 
+/*
+ * Feature: AbilityManagerStub
+ * Name: GetUIExtensionRootHostInfoByIdInner_0100
+ * Function: GetUIExtensionRootHostInfoByIdInner
+ * SubFunction: NA
+ * FunctionPoints: dispatch GET_UI_EXTENSION_HOST_INFO_BY_ID and write the ById-only tail fields
+ */
+HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_GetUIExtensionRootHostInfoByIdInner_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerStub_GetUIExtensionRootHostInfoByIdInner_0100 start");
+    MessageParcel data;
+    WriteInterfaceToken(data);
+    data.WriteInt32(100);
+
+    UIExtensionHostInfo hostInfoIn;
+    hostInfoIn.elementName_.SetBundleName("com.ohos.host");
+    hostInfoIn.elementName_.SetAbilityName("HostAbility");
+    hostInfoIn.elementName_.SetModuleName("entry");
+    hostInfoIn.moduleName = "entry";
+    hostInfoIn.sessionName = "host_session";
+    hostInfoIn.persistentId_ = 100;
+
+    MessageParcel reply;
+    MessageOption option;
+    EXPECT_CALL(*stub_, GetUIExtensionRootHostInfoById(100, _))
+        .Times(1).WillOnce(DoAll(SetArgReferee<1>(hostInfoIn), Return(ERR_OK)));
+    int res = stub_->OnRemoteRequest(
+        static_cast<uint32_t>(AbilityManagerInterfaceCode::GET_UI_EXTENSION_HOST_INFO_BY_ID), data, reply, option);
+    EXPECT_EQ(res, NO_ERROR);
+
+    // the stub must forward the parcelable and the ById-only tail fields unchanged
+    std::unique_ptr<UIExtensionHostInfo> hostInfo(reply.ReadParcelable<UIExtensionHostInfo>());
+    ASSERT_NE(hostInfo, nullptr);
+    EXPECT_EQ(hostInfo->elementName_.GetBundleName(), "com.ohos.host");
+    EXPECT_EQ(hostInfo->elementName_.GetAbilityName(), "HostAbility");
+    EXPECT_EQ(hostInfo->sessionName, "host_session");
+    // persistentId_ and moduleName are ById-only tail slots, they are not part of Marshalling
+    EXPECT_EQ(hostInfo->persistentId_, 0);
+    EXPECT_EQ(reply.ReadInt32(), ERR_OK);
+    int32_t persistentId = 0;
+    EXPECT_TRUE(reply.ReadInt32(persistentId));
+    EXPECT_EQ(persistentId, 100);
+    EXPECT_EQ(reply.ReadString(), "entry");
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerStub_GetUIExtensionRootHostInfoByIdInner_0100 end");
+}
 } // namespace AAFwk
 } // namespace OHOS

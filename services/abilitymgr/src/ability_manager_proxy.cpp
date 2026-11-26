@@ -29,7 +29,7 @@
 #include "snapshot.h"
 #include "wm_animation_common.h"
 #ifdef SUPPORT_SCREEN
-#include "pixel_map_bridge.h"
+#include "pixel_map.h"
 #endif //SUPPORT_SCREEN
 
 namespace OHOS {
@@ -490,6 +490,56 @@ int AbilityManagerProxy::StartAbility(const Want &want, const StartOptions &star
         return ERR_NATIVE_IPC_PARCEL_FAILED;
     }
     error = SendRequest(AbilityManagerInterfaceCode::START_ABILITY_FOR_OPTIONS, data, reply, option);
+    if (error != NO_ERROR) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "request error:%{public}d", error);
+        return error;
+    }
+    return reply.ReadInt32();
+}
+
+int AbilityManagerProxy::StartUIAbilityWithDisplayIdPassthrough(const Want &want, const StartOptions &startOptions,
+    const sptr<IRemoteObject> &callerToken, int32_t userId, int requestCode)
+{
+    if (AppUtils::GetInstance().IsForbidStart()) {
+        TAG_LOGW(AAFwkTag::ABILITYMGR, "forbid start: %{public}s", want.GetElement().GetBundleName().c_str());
+        return INNER_ERR;
+    }
+    Ability_MANAGER_HITRACE_CHAIN_NAME("StartUIAbilityWithDisplayIdPassthrough", HITRACE_FLAG_INCLUDE_ASYNC);
+    int error;
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option;
+    if (!WriteInterfaceToken(data)) {
+        return INNER_ERR;
+    }
+    if (!data.WriteParcelable(&want)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "want write fail");
+        return ERR_NATIVE_IPC_PARCEL_FAILED;
+    }
+    if (!data.WriteParcelable(&startOptions)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "writeParcelable fail");
+        return ERR_NATIVE_IPC_PARCEL_FAILED;
+    }
+    if (callerToken) {
+        if (!data.WriteBool(true) || !data.WriteRemoteObject(callerToken)) {
+            TAG_LOGE(AAFwkTag::ABILITYMGR, "flag and callerToken write fail");
+            return ERR_NATIVE_IPC_PARCEL_FAILED;
+        }
+    } else {
+        if (!data.WriteBool(false)) {
+            TAG_LOGE(AAFwkTag::ABILITYMGR, "flag write fail");
+            return ERR_NATIVE_IPC_PARCEL_FAILED;
+        }
+    }
+    if (!data.WriteInt32(userId)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "userId write fail");
+        return ERR_NATIVE_IPC_PARCEL_FAILED;
+    }
+    if (!data.WriteInt32(requestCode)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "requestCode write fail");
+        return ERR_NATIVE_IPC_PARCEL_FAILED;
+    }
+    error = SendRequest(AbilityManagerInterfaceCode::START_UI_ABILITY_WITH_DISPLAY_ID_PASSTHROUGH, data, reply, option);
     if (error != NO_ERROR) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "request error:%{public}d", error);
         return error;
@@ -2223,7 +2273,7 @@ void AbilityManagerProxy::UpdateMissionSnapShot(const sptr<IRemoteObject> &token
         TAG_LOGE(AAFwkTag::ABILITYMGR, "write token fail");
         return;
     }
-    if (!PixelMapBridge::GetInstance().WritePixelMapToParcel(pixelMap.get(), &data)) {
+    if (!data.WriteParcelable(pixelMap.get())) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "write pixelMap fail");
         return;
     }
@@ -2411,6 +2461,44 @@ int32_t AbilityManagerProxy::KillCollaboratorProcess(int32_t collaboratorType,
         return IPC_PROXY_ERR;
     }
     int error = SendRequest(AbilityManagerInterfaceCode::KILL_COLLABORATOR_PROCESS, data, reply, option);
+    if (error != NO_ERROR) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "request error:%{public}d", error);
+        return error;
+    }
+    return reply.ReadInt32();
+}
+
+int32_t AbilityManagerProxy::ForceStopProcess(const std::string &bundleName, const std::string &reason,
+    int32_t userId, int32_t exitReason, int32_t recordPid)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option;
+
+    if (!WriteInterfaceToken(data)) {
+        return INNER_ERR;
+    }
+    if (!data.WriteString16(Str8ToStr16(bundleName))) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "bundleName write fail");
+        return ERR_INVALID_VALUE;
+    }
+    if (!data.WriteString16(Str8ToStr16(reason))) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "reason write fail");
+        return ERR_INVALID_VALUE;
+    }
+    if (!data.WriteInt32(userId)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "userId write fail");
+        return ERR_INVALID_VALUE;
+    }
+    if (!data.WriteInt32(exitReason)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "exitReason write fail");
+        return ERR_INVALID_VALUE;
+    }
+    if (!data.WriteInt32(recordPid)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "recordPid write fail");
+        return ERR_INVALID_VALUE;
+    }
+    int error = SendRequest(AbilityManagerInterfaceCode::FORCE_STOP_PROCESS, data, reply, option);
     if (error != NO_ERROR) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "request error:%{public}d", error);
         return error;
@@ -3718,7 +3806,7 @@ int AbilityManagerProxy::SetMissionIcon(const sptr<IRemoteObject> &token,
         return ERR_INVALID_VALUE;
     }
 
-    if (!PixelMapBridge::GetInstance().WritePixelMapToParcel(icon.get(), &data)) {
+    if (!data.WriteParcelable(icon.get())) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "write icon fail");
         return ERR_INVALID_VALUE;
     }
@@ -5956,7 +6044,7 @@ int32_t AbilityManagerProxy::ExecuteIntentForDistributed(const Want &want, const
 }
 
 int32_t AbilityManagerProxy::ExecuteIntentByFunctionCall(uint64_t key, const sptr<IRemoteObject> &callerToken,
-    const std::string &bundleName, const std::string &intentName, const WantParams &wantParam)
+    const FunctionCallExecuteParam &param)
 {
     TAG_LOGD(AAFwkTag::ABILITYMGR, "called");
     MessageParcel data;
@@ -5974,16 +6062,8 @@ int32_t AbilityManagerProxy::ExecuteIntentByFunctionCall(uint64_t key, const spt
         TAG_LOGE(AAFwkTag::ABILITYMGR, "write callerToken fail");
         return INNER_ERR;
     }
-    if (!data.WriteString(bundleName)) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "write bundleName fail");
-        return INNER_ERR;
-    }
-    if (!data.WriteString(intentName)) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "write intentName fail");
-        return INNER_ERR;
-    }
-    if (!data.WriteParcelable(&wantParam)) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "write wantParam fail");
+    if (!data.WriteParcelable(&param)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write param fail");
         return INNER_ERR;
     }
     int32_t error = SendRequest(
@@ -5993,6 +6073,35 @@ int32_t AbilityManagerProxy::ExecuteIntentByFunctionCall(uint64_t key, const spt
         return error;
     }
     return reply.ReadInt32();
+}
+
+ErrCode AbilityManagerProxy::GetInsightIntentCallerBundleName(int32_t intentId, std::string &callerBundleName)
+{
+    TAG_LOGD(AAFwkTag::ABILITYMGR, "called");
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option;
+    if (!WriteInterfaceToken(data)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write token fail");
+        return INNER_ERR;
+    }
+    if (!data.WriteInt32(intentId)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write intentId fail");
+        return INNER_ERR;
+    }
+    int32_t error = SendRequest(
+        AbilityManagerInterfaceCode::GET_INSIGHT_INTENT_CALLER_BUNDLE_NAME, data, reply, option);
+    if (error != NO_ERROR) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "request err:%{public}d", error);
+        return error;
+    }
+    int32_t result = reply.ReadInt32();
+    if (result != ERR_OK) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "query err:%{public}d", result);
+        return result;
+    }
+    callerBundleName = reply.ReadString();
+    return ERR_OK;
 }
 
 int32_t AbilityManagerProxy::ExecuteUIAbilityForegroundIntentWithSpecifyTokenId(const Want &want,
@@ -7931,6 +8040,32 @@ int32_t AbilityManagerProxy::SetAppServiceExtensionKeepAlive(const std::string &
     return reply.ReadInt32();
 }
 
+int32_t AbilityManagerProxy::QueryKeepAliveAppServiceExtensions(std::vector<KeepAliveInfo> &list)
+{
+    MessageParcel data;
+    if (!WriteInterfaceToken(data)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "writeInterfaceToken fail");
+        return INNER_ERR;
+    }
+
+    MessageParcel reply;
+    MessageOption option;
+    auto ret = SendRequest(AbilityManagerInterfaceCode::GET_APP_SERVICE_EXTENSIONS_KEEP_ALIVE,
+        data, reply, option);
+    if (ret != NO_ERROR) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "request error: %{public}d", ret);
+        return ret;
+    }
+
+    ret = GetParcelableInfos<KeepAliveInfo>(reply, list);
+    if (ret != NO_ERROR) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "GetParcelableInfos error: %{public}d", ret);
+        return ret;
+    }
+
+    return reply.ReadInt32();
+}
+
 int32_t AbilityManagerProxy::UpdateKioskApplicationList(const std::vector<std::string> &appList)
 {
     MessageParcel data;
@@ -8163,32 +8298,6 @@ ErrCode AbilityManagerProxy::UnregisterSAInterceptor(sptr<IRemoteObject> interce
         TAG_LOGE(AAFwkTag::ABILITYMGR, "Send request error: %{public}d", error);
         return error;
     }
-    return reply.ReadInt32();
-}
-
-int32_t AbilityManagerProxy::QueryKeepAliveAppServiceExtensions(std::vector<KeepAliveInfo> &list)
-{
-    MessageParcel data;
-    if (!WriteInterfaceToken(data)) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "writeInterfaceToken fail");
-        return INNER_ERR;
-    }
-
-    MessageParcel reply;
-    MessageOption option;
-    auto ret = SendRequest(AbilityManagerInterfaceCode::GET_APP_SERVICE_EXTENSIONS_KEEP_ALIVE,
-        data, reply, option);
-    if (ret != NO_ERROR) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "request error: %{public}d", ret);
-        return ret;
-    }
-
-    ret = GetParcelableInfos<KeepAliveInfo>(reply, list);
-    if (ret != NO_ERROR) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "GetParcelableInfos error: %{public}d", ret);
-        return ret;
-    }
-
     return reply.ReadInt32();
 }
 

@@ -349,6 +349,12 @@ bool UnwrapExecCmdOptions(napi_env env, napi_value obj, ExecCmdOptions &options,
     }
     UnwrapBoolProperty(env, obj, "isShellCommand", options.isShellCommand);
     UnwrapStringProperty(env, obj, "challenge", options.challenge);
+    UnwrapStringProperty(env, obj, "subjectId", options.subjectId);
+    if (options.subjectId.size() > MAX_CMD_LENGTH) {
+        msg = "subjectId exceeds " + std::to_string(MAX_CMD_LENGTH) + "-byte limit";
+        TAG_LOGE(AAFwkTag::CLI_TOOL, "%{public}s", msg.c_str());
+        return false;
+    }
     // Optional trace identifiers: absent / undefined / null means not provided;
     // a present value must satisfy the shared trace-id rule (1~256 [A-Za-z0-9_-]).
     std::string traceMsg;
@@ -649,6 +655,8 @@ napi_value CreateJsExecCmdParam(napi_env env, const ExecCmdParam &param)
         AppExecFwk::WrapBoolToJS(env, param.execCmdOptions.isShellCommand));
     napi_set_named_property(env, jsOpts, "challenge",
         AppExecFwk::WrapStringToJS(env, param.execCmdOptions.challenge));
+    napi_set_named_property(env, jsOpts, "subjectId",
+        AppExecFwk::WrapStringToJS(env, param.execCmdOptions.subjectId));
     // Trace identifiers: only surfaced when provided so the before-hook can
     // observe them (read-only for the hook; modifications do not propagate).
     if (!param.execCmdOptions.toolCallId.empty()) {
@@ -730,6 +738,15 @@ napi_value CreateJsSubCommandInfo(napi_env env, const SubCommandInfo &subcmd)
     // Set eventSchemas (parse JSON string to object)
     napi_value jsEventSchemas = ParseJsonStringToJsObject(env, subcmd.eventSchemas);
     napi_set_named_property(env, jsObj, "eventSchemas", jsEventSchemas);
+
+    // Set cancelable (the subcommand's own declaration; defaults to false when not
+    // declared, independent of the tool-level flag)
+    napi_value jsCancelable = AppExecFwk::WrapBoolToJS(env, subcmd.cancelable);
+    napi_set_named_property(env, jsObj, "cancelable", jsCancelable);
+    // Set isLongRunning (subcommand-level declaration value; false when not declared,
+    // no inheritance from the tool-level declaration).
+    napi_value jsIsLongRunning = AppExecFwk::WrapBoolToJS(env, subcmd.isLongRunning);
+    napi_set_named_property(env, jsObj, "isLongRunning", jsIsLongRunning);
 
     return jsObj;
 }
@@ -872,6 +889,16 @@ napi_value CreateJsToolInfo(napi_env env, const ToolInfo &tool)
         napi_set_element(env, jsSupportedDevices, i, jsDevice);
     }
     napi_set_named_property(env, jsObj, "supportedDevices", jsSupportedDevices);
+
+    // Set cancelable (tool-level declaration, independent of the subcommand-level ones;
+    // the subcommand-level value is carried by the corresponding SubCommandInfo object)
+    napi_value jsCancelable = AppExecFwk::WrapBoolToJS(env, tool.cancelable);
+    napi_set_named_property(env, jsObj, "cancelable", jsCancelable);
+    // Set isLongRunning (tool-level declaration value; a subcommand exposes its own
+    // independent declaration on the subcommand object). Declaration only: does not change
+    // execTool timeout.
+    napi_value jsIsLongRunning = AppExecFwk::WrapBoolToJS(env, tool.isLongRunning);
+    napi_set_named_property(env, jsObj, "isLongRunning", jsIsLongRunning);
 
     return jsObj;
 }

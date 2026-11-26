@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024 - 2025 Huawei Device Co., Ltd.
+ * Copyright (c) 2024 - 2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -13,10 +13,12 @@
  * limitations under the License.
  */
 
+#include "permission_constants.h"
 #include "permission_verification.h"
 
 #include "hilog_tag_wrapper.h"
 #include "mock_my_flag.h"
+#include "permission_constants.h"
 
 namespace OHOS {
 namespace AAFwk {
@@ -24,6 +26,18 @@ namespace AAFwk {
 bool PermissionVerification::VerifyPermissionByTokenId(const int &tokenId, const std::string &permissionName) const
 {
     TAG_LOGI(AAFwkTag::TEST, "%{public}s enter", __func__);
+    if (g_appServicePermissionState.enabled) {
+        if (static_cast<uint32_t>(tokenId) != g_appServicePermissionState.targetTokenId) {
+            return false;
+        }
+        if (permissionName == PermissionConstants::PERMISSION_SUPPORT_APP_SERVICE_EXTENSION) {
+            return g_appServicePermissionState.oldPermission;
+        }
+        if (permissionName == PermissionConstants::PERMISSION_SUPPORT_APP_SERVICE_EXTENSION_ADVANCED) {
+            return g_appServicePermissionState.advancedPermission;
+        }
+        return false;
+    }
     return !!(MyFlag::flag_);
 }
 
@@ -158,12 +172,20 @@ int PermissionVerification::CheckCallServiceAbilityPermission(
 int PermissionVerification::CheckCallAbilityPermission(const VerificationInfo &verificationInfo,
     bool isCallByShortcut) const
 {
+    if (g_appServicePermissionState.enabled) {
+        g_appServicePermissionState.verification = verificationInfo;
+        return g_appServicePermissionState.result;
+    }
     TAG_LOGI(AAFwkTag::TEST, "%{public}s enter", __func__);
     return MyFlag::flag_;
 }
 
 int PermissionVerification::CheckCallServiceExtensionPermission(const VerificationInfo &verificationInfo) const
 {
+    if (g_appServicePermissionState.enabled) {
+        g_appServicePermissionState.verification = verificationInfo;
+        return g_appServicePermissionState.result;
+    }
     TAG_LOGI(AAFwkTag::TEST, "%{public}s enter", __func__);
     return MyFlag::flag_;
 }
@@ -290,6 +312,12 @@ bool PermissionVerification::VerifySuperviseKiaServicePermission() const
     return true;
 }
 
+bool PermissionVerification::VerifySAInterceptorPermission() const
+{
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s enter", __func__);
+    return IsSACall() && VerifyCallingPermission(PermissionConstants::PERMISSION_SA_INTERCEPTOR);
+}
+
 bool PermissionVerification::VerifyStartLocalDebug(int32_t tokenId) const
 {
     TAG_LOGI(AAFwkTag::TEST, "%{public}s enter", __func__);
@@ -305,6 +333,11 @@ bool PermissionVerification::IsLocalDebugOtherAppsCall(const uint32_t specifyTok
 bool PermissionVerification::IsCustomSandboxCall(const uint32_t specifyTokenId, int32_t targetUserId) const
 {
     return false;
+}
+
+bool PermissionVerification::CheckPermissionForForceStopProcess(int32_t targetUserId) const
+{
+    return IsShellCall() || IsLocalDebugOtherAppsCall(0, targetUserId) || IsCustomSandboxCall(0, targetUserId);
 }
 
 bool PermissionVerification::VerifyLocalDebugOtherApps() const

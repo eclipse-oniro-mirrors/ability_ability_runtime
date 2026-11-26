@@ -505,6 +505,36 @@ HWTEST_F(UpdateCallerInfoUtilTest, UpdateDmsCallerInfo_0001, TestSize.Level1)
 }
 
 /**
+ * @tc.name: UpdateCallerInfoUtilTest_UpdateDmsCallerInfo_0002
+ * @tc.desc: UpdateDmsCallerInfo must strip the forgeable caller identity reserved params;
+ *           this is the unified cleanup point for all remote dispatch paths (start/by-call/connect)
+ * @tc.type: FUNC
+ */
+HWTEST_F(UpdateCallerInfoUtilTest, UpdateDmsCallerInfo_0002, TestSize.Level1)
+{
+    std::shared_ptr<UpdateCallerInfoUtil> updateCallerUtil = std::make_shared<UpdateCallerInfoUtil>();
+    ASSERT_NE(updateCallerUtil, nullptr);
+    Want want;
+    // caller identity params forged by the client must not cross devices
+    want.SetParam(Want::PARAM_RESV_CALLER_TOKEN, 987654321);
+    want.SetParam(Want::PARAM_RESV_CALLER_UID, 1024);
+    want.SetParam(Want::PARAM_RESV_CALLER_PID, 2048);
+    want.SetParam(std::string(OHOS::AAFwk::DMS_CALLER_BUNDLE_NAME), std::string("clientForgedBundle"));
+    sptr<IRemoteObject> callerToken = nullptr;
+    std::shared_ptr<AbilityRecord> abilityRecord = MockAbilityRecord(AbilityType::PAGE);
+    ASSERT_NE(abilityRecord, nullptr);
+    callerToken = abilityRecord->GetToken();
+
+    updateCallerUtil->UpdateDmsCallerInfo(want, callerToken);
+
+    EXPECT_FALSE(want.HasParameter(Want::PARAM_RESV_CALLER_TOKEN));
+    EXPECT_FALSE(want.HasParameter(Want::PARAM_RESV_CALLER_UID));
+    EXPECT_FALSE(want.HasParameter(Want::PARAM_RESV_CALLER_PID));
+    // DMS caller info is rewritten from the server-side record, not kept from the client
+    EXPECT_TRUE(want.HasParameter(OHOS::AAFwk::DMS_CALLER_BUNDLE_NAME));
+}
+
+/**
  * @tc.name: UpdateCallerInfoUtilTest_UpdateByIndirectCallerInfo_0001
  * @tc.desc: Test UpdateByIndirectCallerInfo with nullptr indirectCallerInfo (should not modify parameters)
  * @tc.type: FUNC
@@ -999,6 +1029,49 @@ HWTEST_F(UpdateCallerInfoUtilTest, RemoveIntentAndSkillParams_0001, TestSize.Lev
     EXPECT_FALSE(want.HasParameter(AppExecFwk::SKILL_EXECUTE_PARAM_SKILL_NAME));
     EXPECT_FALSE(want.HasParameter("ohos.skill.executeParam.args.city"));
     EXPECT_TRUE(want.HasParameter("ohos.aafwk.param.taskId"));
+}
+
+/**
+ * @tc.name: RestoreAgentTaskIdParam_0001
+ * @tc.desc: The authoritative want hands the key back to the stripped SCB-roundtrip want.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UpdateCallerInfoUtilTest, RestoreAgentTaskIdParam_0001, TestSize.Level1)
+{
+    auto& updateCallerUtil = UpdateCallerInfoUtil::GetInstance();
+    Want authoritativeWant;
+    authoritativeWant.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("task-preinstall-ut"));
+    // the SCB-roundtrip copy: element backfilled, key stripped
+    Want scbWant;
+    scbWant.SetElementName("", "com.test.target", "TestAbility", "entry");
+    EXPECT_FALSE(scbWant.HasParameter(Want::PARAM_RESV_AGENT_TASK_ID));
+
+    updateCallerUtil.RestoreAgentTaskIdParam(authoritativeWant, scbWant);
+    EXPECT_TRUE(scbWant.HasParameter(Want::PARAM_RESV_AGENT_TASK_ID));
+    EXPECT_EQ(scbWant.GetStringParam(Want::PARAM_RESV_AGENT_TASK_ID), "task-preinstall-ut");
+    scbWant.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("stale-injected"));
+    updateCallerUtil.RestoreAgentTaskIdParam(authoritativeWant, scbWant);
+    EXPECT_EQ(scbWant.GetStringParam(Want::PARAM_RESV_AGENT_TASK_ID), "task-preinstall-ut");
+}
+
+/**
+ * @tc.name: RestoreAgentTaskIdParam_0002
+ * @tc.desc: A key-free authoritative want strips injected keys (fail-closed).
+ * @tc.type: FUNC
+ */
+HWTEST_F(UpdateCallerInfoUtilTest, RestoreAgentTaskIdParam_0002, TestSize.Level1)
+{
+    auto& updateCallerUtil = UpdateCallerInfoUtil::GetInstance();
+    Want authoritativeWant;
+    Want injectedWant;
+    injectedWant.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("injected-by-relay"));
+
+    updateCallerUtil.RestoreAgentTaskIdParam(authoritativeWant, injectedWant);
+    EXPECT_FALSE(injectedWant.HasParameter(Want::PARAM_RESV_AGENT_TASK_ID));
+
+    Want cleanWant;
+    updateCallerUtil.RestoreAgentTaskIdParam(authoritativeWant, cleanWant);
+    EXPECT_FALSE(cleanWant.HasParameter(Want::PARAM_RESV_AGENT_TASK_ID));
 }
 
 /**

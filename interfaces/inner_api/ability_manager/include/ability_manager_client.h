@@ -393,6 +393,27 @@ public:
         int32_t userId = DEFAULT_INVAL_VALUE);
 
     /**
+     * Start an ability with start options through the softbus_service-restricted path.
+     *
+     * The server verifies the caller uid is SOFTBUS_SERVICE_UID; the displayId carried
+     * in startOptions is passed through unchanged and the existing StartAbilityForOption path
+     * is reused. Intended for softbus_service only.
+     *
+     * @param want The want of the ability to start.
+     * @param startOptions The options used to start (displayId is transparent).
+     * @param callerToken Token of the calling ability; may be nullptr for SA callers.
+     * @param requestCode Request code propagated to the target; DEFAULT_INVAL_VALUE means none.
+     * @param userId Target user id; DEFAULT_INVAL_VALUE means the caller's current user.
+     * @return ERR_OK on success; ERR_PERMISSION_DENIED for non-softbus callers; start errors.
+     */
+    ErrCode StartUIAbilityWithDisplayIdPassthrough(
+        const Want &want,
+        const StartOptions &startOptions,
+        sptr<IRemoteObject> callerToken,
+        int requestCode = DEFAULT_INVAL_VALUE,
+        int32_t userId = DEFAULT_INVAL_VALUE);
+
+    /**
      * Start an ability attributing the call to the ORIGINAL caller identified by
      * asCallerSourceToken (used when a middleman app re-starts on behalf of its caller, e.g.
      * cross-device continuation). System-app callers only. The caller info (uid/pid/tokenId) in
@@ -1213,7 +1234,8 @@ public:
      * @param clearPageStack true to also clear mission/page-stack records of the app.
      * @param appIndex Clone application index; 0 means the base application.
      * @param reason Kill reason string recorded in exit statistics.
-     * @param userId The user id to kill process for, -1 means use caller's userId.
+     * @param userId The user id to kill process for; -1 (default) means all users of the
+     *        bundle, other values mean only the processes of the specified user.
      * @return ERR_OK on success; ERR_PERMISSION_DENIED without permission;
      *         GET_BUNDLE_INFO_FAILED when the bundle cannot be resolved;
      *         KILL_PROCESS_KEEP_ALIVE for persistent apps; KILL_PROCESS_FAILED on failure.
@@ -1232,6 +1254,27 @@ public:
      */
     ErrCode KillCollaboratorProcess(int32_t collaboratorType,
         const std::string &bundleName, int32_t userId);
+
+    /**
+     * Force stop the application with a fixed kill id for cli tool, only used by aa force-stop.
+     * The kill id is fixed to REASON_AA_FORCE_STOP on the server side and cannot be forged by callers.
+     * Only shell callers or debug tool callers admitted by IsLocalDebugOtherAppsCall /
+     * IsCustomSandboxCall (developer mode + permission, with the cross-user check when an
+     * explicit target user is given) are admitted; SA calls are not exempt.
+     *
+     * @param bundleName Bundle name of the application to force stop.
+     * @param reason Kill reason string recorded in exit statistics.
+     * @param userId The user id to force stop process for; -1 (default) means all users of
+     *        the bundle, other values mean only the processes of the specified user.
+     * @param exitReason User declared exit reason, invalid value is normalized to REASON_UNKNOWN.
+     * @param recordPid Record scope, >0 means only the specified pid, others mean all processes of the bundle.
+     * @return ERR_OK on success; ERR_PERMISSION_DENIED without permission;
+     *         ERR_INVALID_VALUE when bundleName is empty;
+     *         GET_BUNDLE_INFO_FAILED when the bundle cannot be resolved;
+     *         KILL_PROCESS_KEEP_ALIVE for persistent apps; KILL_PROCESS_FAILED on failure.
+     */
+    ErrCode ForceStopProcess(const std::string &bundleName, const std::string &reason, int32_t userId = -1,
+        int32_t exitReason = static_cast<int32_t>(Reason::REASON_UNKNOWN), int32_t recordPid = -1);
 
     #ifdef ABILITY_COMMAND_FOR_TEST
     /**
@@ -2469,6 +2512,17 @@ public:
     bool IsAbilityControllerStart(const Want &want);
 
     /**
+     * @brief Query the caller bundle name of the insight intent execution
+     * identified by the given intent id. Restricted to system applications / SA.
+     * @param intentId The insight intent execute id to query.
+     * @param callerBundleName Output caller bundle name of the live record.
+     * @return Returns ERR_OK on success; ERR_CODE_INVALID_ID when the intent id
+     *         does not map to a live execute record; ERR_NOT_SYSTEM_APP for
+     *         non-system / non-SA callers; INNER_ERR on IPC/service errors.
+     */
+    ErrCode GetInsightIntentCallerBundleName(int32_t intentId, std::string &callerBundleName);
+
+    /**
      * @brief Open a file by uri through the registered reserve-type collaborator
      * (application collocation file access). Requires a collaborator registered;
      * returns -1 otherwise. Internal use.
@@ -2992,7 +3046,9 @@ public:
 
     /**
      * @brief Register a start-interceptor SA (ability start rule interception).
-     * Internal: only specific partner uids (PENG_LAI_UID / TASKMGR_UID) allowed;
+     * Internal: allowed callers are partner UIDs (PENG_LAI_UID / TASKMGR_UID /
+     * ERECT_SAFE_UID / GAME_SA_UID, kept until the SAs obtain the permission)
+     * or SA callers holding ohos.permission.REGISTER_SA_INTERCEPTOR;
      * others get CHECK_PERMISSION_FAILED.
      * @param interceptor The SA interceptor.
      * @return Returns ERR_OK on success, others on failure.
@@ -3000,7 +3056,10 @@ public:
     ErrCode RegisterSAInterceptor(sptr<AbilityRuntime::ISAInterceptor> interceptor);
 
     /**
-     * @brief Unregister a start-interceptor SA. TASKMGR_UID only.
+     * @brief Unregister a start-interceptor SA.
+     * Internal: allowed callers are partner UIDs (TASKMGR_UID / GAME_SA_UID, kept
+     * until the SAs obtain the permission) or SA callers holding
+     * ohos.permission.REGISTER_SA_INTERCEPTOR; others get CHECK_PERMISSION_FAILED.
      * @param interceptor The interceptor remote object to remove.
      * @return Returns ERR_OK on success; CHECK_PERMISSION_FAILED otherwise.
      */

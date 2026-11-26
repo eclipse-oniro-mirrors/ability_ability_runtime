@@ -63,8 +63,10 @@ bool StartAbilityUtils::GetAppIndex(const Want &want, sptr<IRemoteObject> caller
     int32_t defaultAppIndex = -1;
     auto bundleMgrHelper = AbilityUtil::GetBundleManagerHelper();
     bundleMgrHelper->GetDualModeBundleInfo(want.GetBundleNameRef(), userId, defaultAppIndex);
-    TAG_LOGI(AAFwkTag::ABILITYMGR, "GetDualModeBundleInfo defaultAppIndex:%{public}d", defaultAppIndex);
-
+    if (defaultAppIndex != 0) {
+        TAG_LOGI(AAFwkTag::ABILITYMGR, "GetDualModeBundleInfo defaultAppIndex:%{public}d", defaultAppIndex);
+    }
+    
     if (want.HasParameter(AAFwk::Want::PARAM_APP_CLONE_INDEX_KEY)) {
         appIndex = want.GetIntParam(AAFwk::Want::PARAM_APP_CLONE_INDEX_KEY, defaultAppIndex);
         if (appIndex == 0) {
@@ -315,8 +317,8 @@ std::shared_ptr<StartAbilityInfo> StartAbilityInfo::CreateStartExtensionInfo(con
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
     auto bms = AbilityUtil::GetBundleManagerHelper();
     CHECK_POINTER_AND_RETURN(bms, nullptr);
-    auto abilityInfoFlag = static_cast<uint32_t>(AbilityRuntime::StartupUtil::BuildAbilityInfoFlag()) |
-        static_cast<uint32_t>(AppExecFwk::AbilityInfoFlag::GET_ABILITY_INFO_WITH_SKILL);
+    auto abilityInfoFlag = AbilityRuntime::StartupUtil::BuildAbilityInfoFlag() |
+        AppExecFwk::AbilityInfoFlag::GET_ABILITY_INFO_WITH_SKILL;
     auto abilityInfo = std::make_shared<StartAbilityInfo>();
     if (AbilityRuntime::GlobalConstant::IsAppCloneIndex(appIndex)) {
         FindExtensionInfo(want, abilityInfoFlag, userId, appIndex, abilityInfo, hostBundleName);
@@ -498,6 +500,19 @@ std::string StartAbilityUtils::GenerateAsCallerForAncoSessionId()
     int randomDigit = uni(rng);
     std::string asCallerForAncoSessionId = std::to_string(time) + "_" + std::to_string(randomDigit);
     return asCallerForAncoSessionId;
+}
+
+uint32_t StartAbilityUtils::GetVouchedCallerTokenId(const Want &want, bool isStartAsCaller)
+{
+    if (isStartAsCaller) {
+        // AsCaller entries are system-app gated and the caller identity param was already
+        // rewritten server-side by UpdateAsCallerSourceInfo, so the Want param is vouched.
+        return static_cast<uint32_t>(want.GetIntParam(Want::PARAM_RESV_CALLER_TOKEN, 0));
+    }
+    // The client-supplied Want param is forgeable: any app can set it to another token's id
+    // and borrow that token's permissions. Use the proven IPC calling identity instead
+    // (the same source UpdateCallerInfo writes into the Want afterwards).
+    return IPCSkeleton::GetCallingTokenID();
 }
 
 void StartAbilityUtils::RemoveAtomicServiceShareRouterIfNeeded(Want &want,

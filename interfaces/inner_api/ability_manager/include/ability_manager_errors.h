@@ -1029,6 +1029,22 @@ enum {
      */
     ERR_KILL_PROCESS_MDM_PROTECTED = 2097405,
 
+    ERR_LAUNCH_SERVICE_NOT_FOUND = 2097406,
+
+    ERR_LAUNCH_SERVICE_ALREADY_REGISTERED = 2097407,
+
+    ERR_LAUNCH_SERVICE_DISABLED = 2097408,
+
+    ERR_LAUNCH_SERVICE_NOT_RUNNING = 2097409,
+
+    ERR_LAUNCH_SERVICE_APPROVAL_REJECTED = 2097410,
+
+    ERR_LAUNCH_SERVICE_NOT_REGISTERED = 2097411,
+
+    ERR_LAUNCH_SERVICE_TIMEOUT = 2097412,
+
+    ERR_LAUNCH_SERVICE_OBSERVER_LIMIT = 2097413,
+
     /**
      * Result (2098000-2098049) Error code refinement INVALID_VALUE.
      */
@@ -1229,6 +1245,11 @@ enum {
      * Result(2099506) for child process not exit or is not created by the current application, or is caller
      */
     ERR_CHECK_CHILD_PROCESS_FAILED = 2099506,
+
+    /**
+     * Result(2099507) for the capability is not supported on the emulator build.
+     */
+    ERR_EMULATOR_NOT_SUPPORTED = 2099507,
 
     /**
      * Native error(3000000) for target bundle not exist.

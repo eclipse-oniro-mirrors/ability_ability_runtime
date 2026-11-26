@@ -351,6 +351,19 @@ public:
         int requestCode = DEFAULT_INVAL_VALUE) override;
 
     /**
+     * Starts a new ability with displayId passthrough, restricted to softbus_service.
+     * Same as StartAbility(want, startOptions) but the displayId==0 -> default-display
+     * substitution in StartAbilityForOptionInner is skipped so the displayId carried in
+     * startOptions is used as-is (e.g. 0 -> display 0).
+     */
+    virtual int StartUIAbilityWithDisplayIdPassthrough(
+        const Want &want,
+        const StartOptions &startOptions,
+        const sptr<IRemoteObject> &callerToken,
+        int32_t userId = DEFAULT_INVAL_VALUE,
+        int requestCode = DEFAULT_INVAL_VALUE) override;
+
+    /**
      * Starts a new ability using the original caller information.
      *
      * @param want the want of the ability to start.
@@ -994,11 +1007,11 @@ public:
         return taskHandler_;
     }
 
-    int32_t GetRfd() const
+    int GetRfd() const
     {
         return rFd_;
     }
-    int32_t GetWfd() const
+    int GetWfd() const
     {
         return wFd_;
     }
@@ -1054,11 +1067,57 @@ public:
      * Kill the process immediately with a specified userId.
      *
      * @param bundleName.
-     * @param userId The user id to kill process for, -1 means use caller's userId.
+     * @param userId The user id to kill process for; -1 (default) means all users of the
+     *        bundle, other values mean only the processes of the specified user.
      * @return Returns ERR_OK on success, others on failure.
      */
     virtual int KillProcessWithUserId(const std::string &bundleName, bool clearPageStack = false,
         int32_t appIndex = -1, const std::string& reason = "Abilityms::KillProcess", int32_t userId = -1) override;
+
+    /**
+     * Force stop the application with a fixed kill id for cli tool, only used by aa force-stop.
+     * The kill id is fixed to REASON_AA_FORCE_STOP on the server side.
+     * Only shell callers or debug tool callers admitted by IsLocalDebugOtherAppsCall /
+     * IsCustomSandboxCall (developer mode + permission, with the cross-user check when an
+     * explicit target user is given) are admitted; SA calls are not exempt.
+     *
+     * @param bundleName bundle name of the application to force stop.
+     * @param reason kill reason text.
+     * @param userId The user id to force stop process for; -1 (default) means all users of
+     *        the bundle, other values mean only the processes of the specified user.
+     * @param exitReason user declared exit reason, normalized to REASON_UNKNOWN when invalid;
+     *        the declared reason lands only when recordPid is a valid -p, other scenarios
+     *        record REASON_NORMAL (the same as pre-change), and the kill id is always
+     *        persisted and obtainable by the app (killReason detail).
+     * @param recordPid record scope, >0 means only the specified pid, others mean all processes.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    virtual int32_t ForceStopProcess(const std::string &bundleName, const std::string &reason, int32_t userId,
+        int32_t exitReason, int32_t recordPid) override;
+
+    /**
+     * @brief Common body of KillProcessWithUserId and ForceStopProcess: kill permission, clone
+     *        resolution, collaborator and keep-alive checks, the force stop exit reason
+     *        report/stamp (right before the kill) and the kill itself.
+     * @param bundleName bundle name of the application to kill.
+     * @param clearPageStack true to also clear mission/page-stack records of the app.
+     * @param appIndex clone application index.
+     * @param reason kill reason string recorded in exit statistics.
+     * @param userId the user id to kill process for; -1 (default) means all users of the
+     *        bundle, other values mean only the processes of the specified user.
+     * @param isForceStop true when called from ForceStopProcess, the exit reason report and the
+     *        kill id/caller stamping run after all gates and right before the kill.
+     * @param recordPid force stop stamping scope, >0 means only the specified pid.
+     * @param exitReason force stop declared exit reason, normalized by the caller.
+     * @param callerPid the pid of the force stop caller, captured at the transaction boundary;
+     *        MUST be provided when isForceStop is true (the appmgr side cannot obtain the real
+     *        caller pid itself), otherwise the kill caller attribution silently degrades to an
+     *        invalid pid.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    int32_t KillProcessWithUserIdInner(const std::string &bundleName, bool clearPageStack, int32_t appIndex,
+        const std::string &reason, int32_t userId, bool isForceStop = false, int32_t recordPid = -1,
+        int32_t exitReason = static_cast<int32_t>(Reason::REASON_UNKNOWN), int32_t callerPid = 0);
 
     /**
      * Uninstall app
@@ -1489,6 +1548,9 @@ public:
         bool isStartAsCaller = false,
         uint32_t skillCallerTokenId = 0);
 
+    void HandlePromotePriorityParam(
+        AbilityRequest &abilityRequest, const Want &want, AppExecFwk::ExtensionAbilityType extensionType);
+
     int RequestModalUIExtensionInner(Want want);
 
     int PreloadUIExtensionAbilityInner(const Want &want, std::string &bundleName,
@@ -1506,7 +1568,8 @@ public:
         uint32_t specifyTokenId = 0,
         bool isImplicit = false,
         bool isCallByShortcut = false,
-        bool isCallByDelayed = false);
+        bool isCallByDelayed = false,
+        bool passthroughDisplayId = false);
 
     int ImplicitStartAbility(
         const Want &want,
@@ -2276,7 +2339,14 @@ public:
     int32_t ExecuteIntentForDistributed(const Want &want, const std::string &srcDeviceId,
         uint64_t requestCode, uint64_t specifiedFullTokenId = 0) override;
     int32_t ExecuteIntentByFunctionCall(uint64_t key, const sptr<IRemoteObject> &callerToken,
-        const std::string &bundleName, const std::string &intentName, const WantParams &wantParam) override;
+        const FunctionCallExecuteParam &param) override;
+
+    ErrCode GetInsightIntentCallerBundleName(int32_t intentId, std::string &callerBundleName) override;
+
+    int32_t RemoveIntentRecord(int32_t intentId) override;
+
+    int32_t PreRegisterIntentRecord(const std::string &bundleName, const std::string &intentName,
+        int32_t &intentId) override;
 
     /**
      * @brief Execute UIAbility foreground intent with specified token id.
@@ -2635,7 +2705,7 @@ public:
 
     int StartUIAbilityForOptionWrap(const Want &want, const StartOptions &options, sptr<IRemoteObject> callerToken,
         bool isPendingWantCaller, int32_t userId, int requestCode, uint32_t callerTokenId = 0, bool isImplicit = false,
-        bool isCallByShortcut = false, bool isCallByDelayed = false);
+        bool isCallByShortcut = false, bool isCallByDelayed = false, bool passthroughDisplayId = false);
 
     /**
      * KillProcessForPermissionUpdate, call KillProcessForPermissionUpdate() through proxy object,
@@ -2944,20 +3014,30 @@ protected:
      */
     void RecordAppExitSignalReason(int32_t pid, int32_t uid, int32_t signal, std::string &bundleName) override;
 
+    /**
+     * Handle the application data cleared notification from the appmgr: route to the
+     * UIAbilityLifecycleManager of the given user to remove the KVStore marks and notify
+     * the window. Called on the appmgr binder callback thread, no AbilityManagerService lock is held.
+     */
+    void NotifyAppDataCleared(int32_t userId, const std::string &bundleName, uint32_t accessTokenId) override;
+
     int32_t GetCollaboratorType(const std::string &codePath) const;
 
     int32_t KillProcessForCollaborator(int32_t collaboratorType, const std::string &bundleName, int32_t userId);
-    
+
     /**
      * Check if Caller is allowed to start AppServiceExtension(Stage).
      *
      * @param abilityRequest, abilityRequest.
      * @param isVerifyAppIdentifierAllowList, isVerifyAppIdentifierAllowList
      * @param isFromConnect, isFromConnect
+     * @param indirectCaller Validated EDM caller identity, or nullptr for the original calling path.
+     * @param callerBundleName Bundle name resolved from the indirect caller's token.
      * @return Returns whether the caller is allowed to start AppServiceExtension.
      */
     int32_t CheckCallAppServiceExtensionPermission(const AbilityRequest &abilityRequest,
-        std::shared_ptr<BaseExtensionRecord> targetService, bool isFromConnect);
+        std::shared_ptr<BaseExtensionRecord> targetService, bool isFromConnect,
+        const IndirectCallerInfo *indirectCaller = nullptr, const std::string &callerBundleName = "");
 
     static void HandleAutoStartupReadyCallback(const char *key, const char *value, void *context);
 
@@ -3034,6 +3114,14 @@ private:
         uint64_t specifiedFullTokenId, bool isDirectBootStartup);
 
     int GetTopAbilityInner(sptr<IRemoteObject> &token, uint64_t displayId, int32_t userId);
+
+    /**
+     * @brief Check the caller of StartAbilityByUIContentSession is the top ability.
+     * @param callerToken caller ability token.
+     * @param sessionInfo the information of UIExtensionContentSession.
+     * @return Returns ERR_OK if the caller is the top ability, others on failure.
+     */
+    int CheckUIContentSessionCaller(const sptr<IRemoteObject> &callerToken, const sptr<SessionInfo> &sessionInfo);
 
     /**
      * @brief Restart app with window preserved via ISession for AppRecovery.
@@ -3151,6 +3239,9 @@ private:
     void ProcessPreStartOptions(AbilityRequest &abilityRequest, const FreeInstallInfo& taskInfo);
     void RemovePreStartSession(const std::string& sessionId);
 
+    int32_t ResolveEdmAppServiceCaller(AppExecFwk::ExtensionAbilityType extensionType,
+        const IndirectCallerInfo *indirectCaller, bool &isEdmAppServiceProxy, std::string &callerBundleName);
+
     int32_t ConnectLocalAbility(
         const Want &want,
         const int32_t userId,
@@ -3219,6 +3310,7 @@ private:
     bool CheckCrossUser(const int32_t userId, AppExecFwk::ExtensionAbilityType extensionType);
     void SendExtensionReport(EventInfo &eventInfo, int32_t errCode, bool isService = false);
     void SendIntentReport(EventInfo &eventInfo, int32_t errCode, const std::string &intentName);
+    void ReportConnectWithInvalidCaller(const std::shared_ptr<EventInfo> &eventInfo);
     /**
      * dumpsys info
      *
@@ -3323,6 +3415,7 @@ private:
     void KillDirectBootApps(int32_t userId);
     void SubscribeUserUnlockedEvent();
     void SubscribeScreenUnlockedEvent();
+
     std::function<void(int32_t)> GetScreenUnlockCallback();
     std::function<void(int32_t)> GetUserScreenUnlockCallback();
     void UnSubscribeScreenUnlockedEvent();
@@ -3410,9 +3503,11 @@ private:
      * Check if Caller is allowed to start ServiceExtension(Stage) or DataShareExtension(Stage).
      *
      * @param abilityRequest, abilityRequest.
+     * @param callerTokenId Validated caller token, or 0 to use the identity in abilityRequest.
      * @return Returns whether the caller is allowed to start ServiceExtension.
      */
-    int CheckCallServiceExtensionPermission(const AbilityRequest &abilityRequest);
+    int CheckCallServiceExtensionPermission(const AbilityRequest &abilityRequest,
+        uint32_t callerTokenId = 0);
 
 #ifdef SUPPORT_AUTO_FILL
     /**
@@ -3630,7 +3725,8 @@ private:
     int32_t CheckRestartAppWant(const AppExecFwk::ElementName &elementName, int32_t appIndex, int32_t userId);
 
     int32_t CheckDebugAssertPermission();
-    bool VerifySameAppOrAppIdentifierAllowListPermission(const AbilityRequest &abilityRequest);
+    bool VerifySameAppOrAppIdentifierAllowListPermission(const AbilityRequest &abilityRequest,
+        const IndirectCallerInfo *indirectCaller = nullptr, const std::string &indirectCallerBundleName = "");
     std::shared_ptr<AbilityDebugDeal> ConnectInitAbilityDebugDeal();
 
     int32_t SetBackgroundCall(const AppExecFwk::RunningProcessInfo &processInfo,
@@ -3871,13 +3967,24 @@ private:
     int32_t SetAppRecoveryFlag(const sptr<IRemoteObject>& token, int flag) override;
     int32_t ExecuteIntentCommon(const sptr<IRemoteObject> &callerToken,
         const std::shared_ptr<InsightIntentExecuteParam> &param, const std::string &callerBundleName,
-        AbilityRuntime::ExecuteIntentCommonOptions &options);
+        AbilityRuntime::ExecuteIntentCommonOptions &options, bool recordAcquired = false);
+    // Resolve the caller ability token carried by the function-call execution
+    // entry (ADR-10). System app / SA: the passed token is used as-is, an absent
+    // token resolves to null. Third-party: the token must be non-null and belong
+    // to the calling uid, otherwise ERR_PERMISSION_DENIED. Only invoked from
+    // ExecuteIntentByFunctionCall (not the pre-check / generic execute paths).
+    int32_t ResolveCallerAbilityToken(const sptr<IRemoteObject> &inToken,
+        sptr<IRemoteObject> &outToken);
     void SetRemoteIntentTimeout(uint64_t insightIntentId);
     // 清理 wantParam 残留意图参数 + 意图候选匹配 + parser.Build 组装执行参数。
     int32_t PrepareFunctionCallParam(const std::string &bundleName, const std::string &intentName,
         const WantParams &wantParam, int32_t callerUserId,
         AbilityRuntime::InsightIntentParamParser::ParseResult &parseResult);
     void HandleTaskIdAttribution(const std::shared_ptr<InsightIntentExecuteParam> &param);
+    // 组装 ExecuteIntentCommonOptions 并派发到 ExecuteIntentCommon。
+    int32_t DispatchFunctionCallExecute(uint64_t key, const sptr<IRemoteObject> &callerToken,
+        const std::string &callerBundleName, const sptr<IRemoteObject> &callerAbilityToken,
+        const AbilityRuntime::InsightIntentParamParser::ParseResult &parseResult);
     void GetCallerUidAndToken(const std::string &bundleName, int32_t userId,
         int32_t &callerUid, uint32_t &accessToken);
     bool IsDmsSameAPP(const AbilityRequest &abilityRequest);
@@ -3916,6 +4023,7 @@ private:
     std::weak_ptr<AbilityManagerService> appSpawnContext_;
     ffrt::mutex appSpawnPipeMutex_;
     ffrt::mutex globalLock_;
+    ffrt::mutex abilityControllerLock_;
     ffrt::mutex bgtaskObserverMutex_;
     ffrt::mutex abilityTokenLock_;
     ffrt::mutex preStartSessionMapLock_;
@@ -3931,8 +4039,8 @@ private:
     ffrt::mutex delayedStartPidsLock_;
     std::unordered_set<int32_t> delayedStartPids_;
 
-    std::mutex prepareTermiationCallbackMutex_;
-    std::map<std::string, sptr<IPrepareTerminateCallback>> prepareTermiationCallbacks_;
+    std::mutex prepareTerminationCallbackMutex_;
+    std::map<std::string, sptr<IPrepareTerminateCallback>> prepareTerminationCallbacks_;
 
     ffrt::mutex remoteTaskHandlesMutex_;
     std::map<uint32_t, std::shared_ptr<ffrt::task_handle>> remoteTaskHandles_;

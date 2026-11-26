@@ -13,14 +13,18 @@
  * limitations under the License.
  */
 #include <gtest/gtest.h>
+#include <climits>
 #include <unistd.h>
 
 #include "ability_manager_service.h"
 #include "app_exit_reason_helper.h"
+#include "bundle_mgr_helper.h"
+#include "bundle_mgr_proxy.h"
 #include "common_extension_manager.h"
 
 #include "global_constant.h"
 #include "hilog_tag_wrapper.h"
+#include "event_report.h"
 #include "insight_intent_db_cache.h"
 #include "insight_intent_execute_manager.h"
 #include "dialog_session_manager.h"
@@ -35,6 +39,7 @@
 #include "start_ability_utils.h"
 #include "sub_managers_helper.h"
 #include "task_mgr/attribution_record.h"
+#include "ui_extension_utils.h"
 #include "../../moduletest/mock/include/mock_ability_scheduler.h"
 
 using namespace testing;
@@ -70,6 +75,94 @@ public:
     void TearDown();
     std::shared_ptr<AbilityRecord> MockAbilityRecord(AbilityType);
     sptr<Token> MockToken(AbilityType);
+};
+
+class AppServiceBundleManager : public AppExecFwk::BundleMgrProxy {
+public:
+    AppServiceBundleManager() : BundleMgrProxy(nullptr) {}
+
+    ErrCode QueryExtensionAbilityInfoOptimal(const Want &, const int32_t &, const int32_t &,
+        AppExecFwk::ExtensionAbilityInfo &info) override
+    {
+        info = extensionInfo_;
+        return ERR_OK;
+    }
+
+    AppExecFwk::ExtensionAbilityInfo extensionInfo_;
+};
+
+class AppServiceConnectTest : public testing::Test {
+public:
+    static constexpr uint32_t CALLER_TOKEN = 111;
+    static constexpr uint32_t TARGET_TOKEN = 222;
+    static constexpr int32_t TARGET_USER = 100;
+    static constexpr int32_t CALLER_UID = 20001001;
+    static constexpr int32_t TARGET_UID = 20001002;
+    static constexpr int32_t callerPid = 123;
+    static constexpr char targetBundle[] = "com.example.appservice.target";
+
+    void SetUp() override
+    {
+        savedStatus_ = MyStatus::GetInstance();
+        auto &status = MyStatus::GetInstance();
+        status = MyStatus();
+        status.ipcGetCallingUid_ = EDM_SA_UID;
+        status.atkGetHapTokenInfo_ = ERR_OK;
+        status.atkHapTokenInfo_.bundleName = "com.example.appservice.caller";
+        status.arGetAbilityRecord_ = nullptr;
+        service_ = std::make_shared<AbilityManagerService>();
+        service_->isParamStartAbilityEnable_ = false;
+        service_->interceptorExecuter_ = std::make_shared<AbilityInterceptorExecuter>();
+        service_->subManagersHelper_ = std::make_shared<SubManagersHelper>(nullptr, nullptr);
+        service_->subManagersHelper_->currentCommonExtensionManager_ =
+            std::make_shared<CommonExtensionManager>(TARGET_USER);
+        helper_ = DelayedSingleton<AppExecFwk::BundleMgrHelper>::GetInstance();
+        ASSERT_NE(helper_, nullptr);
+        savedBundleMgr_ = helper_->bundleMgr_;
+        bundleMgr_ = sptr<AppServiceBundleManager>::MakeSptr();
+        auto &info = bundleMgr_->extensionInfo_;
+        info.type = AppExecFwk::ExtensionAbilityType::APP_SERVICE;
+        info.name = "AppService";
+        info.bundleName = targetBundle;
+        info.moduleName = "entry";
+        info.permissions = {"ohos.permission.TEST_APP_SERVICE_ACCESS"};
+        info.applicationInfo.name = "target";
+        info.applicationInfo.bundleName = targetBundle;
+        info.applicationInfo.uid = TARGET_UID;
+        info.applicationInfo.accessTokenId = TARGET_TOKEN;
+        helper_->bundleMgr_ = bundleMgr_;
+        identity_ = std::make_shared<IndirectCallerInfo>();
+        identity_->tokenId = CALLER_TOKEN;
+        identity_->callerUid = CALLER_UID;
+        identity_->callerPid = callerPid;
+        want_.SetElementName(targetBundle, "AppService");
+        connection_ = sptr<InsightIntentExecuteConnection>::MakeSptr();
+    }
+
+    void TearDown() override
+    {
+        if (helper_ != nullptr) {
+            helper_->bundleMgr_ = savedBundleMgr_;
+        }
+        service_.reset();
+        MyStatus::GetInstance() = savedStatus_;
+    }
+
+    int Connect(int32_t userId = TARGET_USER,
+        AppExecFwk::ExtensionAbilityType type = AppExecFwk::ExtensionAbilityType::APP_SERVICE)
+    {
+        return service_->ConnectLocalAbility(want_, userId, connection_, nullptr, type,
+            nullptr, true, nullptr, 0, 0, identity_);
+    }
+
+    MyStatus savedStatus_;
+    std::shared_ptr<AbilityManagerService> service_;
+    std::shared_ptr<AppExecFwk::BundleMgrHelper> helper_;
+    sptr<AppExecFwk::IBundleMgr> savedBundleMgr_;
+    sptr<AppServiceBundleManager> bundleMgr_;
+    std::shared_ptr<IndirectCallerInfo> identity_;
+    sptr<InsightIntentExecuteConnection> connection_;
+    Want want_;
 };
 
 class MockISAInterceptor : public AbilityRuntime::ISAInterceptor {
@@ -150,6 +243,85 @@ HWTEST_F(AbilityManagerServiceThirteenthTest, ConnectAbilityCommon_001, TestSize
     EXPECT_TRUE(status.fimConnectLocalDeviceId_.empty());
 }
 #endif // SUPPORT_RECORDER_DSOFTBUS
+
+/*
+ * Feature: AbilityManagerService
+ * Name: ReportConnectWithInvalidCaller_001
+ * Function: ReportConnectWithInvalidCaller
+ * SubFunction: NA
+ * FunctionPoints: Verify caller info is populated when reporting an invalid(stale) caller context.
+ */
+HWTEST_F(AbilityManagerServiceThirteenthTest, ReportConnectWithInvalidCaller_001, TestSize.Level1)
+{
+    auto &status = MyStatus::GetInstance();
+    status.ipcGetCallingUid_ = 2333;
+
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs, nullptr);
+    auto eventInfo = std::make_shared<EventInfo>();
+    ASSERT_NE(eventInfo, nullptr);
+    eventInfo->bundleName = "com.test.target";
+    eventInfo->abilityName = "TargetExtAbility";
+
+    abilityMs->ReportConnectWithInvalidCaller(eventInfo);
+
+    EXPECT_EQ(eventInfo->callerUid, 2333);
+    EXPECT_EQ(eventInfo->callerPid, 2333);
+    EXPECT_EQ(eventInfo->errReason, "connect with invalid(stale) caller token");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Name: ReportConnectWithInvalidCaller_002
+ * Function: ReportConnectWithInvalidCaller
+ * SubFunction: NA
+ * FunctionPoints: Verify null eventInfo is guarded and does not crash.
+ */
+HWTEST_F(AbilityManagerServiceThirteenthTest, ReportConnectWithInvalidCaller_002, TestSize.Level1)
+{
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs, nullptr);
+
+    abilityMs->ReportConnectWithInvalidCaller(nullptr);
+
+    EXPECT_TRUE(true);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Name: ConnectAbilityCommon_InvalidCaller_ReportOnly_001
+ * Function: ConnectAbilityCommon
+ * SubFunction: ReportConnectWithInvalidCaller
+ * FunctionPoints: Verify ConnectAbilityCommon reports an invalid caller context without blocking
+ *   the connection (unlike StartAbility which returns ERR_APP_CONTROLLED for an invalid caller).
+ */
+HWTEST_F(AbilityManagerServiceThirteenthTest, ConnectAbilityCommon_InvalidCaller_ReportOnly_001, TestSize.Level1)
+{
+    auto &status = MyStatus::GetInstance();
+    bool savedTokenFlag = status.smhVerificationAllToken_;
+    status.smhVerificationAllToken_ = false;
+    status.perJudgeCallerIsAllowedToUseSystemAPI_ = true;
+
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs, nullptr);
+    abilityMs->interceptorExecuter_ = std::make_shared<AbilityInterceptorExecuter>();
+
+    Want want;
+    ElementName element("", "com.test.demo", "MainAbility");
+    want.SetElement(element);
+    auto connect = sptr<InsightIntentExecuteConnection>::MakeSptr();
+    auto callerToken = MockToken(AbilityType::PAGE);
+    ASSERT_NE(callerToken, nullptr);
+
+    auto ret = abilityMs->ConnectAbilityCommon(
+        want, connect, callerToken, ExtensionAbilityType::SERVICE, DEFAULT_INVAL_VALUE, false);
+    // "report only, not blocking": must not return the caller-validity blocking codes
+    // that StartAbility(2097204)/ConnectUIExtensionAbility(2097205) return for an invalid caller.
+    EXPECT_NE(ret, ERR_APP_CONTROLLED);
+    EXPECT_NE(ret, ERR_INVALID_CALLER);
+
+    status.smhVerificationAllToken_ = savedTokenFlag;
+}
 
 /*
  * Feature: AbilityManagerService
@@ -3555,7 +3727,18 @@ HWTEST_F(AbilityManagerServiceThirteenthTest, OnStartTest_001, TestSize.Level1)
     auto abilityManagerService = std::make_shared<AbilityManagerService>();
     EXPECT_NE(abilityManagerService, nullptr);
     abilityManagerService->OnStart();
-    EXPECT_EQ(abilityManagerService->QueryServiceState(), ServiceRunningState::STATE_RUNNING);
+    // Publish() may succeed or fail depending on the test environment.
+    // Success keeps STATE_RUNNING with instance_ retained; failure rolls
+    // the state back to STATE_NOT_START and clears instance_. Both outcomes
+    // are valid, so assert the state stays consistent with the publish
+    // result and that Init() completed.
+    auto state = abilityManagerService->QueryServiceState();
+    if (state == ServiceRunningState::STATE_RUNNING) {
+        EXPECT_NE(AbilityManagerService::instance_, nullptr);
+    } else {
+        EXPECT_EQ(state, ServiceRunningState::STATE_NOT_START);
+        EXPECT_EQ(AbilityManagerService::instance_, nullptr);
+    }
 
     TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceThirteenthTest OnStartTest_001 end");
 }
@@ -3577,7 +3760,18 @@ HWTEST_F(AbilityManagerServiceThirteenthTest, OnStartTest_002, TestSize.Level1)
     abilityManagerService->subManagersHelper_ = std::make_shared<SubManagersHelper>(taskHandler, eventHandler);
     EXPECT_NE(abilityManagerService->subManagersHelper_, nullptr);
     abilityManagerService->OnStart();
-    EXPECT_EQ(abilityManagerService->QueryServiceState(), ServiceRunningState::STATE_RUNNING);
+    // Publish() may succeed or fail depending on the test environment.
+    // Success keeps STATE_RUNNING with instance_ retained; failure rolls
+    // the state back to STATE_NOT_START and clears instance_. Both outcomes
+    // are valid, so assert the state stays consistent with the publish
+    // result and that Init() completed.
+    auto state = abilityManagerService->QueryServiceState();
+    if (state == ServiceRunningState::STATE_RUNNING) {
+        EXPECT_NE(AbilityManagerService::instance_, nullptr);
+    } else {
+        EXPECT_EQ(state, ServiceRunningState::STATE_NOT_START);
+        EXPECT_EQ(AbilityManagerService::instance_, nullptr);
+    }
 
     TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceThirteenthTest OnStartTest_002 end");
 }
@@ -3593,6 +3787,7 @@ HWTEST_F(AbilityManagerServiceThirteenthTest, RegisterSAInterceptor_001, TestSiz
     ASSERT_NE(interceptor, nullptr);
     auto abilityManagerService = std::make_shared<AbilityManagerService>();
     ASSERT_NE(abilityManagerService, nullptr);
+    MyStatus::GetInstance().permPermission_ = 0;
     auto result = abilityManagerService->RegisterSAInterceptor(interceptor);
     EXPECT_EQ(result, CHECK_PERMISSION_FAILED);
 }
@@ -3625,6 +3820,7 @@ HWTEST_F(AbilityManagerServiceThirteenthTest, RegisterSAInterceptor_003, TestSiz
     auto abilityManagerService = std::make_shared<AbilityManagerService>();
     ASSERT_NE(abilityManagerService, nullptr);
     MyStatus::GetInstance().ipcGetCallingUid_ = ERECT_SAFE_UID;
+    MyStatus::GetInstance().permPermission_ = 0;
     auto result = abilityManagerService->RegisterSAInterceptor(interceptor);
     EXPECT_EQ(result, ERR_OK);
 }
@@ -3640,6 +3836,7 @@ HWTEST_F(AbilityManagerServiceThirteenthTest, UnregisterSAInterceptor_001, TestS
     ASSERT_NE(interceptor, nullptr);
     auto abilityManagerService = std::make_shared<AbilityManagerService>();
     ASSERT_NE(abilityManagerService, nullptr);
+    MyStatus::GetInstance().permPermission_ = 0;
     auto result = abilityManagerService->UnregisterSAInterceptor(interceptor->AsObject());
     EXPECT_EQ(result, CHECK_PERMISSION_FAILED);
 }
@@ -3658,6 +3855,93 @@ HWTEST_F(AbilityManagerServiceThirteenthTest, UnregisterSAInterceptor_002, TestS
     MyStatus::GetInstance().ipcGetCallingUid_ = TASKMGR_UID;
     auto result = abilityManagerService->UnregisterSAInterceptor(interceptor->AsObject());
     EXPECT_EQ(result, ERR_NULL_SA_INTERCEPTOR_EXECUTER);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: RegisterSAInterceptor
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService RegisterSAInterceptor
+ */
+HWTEST_F(AbilityManagerServiceThirteenthTest, RegisterSAInterceptor_004, TestSize.Level1) {
+    sptr<AbilityRuntime::ISAInterceptor> interceptor = new (std::nothrow) MockISAInterceptor();
+    ASSERT_NE(interceptor, nullptr);
+    auto abilityManagerService = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityManagerService, nullptr);
+    MyStatus::GetInstance().ipcGetCallingUid_ = 1;
+    MyStatus::GetInstance().permPermission_ = 1;
+    auto result = abilityManagerService->RegisterSAInterceptor(interceptor);
+    EXPECT_EQ(result, ERR_OK);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: UnregisterSAInterceptor
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService UnregisterSAInterceptor
+ */
+HWTEST_F(AbilityManagerServiceThirteenthTest, UnregisterSAInterceptor_003, TestSize.Level1) {
+    sptr<AbilityRuntime::ISAInterceptor> interceptor = new (std::nothrow) MockISAInterceptor();
+    ASSERT_NE(interceptor, nullptr);
+    auto abilityManagerService = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityManagerService, nullptr);
+    MyStatus::GetInstance().ipcGetCallingUid_ = 1;
+    MyStatus::GetInstance().permPermission_ = 1;
+    auto result = abilityManagerService->UnregisterSAInterceptor(interceptor->AsObject());
+    EXPECT_EQ(result, ERR_NULL_SA_INTERCEPTOR_EXECUTER);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: UnregisterSAInterceptor
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService UnregisterSAInterceptor
+ */
+HWTEST_F(AbilityManagerServiceThirteenthTest, UnregisterSAInterceptor_004, TestSize.Level1) {
+    sptr<AbilityRuntime::ISAInterceptor> interceptor = new (std::nothrow) MockISAInterceptor();
+    ASSERT_NE(interceptor, nullptr);
+    auto abilityManagerService = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityManagerService, nullptr);
+    MyStatus::GetInstance().ipcGetCallingUid_ = TASKMGR_UID;
+    MyStatus::GetInstance().permPermission_ = 0;
+    auto result = abilityManagerService->UnregisterSAInterceptor(interceptor->AsObject());
+    EXPECT_EQ(result, ERR_NULL_SA_INTERCEPTOR_EXECUTER);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: RegisterSAInterceptor
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService RegisterSAInterceptor
+ */
+HWTEST_F(AbilityManagerServiceThirteenthTest, RegisterSAInterceptor_005, TestSize.Level1) {
+    sptr<AbilityRuntime::ISAInterceptor> interceptor = new (std::nothrow) MockISAInterceptor();
+    ASSERT_NE(interceptor, nullptr);
+    auto abilityManagerService = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityManagerService, nullptr);
+    MyStatus::GetInstance().ipcGetCallingUid_ = 1;
+    MyStatus::GetInstance().permPermission_ = 2;
+    auto result = abilityManagerService->RegisterSAInterceptor(interceptor);
+    EXPECT_EQ(result, CHECK_PERMISSION_FAILED);
+    MyStatus::GetInstance().permPermission_ = 1;
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: UnregisterSAInterceptor
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService UnregisterSAInterceptor
+ */
+HWTEST_F(AbilityManagerServiceThirteenthTest, UnregisterSAInterceptor_005, TestSize.Level1) {
+    sptr<AbilityRuntime::ISAInterceptor> interceptor = new (std::nothrow) MockISAInterceptor();
+    ASSERT_NE(interceptor, nullptr);
+    auto abilityManagerService = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityManagerService, nullptr);
+    MyStatus::GetInstance().ipcGetCallingUid_ = 1;
+    MyStatus::GetInstance().permPermission_ = 2;
+    auto result = abilityManagerService->UnregisterSAInterceptor(interceptor->AsObject());
+    EXPECT_EQ(result, CHECK_PERMISSION_FAILED);
+    MyStatus::GetInstance().permPermission_ = 1;
 }
 
 /*
@@ -6420,6 +6704,275 @@ HWTEST_F(AbilityManagerServiceThirteenthTest, SkillExecuteAttribution_ColdAttach
     EXPECT_EQ(manager->ExecuteSkillDone(requestCode, ERR_OK, result, SKILL_TEST_TARGET_BUNDLE), ERR_OK);
     EXPECT_EQ(status.asUnregisterManagedCount_, 1);
     EXPECT_EQ(status.asUnregisterManagedAttributionId_, SKILL_TEST_ATTRIBUTION_ID);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: ConnectLocalAbility
+ * FunctionPoints: The EDM connection rejects an unresolved application identity before querying its target.
+ */
+HWTEST_F(AppServiceConnectTest, CallerIdentity_001, TestSize.Level1)
+{
+    auto &status = MyStatus::GetInstance();
+    status.atkGetHapTokenInfo_ = -1;
+    identity_->tokenId = 0;
+    EXPECT_EQ(ERR_INVALID_CALLER, Connect());
+    EXPECT_EQ(0U, status.atkQueriedTokenId_);
+    identity_->tokenId = CALLER_TOKEN;
+    EXPECT_EQ(ERR_INVALID_CALLER, Connect());
+    EXPECT_EQ(CALLER_TOKEN, status.atkQueriedTokenId_);
+}
+
+namespace {
+constexpr char DATA_CLEARED_TEST_BUNDLE[] = "com.test.datacleared";
+constexpr uint32_t DATA_CLEARED_TEST_TOKEN_ID = 123456;
+constexpr int32_t DATA_CLEARED_TEST_USER_ID = 100;
+}
+
+class TestDataClearedCallbackHost : public AppExecFwk::AppStateCallbackHost {
+public:
+    void NotifyAppDataCleared(int32_t userId, const std::string &bundleName, uint32_t accessTokenId) override
+    {
+        called_ = true;
+        userId_ = userId;
+        bundleName_ = bundleName;
+        accessTokenId_ = accessTokenId;
+    }
+
+    void Reset()
+    {
+        called_ = false;
+        userId_ = -1;
+        bundleName_ = "";
+        accessTokenId_ = 0;
+    }
+
+    bool called_ = false;
+    int32_t userId_ = -1;
+    std::string bundleName_ = "";
+    uint32_t accessTokenId_ = 0;
+};
+
+/*
+ * Feature: AbilityManagerService
+ * Name: NotifyAppDataCleared_001
+ * Function: NotifyAppDataCleared
+ * SubFunction: NA
+ * FunctionPoints: Verify the notification routes to the manager of the user and invokes
+ *                 HandleAppDataCleared.
+ */
+HWTEST_F(AbilityManagerServiceThirteenthTest, NotifyAppDataCleared_001, TestSize.Level1)
+{
+    auto &status = MyStatus::GetInstance();
+    status.ualmHandleAppDataClearedCalled_ = false;
+    status.ualmHandleAppDataClearedBundle_ = "";
+    status.ualmHandleAppDataClearedTokenId_ = 0;
+    status.smhGetUIAbilityManagerByUserId_ = true;
+
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs, nullptr);
+    abilityMs->subManagersHelper_ = std::make_shared<SubManagersHelper>(nullptr, nullptr);
+    ASSERT_NE(abilityMs->subManagersHelper_, nullptr);
+    abilityMs->subManagersHelper_->currentUIAbilityManager_ = std::make_shared<UIAbilityLifecycleManager>(
+        DATA_CLEARED_TEST_USER_ID);
+
+    abilityMs->NotifyAppDataCleared(DATA_CLEARED_TEST_USER_ID, DATA_CLEARED_TEST_BUNDLE,
+        DATA_CLEARED_TEST_TOKEN_ID);
+    EXPECT_TRUE(status.ualmHandleAppDataClearedCalled_);
+    EXPECT_EQ(status.ualmHandleAppDataClearedBundle_, DATA_CLEARED_TEST_BUNDLE);
+    EXPECT_EQ(status.ualmHandleAppDataClearedTokenId_, DATA_CLEARED_TEST_TOKEN_ID);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: ConnectLocalAbility
+ * FunctionPoints: Other requests retain the cross-user restriction; EDM AppService requires a caller identity.
+ */
+HWTEST_F(AppServiceConnectTest, ProxyScope_001, TestSize.Level1)
+{
+    auto &status = MyStatus::GetInstance();
+    status.ipcGetCallingUid_ = 1;
+    EXPECT_EQ(ERR_CROSS_USER, Connect(INT_MAX));
+    EXPECT_EQ(0U, status.atkQueriedTokenId_);
+    status.ipcGetCallingUid_ = EDM_SA_UID;
+    EXPECT_EQ(ERR_CROSS_USER, Connect(INT_MAX, AppExecFwk::ExtensionAbilityType::UI_SERVICE));
+    EXPECT_EQ(0U, status.atkQueriedTokenId_);
+    identity_.reset();
+    EXPECT_EQ(ERR_INVALID_CALLER, Connect(INT_MAX));
+    EXPECT_EQ(ERR_INVALID_CALLER, Connect(0));
+    EXPECT_EQ(0U, status.atkQueriedTokenId_);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: ConnectLocalAbility
+ * FunctionPoints: An EDM AppService request cannot resolve to another extension type.
+ */
+HWTEST_F(AppServiceConnectTest, TargetType_001, TestSize.Level1)
+{
+    bundleMgr_->extensionInfo_.type = AppExecFwk::ExtensionAbilityType::SERVICE;
+    EXPECT_EQ(ERR_WRONG_INTERFACE_CALL, Connect());
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: ConnectLocalAbility
+ * FunctionPoints: Target permissions are checked with the represented application token rather than the SA token.
+ */
+HWTEST_F(AppServiceConnectTest, TargetPermission_001, TestSize.Level1)
+{
+    // A resolved parent HAP token must not replace the original caller token for authorization.
+    MyStatus::GetInstance().atkHapTokenInfo_.tokenID = TARGET_TOKEN;
+    EXPECT_EQ(ERR_STATIC_CFG_PERMISSION, Connect());
+    EXPECT_EQ(CALLER_TOKEN, MyStatus::GetInstance().atkVerifiedTokenId_);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: ConnectLocalAbility
+ * FunctionPoints: An authorized represented application reaches the subsequent component permission check.
+ */
+HWTEST_F(AppServiceConnectTest, TargetPermission_002, TestSize.Level1)
+{
+    MyStatus::GetInstance().atkVerifyAccessToken_ = ERR_OK;
+    // The existing service-permission mock returns permPermission_ (1).
+    EXPECT_EQ(1, Connect());
+    EXPECT_EQ(CALLER_TOKEN, MyStatus::GetInstance().atkVerifiedTokenId_);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: ConnectLocalAbility
+ * FunctionPoints: The existing same-token static-permission exemption also applies to the represented application.
+ */
+HWTEST_F(AppServiceConnectTest, SameApplication_001, TestSize.Level1)
+{
+    bundleMgr_->extensionInfo_.applicationInfo.accessTokenId = CALLER_TOKEN;
+    EXPECT_EQ(1, Connect());
+    EXPECT_EQ(0U, MyStatus::GetInstance().atkVerifiedTokenId_);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: ConnectLocalAbility
+ * FunctionPoints: A different SA retains its original same-user permission path even with an indirect identity.
+ */
+HWTEST_F(AppServiceConnectTest, ExistingCaller_001, TestSize.Level1)
+{
+    auto &status = MyStatus::GetInstance();
+    status.ipcGetCallingUid_ = 1;
+    EXPECT_EQ(1, Connect(0));
+    EXPECT_EQ(0U, status.atkQueriedTokenId_);
+    EXPECT_EQ(0U, status.atkVerifiedTokenId_);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Name: NotifyAppDataCleared_002
+ * Function: NotifyAppDataCleared
+ * SubFunction: NA
+ * FunctionPoints: Verify the notification with no manager of the user does not invoke
+ *                 HandleAppDataCleared and does not crash.
+ */
+HWTEST_F(AbilityManagerServiceThirteenthTest, NotifyAppDataCleared_002, TestSize.Level1)
+{
+    auto &status = MyStatus::GetInstance();
+    status.ualmHandleAppDataClearedCalled_ = false;
+
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs, nullptr);
+    // No subManagersHelper_ is set: the routing finds no manager for the user.
+    abilityMs->NotifyAppDataCleared(DATA_CLEARED_TEST_USER_ID, DATA_CLEARED_TEST_BUNDLE,
+        DATA_CLEARED_TEST_TOKEN_ID);
+    EXPECT_FALSE(status.ualmHandleAppDataClearedCalled_);
+}
+
+/*
+ * Feature: AppStateCallbackHost
+ * Name: HandleNotifyAppDataCleared_001
+ * Function: HandleNotifyAppDataCleared
+ * SubFunction: NA
+ * FunctionPoints: Verify the host deserializes a valid parcel and dispatches to
+ *                 NotifyAppDataCleared with the parsed values.
+ */
+HWTEST_F(AbilityManagerServiceThirteenthTest, HandleNotifyAppDataCleared_001, TestSize.Level1)
+{
+    TestDataClearedCallbackHost host;
+    MessageParcel data;
+    MessageParcel reply;
+    ASSERT_TRUE(data.WriteInt32(DATA_CLEARED_TEST_USER_ID));
+    ASSERT_TRUE(data.WriteString(DATA_CLEARED_TEST_BUNDLE));
+    ASSERT_TRUE(data.WriteUint32(DATA_CLEARED_TEST_TOKEN_ID));
+
+    auto result = host.HandleNotifyAppDataCleared(data, reply);
+    EXPECT_EQ(result, NO_ERROR);
+    EXPECT_TRUE(host.called_);
+    EXPECT_EQ(host.userId_, DATA_CLEARED_TEST_USER_ID);
+    EXPECT_EQ(host.bundleName_, DATA_CLEARED_TEST_BUNDLE);
+    EXPECT_EQ(host.accessTokenId_, DATA_CLEARED_TEST_TOKEN_ID);
+}
+
+/*
+ * Feature: AppStateCallbackHost
+ * Name: HandleNotifyAppDataCleared_002
+ * Function: HandleNotifyAppDataCleared
+ * SubFunction: NA
+ * FunctionPoints: Verify the host rejects an invalid userId and does not dispatch.
+ */
+HWTEST_F(AbilityManagerServiceThirteenthTest, HandleNotifyAppDataCleared_002, TestSize.Level1)
+{
+    TestDataClearedCallbackHost host;
+    MessageParcel data;
+    MessageParcel reply;
+    ASSERT_TRUE(data.WriteInt32(-1));
+    ASSERT_TRUE(data.WriteString(DATA_CLEARED_TEST_BUNDLE));
+    ASSERT_TRUE(data.WriteUint32(DATA_CLEARED_TEST_TOKEN_ID));
+
+    auto result = host.HandleNotifyAppDataCleared(data, reply);
+    EXPECT_EQ(result, ERR_INVALID_VALUE);
+    EXPECT_FALSE(host.called_);
+}
+
+/*
+ * Feature: AppStateCallbackHost
+ * Name: HandleNotifyAppDataCleared_003
+ * Function: HandleNotifyAppDataCleared
+ * SubFunction: NA
+ * FunctionPoints: Verify the host rejects an empty bundleName and does not dispatch.
+ */
+HWTEST_F(AbilityManagerServiceThirteenthTest, HandleNotifyAppDataCleared_003, TestSize.Level1)
+{
+    TestDataClearedCallbackHost host;
+    MessageParcel data;
+    MessageParcel reply;
+    ASSERT_TRUE(data.WriteInt32(DATA_CLEARED_TEST_USER_ID));
+    ASSERT_TRUE(data.WriteString(""));
+    ASSERT_TRUE(data.WriteUint32(DATA_CLEARED_TEST_TOKEN_ID));
+
+    auto result = host.HandleNotifyAppDataCleared(data, reply);
+    EXPECT_EQ(result, ERR_INVALID_VALUE);
+    EXPECT_FALSE(host.called_);
+}
+
+/*
+ * Feature: AppStateCallbackHost
+ * Name: HandleNotifyAppDataCleared_004
+ * Function: HandleNotifyAppDataCleared
+ * SubFunction: NA
+ * FunctionPoints: Verify the host rejects a zero accessTokenId and does not dispatch.
+ */
+HWTEST_F(AbilityManagerServiceThirteenthTest, HandleNotifyAppDataCleared_004, TestSize.Level1)
+{
+    TestDataClearedCallbackHost host;
+    MessageParcel data;
+    MessageParcel reply;
+    ASSERT_TRUE(data.WriteInt32(DATA_CLEARED_TEST_USER_ID));
+    ASSERT_TRUE(data.WriteString(DATA_CLEARED_TEST_BUNDLE));
+    ASSERT_TRUE(data.WriteUint32(0));
+
+    auto result = host.HandleNotifyAppDataCleared(data, reply);
+    EXPECT_EQ(result, ERR_INVALID_VALUE);
+    EXPECT_FALSE(host.called_);
 }
 
 } // namespace AAFwk

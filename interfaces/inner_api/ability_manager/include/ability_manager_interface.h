@@ -41,6 +41,7 @@
 #include "iacquire_share_data_callback_interface.h"
 #include "insight_intent/insight_intent_execute_param.h"
 #include "insight_intent/insight_intent_execute_lite_param.h"
+#include "insight_intent/function_call_execute_param.h"
 #include "insight_intent/insight_intent_execute_result.h"
 #include "skill/skill_execute_param.h"
 #include "skill/skill_execute_result.h"
@@ -103,6 +104,7 @@ using KeepAliveInfo = AbilityRuntime::KeepAliveInfo;
 using AutoStartupInfo = AbilityRuntime::AutoStartupInfo;
 using InsightIntentExecuteParam = AppExecFwk::InsightIntentExecuteParam;
 using InsightIntentExecuteLiteParam = AppExecFwk::InsightIntentExecuteLiteParam;
+using FunctionCallExecuteParam = AppExecFwk::FunctionCallExecuteParam;
 using InsightIntentExecuteResult = AppExecFwk::InsightIntentExecuteResult;
 using InsightIntentQueryParam = AppExecFwk::InsightIntentQueryParam;
 using SkillExecuteParam = AppExecFwk::SkillExecuteParam;
@@ -316,6 +318,31 @@ public:
         const sptr<IRemoteObject> &callerToken,
         int32_t userId = DEFAULT_INVAL_VALUE,
         int requestCode = DEFAULT_INVAL_VALUE) = 0;
+
+    /**
+     * Starts a new ability with specific start options, restricted to softbus_service.
+     *
+     * The displayId carried in startOptions is passed through unchanged (no processing).
+     * On the service side the caller uid must be SOFTBUS_SERVICE_UID, otherwise
+     * ERR_PERMISSION_DENIED is returned; the request then reuses the existing
+     * StartAbility(want, startOptions, ...) path (i.e. StartAbilityForOptionInner).
+     *
+     * @param want the want of the ability to start.
+     * @param startOptions Indicates the options used to start (displayId is transparent).
+     * @param callerToken caller ability token.
+     * @param userId Designation User ID.
+     * @param requestCode the resultCode of the ability to start.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    virtual int StartUIAbilityWithDisplayIdPassthrough(
+        const Want &want,
+        const StartOptions &startOptions,
+        const sptr<IRemoteObject> &callerToken,
+        int32_t userId = DEFAULT_INVAL_VALUE,
+        int requestCode = DEFAULT_INVAL_VALUE)
+    {
+        return 0;
+    }
 
     /**
      * Starts a new ability using the original caller information.
@@ -1021,7 +1048,8 @@ public:
      * Kill the process immediately with a specified userId.
      *
      * @param bundleName.
-     * @param userId The user id to kill process for, -1 means use caller's userId.
+     * @param userId The user id to kill process for; -1 (default) means all users of the
+     *        bundle, other values mean only the processes of the specified user.
      * @return Returns ERR_OK on success, others on failure.
      */
     virtual int KillProcessWithUserId(const std::string &bundleName, bool clearPageStack = false,
@@ -1040,6 +1068,27 @@ public:
      */
     virtual int32_t KillCollaboratorProcess(int32_t collaboratorType,
         const std::string &bundleName, int32_t userId)
+    {
+        return 0;
+    }
+
+    /**
+     * Force stop the application with a fixed kill id for cli tool, only used by aa force-stop.
+     * The kill id is fixed to REASON_AA_FORCE_STOP on the server side and cannot be forged by callers.
+     * Only shell callers or debug tool callers admitted by IsLocalDebugOtherAppsCall /
+     * IsCustomSandboxCall (developer mode + permission, with the cross-user check when an
+     * explicit target user is given) are admitted; SA calls are not exempt.
+     *
+     * @param bundleName bundle name of the application to force stop.
+     * @param reason kill reason text, recorded to the kill reason of the process record.
+     * @param userId The user id to force stop process for; -1 (default) means all users of
+     *        the bundle, other values mean only the processes of the specified user.
+     * @param exitReason user declared exit reason, invalid value is normalized to REASON_UNKNOWN.
+     * @param recordPid record scope, >0 means only the specified pid, others mean all processes of the bundle.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    virtual int32_t ForceStopProcess(const std::string &bundleName, const std::string &reason, int32_t userId = -1,
+        int32_t exitReason = static_cast<int32_t>(Reason::REASON_UNKNOWN), int32_t recordPid = -1)
     {
         return 0;
     }
@@ -2105,15 +2154,72 @@ public:
       *
       * @param key The callback key for result notification.
       * @param callerToken The caller ability token.
-      * @param bundleName The target bundle name.
-      * @param intentName The insight intent name.
-      * @param wantParam The execution arguments.
+      * @param param The function-call execution parameters (target bundle/intent,
+      *              business arguments, the caller ability token and the
+      *              pre-registered execute record id).
       * @return Returns ERR_OK on success, others on failure.
       */
     virtual int32_t ExecuteIntentByFunctionCall(uint64_t key, const sptr<IRemoteObject> &callerToken,
-        const std::string &bundleName, const std::string &intentName, const WantParams &wantParam)
+        const FunctionCallExecuteParam &param)
     {
         return 0;
+    }
+
+    /**
+     * @brief Query the caller bundle name of the insight intent execution
+     *        identified by the given intent id.
+     *
+     * The record must be live (PENDING_CONSENT / EXECUTING). Used by the
+     * privacy-center consent path to identify who originated a given agent
+     * invocation. Only system applications and SA are allowed to query.
+     *
+     * @param intentId The insight intent execute id to query.
+     * @param callerBundleName Output caller bundle name of the live record.
+     * @return Returns ERR_OK on success; ERR_CODE_INVALID_ID when the intent id
+     *         does not belong to a live insight intent call; ERR_NOT_SYSTEM_APP
+     *         when the caller is neither a system app nor an SA; INNER_ERR on
+     *         service errors.
+     */
+    virtual ErrCode GetInsightIntentCallerBundleName(int32_t intentId, std::string &callerBundleName)
+    {
+        return ERR_INVALID_VALUE;
+    }
+
+    /**
+     * @brief Remove the pre-registered execute record identified by intentId.
+     *
+     * System apps / SA may remove any record; a third-party caller only the one it
+     * pre-registered (caller token id must match the calling token).
+     *
+     * @param intentId The insight intent execute id to remove.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    virtual int32_t RemoveIntentRecord(int32_t intentId)
+    {
+        return ERR_OK;
+    }
+
+    /**
+     * @brief Authorization pre-check and record pre-registration for the
+     *        invokePublicFunction caller. It runs the third-party gate (exported
+     *        visibility + ACCESS_PUBLIC_FUNCTION) so an unauthorized or
+     *        invisible target fails before the consent dialog is mounted
+     *        (anti-dialog-bombing), then pre-registers an insight-intent execute
+     *        record (PENDING_CONSENT) so the consent dialog can resolve the
+     *        invoking bundle through GetInsightIntentCallerBundleName.
+     *
+     * @param bundleName The target function namespace (target bundle name).
+     * @param intentName The target insight intent (function) name.
+     * @param intentId Output execute record id for the pre-registered invocation;
+     *                 valid (non-zero) only when ERR_OK is returned.
+     * @return Returns ERR_OK on success, INTENT_NOT_EXIST when the target is
+     *         missing or not open to third-party callers, ERR_PERMISSION_DENIED
+     *         when ACCESS_PUBLIC_FUNCTION is absent.
+     */
+    virtual int32_t PreRegisterIntentRecord(const std::string &bundleName, const std::string &intentName,
+        int32_t &intentId)
+    {
+        return ERR_OK;
     }
 
     /**

@@ -107,6 +107,7 @@ private:
     int KillProcessInner(MessageParcel &data, MessageParcel &reply);
     int KillProcessWithUserIdInner(MessageParcel &data, MessageParcel &reply);
     int KillCollaboratorProcessInner(MessageParcel &data, MessageParcel &reply);
+    int32_t ForceStopProcessInner(MessageParcel &data, MessageParcel &reply);
     int UninstallAppInner(MessageParcel &data, MessageParcel &reply);
     int32_t UpgradeAppInner(MessageParcel &data, MessageParcel &reply);
     int StartSelfUIAbilityInner(MessageParcel &data, MessageParcel &reply);
@@ -137,6 +138,7 @@ private:
     int DumpSysStateInner(MessageParcel &data, MessageParcel &reply);
     int StartAbilityForSettingsInner(MessageParcel &data, MessageParcel &reply);
     int StartAbilityForOptionsInner(MessageParcel &data, MessageParcel &reply);
+    int StartUIAbilityWithDisplayIdPassthroughInner(MessageParcel &data, MessageParcel &reply);
     int RequestModalUIExtensionInner(MessageParcel &data, MessageParcel &reply);
     int RequestModalUIExtensionWithAccountInner(MessageParcel &data, MessageParcel &reply);
     int ChangeAbilityVisibilityInner(MessageParcel &data, MessageParcel &reply);
@@ -325,6 +327,9 @@ private:
     int32_t ExecuteIntentInner(MessageParcel &data, MessageParcel &reply);
     int32_t ExecuteIntentForDistributedInner(MessageParcel &data, MessageParcel &reply);
     int32_t ExecuteIntentByFunctionCallInner(MessageParcel &data, MessageParcel &reply);
+    int32_t GetInsightIntentCallerBundleNameInner(MessageParcel &data, MessageParcel &reply);
+    int32_t PreRegisterIntentRecordInner(MessageParcel &data, MessageParcel &reply);
+    int32_t RemoveIntentRecordInner(MessageParcel &data, MessageParcel &reply);
     int32_t ExecuteUIAbilityForegroundIntentWithSpecifyTokenIdInner(MessageParcel &data, MessageParcel &reply);
 
     int32_t QueryEntityInner(MessageParcel &data, MessageParcel &reply);

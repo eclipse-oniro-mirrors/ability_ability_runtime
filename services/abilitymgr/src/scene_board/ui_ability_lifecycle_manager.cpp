@@ -71,9 +71,9 @@ constexpr int DEFAULT_DMS_MISSION_ID = -1;
 constexpr const char* PARAM_SPECIFIED_PROCESS_FLAG = "ohoSpecifiedProcessFlag";
 constexpr const char* DMS_PROCESS_NAME = "distributedsched";
 constexpr const char* DMS_PERSISTENT_ID = "ohos.dms.persistentId";
+constexpr const char* PARAM_DIALOG_SESSION_ID = "ohos.ability.param.sessionId";
 constexpr const char* IS_SHELL_CALL = "isShellCall";
 constexpr const char* SPECIFIED_PROCESS_CALLER_PROCESS = "ohoSpecifiedProcessCallerProcess";
-constexpr const char* PARAM_DIALOG_SESSION_ID = "ohos.ability.param.sessionId";
 constexpr const char* BACKGROUND_DELAY_TIME = "persist.sys.abilityms.backgroundDelayTime";
 constexpr int32_t DEFAULT_BACKGROUND_DELAY_TIME = 6 * 1000 * 1000;
 #ifdef SUPPORT_ASAN
@@ -99,11 +99,27 @@ auto g_deleteLifecycleEventTask = [](const sptr<Token> &token) {
     FreezeUtil::GetInstance().DeleteLifecycleEvent(token->AsObject());
 };
 
-// Shared report core: register then append, dedup exact (taskId, handle) pairs.
+// Shared report core. Duplicates (same task, same record/process) are dropped
+// without renewal: a duplicate changes no server state. Stale entries are
+// cleared on task finish, so reused ids / re-created records report again.
 void ReportTaskAttributionForContext(const std::string &taskId, int32_t callerUid, int32_t callerPid,
     const UIAbilityRecordPtr &uiAbilityRecord)
 {
     if (taskId.empty() || uiAbilityRecord == nullptr || uiAbilityRecord->GetPid() <= 0) {
+        return;
+    }
+    if (uiAbilityRecord->HasTaskAttribution(taskId)) {
+        // Known race (observed, not gated): cleanup is oneway, so an id reused
+        // in the in-flight window hits a stale entry and the new task's first
+        // report is dropped; it self-heals on the next key-carrying activation.
+        // Logged attributionId/recordId tell this from a true duplicate.
+        const auto &attributions = uiAbilityRecord->GetTaskAttributions();
+        auto it = attributions.find(taskId);
+        int64_t storedAttributionId = (it != attributions.end()) ? it->second : -1;
+        TAG_LOGI(AAFwkTag::ABILITYMGR, "duplicate task attribution skipped, taskId: %{public}s, "
+            "attributionId: %{public}" PRId64 ", recordId: %{public}" PRId64 ", pid: %{public}d",
+            taskId.c_str(), storedAttributionId, uiAbilityRecord->GetAbilityRecordId(),
+            uiAbilityRecord->GetPid());
         return;
     }
     int64_t attributionId = 0;
@@ -481,9 +497,8 @@ UIAbilityRecordPtr UIAbilityLifecycleManager::HandleAbilityRecordReused(
     }
     abilityRequest.want.RemoveParam(Want::PARAMS_REAL_CALLER_KEY);
 
-    // Warm start (target process already exists) never reaches the appmgr load hook, so the
-    // attribution is reported here; identity is the system-stamped reserved params. A
-    // pre-attach reuse stashes into the pending map instead of dropping the key.
+    // Warm reuse never reaches the appmgr load hook, so report here;
+    // pre-attach reuses stash into the pending map instead.
     if (uiAbilityRecord->GetPid() > 0) {
         ReportTaskAttribution(abilityRequest, uiAbilityRecord);
     } else if (abilityRequest.want.HasParameter(Want::PARAM_RESV_AGENT_TASK_ID)) {
@@ -674,16 +689,15 @@ int UIAbilityLifecycleManager::AttachAbilityThread(const sptr<IAbilityScheduler>
     const sptr<IRemoteObject> &token)
 {
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
-    if (!IsContainsAbility(token)) {
-        TAG_LOGW(AAFwkTag::ABILITYMGR, "Not in running list");
-        return ERR_INVALID_VALUE;
-    }
+    CHECK_TRUE_RETURN_RET(!IsContainsAbility(token), ERR_INVALID_VALUE, "Not in running list");
     auto abilityRecord = std::static_pointer_cast<UIAbilityRecord>(Token::GetAbilityRecordByToken(token));
     CHECK_POINTER_AND_RETURN(abilityRecord, ERR_INVALID_VALUE);
     abilityRecord->SetPid(IPCSkeleton::GetCallingPid());
     int32_t processAttachResult = DoProcessAttachment(abilityRecord);
 
     std::lock_guard<ffrt::mutex> guard(sessionLock_);
+    // Re-check under sessionLock_ to close the TOCTOU window of IsContainsAbility.
+    CHECK_TRUE_RETURN_RET(!IsContainsAbilityInner(token), ERR_INVALID_VALUE, "Check not in running list");
     TAG_LOGI(AAFwkTag::ABILITYMGR, "lifecycle name: %{public}s", abilityRecord->GetAbilityInfo().name.c_str());
     // Report the stashed cold-start attribution now that the pid is set.
     ReportPendingTaskAttribution(abilityRecord);
@@ -848,7 +862,7 @@ bool UIAbilityLifecycleManager::GetAbilitySessionInfo(int32_t requestId, Ability
     std::lock_guard<ffrt::mutex> guard(abilitySessionInfoMapLock_);
     auto it = abilitySessionInfoMap_.find(requestId);
     if (it == abilitySessionInfoMap_.end()) {
-        TAG_LOGW(AAFwkTag::ABILITYMGR, "GetAbilitySessionInfo not found requestId=%{public}d", requestId);
+        TAG_LOGW(AAFwkTag::ABILITYMGR, "sess not found,reqId=%{public}d", requestId);
         return false;
     }
     info = it->second;
@@ -879,6 +893,9 @@ void UIAbilityLifecycleManager::CacheAbilitySessionInfo(sptr<SessionInfo> &sessi
     AbilitySessionInfo info;
     info.specifyTokenId = abilityRequest.specifyTokenId;
     UpdateCallerInfoUtil::GetInstance().CacheCallerInfoFromWant(abilityRequest.want, info);
+    // Stash for the SCB callback: StartUIAbilityBySCBDefault restores the caller
+    // info and the task key from this cache (window-returned values are not consumed);
+    // a callback with no stash does not consume the task key either.
     if (abilityRequest.isWebSandBoxClone) {
         sessionInfo->want.SetParam(AbilityRuntime::ServerConstant::DLP_INDEX,
             abilityRequest.abilityInfo.applicationInfo.appIndex);
@@ -1897,7 +1914,7 @@ int UIAbilityLifecycleManager::MinimizeUIAbility(const UIAbilityRecordPtr &abili
         TAG_LOGE(AAFwkTag::ABILITYMGR, "null ability record");
         return ERR_INVALID_VALUE;
     }
-    TAG_LOGI(AAFwkTag::ABILITYMGR, "infoName:%{public}s, backgroundReason:%{public}d",
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "infoName:%{public}s,bgReason:%{public}d",
         abilityRecord->GetAbilityInfo().name.c_str(), backgroundReason);
     abilityRecord->SetMinimizeReason(fromUser);
     abilityRecord->SetSceneFlag(sceneFlag);
@@ -3214,6 +3231,7 @@ void UIAbilityLifecycleManager::OnAbilityDied(UIAbilityRecordPtr abilityRecord)
 {
     TAG_LOGD(AAFwkTag::ABILITYMGR, "call OnAbilityDied");
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    NotifyStackRecoverFromDied(abilityRecord);
     CancelPrepareTerminate(abilityRecord);
     std::lock_guard<ffrt::mutex> guard(sessionLock_);
     if (abilityRecord == nullptr) {
@@ -3256,6 +3274,94 @@ void UIAbilityLifecycleManager::OnAbilityDied(UIAbilityRecordPtr abilityRecord)
     }
     DelayedSingleton<AppScheduler>::GetInstance()->AttachTimeOut(abilityRecord->GetToken());
     DispatchTerminate(abilityRecord);
+}
+
+void UIAbilityLifecycleManager::NotifyStackRecoverFromDied(const UIAbilityRecordPtr &abilityRecord)
+{
+    CHECK_POINTER(abilityRecord);
+    auto sessionInfo = abilityRecord->GetSessionInfo();
+    auto persistentId = sessionInfo ? sessionInfo->persistentId : -1;
+    if (persistentId <= 0) {
+        TAG_LOGW(AAFwkTag::ABILITYMGR, "invalid sessionInfo, pid:%{public}d", abilityRecord->GetPid());
+        return;
+    }
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "NotifyStackRecoverFromDied, persistentId:%{public}d ", persistentId);
+    const auto &abilityInfo = abilityRecord->GetAbilityInfo();
+    std::string abilityName = abilityInfo.name;
+    if (abilityInfo.launchMode == AppExecFwk::LaunchMode::STANDARD) {
+        abilityName += std::to_string(persistentId);
+    }
+    // Query the exit reason recorded by the kill entry before the kill. Use cleanFlag = false
+    // to avoid consuming the record, which is still needed by SetLastExitReason on next launch.
+    ExitReason exitReason;
+    bool isSetReason = false;
+    AppExecFwk::RunningProcessInfo processInfo;
+    int64_t timeStamp = 0;
+    bool withKillMsg = false;
+    auto ret = DelayedSingleton<AbilityRuntime::AppExitReasonDataManager>::GetInstance()->GetAppExitReason(
+        abilityInfo.bundleName, abilityInfo.applicationInfo.accessTokenId, abilityName, isSetReason, exitReason,
+        processInfo, timeStamp, withKillMsg, false);
+    if (ret != ERR_OK) {
+        TAG_LOGW(AAFwkTag::ABILITYMGR, "GetAppExitReason failed, ret:%{public}d", ret);
+        return;
+    }
+    if (!isSetReason || (exitReason.reason != Reason::REASON_RESOURCE_CONTROL &&
+        exitReason.reason != Reason::REASON_PERFORMANCE_CONTROL)) {
+        TAG_LOGI(AAFwkTag::ABILITYMGR, "isSetReason:%{public}d reason:%{public}d",
+            isSetReason, static_cast<int32_t>(exitReason.reason));
+        return;
+    }
+    bool hasRecoverInfo = false;
+    ret = DelayedSingleton<AbilityRuntime::AppExitReasonDataManager>::GetInstance()->GetAbilityRecoverInfo(
+        abilityInfo.applicationInfo.accessTokenId, abilityInfo.moduleName, abilityName, hasRecoverInfo);
+    if (ret != ERR_OK || !hasRecoverInfo) {
+        TAG_LOGI(AAFwkTag::ABILITYMGR, "no recover info, ret:%{public}d", ret);
+        return;
+    }
+    auto sceneSessionManager = Rosen::SessionManagerLite::GetInstance(userId_).GetSceneSessionManagerLiteProxy();
+    if (sceneSessionManager == nullptr) {
+        TAG_LOGW(AAFwkTag::ABILITYMGR, "sceneSessionManager null, userId: %{public}d", userId_);
+        return;
+    }
+    auto err = sceneSessionManager->NotifyStackRecoverFromAMS(persistentId, true);
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "persistentId: %{public}d ability: %{public}s err: %{public}d",
+        persistentId, abilityName.c_str(), static_cast<int32_t>(err));
+}
+
+void UIAbilityLifecycleManager::HandleAppDataCleared(const std::string &bundleName, uint32_t accessTokenId)
+{
+    // Read the session ids from the recover info record before removing it: the record
+    // existence itself is the notification gate, so no tracking state is needed.
+    std::vector<int32_t> sessionIds;
+    auto ret = DelayedSingleton<AbilityRuntime::AppExitReasonDataManager>::GetInstance()->
+        GetRecoverSessionIdsByTokenId(accessTokenId, sessionIds);
+    if (ret != ERR_OK || sessionIds.empty()) {
+        TAG_LOGI(AAFwkTag::ABILITYMGR, "no recover info, ret:%{public}d bundleName:%{public}s",
+            ret, bundleName.c_str());
+    } else {
+        auto sceneSessionManager = Rosen::SessionManagerLite::GetInstance(
+            userId_).GetSceneSessionManagerLiteProxy();
+        if (sceneSessionManager == nullptr) {
+            TAG_LOGW(AAFwkTag::ABILITYMGR, "sceneSessionManager is nullptr, bundleName:%{public}s",
+                bundleName.c_str());
+        } else {
+            for (auto sessionId : sessionIds) {
+                // Clear the stack recovery flag of the sessions whose snapshot was enabled,
+                // so the next launch does not show a stale snapshot while data is cleared.
+                auto err = sceneSessionManager->NotifyStackRecoverFromAMS(sessionId, false);
+                TAG_LOGI(AAFwkTag::ABILITYMGR,
+                    "notify stack recover cleared, sessionId:%{public}d err:%{public}d",
+                    sessionId, static_cast<int32_t>(err));
+            }
+        }
+    }
+    // Remove the recover info (with the session id entries) and the exit reason records,
+    // so no stale mark is left after the application data is cleared.
+    (void)DelayedSingleton<AbilityRuntime::AppExitReasonDataManager>::GetInstance()->
+        DeleteAllRecoverInfoByTokenId(accessTokenId);
+    (void)DelayedSingleton<AbilityRuntime::AppExitReasonDataManager>::GetInstance()->
+        DeleteAppExitReason(bundleName, accessTokenId);
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "handle app data cleared, bundleName:%{public}s", bundleName.c_str());
 }
 
 void UIAbilityLifecycleManager::OnAcceptWantResponse(const AAFwk::Want &want, const std::string &flag,
@@ -3775,6 +3881,41 @@ std::vector<UIAbilityRecordPtr> UIAbilityLifecycleManager::GetAbilityRecordsByNa
     return GetAbilityRecordsByNameInner(element, appIndex);
 }
 
+size_t UIAbilityLifecycleManager::CleanTaskAttributionsByTaskId(const std::string &taskId)
+{
+    if (taskId.empty()) {
+        return 0;
+    }
+    size_t removed = 0;
+    std::lock_guard<ffrt::mutex> guard(sessionLock_);
+    auto cleanRecord = [&taskId, &removed](const UIAbilityRecordPtr &record) {
+        if (record != nullptr) {
+            removed += record->RemoveTaskAttributionByTaskId(taskId);
+        }
+    };
+    for (const auto &item : sessionAbilityMap_) {
+        cleanRecord(item.second);
+    }
+    for (const auto &item : lowMemKillAbilityMap_) {
+        cleanRecord(item.second);
+    }
+    for (const auto &item : tmpAbilityMap_) {
+        cleanRecord(item.second);
+    }
+    for (const auto &item : terminateAbilityList_) {
+        cleanRecord(item);
+    }
+    for (const auto &item : reuseWindowRecords_) {
+        cleanRecord(item);
+    }
+    if (removed > 0) {
+        TAG_LOGI(AAFwkTag::ABILITYMGR,
+            "stale UIAbility attributions cleaned by finished taskId=%{public}s, removed=%{public}zu",
+            taskId.c_str(), removed);
+    }
+    return removed;
+}
+
 std::vector<UIAbilityRecordPtr> UIAbilityLifecycleManager::GetAbilityRecordsByNameInner(
     const AppExecFwk::ElementName &element, int32_t appIndex)
 {
@@ -3935,6 +4076,12 @@ UIAbilityRecordPtr UIAbilityLifecycleManager::GetAbilityRecordsById(int32_t sess
 {
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
     std::lock_guard<ffrt::mutex> guard(sessionLock_);
+    return GetAbilityRecordByIdLocked(sessionId);
+}
+
+// Caller must hold sessionLock_.
+UIAbilityRecordPtr UIAbilityLifecycleManager::GetAbilityRecordByIdLocked(int32_t sessionId) const
+{
     auto search = sessionAbilityMap_.find(sessionId);
     if (search == sessionAbilityMap_.end()) {
         TAG_LOGI(AAFwkTag::ABILITYMGR, "sessionId invalid");
@@ -4263,50 +4410,64 @@ int UIAbilityLifecycleManager::MoveMissionToFront(int32_t sessionId, std::shared
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
     auto tmpSceneSession = iface_cast<Rosen::ISession>(GetRootSceneSession());
     CHECK_POINTER_AND_RETURN(tmpSceneSession, ERR_INVALID_VALUE);
-    UIAbilityRecordPtr abilityRecord = GetAbilityRecordsById(sessionId);
-    CHECK_POINTER_AND_RETURN(abilityRecord, ERR_INVALID_VALUE);
-    sptr<SessionInfo> sessionInfo = abilityRecord->GetSessionInfo();
-    CHECK_POINTER_AND_RETURN(sessionInfo, ERR_INVALID_VALUE);
-    if (startOptions != nullptr) {
-        abilityRecord->SetWindowMode(startOptions->GetWindowMode());
-        TAG_LOGI(AAFwkTag::ABILITYMGR,
-            "MoveMissionToFront, setting displayId=%{public}d, splitRatio:%{public}d, windowMode:%{public}d",
-            startOptions->GetDisplayID(), startOptions->GetSplitRatioPreference(), startOptions->GetWindowMode());
-        (sessionInfo->want).SetParam(Want::PARAM_RESV_DISPLAY_ID, startOptions->GetDisplayID());
-        (sessionInfo->want).SetParam(Want::PARAM_RESV_WINDOW_MODE, startOptions->GetWindowMode());
-        if (startOptions->GetDisplayID() == 0) {
-            (sessionInfo->want).SetParam(Want::PARAM_RESV_DISPLAY_ID, DisplayUtil::GetDefaultDisplayId());
-        }
-        WindowOptionsUtils::SetWindowPositionAndSize(sessionInfo->want, nullptr, *startOptions);
-        sessionInfo->splitRatioPreference = startOptions->GetSplitRatioPreference();
-        sessionInfo->windowCreateParams = startOptions->windowCreateParams_;
-        sessionInfo->supportWindowModes = startOptions->supportWindowModes_;
-        if (PermissionVerification::GetInstance()->IsSystemAppCall()) {
-            bool focused = (sessionInfo->want).GetBoolParam(Want::PARAM_RESV_WINDOW_FOCUSED, true);
-            if (focused) {
-                (sessionInfo->want).SetParam(Want::PARAM_RESV_WINDOW_FOCUSED,
-                    startOptions->GetWindowFocused());
+    // GetDefaultDisplayId performs synchronous IPC, resolve it before taking sessionLock_.
+    int32_t defaultDisplayId = (startOptions != nullptr && startOptions->GetDisplayID() == 0)
+        ? DisplayUtil::GetDefaultDisplayId() : 0;
+    sptr<SessionInfo> sessionInfo;
+    {
+        std::lock_guard<ffrt::mutex> guard(sessionLock_);
+        UIAbilityRecordPtr abilityRecord = GetAbilityRecordByIdLocked(sessionId);
+        CHECK_POINTER_AND_RETURN(abilityRecord, ERR_INVALID_VALUE);
+        sessionInfo = abilityRecord->GetSessionInfo();
+        CHECK_POINTER_AND_RETURN(sessionInfo, ERR_INVALID_VALUE);
+        if (startOptions != nullptr) {
+            abilityRecord->SetWindowMode(startOptions->GetWindowMode());
+            TAG_LOGI(AAFwkTag::ABILITYMGR,
+                "MoveMissionToFront, setting displayId=%{public}d, splitRatio:%{public}d, windowMode:%{public}d",
+                startOptions->GetDisplayID(), startOptions->GetSplitRatioPreference(), startOptions->GetWindowMode());
+            (sessionInfo->want).SetParam(Want::PARAM_RESV_DISPLAY_ID, startOptions->GetDisplayID());
+            (sessionInfo->want).SetParam(Want::PARAM_RESV_WINDOW_MODE, startOptions->GetWindowMode());
+            if (startOptions->GetDisplayID() == 0) {
+                (sessionInfo->want).SetParam(Want::PARAM_RESV_DISPLAY_ID, defaultDisplayId);
+            }
+            WindowOptionsUtils::SetWindowPositionAndSize(sessionInfo->want, nullptr, *startOptions);
+            sessionInfo->splitRatioPreference = startOptions->GetSplitRatioPreference();
+            sessionInfo->windowCreateParams = startOptions->windowCreateParams_;
+            sessionInfo->supportWindowModes = startOptions->supportWindowModes_;
+            if (PermissionVerification::GetInstance()->IsSystemAppCall()) {
+                bool focused = (sessionInfo->want).GetBoolParam(Want::PARAM_RESV_WINDOW_FOCUSED, true);
+                if (focused) {
+                    (sessionInfo->want).SetParam(Want::PARAM_RESV_WINDOW_FOCUSED,
+                        startOptions->GetWindowFocused());
+                }
+            } else {
+                (sessionInfo->want).RemoveParam(Want::PARAM_RESV_WINDOW_FOCUSED);
             }
         } else {
-            (sessionInfo->want).RemoveParam(Want::PARAM_RESV_WINDOW_FOCUSED);
+            (sessionInfo->want).SetParam(Want::PARAM_RESV_DISPLAY_ID, -1);
         }
-    } else {
-        (sessionInfo->want).SetParam(Want::PARAM_RESV_DISPLAY_ID, -1);
+        sessionInfo->processOptions = nullptr;
+        sessionInfo->startWindowOption = nullptr;
+        TAG_LOGI(AAFwkTag::ABILITYMGR, "call PendingSessionActivation by rootSceneSession"
+            "windowLeft=%{public}d,windowTop=%{public}d,"
+            "windowHeight=%{public}d,windowWidth=%{public}d,windowMode=%{public}d",
+            (sessionInfo->want).GetIntParam(Want::PARAM_RESV_WINDOW_LEFT, 0),
+            (sessionInfo->want).GetIntParam(Want::PARAM_RESV_WINDOW_TOP, 0),
+            (sessionInfo->want).GetIntParam(Want::PARAM_RESV_WINDOW_HEIGHT, 0),
+            (sessionInfo->want).GetIntParam(Want::PARAM_RESV_WINDOW_WIDTH, 0),
+            (sessionInfo->want).GetIntParam(Want::PARAM_RESV_WINDOW_MODE,
+                AbilityWindowConfiguration::MULTI_WINDOW_DISPLAY_UNDEFINED));
+        sessionInfo->canStartAbilityFromBackground = true;
+        sessionInfo->scenarios = ServerConstant::SCENARIO_MOVE_MISSION_TO_FRONT;
+        SetSandboxCloneParamsForSession(sessionInfo, abilityRecord);
+        // The sessionInfo owned by the record is shared with other threads; clone it under
+        // the lock and marshal only the clone outside, so that in-lock writers can never
+        // race with the PendingSessionActivation IPC below (same pattern as
+        // ChangeAbilityVisibility; the historical deadlock of 5cc782e5a1 was caused by
+        // holding sessionLock_ across synchronous IPC, so the lock must end here).
+        sessionInfo = sessionInfo->Clone();
     }
-    sessionInfo->processOptions = nullptr;
-    sessionInfo->startWindowOption = nullptr;
-    TAG_LOGI(AAFwkTag::ABILITYMGR, "call PendingSessionActivation by rootSceneSession"
-        "windowLeft=%{public}d,windowTop=%{public}d,"
-        "windowHeight=%{public}d,windowWidth=%{public}d,windowMode=%{public}d",
-        (sessionInfo->want).GetIntParam(Want::PARAM_RESV_WINDOW_LEFT, 0),
-        (sessionInfo->want).GetIntParam(Want::PARAM_RESV_WINDOW_TOP, 0),
-        (sessionInfo->want).GetIntParam(Want::PARAM_RESV_WINDOW_HEIGHT, 0),
-        (sessionInfo->want).GetIntParam(Want::PARAM_RESV_WINDOW_WIDTH, 0),
-        (sessionInfo->want).GetIntParam(Want::PARAM_RESV_WINDOW_MODE,
-            AbilityWindowConfiguration::MULTI_WINDOW_DISPLAY_UNDEFINED));
-    sessionInfo->canStartAbilityFromBackground = true;
-    sessionInfo->scenarios = ServerConstant::SCENARIO_MOVE_MISSION_TO_FRONT;
-    SetSandboxCloneParamsForSession(sessionInfo, abilityRecord);
+    CHECK_POINTER_AND_RETURN(sessionInfo, ERR_NO_MEMORY);
     auto ret = static_cast<int>(tmpSceneSession->PendingSessionActivation(sessionInfo));
     if (ret != ERR_OK) {
         RemoveAbilitySessionInfo(sessionInfo->requestId);
@@ -4621,17 +4782,30 @@ int UIAbilityLifecycleManager::ChangeAbilityVisibility(
 {
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
     UIAbilityRecordPtr abilityRecord;
+    // The sessionInfo owned by abilityRecord is shared: other threads mutate it (e.g. want in
+    // StartUIAbility) under sessionLock_. Clone it under sessionLock_ and touch only the private
+    // clone afterwards, otherwise marshalling want in ChangeSessionVisibilityWithStatusBar
+    // races with in-lock writers and corrupts the want params. Do not hold sessionLock_ for the
+    // rest of the flow: the delegate/session IPC calls below are synchronous and SCB may re-enter
+    // AbilityManagerService while handling them (historical deadlock, fixed by shrinking the
+    // lock scope).
+    sptr<SessionInfo> sessionInfo;
     {
         std::lock_guard<ffrt::mutex> guard(sessionLock_);
         abilityRecord = GetAbilityRecordByTokenLocked(token);
+        CHECK_POINTER_AND_RETURN(abilityRecord, ERR_INVALID_VALUE);
+        // Keep the historical error precedence: the not-self check only touches abilityRecord
+        // (no sessionInfo), so a mismatched caller is rejected before the sessionInfo check,
+        // exactly as before this fix.
+        if (IPCSkeleton::GetCallingTokenID() != abilityRecord->GetApplicationInfo().accessTokenId) {
+            TAG_LOGE(AAFwkTag::ABILITYMGR, "not self");
+            return ERR_NATIVE_NOT_SELF_APPLICATION;
+        }
+        auto originSessionInfo = abilityRecord->GetSessionInfo();
+        CHECK_POINTER_AND_RETURN(originSessionInfo, ERR_INVALID_VALUE);
+        sessionInfo = originSessionInfo->Clone();
+        CHECK_POINTER_AND_RETURN(sessionInfo, ERR_INVALID_VALUE);
     }
-    CHECK_POINTER_AND_RETURN(abilityRecord, ERR_INVALID_VALUE);
-    if (IPCSkeleton::GetCallingTokenID() != abilityRecord->GetApplicationInfo().accessTokenId) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "not self");
-        return ERR_NATIVE_NOT_SELF_APPLICATION;
-    }
-    auto sessionInfo = abilityRecord->GetSessionInfo();
-    CHECK_POINTER_AND_RETURN(sessionInfo, ERR_INVALID_VALUE);
 
     do {
         if (HiddenStartObserverManager::GetInstance().IsHiddenStart(abilityRecord->GetPid())) {
@@ -4665,19 +4839,17 @@ int UIAbilityLifecycleManager::ChangeAbilityVisibility(
         }
     } while (false);
 
-    auto callerSessionInfo = abilityRecord->GetSessionInfo();
-    CHECK_POINTER_AND_RETURN(callerSessionInfo, ERR_INVALID_VALUE);
-    CHECK_POINTER_AND_RETURN(callerSessionInfo->sessionToken, ERR_INVALID_VALUE);
+    CHECK_POINTER_AND_RETURN(sessionInfo->sessionToken, ERR_INVALID_VALUE);
     if (params != nullptr) {
         TAG_LOGD(AAFwkTag::ABILITYMGR,
             "showAbility delivers showParams to window, windowFocused:%{public}d, raiseTop:%{public}d",
             params->windowFocused, params->raiseTop);
-        callerSessionInfo->showParams = params;
+        sessionInfo->showParams = params;
     }
-    auto callerSession = iface_cast<Rosen::ISession>(callerSessionInfo->sessionToken);
+    auto callerSession = iface_cast<Rosen::ISession>(sessionInfo->sessionToken);
     TAG_LOGI(AAFwkTag::ABILITYMGR, "callerSession ChangeSessionVisibilityWithStatusBar, isShow:%{public}d", isShow);
     CHECK_POINTER_AND_RETURN(callerSession, ERR_INVALID_VALUE);
-    return static_cast<int>(callerSession->ChangeSessionVisibilityWithStatusBar(callerSessionInfo, isShow));
+    return static_cast<int>(callerSession->ChangeSessionVisibilityWithStatusBar(sessionInfo, isShow));
 }
 
 int UIAbilityLifecycleManager::ChangeUIAbilityVisibilityBySCB(sptr<SessionInfo> sessionInfo, bool isShow)

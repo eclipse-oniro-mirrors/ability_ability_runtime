@@ -3453,5 +3453,61 @@ HWTEST_F(AbilityManagerClientBranchTest, AbilityManagerClient_BackToCallerAbilit
     EXPECT_EQ(result, ERR_OK);
 }
 
+/**
+ * @tc.name: AbilityManagerClient_GetUIExtensionRootHostInfoById_0500
+ * @tc.desc: a failed transport request is returned to the caller unchanged instead of being swallowed.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerClientBranchTest, AbilityManagerClient_GetUIExtensionRootHostInfoById_0500, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "GetUIExtensionRootHostInfoById_0500 start";
+    client_->proxy_ = new AbilityManagerProxy(mock_);
+    EXPECT_CALL(*mock_, SendRequest(
+        static_cast<uint32_t>(AbilityManagerInterfaceCode::GET_UI_EXTENSION_HOST_INFO_BY_ID), _, _, _))
+        .WillOnce(Return(INNER_ERR));
+
+    UIExtensionHostInfo hostInfo;
+    auto ret = client_->GetUIExtensionRootHostInfoById(HOST_INFO_RECORD_ID, hostInfo);
+    EXPECT_EQ(ret, INNER_ERR);
+    GTEST_LOG_(INFO) << "GetUIExtensionRootHostInfoById_0500 end ret=" << ret;
+}
+
+/**
+ * @tc.name: AbilityManagerClient_GetUIExtensionRootHostInfoById_0600
+ * @tc.desc: a reply that carries no UIExtensionHostInfo parcelable is rejected with INNER_ERR.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerClientBranchTest, AbilityManagerClient_GetUIExtensionRootHostInfoById_0600, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "GetUIExtensionRootHostInfoById_0600 start";
+    client_->proxy_ = new AbilityManagerProxy(mock_);
+    EXPECT_CALL(*mock_, SendRequest(
+        static_cast<uint32_t>(AbilityManagerInterfaceCode::GET_UI_EXTENSION_HOST_INFO_BY_ID), _, _, _))
+        .WillOnce(Invoke([](uint32_t, MessageParcel &, MessageParcel &reply, MessageOption &) {
+            return reply.WriteInt32(ERR_OK) ? 0 : -1;
+        }));
+
+    UIExtensionHostInfo hostInfo;
+    auto ret = client_->GetUIExtensionRootHostInfoById(HOST_INFO_RECORD_ID, hostInfo);
+    EXPECT_EQ(ret, INNER_ERR);
+    GTEST_LOG_(INFO) << "GetUIExtensionRootHostInfoById_0600 end ret=" << ret;
+}
+
+/*
+ * Feature: AbilityManagerClient
+ * Function: GetInsightIntentCallerBundleName
+ * SubFunction: NA
+ * FunctionPoints: forward the intent id and return the caller bundle name
+ * CaseDescription: Verify the normal path forwards to the proxy
+ */
+HWTEST_F(AbilityManagerClientBranchTest, AbilityManagerClient_GetInsightIntentCallerBundleName_0100, TestSize.Level1)
+{
+    EXPECT_CALL(*mock_, GetInsightIntentCallerBundleName(100, _))
+        .WillOnce(DoAll(SetArgReferee<1>("caller.bundle"), Return(ERR_OK)));
+    std::string callerBundleName;
+    EXPECT_EQ(client_->GetInsightIntentCallerBundleName(100, callerBundleName), ERR_OK);
+    EXPECT_EQ(callerBundleName, "caller.bundle");
+}
+
 }  // namespace AAFwk
 }  // namespace OHOS

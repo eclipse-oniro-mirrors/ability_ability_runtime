@@ -247,6 +247,20 @@ ErrCode AbilityManagerClient::StartAbility(const Want &want, const StartOptions 
     return abms->StartAbility(want, startOptions, callerToken, userId, requestCode);
 }
 
+ErrCode AbilityManagerClient::StartUIAbilityWithDisplayIdPassthrough(const Want &want, const StartOptions &startOptions,
+    sptr<IRemoteObject> callerToken, int requestCode, int32_t userId)
+{
+    HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    auto abms = GetAbilityManager();
+    CHECK_POINTER_RETURN_NOT_CONNECTED(abms);
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "Passthrough ability:%{public}s/%{public}s, userId:%{public}d, "
+        "requestCode:%{public}d, displayId:%{public}d",
+        want.GetBundle().c_str(),
+        want.GetElement().GetAbilityName().c_str(), userId, requestCode, startOptions.GetDisplayID());
+    HandleDlpApp(const_cast<Want &>(want));
+    return abms->StartUIAbilityWithDisplayIdPassthrough(want, startOptions, callerToken, userId, requestCode);
+}
+
 ErrCode AbilityManagerClient::StartAbilityAsCaller(
     const Want &want, sptr<IRemoteObject> callerToken,
     sptr<IRemoteObject> asCallerSourceToken, int requestCode, int32_t userId)
@@ -889,6 +903,16 @@ ErrCode AbilityManagerClient::KillCollaboratorProcess(int32_t collaboratorType,
     auto abms = GetAbilityManager();
     CHECK_POINTER_RETURN_NOT_CONNECTED(abms);
     return abms->KillCollaboratorProcess(collaboratorType, bundleName, userId);
+}
+
+ErrCode AbilityManagerClient::ForceStopProcess(const std::string &bundleName, const std::string &reason,
+    int32_t userId, int32_t exitReason, int32_t recordPid)
+{
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "ForceStopProcess, bundleName: %{public}s, userId: %{public}d, "
+        "exitReason: %{public}d, recordPid: %{public}d", bundleName.c_str(), userId, exitReason, recordPid);
+    auto abms = GetAbilityManager();
+    CHECK_POINTER_RETURN_NOT_CONNECTED(abms);
+    return abms->ForceStopProcess(bundleName, reason, userId, exitReason, recordPid);
 }
 
 #ifdef ABILITY_COMMAND_FOR_TEST
@@ -1574,8 +1598,7 @@ ErrCode AbilityManagerClient::DelegatorDoAbilityBackground(sptr<IRemoteObject> t
 ErrCode AbilityManagerClient::SetMissionContinueState(sptr<IRemoteObject> token,
     const AAFwk::ContinueState &state, sptr<IRemoteObject> sessionToken, int32_t userId)
 {
-    TAG_LOGI(AAFwkTag::ABILITYMGR,
-        "SetMissionContinueState called. state: %{public}d", state);
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "state:%{public}d", state);
 #ifdef SUPPORT_SCREEN
     if (Rosen::SceneBoardJudgement::IsSceneBoardEnabled() && sessionToken) {
         auto sceneSessionManager = SessionManagerLite::GetInstance(userId).GetSceneSessionManagerLiteProxy();
@@ -2224,6 +2247,17 @@ bool AbilityManagerClient::IsAbilityControllerStart(const Want &want)
         return true;
     }
     return abms->IsAbilityControllerStart(want);
+}
+
+ErrCode AbilityManagerClient::GetInsightIntentCallerBundleName(int32_t intentId, std::string &callerBundleName)
+{
+    TAG_LOGD(AAFwkTag::ABILITYMGR, "call");
+    auto abms = GetAbilityManager();
+    if (abms == nullptr) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "null abms");
+        return INNER_ERR;
+    }
+    return abms->GetInsightIntentCallerBundleName(intentId, callerBundleName);
 }
 
 ErrCode AbilityManagerClient::ExecuteInsightIntentDone(sptr<IRemoteObject> token, uint64_t intentId,

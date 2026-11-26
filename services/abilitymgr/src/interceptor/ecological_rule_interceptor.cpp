@@ -260,7 +260,7 @@ void EcologicalRuleInterceptor::GetEcologicalCallerInfo(const StartAbilityContex
         std::string callerBundleName;
         ErrCode err = IN_PROCESS_CALL(bundleMgrHelper->GetNameForUid(callerInfo.uid, callerBundleName));
         if (err != ERR_OK) {
-            TAG_LOGW(AAFwkTag::ECOLOGICAL_RULE, "failed,uid: %{public}d", callerInfo.uid);
+            TAG_LOGW(AAFwkTag::ECOLOGICAL_RULE, "failUID %{public}d", callerInfo.uid);
             return;
         }
         bool getCallerResult = IN_PROCESS_CALL(bundleMgrHelper->GetApplicationInfo(callerBundleName,
@@ -318,7 +318,7 @@ void EcologicalRuleInterceptor::InitErmsCallerInfo(const StartAbilityContext &ct
         GetEcologicalCallerInfo(ctx, want, callerInfo, userId, callerToken);
     }
 
-    TAG_LOGI(AAFwkTag::ECOLOGICAL_RULE, "ERMS's caller{%{public}s_%{public}d_%{public}d}",
+    TAG_LOGI(AAFwkTag::ECOLOGICAL_RULE, "caller:%{public}s_%{public}d_%{public}d",
         callerInfo.packageName.c_str(), callerInfo.uid, callerInfo.pid);
 }
 

@@ -491,6 +491,10 @@ public:
     MOCK_METHOD2(AttachAppDebug, int32_t(const std::string &bundleName, bool isDebugFromLocal));
     MOCK_METHOD2(DetachAppDebug, int32_t(const std::string &bundleName, bool isDebugFromLocal));
     MOCK_METHOD1(IsAbilityControllerStart, bool(const Want& want));
+    MOCK_METHOD2(GetInsightIntentCallerBundleName, ErrCode(int32_t intentId, std::string &callerBundleName));
+    MOCK_METHOD3(PreRegisterIntentRecord, int32_t(const std::string &bundleName,
+        const std::string &intentName, int32_t &intentId));
+    MOCK_METHOD1(RemoveIntentRecord, int32_t(int32_t intentId));
     MOCK_METHOD3(ExecuteIntent, int32_t(uint64_t key, const sptr<IRemoteObject> &callerToken,
         const InsightIntentExecuteParam &param));
     MOCK_METHOD4(ExecuteUIAbilityForegroundIntentWithSpecifyTokenId,
@@ -500,6 +504,7 @@ public:
         const InsightIntentExecuteResult &result));
     MOCK_METHOD3(GetUIExtensionRootHostInfo, int32_t(const sptr<IRemoteObject> token, UIExtensionHostInfo &hostInfo,
         int32_t userId));
+    MOCK_METHOD2(GetUIExtensionRootHostInfoById, int32_t(int32_t abilityRecordId, UIExtensionHostInfo &hostInfo));
     MOCK_METHOD1(GetAutoStartupStatusForSelf, int32_t(bool &isAutoStartEnabled));
     MOCK_METHOD4(StartAbilityByOEExt, int32_t(const Want&, sptr<IRemoteObject>, int32_t, const std::string&));
     MOCK_METHOD1(StartSelf, int(sptr<IRemoteObject> token));

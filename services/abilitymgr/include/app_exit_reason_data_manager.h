@@ -39,13 +39,16 @@ public:
         const std::vector<std::string> &abilityList, const AAFwk::ExitReason &exitReason,
         const AppExecFwk::RunningProcessInfo &processInfo, bool withKillMsg);
 
+    int32_t UpdateAppKillId(const std::string &bundleName, uint32_t accessTokenId,
+        const std::vector<std::string> &abilityList, int32_t killId);
+
     int32_t GetAppExitReason(const std::string &bundleName, uint32_t accessTokenId, const std::string &abilityName,
         bool &isSetReason, AAFwk::ExitReason &exitReason, AppExecFwk::RunningProcessInfo &processInfo,
         int64_t &time_stamp, bool &withKillMsg, bool cleanFlag = true);
 
     int32_t DeleteAppExitReason(const std::string &bundleName, int32_t uid, int32_t appIndex);
 
-    int32_t DeleteAppExitReason(const std::string &bundleName, uint32_t accessTokenId);
+    int32_t DeleteAppExitReason(const std::string &bundleName, uint32_t accessTokenId, int32_t uid = -1);
 
     int32_t AddAbilityRecoverInfo(uint32_t accessTokenId,
         const std::string &moduleName, const std::string &abilityName, const int &sessionId);
@@ -72,6 +75,8 @@ public:
 
     int32_t GetAbilityRecoverInfo(uint32_t accessTokenId,
         const std::string &moduleName, const std::string &abilityName, bool &hasRecoverInfo);
+
+    int32_t GetRecoverSessionIdsByTokenId(uint32_t tokenId, std::vector<int32_t> &sessionIds);
 
     uint32_t GetTokenIdBySessionID(const int32_t sessionId);
 

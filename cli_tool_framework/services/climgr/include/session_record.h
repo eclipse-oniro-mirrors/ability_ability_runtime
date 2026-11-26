@@ -67,6 +67,19 @@ public:
     std::string sessionId = "";
     std::string callerBundleName = "";
     std::string toolName = "";
+    // Sub-command executed by this session (empty for execCmd/shell sessions). Written once at
+    // CreateSessionRecord from ExecToolParam.subcommand and never mutated afterwards (INV-1):
+    // cooperative cancel reads it lock-free to look up the tool's cancel declaration.
+    std::string subcommand = "";
+    // Cancel eligibility snapshotted at CreateSessionRecord (CC-001, dev-spec 6.2): the
+    // subcommand's own declaration governs sessions with a subcommand dimension (independent
+    // of the tool-level flag), the tool-level declaration governs the rest, and execCmd
+    // (shell) sessions snapshot true (no declaration to consult, cooperative cancel is
+    // best-effort); SKILL sessions keep the false default (rejected before the snapshot).
+    // Written once at creation and never mutated afterwards, so tool config changes during the
+    // session lifetime do not affect an existing session's cancel eligibility. In-memory service
+    // object only - no Parcel serialization, no compatibility handling needed.
+    bool cancelable = false;
     std::string eventId = "";
     std::string toolCallId = "";
     std::string dmSessionId = "";
@@ -74,6 +87,13 @@ public:
     // paths read it lock-free (e.g. HandleProcessTimeout/ClearSession before Killpg). Must stay atomic —
     // a plain pid_t here would be a data race (UB), unlike the atomics below that guard the same paths.
     std::atomic<pid_t> processId { -1 };
+    // The sandboxed command process discovered inside claw_sandbox (claw_sandbox forks the real
+    // command after unshare(CLONE_NEWPID), so the anchor above is only the monitor). -1 until
+    // the discovery resolves, and only a resolved (valid) pid is ever stored. Kill paths key
+    // on the anchor's process group unconditionally (Killpg(processId)); attribution
+    // registers this pid only — an unresolved discovery registers nothing (no anchor
+    // fallback), so -1 simply means "never resolved".
+    std::atomic<pid_t> commandPid { -1 };
     // taskId = attribution key (empty = not attributed); attributionId = server-assigned handle,
     // sole detach key (0 = not attributed, no unregister fires).
     std::string taskId = "";

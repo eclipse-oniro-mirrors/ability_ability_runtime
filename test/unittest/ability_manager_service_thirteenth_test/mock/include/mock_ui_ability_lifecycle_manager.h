@@ -237,6 +237,8 @@ public:
      */
     void RemoveAbilitySessionInfo(int32_t requestId);
 
+    size_t CleanTaskAttributionsByTaskId(const std::string &taskId);
+
     /**
      * @brief handle time out event
      *
@@ -459,6 +461,8 @@ public:
     int32_t RevokeDelegator(sptr<IRemoteObject> token);
 
     bool IsBundleStarting(pid_t pid);
+
+    void HandleAppDataCleared(const std::string &bundleName, uint32_t accessTokenId);
 
     void RecordPidKilling(pid_t pid, const std::string &reason, bool isKillPrecedeStart);
 

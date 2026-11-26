@@ -15,9 +15,13 @@ namespace CliTool {
 int32_t CliToolDataManagerMock::getToolByNameResult = ERR_TOOL_NOT_EXIST;
 bool CliToolDataManagerMock::toolHasSubCommand = false;
 bool CliToolDataManagerMock::toolIsLockScreenExecEnabled = false;
+bool CliToolDataManagerMock::toolCancelable = false;
+bool CliToolDataManagerMock::subCommandCancelable = false;
+bool CliToolDataManagerMock::toolIsLongRunning = false;
 std::string CliToolDataManagerMock::subCommandName = "build";
 std::vector<std::string> CliToolDataManagerMock::toolPermissions = {};
 std::vector<std::string> CliToolDataManagerMock::subCommandPermissions = {};
+bool CliToolDataManagerMock::subCommandIsLongRunning = false;
 int32_t CliToolDataManagerMock::getAllToolsResult = ERR_OK;
 std::vector<ToolInfo> CliToolDataManagerMock::allTools = {};
 std::string CliToolDataManagerMock::toolVisibility = "private";
@@ -27,9 +31,13 @@ void CliToolDataManagerMock::Reset()
     getToolByNameResult = ERR_TOOL_NOT_EXIST;
     toolHasSubCommand = false;
     toolIsLockScreenExecEnabled = false;
+    toolCancelable = false;
+    subCommandCancelable = false;
+    toolIsLongRunning = false;
     subCommandName = "build";
     toolPermissions.clear();
     subCommandPermissions.clear();
+    subCommandIsLongRunning = false;
     getAllToolsResult = ERR_OK;
     allTools.clear();
     toolVisibility = "private";
@@ -114,6 +122,8 @@ int32_t CliToolDataManager::GetToolByName(const std::string &name, ToolInfo &too
     toolInfo.outputSchema = "{}";
     toolInfo.hasSubCommand = CliToolDataManagerMock::toolHasSubCommand;
     toolInfo.isLockScreenExecutionAllowed = CliToolDataManagerMock::toolIsLockScreenExecEnabled;
+    toolInfo.cancelable = CliToolDataManagerMock::toolCancelable;
+    toolInfo.isLongRunning = CliToolDataManagerMock::toolIsLongRunning;
     toolInfo.visibility = CliToolDataManagerMock::toolVisibility;
     if (toolInfo.hasSubCommand) {
         SubCommandInfo subCommand;
@@ -121,6 +131,8 @@ int32_t CliToolDataManager::GetToolByName(const std::string &name, ToolInfo &too
         subCommand.requirePermissions = CliToolDataManagerMock::subCommandPermissions;
         subCommand.inputSchema = "{}";
         subCommand.outputSchema = "{}";
+        subCommand.cancelable = CliToolDataManagerMock::subCommandCancelable;
+        subCommand.isLongRunning = CliToolDataManagerMock::subCommandIsLongRunning;
         toolInfo.subcommands[CliToolDataManagerMock::subCommandName] = subCommand;
     }
     return ERR_OK;

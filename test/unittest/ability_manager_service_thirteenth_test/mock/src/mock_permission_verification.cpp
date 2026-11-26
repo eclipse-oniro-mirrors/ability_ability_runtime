@@ -95,6 +95,10 @@ bool PermissionVerification::VerifyBlockAllAppStartPermission() const
 {
     return MyStatus::GetInstance().permVerifyBlockAllAppStartPermission_;
 }
+bool PermissionVerification::VerifySAInterceptorPermission() const
+{
+    return IsSACall() && VerifyCallingPermission(PermissionConstants::PERMISSION_SA_INTERCEPTOR);
+}
 int PermissionVerification::CheckCallDataAbilityPermission(const VerificationInfo &verificationInfo, bool isShell) const
 {
     return MyStatus::GetInstance().permPermission_;
@@ -151,6 +155,14 @@ bool PermissionVerification::IsSystemAppCall() const
 bool PermissionVerification::IsLocalDebugOtherAppsCall(const uint32_t specifyTokenId, int32_t targetUserId) const
 {
     return false;
+}
+bool PermissionVerification::IsCustomSandboxCall(const uint32_t specifyTokenId, int32_t targetUserId) const
+{
+    return false;
+}
+bool PermissionVerification::CheckPermissionForForceStopProcess(int32_t targetUserId) const
+{
+    return IsShellCall() || IsLocalDebugOtherAppsCall(0, targetUserId) || IsCustomSandboxCall(0, targetUserId);
 }
 } // namespace AAFwk
 } // namespace OHOS

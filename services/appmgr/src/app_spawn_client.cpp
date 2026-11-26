@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021-2025 Huawei Device Co., Ltd.
+ * Copyright (c) 2021-2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -52,6 +52,45 @@ constexpr const char* JITPERMISSIONSLIST_PERMISSIONS_NAME = "permissions";
 constexpr const char* UNINSTALL_BUNDLE_NAME = "uninstallDebugHapMsg";
 constexpr const char* IPCGROUPINFOLIST_IPCGROUPID = "ipcGroupId";
 constexpr const char* IPCGROUPINFOLIST_GID = "ipcGroupGid";
+
+std::string SerializePreloadSoList(const std::vector<std::string>& soPaths,
+    const std::string& libPath)
+{
+    TAG_LOGD(AAFwkTag::APPMGR, "SerializePreloadSoList: libPath=%{private}s, soCount=%{public}zu",
+        libPath.c_str(), soPaths.size());
+    nlohmann::json jsonArray = nlohmann::json::array();
+    std::vector<std::string> absSoPaths;
+    for (const auto& soPath : soPaths) {
+        if (soPath.empty()) {
+            TAG_LOGE(AAFwkTag::APPMGR, "invalid so path (empty)");
+            continue;
+        }
+        if (soPath.find("..") != std::string::npos) {
+            TAG_LOGE(AAFwkTag::APPMGR, "invalid so path (traversal): %{public}s", soPath.c_str());
+            continue;
+        }
+        if (soPath[0] == '/') {
+            TAG_LOGE(AAFwkTag::APPMGR, "invalid so path (absolute): %{public}s", soPath.c_str());
+            continue;
+        }
+        std::string absSoPath = libPath + "/" + soPath;
+        TAG_LOGD(AAFwkTag::APPMGR, "soPath=%{private}s -> absSoPath=%{private}s",
+            soPath.c_str(), absSoPath.c_str());
+        absSoPaths.push_back(absSoPath);
+    }
+    if (!absSoPaths.empty()) {
+        nlohmann::json entry;
+        entry["libPath"] = nlohmann::json::array({libPath});
+        entry["so"] = absSoPaths;
+        entry["ns"] = "default";
+        jsonArray.push_back(entry);
+        TAG_LOGD(AAFwkTag::APPMGR, "grouped: libPath=%{private}s, soCount=%{public}zu",
+            libPath.c_str(), absSoPaths.size());
+    }
+    std::string result = jsonArray.dump();
+    TAG_LOGD(AAFwkTag::APPMGR, "SerializePreloadSoList result: %{private}s", result.c_str());
+    return result;
+}
 }
 AppSpawnClient::AppSpawnClient(bool isNWebSpawn)
 {
@@ -91,6 +130,7 @@ AppSpawnClient::~AppSpawnClient()
 ErrCode AppSpawnClient::OpenConnection()
 {
     HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
+    std::lock_guard<std::mutex> lock(connectionLock_);
     if (state_ == SpawnConnectionState::STATE_CONNECTED) {
         return 0;
     }
@@ -118,6 +158,7 @@ ErrCode AppSpawnClient::OpenConnection()
 void AppSpawnClient::CloseConnection()
 {
     TAG_LOGD(AAFwkTag::APPMGR, "call");
+    std::lock_guard<std::mutex> lock(connectionLock_);
     if (state_ == SpawnConnectionState::STATE_CONNECTED) {
         AppSpawnClientDestroy(handle_);
     }
@@ -126,11 +167,13 @@ void AppSpawnClient::CloseConnection()
 
 SpawnConnectionState AppSpawnClient::QueryConnectionState() const
 {
+    std::lock_guard<std::mutex> lock(connectionLock_);
     return state_;
 }
 
 AppSpawnClientHandle AppSpawnClient::GetAppSpawnClientHandle() const
 {
+    std::lock_guard<std::mutex> lock(connectionLock_);
     if (state_ == SpawnConnectionState::STATE_CONNECTED) {
         return handle_;
     }
@@ -224,11 +267,11 @@ int32_t AppSpawnClient::SetDacInfo(const AppSpawnStartMsg &startMsg, AppSpawnReq
     appDacInfo.appUid = startMsg.appUid;
     TAG_LOGD(AAFwkTag::APPMGR, "send uid: %{public}d, appUid: %{public}d", appDacInfo.uid, appDacInfo.appUid);
     if (startMsg.gids.size() > APP_MAX_GIDS ||
-        startMsg.dataGroupInfoList.size() > APP_MAX_GIDS) {
+        startMsg.dataGroupInfoList.size() > APP_MAX_GIDS || startMsg.ipcGroupInfoList.size() > APP_MAX_GIDS) {
         TAG_LOGE(AAFwkTag::APPMGR, "invalid gidCount, exceeds APP_MAX_GIDS");
         return ERR_INVALID_VALUE;
     }
-    size_t totalGidCount = startMsg.gids.size() + startMsg.dataGroupInfoList.size();
+    size_t totalGidCount = startMsg.gids.size() + startMsg.dataGroupInfoList.size() + startMsg.ipcGroupInfoList.size();
     if (totalGidCount > APP_MAX_GIDS) {
         TAG_LOGE(AAFwkTag::APPMGR, "invalid gidCount, exceeds APP_MAX_GIDS");
         return ERR_INVALID_VALUE;
@@ -237,8 +280,12 @@ int32_t AppSpawnClient::SetDacInfo(const AppSpawnStartMsg &startMsg, AppSpawnReq
     for (uint32_t i = 0; i < startMsg.gids.size(); i++) {
         appDacInfo.gidTable[i] = startMsg.gids[i];
     }
-    for (uint32_t i = startMsg.gids.size(); i < appDacInfo.gidCount; i++) {
+    uint32_t num = static_cast<uint32_t>(startMsg.gids.size() + startMsg.dataGroupInfoList.size());
+    for (uint32_t i = startMsg.gids.size(); i < num; i++) {
         appDacInfo.gidTable[i] = startMsg.dataGroupInfoList[i - startMsg.gids.size()].gid;
+    }
+    for (uint32_t i = num; i < appDacInfo.gidCount; i++) {
+        appDacInfo.gidTable[i] = startMsg.ipcGroupInfoList[i - num].gid;
     }
     ret = strcpy_s(appDacInfo.userName, sizeof(appDacInfo.userName), APPSPAWN_CLIENT_USER_NAME);
     if (ret) {
@@ -266,6 +313,9 @@ int32_t AppSpawnClient::SetStartFlags(const AppSpawnStartMsg &startMsg, AppSpawn
 {
     int32_t ret = 0;
     uint64_t startFlagTmp = startMsg.flags;
+    if (startMsg.code == MSG_SPAWN_SERVICE_BIN) {
+        startFlagTmp |= (1ULL << APP_FLAGS_DAEMON_BIN);
+    }
     int flagIndex = 0;
     while (startFlagTmp > 0) {
         if (startFlagTmp & START_FLAG_TEST_NUM) {
@@ -327,10 +377,12 @@ int32_t AppSpawnClient::SetStrictMode(const AppSpawnStartMsg &startMsg, const Ap
 int32_t AppSpawnClient::AppspawnSetExtMsg(const AppSpawnStartMsg &startMsg, AppSpawnReqMsgHandle reqHandle)
 {
     int32_t ret = 0;
-    ret = AppSpawnReqMsgAddStringInfo(reqHandle, MSG_EXT_NAME_RENDER_CMD, startMsg.renderParam.c_str());
-    if (ret) {
-        TAG_LOGE(AAFwkTag::APPMGR, "fail, ret: %{public}d", ret);
-        return ret;
+    if (startMsg.code != MSG_SPAWN_SERVICE_BIN || !startMsg.renderParam.empty()) {
+        ret = AppSpawnReqMsgAddStringInfo(reqHandle, MSG_EXT_NAME_RENDER_CMD, startMsg.renderParam.c_str());
+        if (ret) {
+            TAG_LOGE(AAFwkTag::APPMGR, "fail, ret: %{public}d", ret);
+            return ret;
+        }
     }
 
     if (!startMsg.hspList.empty()) {
@@ -464,6 +516,16 @@ int32_t AppSpawnClient::AppspawnSetExtMsgMore(const AppSpawnStartMsg &startMsg, 
         TAG_LOGD(AAFwkTag::APPMGR, "Send JIT Permission: %{public}s", jitPermissionsStr.c_str());
     }
 
+    if (!startMsg.preloadSoList.empty()) {
+        std::string preloadSoListJson = SerializePreloadSoList(startMsg.preloadSoList, startMsg.appLibPath);
+        ret = AppSpawnReqMsgAddStringInfo(reqHandle, MSG_EXT_NAME_SUBSPAWN_PRELOAD, preloadSoListJson.c_str());
+        if (ret) {
+            TAG_LOGE(AAFwkTag::APPMGR, "SubspawnPreload add fail, ret: %{public}d", ret);
+            return ret;
+        }
+        TAG_LOGD(AAFwkTag::APPMGR, "Send SubspawnPreload success");
+    }
+
     return AppspawnSetExtMsgSec(startMsg, reqHandle);
 }
 
@@ -526,122 +588,183 @@ int32_t AppSpawnClient::AppspawnSetExtMsgSec(const AppSpawnStartMsg &startMsg, A
     return ret;
 }
 
+int32_t AppSpawnClient::SetDefaultMsgIdentity(const AppSpawnStartMsg &startMsg, AppSpawnReqMsgHandle reqHandle)
+{
+    int32_t ret = 0;
+    ret = SetDacInfo(startMsg, reqHandle);
+    if (ret) {
+        TAG_LOGE(AAFwkTag::APPMGR, "fail, ret: %{public}d", ret);
+        return ret;
+    }
+    ret = AppSpawnReqMsgSetBundleInfo(reqHandle, startMsg.bundleIndex, startMsg.bundleName.c_str());
+    if (ret) {
+        TAG_LOGE(AAFwkTag::APPMGR, "fail, ret: %{public}d", ret);
+        return ret;
+    }
+    ret = AppSpawnReqMsgSetAppInternetPermissionInfo(reqHandle, startMsg.allowInternet,
+        startMsg.setAllowInternet);
+    if (ret) {
+        TAG_LOGE(AAFwkTag::APPMGR, "fail, ret: %{public}d", ret);
+        return ret;
+    }
+    if (startMsg.ownerId.size()) {
+        ret = AppSpawnReqMsgSetAppOwnerId(reqHandle, startMsg.ownerId.c_str());
+        if (ret) {
+            TAG_LOGE(AAFwkTag::APPMGR, "SetOwnerId %{public}s failed, ret: %{public}d",
+                startMsg.ownerId.c_str(), ret);
+            return ret;
+        }
+    }
+    ret = AppSpawnReqMsgSetAppAccessToken(reqHandle, startMsg.accessTokenIdEx);
+    if (ret) {
+        TAG_LOGE(AAFwkTag::APPMGR, "ret: %{public}d", ret);
+        return ret;
+    }
+    ret = AppSpawnReqMsgSetAppDomainInfo(reqHandle, startMsg.hapFlags, startMsg.apl.c_str());
+    if (ret) {
+        TAG_LOGE(AAFwkTag::APPMGR,
+            "fail, hapFlags is %{public}d, apl is %{public}s, ret: %{public}d",
+            startMsg.hapFlags, startMsg.apl.c_str(), ret);
+        return ret;
+    }
+    return ret;
+}
+
+int32_t AppSpawnClient::SetDaemonMsgOptions(const AppSpawnStartMsg &startMsg, AppSpawnReqMsgHandle reqHandle)
+{
+    int32_t ret = 0;
+    ret = AppSpawnReqMsgAddStringInfo(reqHandle, MSG_EXT_NAME_DAEMON_BIN_PATH, startMsg.daemonBinPath.c_str());
+    if (ret) {
+        TAG_LOGE(AAFwkTag::APPMGR, "add daemon bin path failed, ret: %{public}d", ret);
+        return ret;
+    }
+    ret = SetStartFlags(startMsg, reqHandle);
+    if (ret) {
+        TAG_LOGE(AAFwkTag::APPMGR, "add daemon start flags failed, ret: %{public}d", ret);
+        return ret;
+    }
+    ret = SetMountPermission(startMsg, reqHandle);
+    if (ret) {
+        TAG_LOGE(AAFwkTag::APPMGR, "add daemon mount permission failed, ret: %{public}d", ret);
+        return ret;
+    }
+    ret = AppspawnSetExtMsg(startMsg, reqHandle);
+    if (ret != ERR_OK) {
+        TAG_LOGE(AAFwkTag::APPMGR, "add daemon ext msg failed, ret: %{public}d", ret);
+        return ret;
+    }
+    return ret;
+}
+
+int32_t AppSpawnClient::SetDefaultMsgOptions(const AppSpawnStartMsg &startMsg, AppSpawnReqMsgHandle reqHandle)
+{
+    int32_t ret = 0;
+    ret = SetStartFlags(startMsg, reqHandle);
+    if (ret) {
+        TAG_LOGE(AAFwkTag::APPMGR, "fail, ret: %{public}d", ret);
+        return ret;
+    }
+    ret = SetMountPermission(startMsg, reqHandle);
+    if (ret) {
+        TAG_LOGE(AAFwkTag::APPMGR, "fail, ret: %{public}d", ret);
+        return ret;
+    }
+    if (startMsg.code == MSG_SPAWN_WORKER_PROCESS) {
+        ret = AppSpawnReqMsgSetCheckpointInfo(reqHandle, startMsg.imagePid, startMsg.checkpointId,
+            startMsg.imageName.c_str());
+        if (ret != ERR_OK) {
+            TAG_LOGE(AAFwkTag::APPMGR, "fail, ret: %{public}d", ret);
+            return ret;
+        }
+    }
+    if (startMsg.code == MSG_SPAWN_IMAGE_PROCESS) {
+        ret = AppSpawnReqMsgSetCheckpointInfo(reqHandle, startMsg.templatePid, 0,
+            startMsg.imageName.c_str());
+        if (ret != ERR_OK) {
+            TAG_LOGE(AAFwkTag::APPMGR, "fail, ret: %{public}d", ret);
+            return ret;
+        }
+    }
+    ret = AppspawnSetExtMsg(startMsg, reqHandle);
+    if (ret != ERR_OK) {
+        TAG_LOGE(AAFwkTag::APPMGR, "fail, ret: %{public}d", ret);
+        return ret;
+    }
+    return ret;
+}
+
 int32_t AppSpawnClient::AppspawnCreateDefaultMsg(const AppSpawnStartMsg &startMsg, AppSpawnReqMsgHandle reqHandle)
 {
     TAG_LOGD(AAFwkTag::APPMGR, "call");
-    int32_t ret = 0;
-    do {
-        ret = SetDacInfo(startMsg, reqHandle);
-        if (ret) {
-            TAG_LOGE(AAFwkTag::APPMGR, "fail, ret: %{public}d", ret);
-            break;
-        }
-        ret = AppSpawnReqMsgSetBundleInfo(reqHandle, startMsg.bundleIndex, startMsg.bundleName.c_str());
-        if (ret) {
-            TAG_LOGE(AAFwkTag::APPMGR, "fail, ret: %{public}d", ret);
-            break;
-        }
-        ret = AppSpawnReqMsgSetAppInternetPermissionInfo(reqHandle, startMsg.allowInternet,
-            startMsg.setAllowInternet);
-        if (ret) {
-            TAG_LOGE(AAFwkTag::APPMGR, "fail, ret: %{public}d", ret);
-            break;
-        }
-        if (startMsg.ownerId.size()) {
-            ret = AppSpawnReqMsgSetAppOwnerId(reqHandle, startMsg.ownerId.c_str());
-            if (ret) {
-                TAG_LOGE(AAFwkTag::APPMGR, "SetOwnerId %{public}s failed, ret: %{public}d",
-                    startMsg.ownerId.c_str(), ret);
-                break;
-            }
-        }
-        ret = AppSpawnReqMsgSetAppAccessToken(reqHandle, startMsg.accessTokenIdEx);
-        if (ret) {
-            TAG_LOGE(AAFwkTag::APPMGR, "ret: %{public}d", ret);
-            break;
-        }
-        ret = AppSpawnReqMsgSetAppDomainInfo(reqHandle, startMsg.hapFlags, startMsg.apl.c_str());
-        if (ret) {
-            TAG_LOGE(AAFwkTag::APPMGR,
-                "fail, hapFlags is %{public}d, apl is %{public}s, ret: %{public}d",
-                startMsg.hapFlags, startMsg.apl.c_str(), ret);
-            break;
-        }
-        ret = SetStartFlags(startMsg, reqHandle);
-        if (ret) {
-            TAG_LOGE(AAFwkTag::APPMGR, "fail, ret: %{public}d", ret);
-            break;
-        }
-        ret = SetMountPermission(startMsg, reqHandle);
-        if (ret) {
-            TAG_LOGE(AAFwkTag::APPMGR, "fail, ret: %{public}d", ret);
-            break;
-        }
-        if (startMsg.code == MSG_SPAWN_WORKER_PROCESS) {
-            ret = AppSpawnReqMsgSetCheckpointInfo(reqHandle, startMsg.imagePid, startMsg.checkpointId,
-                startMsg.imageName.c_str());
-            if (ret != ERR_OK) {
-                TAG_LOGE(AAFwkTag::APPMGR, "fail, ret: %{public}d", ret);
-                break;
-            }
-        }
-        if (startMsg.code == MSG_SPAWN_IMAGE_PROCESS) {
-            ret = AppSpawnReqMsgSetCheckpointInfo(reqHandle, startMsg.templatePid, 0,
-                startMsg.imageName.c_str());
-            if (ret != ERR_OK) {
-                TAG_LOGE(AAFwkTag::APPMGR, "fail, ret: %{public}d", ret);
-                break;
-            }
-        }
-        ret = AppspawnSetExtMsg(startMsg, reqHandle);
-        if (ret != ERR_OK) {
-            TAG_LOGE(AAFwkTag::APPMGR, "fail, ret: %{public}d", ret);
-            break;
-        }
-        return ret;
-    } while (0);
-
-    TAG_LOGI(AAFwkTag::APPMGR, "AppSpawnReqMsgFree");
-    AppSpawnReqMsgFree(reqHandle);
-
+    int32_t ret = SetDefaultMsgIdentity(startMsg, reqHandle);
+    if (ret == ERR_OK) {
+        ret = startMsg.code == MSG_SPAWN_SERVICE_BIN ? SetDaemonMsgOptions(startMsg, reqHandle) :
+            SetDefaultMsgOptions(startMsg, reqHandle);
+    }
+    if (ret != ERR_OK) {
+        TAG_LOGI(AAFwkTag::APPMGR, "AppSpawnReqMsgFree");
+        AppSpawnReqMsgFree(reqHandle);
+    }
     return ret;
+}
+
+bool AppSpawnClient::VerifyStartMsgGroups(const AppSpawnStartMsg &startMsg)
+{
+    if (startMsg.gids.size() > APP_MAX_GIDS ||
+        startMsg.dataGroupInfoList.size() > APP_MAX_GIDS ||
+        startMsg.ipcGroupInfoList.size() > APP_MAX_GIDS) {
+        TAG_LOGE(AAFwkTag::APPMGR, "many app gids or dataGroupInfoList");
+        return false;
+    }
+    if (startMsg.gids.size() + startMsg.dataGroupInfoList.size() +
+        startMsg.ipcGroupInfoList.size() > APP_MAX_GIDS) {
+        TAG_LOGE(AAFwkTag::APPMGR, "many app gids and dataGroupInfoList");
+        return false;
+    }
+
+    for (uint32_t i = 0; i < startMsg.gids.size(); ++i) {
+        if (startMsg.gids[i] < 0) {
+            TAG_LOGE(AAFwkTag::APPMGR, "invalid gids array! [%{public}d]", startMsg.gids[i]);
+            return false;
+        }
+    }
+    return true;
+}
+
+bool AppSpawnClient::VerifyProcessStartMsg(const AppSpawnStartMsg &startMsg)
+{
+    if (startMsg.uid < 0) {
+        TAG_LOGE(AAFwkTag::APPMGR, "invalid uid! [%{public}d]", startMsg.uid);
+        return false;
+    }
+
+    if (startMsg.gid < 0) {
+        TAG_LOGE(AAFwkTag::APPMGR, "invalid gid! [%{public}d]", startMsg.gid);
+        return false;
+    }
+
+    if (!VerifyStartMsgGroups(startMsg)) {
+        return false;
+    }
+    if (startMsg.procName.empty() || startMsg.procName.size() >= MAX_PROC_NAME_LEN) {
+        TAG_LOGE(AAFwkTag::APPMGR, "invalid procName");
+        return false;
+    }
+    if (startMsg.code == MSG_SPAWN_SERVICE_BIN &&
+        (startMsg.daemonBinPath.empty() || startMsg.daemonBinPath.front() != '/')) {
+        TAG_LOGE(AAFwkTag::APPMGR, "invalid daemon bin path");
+        return false;
+    }
+    return true;
 }
 
 bool AppSpawnClient::VerifyMsg(const AppSpawnStartMsg &startMsg)
 {
     TAG_LOGD(AAFwkTag::APPMGR, "VerifyMsg");
     if (startMsg.code == MSG_APP_SPAWN ||
-        startMsg.code == MSG_SPAWN_NATIVE_PROCESS) {
-        if (startMsg.uid < 0) {
-            TAG_LOGE(AAFwkTag::APPMGR, "invalid uid! [%{public}d]", startMsg.uid);
-            return false;
-        }
-
-        if (startMsg.gid < 0) {
-            TAG_LOGE(AAFwkTag::APPMGR, "invalid gid! [%{public}d]", startMsg.gid);
-            return false;
-        }
-
-        if (startMsg.gids.size() > APP_MAX_GIDS ||
-            startMsg.dataGroupInfoList.size() > APP_MAX_GIDS) {
-            TAG_LOGE(AAFwkTag::APPMGR, "many app gids or dataGroupInfoList");
-            return false;
-        }
-        if (startMsg.gids.size() + startMsg.dataGroupInfoList.size() > APP_MAX_GIDS) {
-            TAG_LOGE(AAFwkTag::APPMGR, "many app gids and dataGroupInfoList");
-            return false;
-        }
-
-        for (uint32_t i = 0; i < startMsg.gids.size(); ++i) {
-            if (startMsg.gids[i] < 0) {
-                TAG_LOGE(AAFwkTag::APPMGR, "invalid gids array! [%{public}d]", startMsg.gids[i]);
-                return false;
-            }
-        }
-        if (startMsg.procName.empty() || startMsg.procName.size() >= MAX_PROC_NAME_LEN) {
-            TAG_LOGE(AAFwkTag::APPMGR, "invalid procName");
-            return false;
-        }
+        startMsg.code == MSG_SPAWN_NATIVE_PROCESS ||
+        startMsg.code == MSG_SPAWN_SERVICE_BIN) {
+        return VerifyProcessStartMsg(startMsg);
     } else if (startMsg.code == MSG_GET_RENDER_TERMINATION_STATUS) {
         if (startMsg.pid < 0) {
             TAG_LOGE(AAFwkTag::APPMGR, "invalid pid");
