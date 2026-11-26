@@ -30,17 +30,15 @@ class IStorageManager;
 
 namespace AppExecFwk {
 /**
- * @brief Bridges the task lifecycle to the EL5 user-key crypto interfaces of the
+ * @brief Bridges the task lifecycle to the EL5 user-key crypto interface of the
  *        storage manager: StartTask unlocks (decrypts) the caller user's EL5 key with
- *        the SAF agent fence token (the secret stays empty by design), and the task
- *        finish paths lock (encrypt) it back.
+ *        the SAF agent fence token (the secret stays empty by design).
  * @note Thread-safe singleton. The real path performs synchronous cross-SA IPC, so
  *       callers must not hold locks across the calls (OH-7 lock rule).
  */
 class CryptoHelper {
 public:
     using DecryptFunc = std::function<int32_t(uint32_t, const std::vector<uint8_t> &)>;
-    using EncryptFunc = std::function<int32_t(uint32_t)>;
 
     static CryptoHelper &GetInstance();
 
@@ -55,16 +53,9 @@ public:
     [[nodiscard]] int32_t DecryptUserKey(uint32_t userId, const std::vector<uint8_t> &token);
 
     /**
-     * @brief Locks (encrypts) the user's EL5 user key back through the storage manager.
-     * @param userId Indicates the OS account id of the task creator.
-     * @return Returns ERR_OK on success, or the storage manager error code on failure.
+     * @brief Replaces the crypto call for unit tests; nullptr restores the real path.
      */
-    [[nodiscard]] int32_t EncryptUserKey(uint32_t userId);
-
-    /**
-     * @brief Replaces both crypto calls for unit tests; nullptr restores the real path.
-     */
-    void SetCryptoFuncsForTest(DecryptFunc decrypt, EncryptFunc encrypt);
+    void SetCryptoFuncsForTest(DecryptFunc decrypt);
 
 private:
     CryptoHelper() = default;
@@ -74,7 +65,6 @@ private:
 
     std::mutex mutex_;
     DecryptFunc decrypt_;
-    EncryptFunc encrypt_;
 };
 }  // namespace AppExecFwk
 }  // namespace OHOS

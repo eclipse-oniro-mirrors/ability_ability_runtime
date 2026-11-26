@@ -246,7 +246,7 @@ int32_t TaskManagerService::StartTask(const std::string &taskId, const AppExecFw
         TAG_LOGE(AAFwkTag::APPMGR, "unlock el5 failed, userId: %{public}d, ret: %{public}d",
             caller.userId, ret);
         // Roll the record back: a token-bearing task that cannot unlock its el5 files
-        // must not run; nothing was decrypted, so the rollback skips re-locking.
+        // must not run.
         FinishTaskInner(taskId, TaskFinishReason::FINISHED_BY_START_FAILED, SYSTEM_INITIATED_UID,
             SYSTEM_INITIATED_PID, SKIP_DEADLINE_CHECK);
         return INNER_ERR;
@@ -311,7 +311,6 @@ int32_t TaskManagerService::FinishTaskInner(const std::string &taskId, TaskFinis
     std::unique_ptr<TimeoutContext> timerCtx;
     std::vector<AttributionId> attributionIds;
     sptr<ITaskStateCallback> callback;
-    bool lastTaskOfUser = false;
     {
         std::lock_guard<ffrt::mutex> lock(tasksMutex_);
         auto it = tasks_.find(taskId);
@@ -360,15 +359,6 @@ int32_t TaskManagerService::FinishTaskInner(const std::string &taskId, TaskFinis
         // Snapshot the callback under the mutex so the notification cannot be lost
         // to a concurrent SetTaskStateCallback, and the IPC runs lock-free below.
         callback = taskStateCallback_;
-        // EL5 keys are per-user: only the last surviving task of a user re-locks, so a
-        // finishing sibling cannot lock the files of still-running same-user tasks.
-        lastTaskOfUser = true;
-        for (const auto &item : tasks_) {
-            if (item.second.userId == taskUserId) {
-                lastTaskOfUser = false;
-                break;
-            }
-        }
     }
     if (reason == TaskFinishReason::FINISHED_BY_TIMEOUT) {
         timerCtx.reset();
@@ -379,17 +369,6 @@ int32_t TaskManagerService::FinishTaskInner(const std::string &taskId, TaskFinis
         callback->OnTaskFinished(taskId, taskUserId);
     }
     NotifyTaskFinished(taskId, taskUserId, reason);
-    // The start-failure rollback never decrypted, so it must not re-lock either. Lock
-    // failures are logged only: the task is already gone, an error return would mislead
-    // a retry into ERR_TASK_NOT_FOUND.
-    if (taskUserId > 0 && lastTaskOfUser && reason != TaskFinishReason::FINISHED_BY_START_FAILED) {
-        int32_t el5Ret = CryptoHelper::GetInstance().EncryptUserKey(
-            static_cast<uint32_t>(taskUserId));
-        if (el5Ret != ERR_OK) {
-            TAG_LOGE(AAFwkTag::APPMGR, "lock el5 failed, userId: %{public}d, ret: %{public}d",
-                taskUserId, el5Ret);
-        }
-    }
     return ERR_OK;
 }
 

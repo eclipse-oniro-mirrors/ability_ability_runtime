@@ -65,27 +65,10 @@ int32_t CryptoHelper::DecryptUserKey(uint32_t userId, const std::vector<uint8_t>
     return mgr->DecryptEl5UserKey(userId, token, std::vector<uint8_t>());
 }
 
-int32_t CryptoHelper::EncryptUserKey(uint32_t userId)
-{
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (encrypt_) {
-            return encrypt_(userId);
-        }
-    }
-    auto mgr = GetStorageManager();
-    if (mgr == nullptr) {
-        TAG_LOGE(AAFwkTag::APPMGR, "null storageManager, userId: %{public}d", static_cast<int32_t>(userId));
-        return AAFwk::INNER_ERR;
-    }
-    return mgr->EncryptEl5UserKey(userId);
-}
-
-void CryptoHelper::SetCryptoFuncsForTest(DecryptFunc decrypt, EncryptFunc encrypt)
+void CryptoHelper::SetCryptoFuncsForTest(DecryptFunc decrypt)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     decrypt_ = std::move(decrypt);
-    encrypt_ = std::move(encrypt);
 }
 }  // namespace AppExecFwk
 }  // namespace OHOS

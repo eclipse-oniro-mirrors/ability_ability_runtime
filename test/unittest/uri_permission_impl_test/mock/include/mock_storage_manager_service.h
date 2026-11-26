@@ -83,11 +83,6 @@ public:
         return E_OK;
     }
 
-    virtual int32_t EncryptEl5UserKey(uint32_t userId) override
-    {
-        return E_OK;
-    }
-
     virtual int32_t DecryptEl5UserKey(uint32_t userId,
                                       const std::vector<uint8_t> &token,
                                       const std::vector<uint8_t> &secret) override

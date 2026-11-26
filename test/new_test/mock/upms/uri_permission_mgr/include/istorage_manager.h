@@ -68,6 +68,19 @@ public:
         return 0;
     }
 
+    virtual int32_t SetDirEncryptionPolicyWithKeyDesc(const std::string &dirPath, uint32_t level,
+                                                      const std::string &keyDesc) override
+    {
+        return 0;
+    }
+
+    virtual int32_t DecryptEl5UserKey(uint32_t userId,
+                                     const std::vector<uint8_t> &token,
+                                     const std::vector<uint8_t> &secret) override
+    {
+        return 0;
+    }
+
     virtual int32_t GetBundleStats(const std::string &pkgName, BundleStats &bundleStats,
         int32_t index, uint32_t statFlag) override
     {
