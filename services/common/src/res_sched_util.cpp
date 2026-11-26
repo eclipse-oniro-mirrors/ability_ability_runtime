@@ -363,6 +363,23 @@ void ResSchedUtil::ReportLoadingEventToRss(LoadingStage stage, int32_t pid, int3
 #endif
 }
 
+void ResSchedUtil::ReportTaskEventToRss(int64_t type, int32_t pid, int32_t uid,
+    int32_t callerPid, int32_t callerUid, int32_t processType)
+{
+#ifdef RESOURCE_SCHEDULE_SERVICE_ENABLE
+    uint32_t resType = ResourceSchedule::ResType::RES_TYPE_INTELLIGENT_TASK_SCHED;
+    std::unordered_map<std::string, std::string> eventParams {
+        { "pid", std::to_string(pid) },
+        { "uid", std::to_string(uid) },
+        { "callerPid", std::to_string(callerPid) },
+        { "callerUid", std::to_string(callerUid) },
+        { "processType", std::to_string(processType) }
+    };
+    TAG_LOGD(AAFwkTag::DEFAULT, "call");
+    ResourceSchedule::ResSchedClient::GetInstance().ReportData(resType, type, eventParams);
+#endif
+}
+
 std::unordered_set<std::string> ResSchedUtil::GetNWebPreloadSet() const
 {
 #ifdef RESOURCE_SCHEDULE_SERVICE_ENABLE

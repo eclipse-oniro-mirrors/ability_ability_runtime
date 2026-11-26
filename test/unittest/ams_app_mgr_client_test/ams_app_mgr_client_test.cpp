@@ -935,16 +935,16 @@ HWTEST_F(AmsAppMgrClientTest, AppMgrClient_AttributeProcessForAbility_0100, Test
     sptr<IAmsMgr> amsMgrScheduler(new MockAmsMgrScheduler());
     const int64_t serverHandle = 42;
     EXPECT_CALL(*(static_cast<MockAmsMgrScheduler*>(amsMgrScheduler.GetRefPtr())),
-        AttributeProcessForAbility(_, _, _, _, _))
+        AttributeProcessForAbility(_, _, _, _, _, _, _))
         .Times(1)
-        .WillOnce(DoAll(SetArgReferee<4>(serverHandle), Return(ERR_OK)));
+        .WillOnce(DoAll(SetArgReferee<6>(serverHandle), Return(ERR_OK)));
     EXPECT_CALL(*(static_cast<MockAppMgrService*>((iface_cast<IAppMgr>(client_->GetRemoteObject())).GetRefPtr())),
         GetAmsMgr())
         .Times(1)
         .WillOnce(Return(amsMgrScheduler));
 
     int64_t attributionId = 0;
-    EXPECT_EQ(ERR_OK, client_->AttributeProcessForAbility("task-ut", 100, 200, 300, attributionId));
+    EXPECT_EQ(ERR_OK, client_->AttributeProcessForAbility("task-ut", 100, 200, 300, -1, 0, attributionId));
     EXPECT_EQ(attributionId, serverHandle);
     TAG_LOGI(AAFwkTag::TEST, "AppMgrClient_AttributeProcessForAbility_0100 end");
 }
@@ -963,7 +963,7 @@ HWTEST_F(AmsAppMgrClientTest, AppMgrClient_AttributeProcessForAbility_0200, Test
     TAG_LOGI(AAFwkTag::TEST, "AppMgrClient_AttributeProcessForAbility_0200 start");
     int64_t attributionId = 0;
     EXPECT_EQ(AppMgrResultCode::ERROR_SERVICE_NOT_CONNECTED,
-        client_->AttributeProcessForAbility("task-ut", 100, 200, 300, attributionId));
+        client_->AttributeProcessForAbility("task-ut", 100, 200, 300, -1, 0, attributionId));
     EXPECT_EQ(attributionId, 0);
     TAG_LOGI(AAFwkTag::TEST, "AppMgrClient_AttributeProcessForAbility_0200 end");
 }
@@ -1010,6 +1010,78 @@ HWTEST_F(AmsAppMgrClientTest, AppMgrClient_UnregisterTaskAttribution_0200, TestS
     EXPECT_EQ(AppMgrResultCode::ERROR_SERVICE_NOT_CONNECTED,
         client_->UnregisterTaskAttribution("task-ut", 42));
     TAG_LOGI(AAFwkTag::TEST, "AppMgrClient_UnregisterTaskAttribution_0200 end");
+}
+/*
+ * Feature: AppMgrService
+ * Function: AppMgrClient::AttributeProcessForAbility_Display
+ * FunctionPoints: forward targetUid/displayId and return the server handle.
+ */
+HWTEST_F(AmsAppMgrClientTest, AppMgrClient_AttributeProcessForAbility_Display_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AppMgrClient_AttributeProcessForAbility_Display_0100 start");
+    EXPECT_EQ(AppMgrResultCode::RESULT_OK, client_->ConnectAppMgrService());
+
+    sptr<IAmsMgr> amsMgrScheduler(new MockAmsMgrScheduler());
+    const int64_t serverHandle = 43;
+    EXPECT_CALL(*(static_cast<MockAmsMgrScheduler*>(amsMgrScheduler.GetRefPtr())),
+        AttributeProcessForAbility("task-display", 100, 200, 20010001, 300, 500, _))
+        .Times(1)
+        .WillOnce(DoAll(SetArgReferee<6>(serverHandle), Return(ERR_OK)));
+    EXPECT_CALL(*(static_cast<MockAppMgrService*>((iface_cast<IAppMgr>(client_->GetRemoteObject())).GetRefPtr())),
+        GetAmsMgr())
+        .Times(1)
+        .WillOnce(Return(amsMgrScheduler));
+
+    int64_t attributionId = 0;
+    EXPECT_EQ(ERR_OK, client_->AttributeProcessForAbility("task-display", 100, 200, 20010001, 300, 500, attributionId));
+    EXPECT_EQ(attributionId, serverHandle);
+    TAG_LOGI(AAFwkTag::TEST, "AppMgrClient_AttributeProcessForAbility_Display_0100 end");
+}
+
+/*
+ * Feature: AppMgrService
+ * Function: AppMgrClient::AttributeProcessForAbility_Display
+ * FunctionPoints: report service-not-connected without writing a handle.
+ */
+HWTEST_F(AmsAppMgrClientTest, AppMgrClient_AttributeProcessForAbility_Display_0200, TestSize.Level1)
+{
+    int64_t attributionId = 0;
+    EXPECT_EQ(AppMgrResultCode::ERROR_SERVICE_NOT_CONNECTED,
+        client_->AttributeProcessForAbility("task-display", 100, 200, 20010001, 300, 500, attributionId));
+    EXPECT_EQ(attributionId, 0);
+}
+
+/*
+ * Feature: AppMgrService
+ * Function: AppMgrClient::UpdateTaskAttributionForAbility
+ * FunctionPoints: forward the handle and new display id.
+ */
+HWTEST_F(AmsAppMgrClientTest, AppMgrClient_UpdateTaskAttributionForAbility_0100, TestSize.Level1)
+{
+    EXPECT_EQ(AppMgrResultCode::RESULT_OK, client_->ConnectAppMgrService());
+
+    sptr<IAmsMgr> amsMgrScheduler(new MockAmsMgrScheduler());
+    EXPECT_CALL(*(static_cast<MockAmsMgrScheduler*>(amsMgrScheduler.GetRefPtr())),
+        UpdateTaskAttributionForAbility("task-display", 43, 20010001, 1000))
+        .Times(1)
+        .WillOnce(Return(ERR_OK));
+    EXPECT_CALL(*(static_cast<MockAppMgrService*>((iface_cast<IAppMgr>(client_->GetRemoteObject())).GetRefPtr())),
+        GetAmsMgr())
+        .Times(1)
+        .WillOnce(Return(amsMgrScheduler));
+
+    EXPECT_EQ(ERR_OK, client_->UpdateTaskAttributionForAbility("task-display", 43, 20010001, 1000));
+}
+
+/*
+ * Feature: AppMgrService
+ * Function: AppMgrClient::UpdateTaskAttributionForAbility
+ * FunctionPoints: report service-not-connected.
+ */
+HWTEST_F(AmsAppMgrClientTest, AppMgrClient_UpdateTaskAttributionForAbility_0200, TestSize.Level1)
+{
+    EXPECT_EQ(AppMgrResultCode::ERROR_SERVICE_NOT_CONNECTED,
+        client_->UpdateTaskAttributionForAbility("task-display", 43, 20010001, 1000));
 }
 }  // namespace AppExecFwk
 }  // namespace OHOS

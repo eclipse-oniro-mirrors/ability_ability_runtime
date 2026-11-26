@@ -139,17 +139,33 @@ public:
     /**
      * AttributeProcessForAbility, report task attribution for a start-ability call (the cold
      * case reports at attach time through the same method); caller identity is system-stamped.
+     * The tool is derived by the service from displayId; callers cannot directly choose it.
      *
      * @param taskId, the attribution key of the task.
      * @param callerUid, the uid of the start caller (system stamped).
      * @param callerPid, the pid of the start caller (system stamped).
+     * @param targetUid, the uid of the target application; zero is valid, negative means missing.
      * @param targetPid, the pid of the target process.
+     * @param displayId, the target display id used to derive ABILITY or VIRTUAL_SCREEN_ABILITY.
      * @param attributionId, the server-assigned handle of the created attribution, handed
      *        back to the caller for later unregistration.
      * @return Returns ERR_OK on success, others on failure (attribution never blocks startup).
      */
-    virtual int32_t AttributeProcessForAbility(const std::string &taskId, int32_t callerUid, int32_t callerPid,
-        int32_t targetPid, int64_t &attributionId) = 0;
+    virtual int32_t AttributeProcessForAbility(const std::string &taskId, int32_t callerUid, pid_t callerPid,
+        int32_t targetUid, pid_t targetPid, uint64_t displayId, int64_t &attributionId) = 0;
+
+    /**
+     * UpdateTaskAttributionForAbility, update uid/display id in place without changing the attribution handle.
+     * Only records in the ABILITY/VIRTUAL_SCREEN_ABILITY family may be updated.
+     *
+     * @param taskId, the attribution key of the task.
+     * @param attributionId, the handle returned by AttributeProcessForAbility.
+     * @param targetUid, the uid of the target application; zero is valid, negative means missing.
+     * @param displayId, the target display id used to derive ABILITY or VIRTUAL_SCREEN_ABILITY.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    virtual int32_t UpdateTaskAttributionForAbility(const std::string &taskId, int64_t attributionId,
+        int32_t targetUid, uint64_t displayId) = 0;
 
     /**
      * UnregisterTaskAttribution, remove an attribution by its handle; called when the
@@ -701,6 +717,7 @@ public:
         UNREGISTER_TASK_ATTRIBUTION,
         REGISTER_TASK_STATE_CALLBACK,
         NOTIFY_GAME_PRELAUNCH_FOREGROUND,
+        UPDATE_TASK_ATTRIBUTION_FOR_ABILITY,
         // Add enumeration values above
         END
     };

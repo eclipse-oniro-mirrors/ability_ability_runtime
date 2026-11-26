@@ -26,12 +26,13 @@
 #include "ability_record.h"
 #include "app_mgr_util.h"
 #include "app_utils.h"
+#include "app_scheduler.h"
 #include "scene_board/ui_ability_lifecycle_manager.h"
 #undef protected
 #undef private
 #include "ability_start_setting.h"
-#include "app_scheduler.h"
 #include "app_mgr_client.h"
+#include "../app_scheduler_test/app_mgr_client_mock.h"
 #include "display_util.h"
 #include "mock_ability_info_callback_stub.h"
 #include "mock_scene_session_manager_lite.h"
@@ -92,6 +93,29 @@ void UIAbilityLifecycleManagerThirdTest::TearDownTestCase() {}
 void UIAbilityLifecycleManagerThirdTest::SetUp() {}
 
 void UIAbilityLifecycleManagerThirdTest::TearDown() {}
+
+class AppMgrClientGuard {
+public:
+    explicit AppMgrClientGuard(AppScheduler &scheduler)
+        : scheduler_(scheduler), originalClient_(std::move(scheduler_.appMgrClient_))
+    {}
+    ~AppMgrClientGuard()
+    {
+        scheduler_.appMgrClient_ = std::move(originalClient_);
+    }
+
+private:
+    AppScheduler &scheduler_;
+    std::unique_ptr<AppExecFwk::AppMgrClient> originalClient_;
+};
+
+AppExecFwk::AppMgrClientMock *InstallAppMgrClientMock(AppScheduler &scheduler)
+{
+    auto client = std::make_unique<AppExecFwk::AppMgrClientMock>();
+    auto *mock = client.get();
+    scheduler.appMgrClient_ = std::move(client);
+    return mock;
+}
 
 class UIAbilityLifecycleManagerThirdTestStub : public IRemoteStub<IAbilityConnection> {
 public:
@@ -987,6 +1011,99 @@ HWTEST_F(UIAbilityLifecycleManagerThirdTest, CallRequestDone_002, TestSize.Level
     uiAbilityLifecycleManager->CallRequestDone(abilityRecord2, mockCallStub);
 
     EXPECT_NE(uiAbilityLifecycleManager->callRequestCache_.size(), 0);
+}
+
+/**
+ * @tc.name: UIAbilityLifecycleManager_UpdateTaskAttributionForAbilityDisplay_0100
+ * @tc.desc: Update all task attributions from a valid display id in Want
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerThirdTest, UpdateTaskAttributionForAbilityDisplay_001, TestSize.Level1)
+{
+    auto manager = std::make_shared<UIAbilityLifecycleManager>();
+    auto appScheduler = DelayedSingleton<AppScheduler>::GetInstance();
+    ASSERT_NE(appScheduler, nullptr);
+    AppMgrClientGuard clientGuard(*appScheduler);
+    auto *mockClient = InstallAppMgrClientMock(*appScheduler);
+    EXPECT_CALL(*mockClient, UpdateTaskAttributionForAbility("task-a", 101, TEST_UID, 500))
+        .WillOnce(Return(ERR_OK));
+    EXPECT_CALL(*mockClient, UpdateTaskAttributionForAbility("task-b", 102, TEST_UID, 500))
+        .WillOnce(Return(ERR_OK));
+    AbilityRequest abilityRequest;
+    auto abilityRecord = std::make_shared<UIAbilityRecord>(
+        abilityRequest.want, abilityRequest.abilityInfo, abilityRequest.appInfo, abilityRequest.requestCode);
+    abilityRecord->SetUid(TEST_UID);
+    abilityRecord->AddTaskAttribution("task-a", 101);
+    abilityRecord->AddTaskAttribution("task-b", 102);
+
+    manager->UpdateTaskAttributionForAbilityDisplay(abilityRecord, 500);
+}
+
+/**
+ * @tc.name: UIAbilityLifecycleManager_UpdateTaskAttributionForAbilityDisplay_0200
+ * @tc.desc: Do not update task attribution when Want has no valid display id
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerThirdTest, UpdateTaskAttributionForAbilityDisplay_002, TestSize.Level1)
+{
+    auto manager = std::make_shared<UIAbilityLifecycleManager>();
+    auto appScheduler = DelayedSingleton<AppScheduler>::GetInstance();
+    ASSERT_NE(appScheduler, nullptr);
+    AppMgrClientGuard clientGuard(*appScheduler);
+    auto *mockClient = InstallAppMgrClientMock(*appScheduler);
+    EXPECT_CALL(*mockClient, UpdateTaskAttributionForAbility(_, _, _, _)).Times(0);
+    AbilityRequest abilityRequest;
+    auto abilityRecord = std::make_shared<UIAbilityRecord>(
+        abilityRequest.want, abilityRequest.abilityInfo, abilityRequest.appInfo, abilityRequest.requestCode);
+    abilityRecord->AddTaskAttribution("task-a", 101);
+    manager->UpdateTaskAttributionForAbilityDisplay(abilityRecord, -1);
+}
+
+/**
+ * @tc.name: UIAbilityLifecycleManager_UpdateTaskAttributionForAbilityDisplay_0300
+ * @tc.desc: Do nothing when the ability has no task attribution
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerThirdTest, UpdateTaskAttributionForAbilityDisplay_003, TestSize.Level1)
+{
+    auto manager = std::make_shared<UIAbilityLifecycleManager>();
+    auto appScheduler = DelayedSingleton<AppScheduler>::GetInstance();
+    ASSERT_NE(appScheduler, nullptr);
+    AppMgrClientGuard clientGuard(*appScheduler);
+    auto *mockClient = InstallAppMgrClientMock(*appScheduler);
+    EXPECT_CALL(*mockClient, UpdateTaskAttributionForAbility(_, _, _, _)).Times(0);
+    AbilityRequest abilityRequest;
+    auto abilityRecord = std::make_shared<UIAbilityRecord>(
+        abilityRequest.want, abilityRequest.abilityInfo, abilityRequest.appInfo, abilityRequest.requestCode);
+
+    manager->UpdateTaskAttributionForAbilityDisplay(abilityRecord, 500);
+    manager->UpdateTaskAttributionForAbilityDisplay(nullptr, 500);
+}
+
+/**
+ * @tc.name: UIAbilityLifecycleManager_CompleteForegroundSuccess_AttributionDisplayNotUpdated_0100
+ * @tc.desc: Foreground completion does not update task attribution display
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerThirdTest, CompleteForegroundSuccess_AttributionDisplayNotUpdated_0100,
+    TestSize.Level1)
+{
+    auto manager = std::make_shared<UIAbilityLifecycleManager>();
+    auto appScheduler = DelayedSingleton<AppScheduler>::GetInstance();
+    ASSERT_NE(appScheduler, nullptr);
+    AppMgrClientGuard clientGuard(*appScheduler);
+    auto *mockClient = InstallAppMgrClientMock(*appScheduler);
+    AbilityRequest abilityRequest;
+    auto abilityRecord = std::make_shared<UIAbilityRecord>(
+        abilityRequest.want, abilityRequest.abilityInfo, abilityRequest.appInfo, abilityRequest.requestCode);
+    abilityRecord->sessionInfo_ = sptr<AAFwk::SessionInfo>::MakeSptr();
+    abilityRecord->sessionInfo_->want.SetParam(Want::PARAM_RESV_DISPLAY_ID, 500);
+    abilityRecord->SetUid(TEST_UID);
+    abilityRecord->AddTaskAttribution("task-a", 101);
+    abilityRecord->AddTaskAttribution("task-b", 102);
+    EXPECT_CALL(*mockClient, UpdateTaskAttributionForAbility(_, _, _, _)).Times(0);
+
+    manager->CompleteForegroundSuccess(abilityRecord);
 }
 
 /**

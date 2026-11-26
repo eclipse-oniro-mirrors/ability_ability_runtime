@@ -54,6 +54,8 @@ constexpr pid_t TEST_MANAGED_PID = 4321;
 constexpr AttributionId TEST_UNKNOWN_ATTRIBUTION_ID = 9999;
 constexpr int32_t TEST_HIDUMPER_SERVICE_UID = 1212;
 constexpr int32_t TEST_TARGET_UID = 20000003;
+constexpr int32_t TEST_AIMGR_SERVICE_UID = 3092;
+constexpr int32_t TEST_FOUNDATION_UID = 5523;
 constexpr int64_t TEST_SLEEP_MILLIS = 20;
 // same bit the access token kit checks in IsSystemAppByFullTokenID
 constexpr uint64_t TEST_SYSTEM_APP_FLAG = (1ULL << 32);
@@ -115,6 +117,41 @@ void SetNativeTokenForTaskTest()
     // IsSystemAppCall checks the full token id; mark the native token as a system app
     IPCSkeleton::SetCallingFullTokenID(tokenId | TEST_SYSTEM_APP_FLAG);
 }
+
+void SetFoundationTokenForTaskTest()
+{
+    const char *perms[] = {
+        "ohos.permission.DUMP",
+        "ohos.permission.GET_RUNNING_INFO",
+    };
+    NativeTokenInfoParams infoInstance = {
+        .dcapsNum = 0,
+        .permsNum = static_cast<int32_t>(sizeof(perms) / sizeof(perms[0])),
+        .aclsNum = 0,
+        .dcaps = nullptr,
+        .perms = perms,
+        .acls = nullptr,
+        .aplStr = "system_core",
+    };
+    infoInstance.processName = "foundation";
+    uint64_t tokenId = GetAccessTokenId(&infoInstance);
+    SetSelfTokenID(tokenId);
+    Security::AccessToken::AccessTokenKit::ReloadNativeTokenInfo();
+    IPCSkeleton::SetCallingTokenID(static_cast<pid_t>(tokenId));
+    IPCSkeleton::SetCallingFullTokenID(tokenId | TEST_SYSTEM_APP_FLAG);
+}
+
+class FoundationTokenGuard {
+public:
+    FoundationTokenGuard()
+    {
+        SetFoundationTokenForTaskTest();
+    }
+    ~FoundationTokenGuard()
+    {
+        SetNativeTokenForTaskTest();
+    }
+};
 
 std::vector<std::u16string> MakeDumpArgs(const std::vector<std::string> &args)
 {
@@ -181,12 +218,15 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_AttributionToolToString_0100
     EXPECT_STREQ(AttributionToolToString(AttributionTool::CLI), "cli");
     EXPECT_STREQ(AttributionToolToString(AttributionTool::A2A), "a2a");
     EXPECT_STREQ(AttributionToolToString(AttributionTool::ABILITY), "ability");
+    EXPECT_STREQ(AttributionToolToString(AttributionTool::VIRTUAL_SCREEN_ABILITY), "virtual_screen_ability");
     EXPECT_STREQ(AttributionToolToString(AttributionTool::UNKNOWN), "unknown");
 
     EXPECT_EQ(AttributionToolFromString("insight"), AttributionTool::INSIGHT);
     EXPECT_EQ(AttributionToolFromString("cli"), AttributionTool::CLI);
     EXPECT_EQ(AttributionToolFromString("a2a"), AttributionTool::A2A);
     EXPECT_EQ(AttributionToolFromString("ability"), AttributionTool::ABILITY);
+    EXPECT_EQ(AttributionToolFromString("virtual_screen_ability"), AttributionTool::VIRTUAL_SCREEN_ABILITY);
+    EXPECT_EQ(AttributionToolFromString("virtual"), AttributionTool::UNKNOWN);
     EXPECT_EQ(AttributionToolFromString("not_a_tool"), AttributionTool::UNKNOWN);
 }
 
@@ -447,7 +487,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_TimeoutWindow_0100, TestSize
     attribution.pid = TEST_MANAGED_PID;
     attribution.tool = AttributionTool::INSIGHT;
     AttributionId attributionId = 0;
-    EXPECT_EQ(service.RegisterManagedProcess(taskId, attribution, attributionId), ERR_OK);
+    EXPECT_EQ(service.RegisterAttribution(taskId, attribution, attributionId), ERR_OK);
     int64_t newDeadline = 0;
     {
         std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
@@ -458,11 +498,11 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_TimeoutWindow_0100, TestSize
 }
 
 /**
- * @tc.number: TaskManagerService_RegisterManagedProcess_0100
+ * @tc.number: TaskManagerService_RegisterAttribution_0100
  * @tc.name: register managed attribution twice
  * @tc.desc: two registrations create two records with distinct attribution ids.
  */
-HWTEST_F(TaskManagerServiceTest, TaskManagerService_RegisterManagedProcess_0100, TestSize.Level1)
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_RegisterAttribution_0100, TestSize.Level1)
 {
     auto &service = TaskManagerService::GetInstance();
     std::string taskId = MakeTaskId("register_0100");
@@ -471,14 +511,14 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_RegisterManagedProcess_0100,
     attribution.pid = TEST_MANAGED_PID;
     attribution.tool = AttributionTool::INSIGHT;
     AttributionId firstId = 0;
-    EXPECT_EQ(service.RegisterManagedProcess(taskId, attribution, firstId), ERR_OK);
+    EXPECT_EQ(service.RegisterAttribution(taskId, attribution, firstId), ERR_OK);
     EXPECT_GT(firstId, 0);
     EXPECT_NE(service.DumpActiveTasks().find(std::to_string(firstId) + ":" +
         std::to_string(TEST_MANAGED_PID) + "(insight)"), std::string::npos);
 
     attribution.tool = AttributionTool::CLI;
     AttributionId secondId = 0;
-    EXPECT_EQ(service.RegisterManagedProcess(taskId, attribution, secondId), ERR_OK);
+    EXPECT_EQ(service.RegisterAttribution(taskId, attribution, secondId), ERR_OK);
     EXPECT_NE(secondId, firstId);
     EXPECT_NE(service.DumpActiveTasks().find(std::to_string(firstId) + ":" +
         std::to_string(TEST_MANAGED_PID) + "(insight)"), std::string::npos);
@@ -488,12 +528,12 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_RegisterManagedProcess_0100,
 }
 
 /**
- * @tc.number: TaskManagerService_RegisterManagedProcess_0200
- * @tc.name: register managed process with invalid params
+ * @tc.number: TaskManagerService_RegisterAttribution_0200
+ * @tc.name: register attribution with invalid params
  * @tc.desc: an invalid pid (0 / -1), tool or task id is rejected and an unknown task
  *           is not found.
  */
-HWTEST_F(TaskManagerServiceTest, TaskManagerService_RegisterManagedProcess_0200, TestSize.Level1)
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_RegisterAttribution_0200, TestSize.Level1)
 {
     auto &service = TaskManagerService::GetInstance();
     std::string taskId = MakeTaskId("register_0200");
@@ -503,45 +543,45 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_RegisterManagedProcess_0200,
     attribution.pid = TEST_MANAGED_PID;
     attribution.tool = AttributionTool::INSIGHT;
     AttributionId attributionId = 0;
-    EXPECT_EQ(service.RegisterManagedProcess("", attribution, attributionId),
+    EXPECT_EQ(service.RegisterAttribution("", attribution, attributionId),
         AAFwk::INVALID_PARAMETERS_ERR);
     std::string tooLongTaskId(TASK_ID_MAX_LEN + 1, 'd');
-    EXPECT_EQ(service.RegisterManagedProcess(tooLongTaskId, attribution, attributionId),
+    EXPECT_EQ(service.RegisterAttribution(tooLongTaskId, attribution, attributionId),
         AAFwk::INVALID_PARAMETERS_ERR);
 
     AttributionRecord invalidPid = attribution;
     invalidPid.pid = 0;
-    EXPECT_EQ(service.RegisterManagedProcess(taskId, invalidPid, attributionId),
+    EXPECT_EQ(service.RegisterAttribution(taskId, invalidPid, attributionId),
         AAFwk::INVALID_PARAMETERS_ERR);
 
     AttributionRecord noPid = attribution;
     noPid.pid = -1;
     AttributionId noPidId = 0;
-    EXPECT_EQ(service.RegisterManagedProcess(taskId, noPid, noPidId),
+    EXPECT_EQ(service.RegisterAttribution(taskId, noPid, noPidId),
         AAFwk::INVALID_PARAMETERS_ERR);
 
     AttributionRecord unknownTool = attribution;
     unknownTool.tool = AttributionTool::UNKNOWN;
-    EXPECT_EQ(service.RegisterManagedProcess(taskId, unknownTool, attributionId),
+    EXPECT_EQ(service.RegisterAttribution(taskId, unknownTool, attributionId),
         AAFwk::INVALID_PARAMETERS_ERR);
 
     AttributionRecord outOfRangeTool = attribution;
     outOfRangeTool.tool = static_cast<AttributionTool>(99);
-    EXPECT_EQ(service.RegisterManagedProcess(taskId, outOfRangeTool, attributionId),
+    EXPECT_EQ(service.RegisterAttribution(taskId, outOfRangeTool, attributionId),
         AAFwk::INVALID_PARAMETERS_ERR);
 
-    EXPECT_EQ(service.RegisterManagedProcess(MakeTaskId("register_0200_none"), attribution,
+    EXPECT_EQ(service.RegisterAttribution(MakeTaskId("register_0200_none"), attribution,
         attributionId), AAFwk::ERR_TASK_NOT_FOUND);
     EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
 }
 
 /**
- * @tc.number: TaskManagerService_RegisterManagedProcess_0300
- * @tc.name: register managed process validated by the wired pid validator
+ * @tc.number: TaskManagerService_RegisterAttribution_0300
+ * @tc.name: register attribution validated by the wired pid validator
  * @tc.desc: a pid rejected by the wired validator is refused while the format check
  *           still precedes the validator.
  */
-HWTEST_F(TaskManagerServiceTest, TaskManagerService_RegisterManagedProcess_0300, TestSize.Level1)
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_RegisterAttribution_0300, TestSize.Level1)
 {
     auto &service = TaskManagerService::GetInstance();
     std::string taskId = MakeTaskId("register_0300");
@@ -551,13 +591,13 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_RegisterManagedProcess_0300,
     attribution.pid = TEST_MANAGED_PID;
     attribution.tool = AttributionTool::INSIGHT;
     AttributionId attributionId = 0;
-    EXPECT_EQ(service.RegisterManagedProcess(taskId, attribution, attributionId), ERR_OK);
+    EXPECT_EQ(service.RegisterAttribution(taskId, attribution, attributionId), ERR_OK);
 
     service.SetPidValidator([](pid_t) { return false; });
-    EXPECT_EQ(service.RegisterManagedProcess(taskId, attribution, attributionId),
+    EXPECT_EQ(service.RegisterAttribution(taskId, attribution, attributionId),
         AAFwk::ERR_INVALID_PID);
     attribution.pid = -1;
-    EXPECT_EQ(service.RegisterManagedProcess(taskId, attribution, attributionId),
+    EXPECT_EQ(service.RegisterAttribution(taskId, attribution, attributionId),
         AAFwk::INVALID_PARAMETERS_ERR);
     EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
 }
@@ -577,7 +617,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_UnregisterManagedProcess_010
     attribution.pid = TEST_MANAGED_PID;
     attribution.tool = AttributionTool::A2A;
     AttributionId attributionId = 0;
-    EXPECT_EQ(service.RegisterManagedProcess(taskId, attribution, attributionId), ERR_OK);
+    EXPECT_EQ(service.RegisterAttribution(taskId, attribution, attributionId), ERR_OK);
     EXPECT_NE(service.DumpActiveTasks().find(std::to_string(attributionId) + ":" +
         std::to_string(TEST_MANAGED_PID) + "(a2a)"), std::string::npos);
     EXPECT_EQ(service.UnregisterManagedProcess(taskId, attributionId), ERR_OK);
@@ -657,7 +697,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_OnProcessDied_0200, TestSize
     attribution.pid = TEST_MANAGED_PID;
     attribution.tool = AttributionTool::ABILITY;
     AttributionId attributionId = 0;
-    EXPECT_EQ(service.RegisterManagedProcess(taskId, attribution, attributionId), ERR_OK);
+    EXPECT_EQ(service.RegisterAttribution(taskId, attribution, attributionId), ERR_OK);
     EXPECT_NE(service.DumpActiveTasks().find(std::to_string(attributionId) + ":" +
         std::to_string(TEST_MANAGED_PID) + "(ability)"), std::string::npos);
 
@@ -714,7 +754,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_RejudgeOnForeground_0100, Te
     attribution.pid = TEST_MANAGED_PID;
     attribution.tool = AttributionTool::ABILITY;
     AttributionId attributionId = 0;
-    EXPECT_EQ(service.RegisterManagedProcess(taskId, attribution, attributionId), ERR_OK);
+    EXPECT_EQ(service.RegisterAttribution(taskId, attribution, attributionId), ERR_OK);
     auto &sched = ProcessSchedule::GetInstance();
     {
         std::lock_guard<std::mutex> lock(sched.scheduleMutex_);
@@ -793,7 +833,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_OnProcessDied_KeepsTask_0100
     attribution.pid = TEST_MANAGED_PID;
     attribution.tool = AttributionTool::CLI;
     AttributionId attributionId = 0;
-    EXPECT_EQ(service.RegisterManagedProcess(taskId, attribution, attributionId), ERR_OK);
+    EXPECT_EQ(service.RegisterAttribution(taskId, attribution, attributionId), ERR_OK);
     auto &sched = ProcessSchedule::GetInstance();
     {
         std::lock_guard<std::mutex> lock(sched.scheduleMutex_);
@@ -833,7 +873,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_RejudgeOnLoadLevel_0100, Tes
     attribution.pid = TEST_MANAGED_PID;
     attribution.tool = AttributionTool::ABILITY;
     AttributionId attributionId = 0;
-    EXPECT_EQ(service.RegisterManagedProcess(taskId, attribution, attributionId), ERR_OK);
+    EXPECT_EQ(service.RegisterAttribution(taskId, attribution, attributionId), ERR_OK);
 
     // wire the hook exactly like RegisterScheduleListeners does
     judge.SetLevelChangedHook([](int32_t level) {
@@ -886,21 +926,21 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_DoubleAttributionRefCount_01
     attribution.tool = AttributionTool::ABILITY;
     AttributionId firstId = 0;
     AttributionId secondId = 0;
-    EXPECT_EQ(service.RegisterManagedProcess(taskId, attribution, firstId), ERR_OK);
+    EXPECT_EQ(service.RegisterAttribution(taskId, attribution, firstId), ERR_OK);
     attribution.tool = AttributionTool::CLI;
-    EXPECT_EQ(service.RegisterManagedProcess(taskId, attribution, secondId), ERR_OK);
+    EXPECT_EQ(service.RegisterAttribution(taskId, attribution, secondId), ERR_OK);
     ASSERT_NE(firstId, secondId);
 
     auto &sched = ProcessSchedule::GetInstance();
     {
         std::lock_guard<std::mutex> lock(sched.scheduleMutex_);
-        EXPECT_EQ(sched.pidEntries_[TEST_MANAGED_PID].taskRefs[taskId], 2);
+        EXPECT_EQ(sched.pidEntries_[TEST_MANAGED_PID].attributions.size(), static_cast<size_t>(2));
     }
     EXPECT_EQ(service.UnregisterManagedProcess(taskId, firstId), ERR_OK);
     {
         std::lock_guard<std::mutex> lock(sched.scheduleMutex_);
         ASSERT_EQ(sched.pidEntries_.count(TEST_MANAGED_PID), 1);
-        EXPECT_EQ(sched.pidEntries_[TEST_MANAGED_PID].taskRefs[taskId], 1);
+        EXPECT_EQ(sched.pidEntries_[TEST_MANAGED_PID].attributions.size(), static_cast<size_t>(1));
     }
     EXPECT_EQ(service.UnregisterManagedProcess(taskId, secondId), ERR_OK);
     {
@@ -984,7 +1024,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_CreatorDeathCleanup_0100, Te
     attribution.pid = TEST_MANAGED_PID;
     attribution.tool = AttributionTool::INSIGHT;
     AttributionId attributionId = 0;
-    EXPECT_EQ(service.RegisterManagedProcess(taskId, attribution, attributionId), ERR_OK);
+    EXPECT_EQ(service.RegisterAttribution(taskId, attribution, attributionId), ERR_OK);
 
     service.OnProcessDied(TEST_CREATOR_PID, TEST_CREATOR_UID);
     EXPECT_EQ(service.DumpActiveTasks().find("task ID #" + taskId), std::string::npos);
@@ -1013,7 +1053,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_DumpActiveTasks_0100, TestSi
     attribution.pid = TEST_MANAGED_PID;
     attribution.tool = AttributionTool::CLI;
     AttributionId attributionId = 0;
-    EXPECT_EQ(service.RegisterManagedProcess(taskId, attribution, attributionId), ERR_OK);
+    EXPECT_EQ(service.RegisterAttribution(taskId, attribution, attributionId), ERR_OK);
 
     std::string dump = service.DumpActiveTasks();
     EXPECT_NE(dump.find("TaskManager active tasks: total="), std::string::npos);
@@ -1046,6 +1086,55 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_DumpRegisterManagedProcess_0
     EXPECT_NE(service.DumpActiveTasks().find(":" + std::to_string(TEST_MANAGED_PID) + "(insight)"),
         std::string::npos);
     EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
+}
+
+/**
+ * @tc.number: TaskManagerService_DumpRegisterVirtualScreen_0100
+ * @tc.name: dump register accepts only virtual_screen_ability and rejects the virtual alias
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_DumpRegisterVirtualScreen_0100, TestSize.Level1)
+{
+    auto &service = TaskManagerService::GetInstance();
+    for (const std::string &toolText : {std::string("virtual_screen_ability")}) {
+        std::string taskId = MakeTaskId("dump_virtual_" + toolText);
+        EXPECT_EQ(service.StartTask(taskId), ERR_OK);
+        std::string result;
+        EXPECT_EQ(service.DumpRegisterManagedProcess(taskId, std::to_string(TEST_MANAGED_PID), toolText,
+            result), ERR_OK);
+        AttributionId attributionId = 0;
+        {
+            std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+            ASSERT_EQ(service.tasks_[taskId].attributions.size(), static_cast<size_t>(1));
+            const auto &item = *service.tasks_[taskId].attributions.begin();
+            attributionId = item.first;
+            EXPECT_EQ(item.second.tool, AttributionTool::VIRTUAL_SCREEN_ABILITY);
+        }
+        EXPECT_NE(service.DumpActiveTasks().find("(virtual_screen_ability)"), std::string::npos);
+
+        result.clear();
+        EXPECT_EQ(service.DumpUnregisterManagedProcess(taskId, std::to_string(attributionId), result), ERR_OK);
+        EXPECT_EQ(result, "unregister ok\n");
+        EXPECT_EQ(service.DumpActiveTasks().find("(virtual_screen_ability)"), std::string::npos);
+        EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
+    }
+
+    std::string aliasTaskId = MakeTaskId("dump_virtual_alias_reject");
+    EXPECT_EQ(service.StartTask(aliasTaskId), ERR_OK);
+    std::string aliasResult;
+    EXPECT_EQ(service.DumpRegisterManagedProcess(aliasTaskId, std::to_string(TEST_MANAGED_PID), "virtual",
+        aliasResult), AAFwk::INVALID_PARAMETERS_ERR);
+    EXPECT_NE(aliasResult.find("error: invalid pid or tool"), std::string::npos);
+    EXPECT_EQ(service.FinishTask(aliasTaskId), ERR_OK);
+
+    std::string genericTaskId = MakeTaskId("dump_virtual_generic_reject");
+    EXPECT_EQ(service.StartTask(genericTaskId), ERR_OK);
+    AttributionRecord attribution;
+    attribution.pid = TEST_MANAGED_PID;
+    attribution.tool = AttributionTool::VIRTUAL_SCREEN_ABILITY;
+    AttributionId rejectedId = 0;
+    EXPECT_EQ(service.RegisterManagedProcessForCaller(genericTaskId, attribution, TEST_CREATOR_UID, rejectedId),
+        AAFwk::INVALID_PARAMETERS_ERR);
+    EXPECT_EQ(service.FinishTask(genericTaskId), ERR_OK);
 }
 
 /**
@@ -1110,7 +1199,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_DumpUnregisterManagedProcess
     attribution.pid = TEST_MANAGED_PID;
     attribution.tool = AttributionTool::CLI;
     AttributionId attributionId = 0;
-    EXPECT_EQ(service.RegisterManagedProcess(taskId, attribution, attributionId), ERR_OK);
+    EXPECT_EQ(service.RegisterAttribution(taskId, attribution, attributionId), ERR_OK);
 
     std::string result;
     EXPECT_EQ(service.DumpUnregisterManagedProcess(taskId, std::to_string(attributionId), result),
@@ -1137,6 +1226,235 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_DumpUnregisterManagedProcess
     EXPECT_EQ(service.DumpUnregisterManagedProcess(MakeTaskId("dump_unreg_0100_none"),
         std::to_string(attributionId), result), AAFwk::ERR_TASK_NOT_FOUND);
     EXPECT_NE(result.find("unregister failed:"), std::string::npos);
+    EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
+}
+
+/**
+ * @tc.number: TaskManagerService_AttributeProcessForAbility_Display_0100
+ * @tc.name: old interface derives VIRTUAL only for virtual display ids
+ * @tc.desc: display ids 500, 900 and 1000 derive VIRTUAL; the original handle carries
+ *           targetUid, while other values remain ABILITY and displayId is not persisted.
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_AttributeProcessForAbility_Display_0100, TestSize.Level1)
+{
+    auto &service = TaskManagerService::GetInstance();
+    const std::vector<uint64_t> virtualIds = {500, 900, 1000};
+    for (uint64_t displayId : virtualIds) {
+        std::string taskId = MakeTaskId("display_virtual_" + std::to_string(displayId));
+        EXPECT_EQ(service.StartTask(taskId), ERR_OK);
+        AttributionId attributionId = 0;
+        EXPECT_EQ(service.AttributeProcessForAbility(taskId, TEST_CREATOR_UID, TEST_CREATOR_PID,
+            TEST_TARGET_UID, TEST_MANAGED_PID, displayId, attributionId), ERR_OK);
+        ASSERT_GT(attributionId, 0);
+        {
+            std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+            const auto &record = service.tasks_[taskId].attributions[attributionId];
+            EXPECT_EQ(record.tool, AttributionTool::VIRTUAL_SCREEN_ABILITY);
+            EXPECT_EQ(record.uid, TEST_TARGET_UID);
+        }
+        EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
+    }
+
+    const std::vector<uint64_t> normalIds = {0, 499, 901, 999};
+    for (uint64_t displayId : normalIds) {
+        std::string taskId = MakeTaskId("display_normal_" + std::to_string(displayId));
+        EXPECT_EQ(service.StartTask(taskId), ERR_OK);
+        AttributionId attributionId = 0;
+        EXPECT_EQ(service.AttributeProcessForAbility(taskId, TEST_CREATOR_UID, TEST_CREATOR_PID,
+            TEST_TARGET_UID, TEST_MANAGED_PID, displayId, attributionId), ERR_OK);
+        ASSERT_GT(attributionId, 0);
+        {
+            std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+            const auto &record = service.tasks_[taskId].attributions[attributionId];
+            EXPECT_EQ(record.tool, AttributionTool::ABILITY);
+            EXPECT_EQ(record.uid, TEST_TARGET_UID);
+        }
+        EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
+    }
+}
+
+/**
+ * @tc.number: TaskManagerService_UpdateTaskAttributionForAbility_0100
+ * @tc.name: UpdateTaskAttributionForAbility preserves handle, pid and registration time
+ * @tc.desc: ABILITY can move to VIRTUAL and back without unregister/register.
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_UpdateTaskAttributionForAbility_0100, TestSize.Level1)
+{
+    ResetScheduleState();
+    auto &service = TaskManagerService::GetInstance();
+    auto &sched = ProcessSchedule::GetInstance();
+    std::string taskId = MakeTaskId("update_0100");
+    EXPECT_EQ(service.StartTask(taskId), ERR_OK);
+    AttributionId attributionId = 0;
+    EXPECT_EQ(service.AttributeProcessForAbility(taskId, TEST_CREATOR_UID, TEST_CREATOR_PID,
+        TEST_TARGET_UID, TEST_MANAGED_PID, 0, attributionId), ERR_OK);
+    int64_t attributedTimeMillis = 0;
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        const auto &record = service.tasks_[taskId].attributions[attributionId];
+        ASSERT_EQ(record.tool, AttributionTool::ABILITY);
+        attributedTimeMillis = record.attributedTimeMillis;
+    }
+
+    EXPECT_EQ(service.UpdateTaskAttributionForAbility(taskId, attributionId, TEST_TARGET_UID, 500), ERR_OK);
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        const auto &record = service.tasks_[taskId].attributions[attributionId];
+        EXPECT_EQ(record.tool, AttributionTool::VIRTUAL_SCREEN_ABILITY);
+        EXPECT_EQ(record.attributedTimeMillis, attributedTimeMillis);
+        EXPECT_EQ(record.pid, TEST_MANAGED_PID);
+        EXPECT_EQ(record.uid, TEST_TARGET_UID);
+    }
+    {
+        std::lock_guard<std::mutex> lock(sched.scheduleMutex_);
+        const auto &scheduleRecord = sched.pidEntries_[TEST_MANAGED_PID].attributions[attributionId];
+        EXPECT_EQ(scheduleRecord.record.tool, AttributionTool::VIRTUAL_SCREEN_ABILITY);
+        EXPECT_EQ(scheduleRecord.record.uid, TEST_TARGET_UID);
+        EXPECT_TRUE(sched.pidEntries_[TEST_MANAGED_PID].lastNotified[attributionId].started);
+    }
+
+    EXPECT_EQ(service.UpdateTaskAttributionForAbility(taskId, attributionId, TEST_TARGET_UID, 0), ERR_OK);
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        const auto &record = service.tasks_[taskId].attributions[attributionId];
+        EXPECT_EQ(record.tool, AttributionTool::ABILITY);
+        EXPECT_EQ(record.attributedTimeMillis, attributedTimeMillis);
+    }
+    {
+        std::lock_guard<std::mutex> lock(sched.scheduleMutex_);
+        const auto &scheduleRecord = sched.pidEntries_[TEST_MANAGED_PID].attributions[attributionId];
+        EXPECT_EQ(scheduleRecord.record.tool, AttributionTool::ABILITY);
+        EXPECT_EQ(scheduleRecord.record.uid, TEST_TARGET_UID);
+        EXPECT_FALSE(sched.pidEntries_[TEST_MANAGED_PID].lastNotified[attributionId].started);
+    }
+    EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
+}
+
+/**
+ * @tc.number: TaskManagerService_UpdateTaskAttributionForAbility_0200
+ * @tc.name: UpdateTaskAttributionForAbility rejects missing records and non-ABILITY families
+ * @tc.desc: stale handles and CLI records cannot be updated through the ABILITY-family API.
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_UpdateTaskAttributionForAbility_0200, TestSize.Level1)
+{
+    auto &service = TaskManagerService::GetInstance();
+    std::string taskId = MakeTaskId("update_0200");
+    EXPECT_EQ(service.StartTask(taskId), ERR_OK);
+    AttributionRecord cliRecord;
+    cliRecord.pid = TEST_MANAGED_PID;
+    cliRecord.tool = AttributionTool::CLI;
+    AttributionId cliId = 0;
+    EXPECT_EQ(service.RegisterAttribution(taskId, cliRecord, cliId), ERR_OK);
+    EXPECT_EQ(service.UpdateTaskAttributionForAbility(taskId, cliId, TEST_TARGET_UID, 500),
+        AAFwk::INVALID_PARAMETERS_ERR);
+    EXPECT_EQ(service.UpdateTaskAttributionForAbility(taskId, TEST_UNKNOWN_ATTRIBUTION_ID, TEST_TARGET_UID, 500),
+        AAFwk::ERR_ATTRIBUTION_NOT_FOUND);
+    EXPECT_EQ(service.UpdateTaskAttributionForAbility(MakeTaskId("update_0200_none"), cliId, TEST_TARGET_UID, 500),
+        AAFwk::ERR_TASK_NOT_FOUND);
+    EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
+}
+
+/**
+ * @tc.number: TaskManagerService_ForCallerVirtualRejected_0100
+ * @tc.name: ForCaller rejects direct VIRTUAL while dump accepts it through the unified path
+ * @tc.desc: VIRTUAL is accepted by the private dump attribution path and rejected by ForCaller.
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_ForCallerVirtualRejected_0100, TestSize.Level1)
+{
+    auto &service = TaskManagerService::GetInstance();
+    std::string taskId = MakeTaskId("generic_virtual_0100");
+    EXPECT_EQ(service.StartTask(taskId), ERR_OK);
+    AttributionRecord attribution;
+    attribution.pid = TEST_MANAGED_PID;
+    attribution.tool = AttributionTool::VIRTUAL_SCREEN_ABILITY;
+    AttributionId attributionId = 0;
+    EXPECT_EQ(service.RegisterAttribution(taskId, attribution, attributionId), ERR_OK);
+    EXPECT_GT(attributionId, 0);
+    AttributionId rejectedId = 0;
+    EXPECT_EQ(service.RegisterManagedProcessForCaller(taskId, attribution, TEST_CREATOR_UID, rejectedId),
+        AAFwk::INVALID_PARAMETERS_ERR);
+    std::string result;
+    EXPECT_EQ(service.DumpRegisterManagedProcess(taskId, std::to_string(TEST_MANAGED_PID),
+        "virtual_screen_ability", result), ERR_OK);
+    EXPECT_NE(result.find("register ok"), std::string::npos);
+    EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
+}
+
+/**
+ * @tc.number: TaskManagerService_ForCallerUidZero_0100
+ * @tc.name: uid=0 is valid only when the creator uid also matches
+ * @tc.desc: zero is no longer rejected as an invalid uid, while ownership remains strict.
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_ForCallerUidZero_0100, TestSize.Level1)
+{
+    auto &service = TaskManagerService::GetInstance();
+    IPCSkeleton::SetCallingUid(0);
+    IPCSkeleton::SetCallingPid(TEST_CREATOR_PID);
+    std::string taskId = MakeTaskId("for_caller_zero_0100");
+    EXPECT_EQ(service.StartTask(taskId), ERR_OK);
+    AttributionRecord attribution;
+    attribution.pid = TEST_MANAGED_PID;
+    attribution.tool = AttributionTool::CLI;
+    AttributionId attributionId = 0;
+    EXPECT_EQ(service.RegisterManagedProcessForCaller(taskId, attribution, 0, attributionId), ERR_OK);
+    EXPECT_GT(attributionId, 0);
+    EXPECT_EQ(service.UnregisterManagedProcessForCaller(taskId, attributionId, 0), ERR_OK);
+    EXPECT_EQ(service.UnregisterManagedProcessForCaller(taskId, attributionId, 0),
+        AAFwk::ERR_ATTRIBUTION_NOT_FOUND);
+    EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
+
+    std::string otherTaskId = MakeTaskId("for_caller_zero_0200");
+    EXPECT_EQ(service.StartTask(otherTaskId), ERR_OK);
+    AttributionId mismatchId = 0;
+    EXPECT_EQ(service.RegisterManagedProcessForCaller(otherTaskId, attribution, TEST_CREATOR_UID, mismatchId),
+        AAFwk::ERR_TASK_NOT_FOUND);
+    EXPECT_EQ(mismatchId, 0);
+    AttributionId negativeId = 0;
+    EXPECT_EQ(service.RegisterManagedProcessForCaller(otherTaskId, attribution, -1, negativeId),
+        AAFwk::INVALID_PARAMETERS_ERR);
+    EXPECT_EQ(negativeId, 0);
+    EXPECT_EQ(service.FinishTask(otherTaskId), ERR_OK);
+    SetTestCaller(TEST_CREATOR_UID, TEST_CREATOR_PID);
+}
+
+/**
+ * @tc.number: TaskManagerService_AttributeTaskForA2A_ManagedUid_0100
+ * @tc.name: A2A targetUid is preserved from the AppMgr-resolved target uid
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_AttributeTaskForA2A_ManagedUid_0100, TestSize.Level1)
+{
+    auto &service = TaskManagerService::GetInstance();
+    std::string taskId = MakeTaskId("a2a_managed_uid_0100");
+    EXPECT_EQ(service.StartTask(taskId), ERR_OK);
+    uint32_t creatorTokenId = 0;
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        creatorTokenId = service.tasks_[taskId].creatorTokenId;
+    }
+    AttributionId attributionId = 0;
+    EXPECT_EQ(service.AttributeTaskForA2A(taskId, creatorTokenId, TEST_TARGET_UID, TEST_MANAGED_PID,
+        attributionId), ERR_OK);
+    ASSERT_GT(attributionId, 0);
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        const auto &record = service.tasks_[taskId].attributions[attributionId];
+        EXPECT_EQ(record.uid, TEST_TARGET_UID);
+        EXPECT_EQ(record.tool, AttributionTool::A2A);
+    }
+    EXPECT_EQ(service.UnregisterManagedProcess(taskId, attributionId), ERR_OK);
+
+    int32_t validatorCalls = 0;
+    service.SetPidValidator([&validatorCalls](pid_t) {
+        ++validatorCalls;
+        return true;
+    });
+    AttributionId verifiedId = 0;
+    EXPECT_EQ(service.AttributeTaskForA2A(taskId, creatorTokenId, TEST_TARGET_UID, TEST_MANAGED_PID,
+        verifiedId), ERR_OK);
+    ASSERT_GT(verifiedId, 0);
+    EXPECT_EQ(validatorCalls, 1);
+    EXPECT_EQ(service.UnregisterManagedProcess(taskId, verifiedId), ERR_OK);
+    service.SetPidValidator(nullptr);
     EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
 }
 
@@ -1389,7 +1707,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_AttributeProcessForAbility_0
     std::this_thread::sleep_for(std::chrono::milliseconds(TEST_SLEEP_MILLIS));
     AttributionId attributionId = 0;
     EXPECT_EQ(service.AttributeProcessForAbility(taskId, TEST_CREATOR_UID, TEST_CREATOR_PID,
-        TEST_MANAGED_PID, attributionId), ERR_OK);
+        TEST_MANAGED_PID, -1, 0, attributionId), ERR_OK);
     EXPECT_NE(attributionId, 0);
     EXPECT_NE(service.DumpActiveTasks().find(std::to_string(attributionId) + ":" +
         std::to_string(TEST_MANAGED_PID) + "(ability)"), std::string::npos);
@@ -1424,12 +1742,12 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_AttributeProcessForAbility_0
     attribution.pid = TEST_OTHER_PID;
     attribution.tool = AttributionTool::INSIGHT;
     AttributionId memberId = 0;
-    EXPECT_EQ(service.RegisterManagedProcess(taskId, attribution, memberId), ERR_OK);
+    EXPECT_EQ(service.RegisterAttribution(taskId, attribution, memberId), ERR_OK);
 
     // the managed member (different uid than the creator) is rejected while its entry is alive
     AttributionId attributionId = 0;
     EXPECT_EQ(service.AttributeProcessForAbility(taskId, TEST_OTHER_UID, TEST_OTHER_PID,
-        TEST_MANAGED_PID, attributionId), AAFwk::ERR_TASK_NOT_FOUND);
+        TEST_MANAGED_PID, -1, 0, attributionId), AAFwk::ERR_TASK_NOT_FOUND);
     EXPECT_EQ(attributionId, 0);
     EXPECT_EQ(service.DumpActiveTasks().find(std::to_string(TEST_MANAGED_PID) + "(ability)"),
         std::string::npos);
@@ -1449,12 +1767,12 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_AttributeProcessForAbility_0
     EXPECT_EQ(service.StartTask(taskId), ERR_OK);
     AttributionId attributionId = 0;
     EXPECT_EQ(service.AttributeProcessForAbility(taskId, TEST_OTHER_UID, TEST_OTHER_PID,
-        TEST_MANAGED_PID, attributionId), AAFwk::ERR_TASK_NOT_FOUND);
+        TEST_MANAGED_PID, -1, 0, attributionId), AAFwk::ERR_TASK_NOT_FOUND);
     EXPECT_EQ(attributionId, 0);
     EXPECT_EQ(service.DumpActiveTasks().find(std::to_string(TEST_MANAGED_PID) + "(ability)"),
         std::string::npos);
     // a negative uid is not the creator either
-    EXPECT_EQ(service.AttributeProcessForAbility(taskId, -1, TEST_CREATOR_PID, TEST_MANAGED_PID,
+    EXPECT_EQ(service.AttributeProcessForAbility(taskId, -1, TEST_CREATOR_PID, TEST_MANAGED_PID, -1, 0,
         attributionId), AAFwk::ERR_TASK_NOT_FOUND);
     EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
 }
@@ -1474,10 +1792,10 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_AttributeProcessForAbility_0
     AttributionId attributionId = 0;
     // finished task: replay
     EXPECT_EQ(service.AttributeProcessForAbility(taskId, TEST_CREATOR_UID, TEST_CREATOR_PID,
-        TEST_MANAGED_PID, attributionId), AAFwk::ERR_TASK_NOT_FOUND);
+        TEST_MANAGED_PID, -1, 0, attributionId), AAFwk::ERR_TASK_NOT_FOUND);
     // never-existing task
     EXPECT_EQ(service.AttributeProcessForAbility(MakeTaskId("attr_0400_none"), TEST_CREATOR_UID,
-        TEST_CREATOR_PID, TEST_MANAGED_PID, attributionId), AAFwk::ERR_TASK_NOT_FOUND);
+        TEST_CREATOR_PID, TEST_MANAGED_PID, -1, 0, attributionId), AAFwk::ERR_TASK_NOT_FOUND);
     EXPECT_EQ(service.DumpActiveTasks().find(std::to_string(TEST_MANAGED_PID) + "(ability)"),
         std::string::npos);
 }
@@ -1494,21 +1812,21 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_AttributeProcessForAbility_0
     EXPECT_EQ(service.StartTask(taskId), ERR_OK);
     AttributionId attributionId = 0;
     EXPECT_EQ(service.AttributeProcessForAbility("", TEST_CREATOR_UID, TEST_CREATOR_PID,
-        TEST_MANAGED_PID, attributionId), AAFwk::INVALID_PARAMETERS_ERR);
+        TEST_MANAGED_PID, -1, 0, attributionId), AAFwk::INVALID_PARAMETERS_ERR);
     std::string tooLongTaskId(TASK_ID_MAX_LEN + 1, 'd');
     EXPECT_EQ(service.AttributeProcessForAbility(tooLongTaskId, TEST_CREATOR_UID, TEST_CREATOR_PID,
-        TEST_MANAGED_PID, attributionId), AAFwk::INVALID_PARAMETERS_ERR);
+        TEST_MANAGED_PID, -1, 0, attributionId), AAFwk::INVALID_PARAMETERS_ERR);
     // control characters are never legitimate in a taskId and would allow log-line
     // injection in the security logs
     std::string injectedTaskId = "evil\r\n2026-10-15 fake-audit-line";
     EXPECT_EQ(service.AttributeProcessForAbility(injectedTaskId, TEST_CREATOR_UID, TEST_CREATOR_PID,
-        TEST_MANAGED_PID, attributionId), AAFwk::INVALID_PARAMETERS_ERR);
+        TEST_MANAGED_PID, -1, 0, attributionId), AAFwk::INVALID_PARAMETERS_ERR);
     // one-character taskId is the valid length boundary
     EXPECT_EQ(service.StartTask("x"), ERR_OK);
     EXPECT_EQ(service.AttributeProcessForAbility("x", TEST_CREATOR_UID, TEST_CREATOR_PID,
-        TEST_MANAGED_PID, attributionId), ERR_OK);
+        TEST_MANAGED_PID, -1, 0, attributionId), ERR_OK);
     EXPECT_EQ(service.FinishTask("x"), ERR_OK);
-    EXPECT_EQ(service.AttributeProcessForAbility(taskId, TEST_CREATOR_UID, TEST_CREATOR_PID, 0,
+    EXPECT_EQ(service.AttributeProcessForAbility(taskId, TEST_CREATOR_UID, TEST_CREATOR_PID, 0, -1, 0,
         attributionId), AAFwk::INVALID_PARAMETERS_ERR);
     EXPECT_EQ(service.DumpActiveTasks().find("(ability)"), std::string::npos);
     EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
@@ -1527,7 +1845,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_AttributeProcessForAbility_0
     EXPECT_EQ(service.StartTask(taskId), ERR_OK);
     AttributionId firstId = 0;
     EXPECT_EQ(service.AttributeProcessForAbility(taskId, TEST_CREATOR_UID, TEST_CREATOR_PID,
-        TEST_MANAGED_PID, firstId), ERR_OK);
+        TEST_MANAGED_PID, -1, 0, firstId), ERR_OK);
     int64_t deadline = 0;
     {
         std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
@@ -1538,7 +1856,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_AttributeProcessForAbility_0
     EXPECT_EQ(service.UnregisterManagedProcess(taskId, firstId), ERR_OK);
     AttributionId secondId = 0;
     EXPECT_EQ(service.AttributeProcessForAbility(taskId, TEST_CREATOR_UID, TEST_CREATOR_PID,
-        TEST_MANAGED_PID, secondId), ERR_OK);
+        TEST_MANAGED_PID, -1, 0, secondId), ERR_OK);
     EXPECT_NE(secondId, firstId);
     {
         std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
@@ -1568,16 +1886,16 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_AttributeProcessForAbility_0
     attribution.pid = TEST_OTHER_PID;
     attribution.tool = AttributionTool::INSIGHT;
     AttributionId memberId = 0;
-    EXPECT_EQ(service.RegisterManagedProcess(taskId, attribution, memberId), ERR_OK);
+    EXPECT_EQ(service.RegisterAttribution(taskId, attribution, memberId), ERR_OK);
 
     // the member is rejected while its entry is alive
     AttributionId attributionId = 0;
     EXPECT_EQ(service.AttributeProcessForAbility(taskId, TEST_OTHER_UID, TEST_OTHER_PID,
-        TEST_MANAGED_PID, attributionId), AAFwk::ERR_TASK_NOT_FOUND);
+        TEST_MANAGED_PID, -1, 0, attributionId), AAFwk::ERR_TASK_NOT_FOUND);
     // the member entry is retired by its handle: the rejection is unchanged
     EXPECT_EQ(service.UnregisterManagedProcess(taskId, memberId), ERR_OK);
     EXPECT_EQ(service.AttributeProcessForAbility(taskId, TEST_OTHER_UID, TEST_OTHER_PID,
-        TEST_MANAGED_PID + 1, attributionId), AAFwk::ERR_TASK_NOT_FOUND);
+        TEST_MANAGED_PID + 1, -1, 0, attributionId), AAFwk::ERR_TASK_NOT_FOUND);
     EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
 }
 
@@ -1595,21 +1913,21 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_AttributeProcessForAbility_0
     AttributionId attributionId = 0;
     for (size_t i = 0; i < TASK_MAX_ATTRIBUTIONS_PER_TASK; ++i) {
         EXPECT_EQ(service.AttributeProcessForAbility(taskId, TEST_CREATOR_UID, TEST_CREATOR_PID,
-            static_cast<pid_t>(5000 + i), attributionId), ERR_OK);
+            static_cast<pid_t>(5000 + i), -1, 0, attributionId), ERR_OK);
     }
     // quota reached: a new attribution is dropped
     EXPECT_EQ(service.AttributeProcessForAbility(taskId, TEST_CREATOR_UID, TEST_CREATOR_PID,
-        TEST_MANAGED_PID, attributionId), ERR_INVALID_OPERATION);
+        TEST_MANAGED_PID, -1, 0, attributionId), ERR_INVALID_OPERATION);
     EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
 }
 
 /**
- * @tc.number: TaskManagerService_RegisterManagedProcessQuota_0900
+ * @tc.number: TaskManagerService_RegisterAttributionQuota_0900
  * @tc.name: attribution quota bounds the register channel
- * @tc.desc: the per-task attribution quota also bounds RegisterManagedProcess: once the
+ * @tc.desc: the per-task attribution quota also bounds RegisterAttribution: once the
  *           set reaches TASK_MAX_ATTRIBUTIONS_PER_TASK, further registrations are dropped.
  */
-HWTEST_F(TaskManagerServiceTest, TaskManagerService_RegisterManagedProcessQuota_0900, TestSize.Level1)
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_RegisterAttributionQuota_0900, TestSize.Level1)
 {
     auto &service = TaskManagerService::GetInstance();
     std::string taskId = MakeTaskId("attr_0900");
@@ -1619,13 +1937,13 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_RegisterManagedProcessQuota_
         AttributionRecord record;
         record.pid = static_cast<pid_t>(6000 + i);
         record.tool = AttributionTool::INSIGHT;
-        EXPECT_EQ(service.RegisterManagedProcess(taskId, record, attributionId), ERR_OK);
+        EXPECT_EQ(service.RegisterAttribution(taskId, record, attributionId), ERR_OK);
     }
     // quota reached: a new registration is dropped
     AttributionRecord overflow;
     overflow.pid = TEST_MANAGED_PID;
     overflow.tool = AttributionTool::INSIGHT;
-    EXPECT_EQ(service.RegisterManagedProcess(taskId, overflow, attributionId), ERR_INVALID_OPERATION);
+    EXPECT_EQ(service.RegisterAttribution(taskId, overflow, attributionId), ERR_INVALID_OPERATION);
     EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
 }
 
@@ -1642,7 +1960,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_OnProcessDiedCleanup_1100, T
     EXPECT_EQ(service.StartTask(taskId), ERR_OK);
     AttributionId attributionId = 0;
     EXPECT_EQ(service.AttributeProcessForAbility(taskId, TEST_CREATOR_UID, TEST_CREATOR_PID,
-        TEST_MANAGED_PID, attributionId), ERR_OK);
+        TEST_MANAGED_PID, -1, 0, attributionId), ERR_OK);
     service.OnProcessDied(TEST_MANAGED_PID, TEST_TARGET_UID);
     {
         std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
@@ -1650,7 +1968,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_OnProcessDiedCleanup_1100, T
     }
     // the freed quota slot is usable again
     EXPECT_EQ(service.AttributeProcessForAbility(taskId, TEST_CREATOR_UID, TEST_CREATOR_PID,
-        TEST_MANAGED_PID, attributionId), ERR_OK);
+        TEST_MANAGED_PID, -1, 0, attributionId), ERR_OK);
     EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
 }
 
@@ -1669,16 +1987,16 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_AttributeRegisterReuse_1200,
     // creator attributes a process; the refresh path (retire + re-register) keeps one entry
     AttributionId abilityId = 0;
     EXPECT_EQ(service.AttributeProcessForAbility(taskId, TEST_CREATOR_UID, TEST_CREATOR_PID,
-        TEST_MANAGED_PID, abilityId), ERR_OK);
+        TEST_MANAGED_PID, -1, 0, abilityId), ERR_OK);
     EXPECT_EQ(service.UnregisterManagedProcess(taskId, abilityId), ERR_OK);
     EXPECT_EQ(service.AttributeProcessForAbility(taskId, TEST_CREATOR_UID, TEST_CREATOR_PID,
-        TEST_MANAGED_PID, abilityId), ERR_OK);
+        TEST_MANAGED_PID, -1, 0, abilityId), ERR_OK);
     // register the same pid explicitly with a different tool: the same set, a distinct handle
     AttributionRecord attribution;
     attribution.pid = TEST_MANAGED_PID;
     attribution.tool = AttributionTool::CLI;
     AttributionId cliId = 0;
-    EXPECT_EQ(service.RegisterManagedProcess(taskId, attribution, cliId), ERR_OK);
+    EXPECT_EQ(service.RegisterAttribution(taskId, attribution, cliId), ERR_OK);
     EXPECT_NE(cliId, abilityId);
     {
         std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
@@ -1707,7 +2025,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_AttributeProcessForAbility_1
     // creator uid with an arbitrary (unrelated) caller pid: accepted
     AttributionId attributionId = 0;
     EXPECT_EQ(service.AttributeProcessForAbility(taskId, TEST_CREATOR_UID, 98765,
-        TEST_MANAGED_PID, attributionId), ERR_OK);
+        TEST_MANAGED_PID, -1, 0, attributionId), ERR_OK);
     EXPECT_NE(attributionId, 0);
     {
         std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
@@ -1731,22 +2049,22 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_AttributeProcessForAbility_1
     EXPECT_EQ(service.StartTask(maxLenTaskId), ERR_OK);
     AttributionId attributionId = 0;
     EXPECT_EQ(service.AttributeProcessForAbility(maxLenTaskId, TEST_CREATOR_UID, TEST_CREATOR_PID,
-        TEST_MANAGED_PID, attributionId), ERR_OK);
+        TEST_MANAGED_PID, -1, 0, attributionId), ERR_OK);
     EXPECT_NE(attributionId, 0);
     EXPECT_EQ(service.FinishTask(maxLenTaskId), ERR_OK);
 
     std::string delTaskId = "evil\x7f";
     EXPECT_EQ(service.AttributeProcessForAbility(delTaskId, TEST_CREATOR_UID, TEST_CREATOR_PID,
-        TEST_MANAGED_PID, attributionId), AAFwk::INVALID_PARAMETERS_ERR);
+        TEST_MANAGED_PID, -1, 0, attributionId), AAFwk::INVALID_PARAMETERS_ERR);
     std::string unitSepTaskId = "evil\x1f";
     EXPECT_EQ(service.AttributeProcessForAbility(unitSepTaskId, TEST_CREATOR_UID, TEST_CREATOR_PID,
-        TEST_MANAGED_PID, attributionId), AAFwk::INVALID_PARAMETERS_ERR);
+        TEST_MANAGED_PID, -1, 0, attributionId), AAFwk::INVALID_PARAMETERS_ERR);
 
     // multi-byte UTF-8 (bytes >= 0x80) is legitimate
     std::string utf8TaskId = "\u4efb\u52a1";
     EXPECT_EQ(service.StartTask(utf8TaskId), ERR_OK);
     EXPECT_EQ(service.AttributeProcessForAbility(utf8TaskId, TEST_CREATOR_UID, TEST_CREATOR_PID,
-        TEST_MANAGED_PID, attributionId), ERR_OK);
+        TEST_MANAGED_PID, -1, 0, attributionId), ERR_OK);
     EXPECT_EQ(service.FinishTask(utf8TaskId), ERR_OK);
 }
 
@@ -1764,10 +2082,10 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_OnProcessDiedCleanup_1500, T
     EXPECT_EQ(service.StartTask(taskId2), ERR_OK);
     AttributionId id1 = 0;
     EXPECT_EQ(service.AttributeProcessForAbility(taskId1, TEST_CREATOR_UID, TEST_CREATOR_PID,
-        TEST_MANAGED_PID, id1), ERR_OK);
+        TEST_MANAGED_PID, -1, 0, id1), ERR_OK);
     AttributionId id2 = 0;
     EXPECT_EQ(service.AttributeProcessForAbility(taskId2, TEST_CREATOR_UID, TEST_CREATOR_PID,
-        TEST_MANAGED_PID, id2), ERR_OK);
+        TEST_MANAGED_PID, -1, 0, id2), ERR_OK);
 
     // one death event sweeps the pid from both tasks
     service.OnProcessDied(TEST_MANAGED_PID, TEST_TARGET_UID);
@@ -1806,18 +2124,18 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_RegisterManagedProcessForCal
         intruderId), AAFwk::ERR_TASK_NOT_FOUND);
     EXPECT_EQ(intruderId, 0);
 
-    // A negative or zero callerUid has no creator anchor: no anchorless attribution
-    // records (uid 0 is the broken-derivation signature, never a legitimate app uid).
+    // A negative callerUid has no creator anchor. uid=0 is valid, but this task was
+    // created by TEST_CREATOR_UID, so it is still rejected by the ownership check.
     AttributionId anchorlessId = 0;
     EXPECT_EQ(service.RegisterManagedProcessForCaller(taskId, attribution, -1, anchorlessId),
         AAFwk::INVALID_PARAMETERS_ERR);
     EXPECT_EQ(service.RegisterManagedProcessForCaller(taskId, attribution, 0, anchorlessId),
-        AAFwk::INVALID_PARAMETERS_ERR);
+        AAFwk::ERR_TASK_NOT_FOUND);
     EXPECT_EQ(anchorlessId, 0);
     EXPECT_EQ(service.UnregisterManagedProcessForCaller(taskId, ownerId, -1),
         AAFwk::INVALID_PARAMETERS_ERR);
     EXPECT_EQ(service.UnregisterManagedProcessForCaller(taskId, ownerId, 0),
-        AAFwk::INVALID_PARAMETERS_ERR);
+        AAFwk::ERR_TASK_NOT_FOUND);
 
     EXPECT_EQ(service.UnregisterManagedProcessForCaller(taskId, ownerId, TEST_CREATOR_UID), ERR_OK);
     EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
@@ -1854,5 +2172,164 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_UnregisterManagedProcessForC
 
     EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
 }
+/**
+ * @tc.number: AppMgrServiceTask_CliManagedUid_0100
+ * @tc.name: CLI targetUid comes from the existing callerUid channel
+ * @tc.desc: AppMgrService maps callerUid to targetUid only for CLI, including uid=0.
+ */
+HWTEST_F(AppMgrServiceTaskTest, AppMgrServiceTask_CliManagedUid_0100, TestSize.Level1)
+{
+    IPCSkeleton::SetCallingUid(0);
+    IPCSkeleton::SetCallingPid(TEST_CREATOR_PID);
+    std::string taskId = MakeTaskId("cli_managed_uid_0100");
+    auto &taskManager = TaskManagerService::GetInstance();
+    EXPECT_EQ(taskManager.StartTask(taskId), ERR_OK);
+    IPCSkeleton::SetCallingUid(TEST_AIMGR_SERVICE_UID);
+    AttributionId attributionId = 0;
+    EXPECT_EQ(appMgrService_->RegisterManagedProcess(taskId, TEST_MANAGED_PID,
+        static_cast<int32_t>(AttributionTool::CLI), 0, attributionId), ERR_OK);
+    ASSERT_GT(attributionId, 0);
+    {
+        std::lock_guard<ffrt::mutex> lock(taskManager.tasksMutex_);
+        const auto &record = taskManager.tasks_[taskId].attributions[attributionId];
+        EXPECT_EQ(record.uid, 0);
+        EXPECT_EQ(record.tool, AttributionTool::CLI);
+    }
+    EXPECT_EQ(appMgrService_->UnregisterManagedProcess(taskId, attributionId, 0), ERR_OK);
+    IPCSkeleton::SetCallingUid(0);
+    EXPECT_EQ(taskManager.FinishTask(taskId), ERR_OK);
+
+    IPCSkeleton::SetCallingUid(0);
+    std::string mismatchTaskId = MakeTaskId("cli_managed_uid_0200");
+    EXPECT_EQ(taskManager.StartTask(mismatchTaskId), ERR_OK);
+    IPCSkeleton::SetCallingUid(TEST_AIMGR_SERVICE_UID);
+    AttributionId mismatchId = 0;
+    EXPECT_EQ(appMgrService_->RegisterManagedProcess(mismatchTaskId, TEST_MANAGED_PID,
+        static_cast<int32_t>(AttributionTool::CLI), TEST_CREATOR_UID, mismatchId), AAFwk::ERR_TASK_NOT_FOUND);
+    EXPECT_EQ(mismatchId, 0);
+    AttributionId negativeId = 0;
+    EXPECT_EQ(appMgrService_->RegisterManagedProcess(mismatchTaskId, TEST_MANAGED_PID,
+        static_cast<int32_t>(AttributionTool::CLI), -1, negativeId), AAFwk::INVALID_PARAMETERS_ERR);
+    EXPECT_EQ(negativeId, 0);
+    IPCSkeleton::SetCallingUid(0);
+    EXPECT_EQ(taskManager.FinishTask(mismatchTaskId), ERR_OK);
+    SetTestCaller(TEST_CREATOR_UID, TEST_CREATOR_PID);
+}
+
+/**
+ * @tc.number: AppMgrServiceTask_SkillCliManagedUid_0100
+ * @tc.name: foundation-relayed CLI resolves targetUid from the target AppRunningRecord
+ * @tc.desc: Skill keeps the CLI tool type but does not confuse its creator uid with the target uid.
+ */
+HWTEST_F(AppMgrServiceTaskTest, AppMgrServiceTask_SkillCliManagedUid_0100, TestSize.Level1)
+{
+    auto appInfo = std::make_shared<ApplicationInfo>();
+    appInfo->uid = TEST_TARGET_UID;
+    BundleInfo bundleInfo;
+    auto appRecord = appMgrService_->appMgrServiceInner_->appRunningManager_->CreateAppRunningRecord(
+        appInfo, "task_skill_cli_managed_uid_test", bundleInfo, "");
+    ASSERT_NE(appRecord, nullptr);
+    appRecord->SetUid(TEST_TARGET_UID);
+    appRecord->GetPriorityObject()->SetPid(TEST_MANAGED_PID);
+
+    auto &taskManager = TaskManagerService::GetInstance();
+    std::string taskId = MakeTaskId("skill_cli_managed_uid_0100");
+    EXPECT_EQ(taskManager.StartTask(taskId), ERR_OK);
+    IPCSkeleton::SetCallingUid(TEST_FOUNDATION_UID);
+    AttributionId attributionId = 0;
+    EXPECT_EQ(appMgrService_->RegisterManagedProcess(taskId, TEST_MANAGED_PID,
+        static_cast<int32_t>(AttributionTool::CLI), TEST_CREATOR_UID, attributionId), ERR_OK);
+    EXPECT_GT(attributionId, 0);
+    if (attributionId <= 0) {
+        SetTestCaller(TEST_CREATOR_UID, TEST_CREATOR_PID);
+        EXPECT_EQ(taskManager.FinishTask(taskId), ERR_OK);
+        return;
+    }
+    {
+        std::lock_guard<ffrt::mutex> lock(taskManager.tasksMutex_);
+        const auto &record = taskManager.tasks_[taskId].attributions[attributionId];
+        EXPECT_EQ(record.uid, TEST_TARGET_UID);
+        EXPECT_NE(record.uid, TEST_CREATOR_UID);
+        EXPECT_EQ(record.tool, AttributionTool::CLI);
+    }
+    EXPECT_EQ(appMgrService_->UnregisterManagedProcess(taskId, attributionId, TEST_CREATOR_UID), ERR_OK);
+    SetTestCaller(TEST_CREATOR_UID, TEST_CREATOR_PID);
+    EXPECT_EQ(taskManager.FinishTask(taskId), ERR_OK);
+    SetTestCaller(TEST_CREATOR_UID, TEST_CREATOR_PID);
+}
+
+/**
+ * @tc.number: AppMgrServiceTask_InsightManagedUid_0100
+ * @tc.name: Insight targetUid comes from the target AppRunningRecord
+ */
+HWTEST_F(AppMgrServiceTaskTest, AppMgrServiceTask_InsightManagedUid_0100, TestSize.Level1)
+{
+    auto appInfo = std::make_shared<ApplicationInfo>();
+    appInfo->uid = TEST_TARGET_UID;
+    BundleInfo bundleInfo;
+    auto appRecord = appMgrService_->appMgrServiceInner_->appRunningManager_->CreateAppRunningRecord(
+        appInfo, "task_managed_uid_test", bundleInfo, "");
+    ASSERT_NE(appRecord, nullptr);
+    appRecord->SetUid(TEST_TARGET_UID);
+    appRecord->GetPriorityObject()->SetPid(TEST_MANAGED_PID);
+
+    auto &taskManager = TaskManagerService::GetInstance();
+    std::string taskId = MakeTaskId("insight_managed_uid_0100");
+    EXPECT_EQ(taskManager.StartTask(taskId), ERR_OK);
+    IPCSkeleton::SetCallingUid(TEST_AIMGR_SERVICE_UID);
+    AttributionId attributionId = 0;
+    EXPECT_EQ(appMgrService_->RegisterManagedProcess(taskId, TEST_MANAGED_PID,
+        static_cast<int32_t>(AttributionTool::INSIGHT), TEST_CREATOR_UID, attributionId), ERR_OK);
+    ASSERT_GT(attributionId, 0);
+    {
+        std::lock_guard<ffrt::mutex> lock(taskManager.tasksMutex_);
+        const auto &record = taskManager.tasks_[taskId].attributions[attributionId];
+        EXPECT_EQ(record.uid, TEST_TARGET_UID);
+        EXPECT_EQ(record.tool, AttributionTool::INSIGHT);
+    }
+    EXPECT_EQ(appMgrService_->UnregisterManagedProcess(taskId, attributionId, TEST_CREATOR_UID), ERR_OK);
+    SetTestCaller(TEST_CREATOR_UID, TEST_CREATOR_PID);
+    EXPECT_EQ(taskManager.FinishTask(taskId), ERR_OK);
+    SetTestCaller(TEST_CREATOR_UID, TEST_CREATOR_PID);
+}
+/**
+ * @tc.number: AppMgrServiceTask_A2AManagedUid_0100
+ * @tc.name: AppMgrService resolves A2A targetUid from the target AppRunningRecord
+ */
+HWTEST_F(AppMgrServiceTaskTest, AppMgrServiceTask_A2AManagedUid_0100, TestSize.Level1)
+{
+    FoundationTokenGuard tokenGuard;
+    auto appInfo = std::make_shared<ApplicationInfo>();
+    appInfo->uid = TEST_TARGET_UID;
+    BundleInfo bundleInfo;
+    auto appRecord = appMgrService_->appMgrServiceInner_->appRunningManager_->CreateAppRunningRecord(
+        appInfo, "task_a2a_managed_uid_test", bundleInfo, "");
+    ASSERT_NE(appRecord, nullptr);
+    appRecord->SetUid(TEST_TARGET_UID);
+    appRecord->GetPriorityObject()->SetPid(TEST_MANAGED_PID);
+
+    auto &taskManager = TaskManagerService::GetInstance();
+    std::string taskId = MakeTaskId("app_a2a_managed_uid_0100");
+    EXPECT_EQ(taskManager.StartTask(taskId), ERR_OK);
+    uint32_t creatorTokenId = 0;
+    {
+        std::lock_guard<ffrt::mutex> lock(taskManager.tasksMutex_);
+        creatorTokenId = taskManager.tasks_[taskId].creatorTokenId;
+    }
+    AttributionId attributionId = 0;
+    EXPECT_EQ(appMgrService_->AttributeTaskForA2A(taskId, creatorTokenId, TEST_MANAGED_PID, attributionId), ERR_OK);
+    ASSERT_GT(attributionId, 0);
+    {
+        std::lock_guard<ffrt::mutex> lock(taskManager.tasksMutex_);
+        const auto &record = taskManager.tasks_[taskId].attributions[attributionId];
+        EXPECT_EQ(record.uid, TEST_TARGET_UID);
+        EXPECT_EQ(record.tool, AttributionTool::A2A);
+    }
+    EXPECT_EQ(appMgrService_->UnregisterTaskForA2A(taskId, attributionId), ERR_OK);
+    SetTestCaller(TEST_CREATOR_UID, TEST_CREATOR_PID);
+    EXPECT_EQ(taskManager.FinishTask(taskId), ERR_OK);
+    SetTestCaller(TEST_CREATOR_UID, TEST_CREATOR_PID);
+}
+
 }  // namespace AppExecFwk
 }  // namespace OHOS

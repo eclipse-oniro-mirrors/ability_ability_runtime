@@ -770,11 +770,13 @@ HWTEST_F(AmsMgrStubTest, HandleAttributeProcessForAbility_001, TestSize.Level1)
     data.WriteInt32(100);  // callerUid
     data.WriteInt32(200);  // callerPid
     data.WriteInt32(300);  // targetPid
+    data.WriteInt32(-1);  // targetUid
+    data.WriteUint64(0);  // displayId
 
     const int64_t serverHandle = 42;
-    EXPECT_CALL(*mockAmsMgrScheduler_, AttributeProcessForAbility(taskId, 100, 200, 300, _))
+    EXPECT_CALL(*mockAmsMgrScheduler_, AttributeProcessForAbility(taskId, 100, 200, 300, -1, 0, _))
         .Times(1)
-        .WillOnce(DoAll(SetArgReferee<4>(serverHandle), Return(NO_ERROR)));
+        .WillOnce(DoAll(SetArgReferee<6>(serverHandle), Return(NO_ERROR)));
     auto result = mockAmsMgrScheduler_->OnRemoteRequest(
         static_cast<uint32_t>(IAmsMgr::Message::ATTRIBUTE_PROCESS_FOR_ABILITY), data, reply, option);
     EXPECT_EQ(result, NO_ERROR);
@@ -837,6 +839,65 @@ HWTEST_F(AmsMgrStubTest, HandleKillProcessWithAccountSafely_0100, TestSize.Level
 
     EXPECT_EQ(ret, NO_ERROR);
     EXPECT_EQ(reply.ReadInt32(), AAFwk::ERR_KILL_PROCESS_MDM_PROTECTED);
+}
+/**
+ * @tc.name: HandleAttributeProcessForAbility_Display_001
+ * @tc.desc: Display dispatches targetUid/displayId and writes back the handle.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AmsMgrStubTest, HandleAttributeProcessForAbility_Display_001, TestSize.Level1)
+{
+    EXPECT_NE(mockAmsMgrScheduler_, nullptr);
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option;
+    WriteInterfaceToken(data);
+
+    const std::string taskId = "task-stub-display";
+    data.WriteString(taskId);
+    data.WriteInt32(100);
+    data.WriteInt32(200);
+    data.WriteInt32(20010001);
+    data.WriteInt32(300);
+    data.WriteUint64(500);
+
+    const int64_t serverHandle = 43;
+    EXPECT_CALL(*mockAmsMgrScheduler_, AttributeProcessForAbility(taskId, 100, 200, 20010001, 300, 500, _))
+        .Times(1)
+        .WillOnce(DoAll(SetArgReferee<6>(serverHandle), Return(NO_ERROR)));
+    auto result = mockAmsMgrScheduler_->OnRemoteRequest(
+        static_cast<uint32_t>(IAmsMgr::Message::ATTRIBUTE_PROCESS_FOR_ABILITY), data, reply, option);
+    EXPECT_EQ(result, NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), NO_ERROR);
+    EXPECT_EQ(reply.ReadInt64(), serverHandle);
+}
+
+/**
+ * @tc.name: HandleUpdateTaskAttributionForAbility_001
+ * @tc.desc: UpdateTaskAttributionForAbility dispatches the handle and new display id.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AmsMgrStubTest, HandleUpdateTaskAttributionForAbility_001, TestSize.Level1)
+{
+    EXPECT_NE(mockAmsMgrScheduler_, nullptr);
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option;
+    WriteInterfaceToken(data);
+
+    const std::string taskId = "task-stub-display";
+    data.WriteString(taskId);
+    data.WriteInt64(43);
+    data.WriteInt32(20010001);
+    data.WriteUint64(1000);
+
+    EXPECT_CALL(*mockAmsMgrScheduler_, UpdateTaskAttributionForAbility(taskId, 43, 20010001, 1000))
+        .Times(1)
+        .WillOnce(Return(ERR_OK));
+    auto result = mockAmsMgrScheduler_->OnRemoteRequest(
+        static_cast<uint32_t>(IAmsMgr::Message::UPDATE_TASK_ATTRIBUTION_FOR_ABILITY), data, reply, option);
+    EXPECT_EQ(result, NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), ERR_OK);
 }
 }  // namespace AppExecFwk
 }  // namespace OHOS

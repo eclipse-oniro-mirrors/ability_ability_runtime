@@ -362,8 +362,8 @@ int32_t AmsMgrProxy::SetGameSAPrelaunch(const sptr<IRemoteObject> &token, bool i
     return reply.ReadInt32();
 }
 
-int32_t AmsMgrProxy::AttributeProcessForAbility(const std::string &taskId, int32_t callerUid, int32_t callerPid,
-    int32_t targetPid, int64_t &attributionId)
+int32_t AmsMgrProxy::AttributeProcessForAbility(const std::string &taskId, int32_t callerUid,
+    pid_t callerPid, int32_t targetUid, pid_t targetPid, uint64_t displayId, int64_t &attributionId)
 {
     attributionId = 0;
     MessageParcel data;
@@ -373,7 +373,7 @@ int32_t AmsMgrProxy::AttributeProcessForAbility(const std::string &taskId, int32
         return ERR_INVALID_DATA;
     }
     if (!data.WriteString(taskId) || !data.WriteInt32(callerUid) || !data.WriteInt32(callerPid) ||
-        !data.WriteInt32(targetPid)) {
+        !data.WriteInt32(targetUid) || !data.WriteInt32(targetPid) || !data.WriteUint64(displayId)) {
         TAG_LOGE(AAFwkTag::APPMGR, "Failed to write attribution params");
         return ERR_INVALID_DATA;
     }
@@ -386,6 +386,29 @@ int32_t AmsMgrProxy::AttributeProcessForAbility(const std::string &taskId, int32
     int32_t result = reply.ReadInt32();
     attributionId = reply.ReadInt64();
     return result;
+}
+
+int32_t AmsMgrProxy::UpdateTaskAttributionForAbility(const std::string &taskId, int64_t attributionId,
+    int32_t targetUid, uint64_t displayId)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option(MessageOption::TF_SYNC);
+    if (!WriteInterfaceToken(data)) {
+        return ERR_INVALID_DATA;
+    }
+    if (!data.WriteString(taskId) || !data.WriteInt64(attributionId) ||
+        !data.WriteInt32(targetUid) || !data.WriteUint64(displayId)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Failed to write attribution update params");
+        return ERR_INVALID_DATA;
+    }
+    int32_t ret = SendTransactCmd(static_cast<uint32_t>(IAmsMgr::Message::UPDATE_TASK_ATTRIBUTION_FOR_ABILITY),
+        data, reply, option);
+    if (ret != NO_ERROR) {
+        TAG_LOGW(AAFwkTag::APPMGR, "SendRequest err: %{public}d", ret);
+        return ret;
+    }
+    return reply.ReadInt32();
 }
 
 int32_t AmsMgrProxy::UnregisterTaskAttribution(const std::string &taskId, int64_t attributionId)

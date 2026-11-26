@@ -675,6 +675,10 @@ public:
         const AppExecFwk::UiAbilityLastCallerInfo &callerInfo);
 
 private:
+    void UpdateTaskAttributionForAbilityDisplay(const UIAbilityRecordPtr &abilityRecord, int32_t displayId);
+    int32_t UpdateTaskAttributionForAbility(const std::string &taskId, int64_t attributionId,
+        int32_t targetUid, uint64_t displayId);
+
     /**
      * @brief Add starting process ID to tracking list
      * @param pid The process ID to add

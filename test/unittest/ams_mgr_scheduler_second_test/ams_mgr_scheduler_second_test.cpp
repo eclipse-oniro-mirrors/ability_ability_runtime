@@ -21,6 +21,7 @@
 #include "mock_ipc_skeleton.h"
 #include "mock_permission_verification.h"
 #include "mock_my_flag.h"
+#include "task_mgr/task_manager_service.h"
 #undef private
 #undef protected
 
@@ -32,7 +33,6 @@
 #include "mock_task_handler_wrap.h"
 #include "param.h"
 #include "perf_profile.h"
-#include "task_mgr/task_manager_service.h"
 #include "want.h"
 
 using namespace testing;
@@ -2562,7 +2562,7 @@ HWTEST_F(AmsMgrSchedulerSecondTest, AmsMgrSchedulerSecondTest_AttributeProcessFo
     std::shared_ptr<AmsMgrScheduler> nullInnerScheduler =
         std::make_shared<AmsMgrScheduler>(nullptr, taskHandler_);
     EXPECT_EQ(nullInnerScheduler->AttributeProcessForAbility(taskId, TEST_SCHED_CREATOR_UID, 1,
-        TEST_SCHED_TARGET_PID, attributionId), ERR_INVALID_VALUE);
+        TEST_SCHED_CREATOR_UID, TEST_SCHED_TARGET_PID, 0, attributionId), ERR_INVALID_VALUE);
 
     /**
      * @tc.steps: step2. AttributeProcessForAbility with null taskHandler
@@ -2572,7 +2572,7 @@ HWTEST_F(AmsMgrSchedulerSecondTest, AmsMgrSchedulerSecondTest_AttributeProcessFo
     std::shared_ptr<AmsMgrScheduler> nullHandlerScheduler =
         std::make_shared<AmsMgrScheduler>(appMgrServiceInner, nullptr);
     EXPECT_EQ(nullHandlerScheduler->AttributeProcessForAbility(taskId, TEST_SCHED_CREATOR_UID, 1,
-        TEST_SCHED_TARGET_PID, attributionId), ERR_INVALID_VALUE);
+        TEST_SCHED_CREATOR_UID, TEST_SCHED_TARGET_PID, 0, attributionId), ERR_INVALID_VALUE);
     EXPECT_EQ(attributionId, TEST_SCHED_INVALID_ATTRIBUTION_ID);
     TAG_LOGI(AAFwkTag::TEST, "AmsMgrSchedulerSecondTest_AttributeProcessForAbility_001 end");
 }
@@ -2597,7 +2597,7 @@ HWTEST_F(AmsMgrSchedulerSecondTest, AmsMgrSchedulerSecondTest_AttributeProcessFo
      */
     AttributionId attributionId = TEST_SCHED_INVALID_ATTRIBUTION_ID;
     EXPECT_EQ(amsMgrScheduler->AttributeProcessForAbility(taskId, TEST_SCHED_CREATOR_UID, 1,
-        TEST_SCHED_TARGET_PID, attributionId), ERR_PERMISSION_DENIED);
+        TEST_SCHED_CREATOR_UID, TEST_SCHED_TARGET_PID, 0, attributionId), ERR_PERMISSION_DENIED);
     EXPECT_EQ(attributionId, TEST_SCHED_INVALID_ATTRIBUTION_ID);
     EXPECT_EQ(TaskManagerService::GetInstance().DumpActiveTasks().find(taskId), std::string::npos);
     TAG_LOGI(AAFwkTag::TEST, "AmsMgrSchedulerSecondTest_AttributeProcessForAbility_002 end");
@@ -2628,11 +2628,11 @@ HWTEST_F(AmsMgrSchedulerSecondTest, AmsMgrSchedulerSecondTest_AttributeProcessFo
      */
     AttributionId firstId = 0;
     EXPECT_EQ(amsMgrScheduler->AttributeProcessForAbility(taskId, TEST_SCHED_CREATOR_UID, 1,
-        TEST_SCHED_TARGET_PID, firstId), ERR_OK);
+        TEST_SCHED_CREATOR_UID, TEST_SCHED_TARGET_PID, 0, firstId), ERR_OK);
     EXPECT_GT(firstId, 0);
     AttributionId secondId = 0;
     EXPECT_EQ(amsMgrScheduler->AttributeProcessForAbility(taskId, TEST_SCHED_CREATOR_UID, 1,
-        TEST_SCHED_TARGET_PID, secondId), ERR_OK);
+        TEST_SCHED_CREATOR_UID, TEST_SCHED_TARGET_PID, 0, secondId), ERR_OK);
     EXPECT_GT(secondId, 0);
     EXPECT_NE(secondId, firstId);
 
@@ -2675,14 +2675,15 @@ HWTEST_F(AmsMgrSchedulerSecondTest, AmsMgrSchedulerSecondTest_AttributeProcessFo
      * @tc.expected: step1. expect ret ERR_TASK_NOT_FOUND
      */
     EXPECT_EQ(amsMgrScheduler->AttributeProcessForAbility(TEST_SCHED_TASK_PREFIX + "004_none",
-        TEST_SCHED_CREATOR_UID, 1, TEST_SCHED_TARGET_PID, attributionId), ERR_TASK_NOT_FOUND);
+        TEST_SCHED_CREATOR_UID, 1, TEST_SCHED_TARGET_PID,
+        TEST_SCHED_CREATOR_UID, 0, attributionId), ERR_TASK_NOT_FOUND);
 
     /**
      * @tc.steps: step2. attribute with a caller uid that is not the task creator
      * @tc.expected: step2. expect ret ERR_TASK_NOT_FOUND
      */
     EXPECT_EQ(amsMgrScheduler->AttributeProcessForAbility(taskId, TEST_SCHED_OTHER_UID, 1,
-        TEST_SCHED_TARGET_PID, attributionId), ERR_TASK_NOT_FOUND);
+        TEST_SCHED_CREATOR_UID, TEST_SCHED_TARGET_PID, 0, attributionId), ERR_TASK_NOT_FOUND);
 
     /**
      * @tc.steps: step3. attribute with an invalid taskId or an invalid target pid
@@ -2690,13 +2691,13 @@ HWTEST_F(AmsMgrSchedulerSecondTest, AmsMgrSchedulerSecondTest_AttributeProcessFo
      */
     std::string tooLongTaskId(TASK_ID_MAX_LEN + 1, 'a');
     EXPECT_EQ(amsMgrScheduler->AttributeProcessForAbility("", TEST_SCHED_CREATOR_UID, 1,
-        TEST_SCHED_TARGET_PID, attributionId), INVALID_PARAMETERS_ERR);
+        TEST_SCHED_CREATOR_UID, TEST_SCHED_TARGET_PID, 0, attributionId), INVALID_PARAMETERS_ERR);
     EXPECT_EQ(amsMgrScheduler->AttributeProcessForAbility(tooLongTaskId, TEST_SCHED_CREATOR_UID, 1,
-        TEST_SCHED_TARGET_PID, attributionId), INVALID_PARAMETERS_ERR);
+        TEST_SCHED_CREATOR_UID, TEST_SCHED_TARGET_PID, 0, attributionId), INVALID_PARAMETERS_ERR);
     EXPECT_EQ(amsMgrScheduler->AttributeProcessForAbility(taskId, TEST_SCHED_CREATOR_UID, 1, 0,
-        attributionId), INVALID_PARAMETERS_ERR);
+        TEST_SCHED_CREATOR_UID, 0, attributionId), INVALID_PARAMETERS_ERR);
     EXPECT_EQ(amsMgrScheduler->AttributeProcessForAbility(taskId, TEST_SCHED_CREATOR_UID, 1, -1,
-        attributionId), INVALID_PARAMETERS_ERR);
+        TEST_SCHED_CREATOR_UID, 0, attributionId), INVALID_PARAMETERS_ERR);
     EXPECT_EQ(attributionId, 0);
 
     IPCSkeleton::SetCallingUid(TEST_SCHED_CREATOR_UID);
@@ -2767,7 +2768,7 @@ HWTEST_F(AmsMgrSchedulerSecondTest, AmsMgrSchedulerSecondTest_UnregisterTaskAttr
     attribution.pid = TEST_SCHED_TARGET_PID;
     attribution.tool = AttributionTool::INSIGHT;
     AttributionId attributionId = 0;
-    EXPECT_EQ(taskManager.RegisterManagedProcess(taskId, attribution, attributionId), ERR_OK);
+    EXPECT_EQ(taskManager.RegisterAttribution(taskId, attribution, attributionId), ERR_OK);
 
     IPCSkeleton::SetCallingUid(Constants::FOUNDATION_UID);
     auto appMgrServiceInner = std::make_shared<MockAppMgrServiceInner>();
@@ -2803,6 +2804,96 @@ HWTEST_F(AmsMgrSchedulerSecondTest, AmsMgrSchedulerSecondTest_UnregisterTaskAttr
     IPCSkeleton::SetCallingUid(TEST_SCHED_CREATOR_UID);
     EXPECT_EQ(taskManager.FinishTask(taskId), ERR_OK);
     TAG_LOGI(AAFwkTag::TEST, "AmsMgrSchedulerSecondTest_UnregisterTaskAttribution_003 end");
+}
+/*
+ * @tc.name: AmsMgrSchedulerSecondTest_AttributeProcessForAbility_Display_001
+ * @tc.desc: Display rejects a non-ready scheduler and a non-foundation caller.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AmsMgrSchedulerSecondTest, AmsMgrSchedulerSecondTest_AttributeProcessForAbility_Display_001, TestSize.Level1)
+{
+    IPCSkeleton::SetCallingUid(Constants::FOUNDATION_UID);
+    std::string taskId = TEST_SCHED_TASK_PREFIX + "display_001";
+    AttributionId attributionId = TEST_SCHED_INVALID_ATTRIBUTION_ID;
+    std::shared_ptr<AmsMgrScheduler> nullInnerScheduler =
+        std::make_shared<AmsMgrScheduler>(nullptr, taskHandler_);
+    EXPECT_EQ(nullInnerScheduler->AttributeProcessForAbility(taskId, TEST_SCHED_CREATOR_UID, 1,
+        TEST_SCHED_CREATOR_UID, TEST_SCHED_TARGET_PID, 500, attributionId), ERR_INVALID_VALUE);
+
+    auto appMgrServiceInner = std::make_shared<MockAppMgrServiceInner>();
+    std::shared_ptr<AmsMgrScheduler> nullHandlerScheduler =
+        std::make_shared<AmsMgrScheduler>(appMgrServiceInner, nullptr);
+    EXPECT_EQ(nullHandlerScheduler->AttributeProcessForAbility(taskId, TEST_SCHED_CREATOR_UID, 1,
+        TEST_SCHED_CREATOR_UID, TEST_SCHED_TARGET_PID, 500, attributionId), ERR_INVALID_VALUE);
+    EXPECT_EQ(attributionId, TEST_SCHED_INVALID_ATTRIBUTION_ID);
+
+    IPCSkeleton::SetCallingUid(TEST_SCHED_CREATOR_UID);
+    std::shared_ptr<AmsMgrScheduler> amsMgrScheduler =
+        std::make_shared<AmsMgrScheduler>(appMgrServiceInner, taskHandler_);
+    EXPECT_EQ(amsMgrScheduler->AttributeProcessForAbility(taskId, TEST_SCHED_CREATOR_UID, 1,
+        TEST_SCHED_CREATOR_UID, TEST_SCHED_TARGET_PID, 500, attributionId), ERR_PERMISSION_DENIED);
+    EXPECT_EQ(attributionId, TEST_SCHED_INVALID_ATTRIBUTION_ID);
+}
+
+/*
+ * @tc.name: AmsMgrSchedulerSecondTest_AttributeProcessForAbility_Display_002
+ * @tc.desc: Display forwards to TaskManager and preserves the same handle on update.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AmsMgrSchedulerSecondTest, AmsMgrSchedulerSecondTest_AttributeProcessForAbility_Display_002, TestSize.Level1)
+{
+    auto &taskManager = TaskManagerService::GetInstance();
+    std::string taskId = TEST_SCHED_TASK_PREFIX + "display_002";
+    IPCSkeleton::SetCallingUid(TEST_SCHED_CREATOR_UID);
+    EXPECT_EQ(taskManager.StartTask(taskId), ERR_OK);
+
+    IPCSkeleton::SetCallingUid(Constants::FOUNDATION_UID);
+    auto appMgrServiceInner = std::make_shared<MockAppMgrServiceInner>();
+    std::shared_ptr<AmsMgrScheduler> amsMgrScheduler =
+        std::make_shared<AmsMgrScheduler>(appMgrServiceInner, taskHandler_);
+    AttributionId attributionId = 0;
+    EXPECT_EQ(amsMgrScheduler->AttributeProcessForAbility(taskId, TEST_SCHED_CREATOR_UID, 1,
+        TEST_SCHED_CREATOR_UID, TEST_SCHED_TARGET_PID, 500, attributionId), ERR_OK);
+    EXPECT_GT(attributionId, 0);
+    EXPECT_EQ(amsMgrScheduler->UpdateTaskAttributionForAbility(taskId, attributionId, TEST_SCHED_CREATOR_UID, 1000), ERR_OK);
+    EXPECT_EQ(amsMgrScheduler->UpdateTaskAttributionForAbility(taskId, TEST_SCHED_INVALID_ATTRIBUTION_ID,
+        TEST_SCHED_CREATOR_UID, 1000), ERR_ATTRIBUTION_NOT_FOUND);
+
+    IPCSkeleton::SetCallingUid(TEST_SCHED_CREATOR_UID);
+    EXPECT_EQ(taskManager.FinishTask(taskId), ERR_OK);
+}
+
+/*
+ * @tc.name: AmsMgrSchedulerSecondTest_UpdateTaskAttributionForAbility_003
+ * @tc.desc: UpdateTaskAttributionForAbility rejects a non-foundation caller and propagates downstream errors.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AmsMgrSchedulerSecondTest, AmsMgrSchedulerSecondTest_UpdateTaskAttributionForAbility_003, TestSize.Level1)
+{
+    auto &taskManager = TaskManagerService::GetInstance();
+    std::string taskId = TEST_SCHED_TASK_PREFIX + "display_003";
+    IPCSkeleton::SetCallingUid(TEST_SCHED_CREATOR_UID);
+    EXPECT_EQ(taskManager.StartTask(taskId), ERR_OK);
+    AttributionRecord attribution;
+    attribution.pid = TEST_SCHED_TARGET_PID;
+    attribution.tool = AttributionTool::ABILITY;
+    AttributionId attributionId = 0;
+    EXPECT_EQ(taskManager.RegisterAttribution(taskId, attribution, attributionId), ERR_OK);
+
+    auto appMgrServiceInner = std::make_shared<MockAppMgrServiceInner>();
+    std::shared_ptr<AmsMgrScheduler> amsMgrScheduler =
+        std::make_shared<AmsMgrScheduler>(appMgrServiceInner, taskHandler_);
+    EXPECT_EQ(amsMgrScheduler->UpdateTaskAttributionForAbility(taskId, attributionId, TEST_SCHED_CREATOR_UID, 1000),
+        ERR_PERMISSION_DENIED);
+
+    IPCSkeleton::SetCallingUid(Constants::FOUNDATION_UID);
+    EXPECT_EQ(amsMgrScheduler->UpdateTaskAttributionForAbility(TEST_SCHED_TASK_PREFIX + "display_003_none", attributionId,
+        TEST_SCHED_CREATOR_UID, 1000), ERR_TASK_NOT_FOUND);
+    EXPECT_EQ(amsMgrScheduler->UpdateTaskAttributionForAbility(taskId, TEST_SCHED_INVALID_ATTRIBUTION_ID,
+        TEST_SCHED_CREATOR_UID, 1000), ERR_ATTRIBUTION_NOT_FOUND);
+
+    IPCSkeleton::SetCallingUid(TEST_SCHED_CREATOR_UID);
+    EXPECT_EQ(taskManager.FinishTask(taskId), ERR_OK);
 }
 } // AppExecFwk
 } // OHOS

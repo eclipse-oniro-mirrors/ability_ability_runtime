@@ -43,7 +43,7 @@ class AmsMgrStubLifecycleFuzz : public AmsMgrStubFuzzBase {};
 
 void DoFuzzCases(uint32_t code, MessageParcel &parcel, FuzzedDataProvider &fdp, uint32_t &actualCode)
 {
-    switch (code % 14) {
+    switch (code % 15) {
         case 0: {
             // LOAD_ABILITY: AbilityInfo, ApplicationInfo, Want, LoadParam
             actualCode = static_cast<uint32_t>(IAmsMgr::Message::LOAD_ABILITY);
@@ -139,12 +139,14 @@ void DoFuzzCases(uint32_t code, MessageParcel &parcel, FuzzedDataProvider &fdp, 
             break;
         }
         case 12: {
-            // ATTRIBUTE_PROCESS_FOR_ABILITY: taskId, callerUid, callerPid, targetPid
+            // ATTRIBUTE_PROCESS_FOR_ABILITY: taskId, callerUid, callerPid, targetUid, targetPid, displayId
             actualCode = static_cast<uint32_t>(IAmsMgr::Message::ATTRIBUTE_PROCESS_FOR_ABILITY);
             parcel.WriteString(FuzzUtil::BuildSpecialCharString(fdp));
             parcel.WriteInt32(FuzzUtil::BuildIntegerOverflow(fdp));
             parcel.WriteInt32(FuzzUtil::BuildIntegerOverflow(fdp));
             parcel.WriteInt32(FuzzUtil::BuildIntegerOverflow(fdp));
+            parcel.WriteInt32(FuzzUtil::BuildIntegerOverflow(fdp));
+            parcel.WriteUint64(fdp.ConsumeIntegral<uint64_t>());
             break;
         }
         case 13: {
@@ -152,6 +154,15 @@ void DoFuzzCases(uint32_t code, MessageParcel &parcel, FuzzedDataProvider &fdp, 
             actualCode = static_cast<uint32_t>(IAmsMgr::Message::UNREGISTER_TASK_ATTRIBUTION);
             parcel.WriteString(FuzzUtil::BuildSpecialCharString(fdp));
             parcel.WriteInt64(fdp.ConsumeIntegral<int64_t>());
+            break;
+        }
+        case 14: {
+            // UPDATE_TASK_ATTRIBUTION_FOR_ABILITY: taskId, attributionId, targetUid, displayId
+            actualCode = static_cast<uint32_t>(IAmsMgr::Message::UPDATE_TASK_ATTRIBUTION_FOR_ABILITY);
+            parcel.WriteString(FuzzUtil::BuildSpecialCharString(fdp));
+            parcel.WriteInt64(fdp.ConsumeIntegral<int64_t>());
+            parcel.WriteInt32(FuzzUtil::BuildIntegerOverflow(fdp));
+            parcel.WriteUint64(fdp.ConsumeIntegral<uint64_t>());
             break;
         }
         default:

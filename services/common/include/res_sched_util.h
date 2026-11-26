@@ -81,6 +81,8 @@ public:
     void ReportLoadingEventToRss(LoadingStage stage, int32_t pid, int32_t uid,
         int64_t timeDuration, int64_t abilityRecordId,
         const std::unordered_map<std::string, std::string> &extraParams);
+    void ReportTaskEventToRss(int64_t type, int32_t pid, int32_t uid,
+        int32_t callerPid, int32_t callerUid, int32_t processType);
     std::unordered_set<std::string> GetNWebPreloadSet() const;
     void ReportAbilityIntentExemptionInfoToRSS(int32_t callerUid, int32_t callerPid);
     void ReportSubHealtyPerfInfoToRSS();

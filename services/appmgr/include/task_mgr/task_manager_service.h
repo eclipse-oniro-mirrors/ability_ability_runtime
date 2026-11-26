@@ -111,30 +111,12 @@ public:
     void RegisterScheduleListeners();
 
     /**
-     * @brief Attributes an entity into the task and restarts its inactivity timeout
-     *        window. Every registration creates a new record under a fresh
-     *        server-assigned attribution id.
-     * @param taskId Indicates the attribution key of the task.
-     * @param attribution Indicates the attribution record (tool and pid required; the
-     *        pid must be a live appmgr-managed process; the attribution time is
-     *        stamped here).
-     * @param attributionId Indicates the server-assigned id of the created record,
-     *        handed back to the caller as the handle for later operations.
-     * @return Returns ERR_OK on success; INVALID_PARAMETERS_ERR on invalid parameters;
-     *         ERR_INVALID_PID if the pid is not a live appmgr-managed process;
-     *         ERR_TASK_NOT_FOUND if the task does not exist; ERR_INVALID_OPERATION if
-     *         the per-task attribution ceiling is reached.
-     */
-    int32_t RegisterManagedProcess(const std::string &taskId, const AttributionRecord &attribution,
-        AttributionId &attributionId);
-
-    /**
      * @brief Registers a process into the task owned by the caller (trusted in-process /
      *        uid-gated channels), skipping the pid-liveness check — the reporter holds
      *        first-hand liveness: climgr (the pid is its fork child) or SkillExecuteManager
      *        in-process (pid latched at an early attribution anchor — cold attach / warm
      *        dispatch — callerUid forwarded over the AbilityManagerService IPC).
-     * @param callerUid Indicates the task creator's uid; non-positive is rejected — an
+     * @param callerUid Indicates the task creator's uid; negative is rejected — an
      *        attribution always carries its creator anchor (ownership is checked
      *        unconditionally).
      */
@@ -145,7 +127,7 @@ public:
      * @brief Removes the attribution record with the given id from the task; the
      *        inactivity timeout window is left running untouched.
      * @param taskId Indicates the attribution key of the task.
-     * @param attributionId Indicates the id returned by RegisterManagedProcess.
+     * @param attributionId Indicates the id returned by the attribution registration call.
      * @return Returns ERR_OK on success; INVALID_PARAMETERS_ERR on invalid parameters;
      *         ERR_TASK_NOT_FOUND if the task does not exist; ERR_ATTRIBUTION_NOT_FOUND
      *         if the attribution record does not exist (idempotent).
@@ -159,16 +141,17 @@ public:
      *        failures are logged and do NOT fail the connect result.
      * @param taskId Indicates the task id claimed in Want.parameters[ohos.aafwk.param.agent.taskId].
      * @param callerTokenId Indicates the caller token id.
+     * @param targetUid Indicates the target Agent uid resolved by AppMgrService; negative means missing.
      * @param targetPid Indicates the target Agent process pid (resolved post-connect).
      * @param attributionId Indicates the server-assigned attribution handle for later
      *        unregister; 0 on failure.
      * @return Returns ERR_OK on success; others on failure.
      */
     int32_t AttributeTaskForA2A(const std::string &taskId, uint32_t callerTokenId,
-        pid_t targetPid, AttributionId &attributionId);
+        int32_t targetUid, pid_t targetPid, AttributionId &attributionId);
 
     /**
-     * @brief Wires the pid validator used by RegisterManagedProcess to reject pids
+     * @brief Wires the pid validator used by RegisterAttribution to reject pids
      *        that are not live appmgr-managed processes; called when the app manager
      *        service assembles. An unwired validator skips the check.
      * @param validator Indicates the pid liveness checker, or null to unwire.
@@ -179,7 +162,7 @@ public:
      * @brief Removes the attribution record from the task owned by the caller
      *        (trusted channels): creator-ownership check, then the shared
      *        UnregisterManagedProcess.
-     * @param callerUid Indicates the task creator's uid; non-positive is rejected — an
+     * @param callerUid Indicates the task creator's uid; negative is rejected — an
      *        attribution always carries its creator anchor (ownership is checked
      *        unconditionally).
      */
@@ -207,18 +190,15 @@ public:
     void NotifyTaskFinished(const std::string &taskId, int32_t userId, TaskFinishReason reason);
 
     /**
-     * @brief Attributes a process started through the startAbility-family channel into the
-     *        task: liveness check plus creator-only ownership check (the caller uid must be
-     *        the creator uid; a managed member carrying the key is not a trusted reporter),
-     *        then registers with AttributionTool::ABILITY and restarts the inactivity
-     *        timeout window. The caller identity is the IPC-proven one captured by the AMS
-     *        convergence point (never Want-supplied by the caller). A spoofed or replayed
-     *        taskId is not trusted: no attribution happens and a security log is recorded,
-     *        while the startup itself proceeds unaffected.
+     * @brief Attributes a process through the startAbility-family channel with the target
+     *        application uid and display id. The service derives ABILITY or
+     *        VIRTUAL_SCREEN_ABILITY from displayId and does not persist displayId itself.
      * @param taskId Indicates the attribution key carried by the reserved Want parameter.
      * @param callerUid Indicates the IPC-proven uid of the startAbility caller.
      * @param callerPid Indicates the IPC-proven pid of the startAbility caller.
      * @param targetPid Indicates the pid of the process hosting the started ability.
+     * @param targetUid Indicates the target application uid; zero is valid, negative means missing.
+     * @param displayId Indicates the display used only to derive the attribution tool.
      * @param attributionId Indicates the server-assigned handle of the created attribution,
      *        handed back to the caller for later unregistration.
      * @return Returns ERR_OK on success; INVALID_PARAMETERS_ERR on invalid parameters or
@@ -226,7 +206,14 @@ public:
      *         task does not exist or the ownership check fails.
      */
     int32_t AttributeProcessForAbility(const std::string &taskId, int32_t callerUid, pid_t callerPid,
-        pid_t targetPid, AttributionId &attributionId);
+        int32_t targetUid, pid_t targetPid, uint64_t displayId, AttributionId &attributionId);
+
+    /**
+     * @brief Updates managed identity and display id in place without changing the handle.
+     * Only records in the ABILITY/VIRTUAL_SCREEN_ABILITY family may be updated.
+     */
+    int32_t UpdateTaskAttributionForAbility(const std::string &taskId, AttributionId attributionId,
+        int32_t targetUid, uint64_t displayId);
 
     /**
      * @brief Dumps the snapshot of active tasks, taken under the mutex for consistency
@@ -247,7 +234,7 @@ public:
      * @param toolText Indicates the tool name text from the dump command.
      * @param result Indicates the dump output text of the hook, carrying the assigned
      *        attribution id on success.
-     * @return Returns the result of RegisterManagedProcess, or INVALID_PARAMETERS_ERR on
+     * @return Returns the result of RegisterAttribution, or INVALID_PARAMETERS_ERR on
      *         unparsable texts.
      */
     int32_t DumpRegisterManagedProcess(const std::string &taskId, const std::string &pidText,
@@ -334,6 +321,11 @@ private:
      */
     void RemoveManagedProcessFromAllTasksInner(pid_t pid);
 
+    // Registers a dump attribution after validating the live managed process.
+    // Production callers use RegisterManagedProcessForCaller.
+    int32_t RegisterAttribution(const std::string &taskId, const AttributionRecord &attribution,
+        AttributionId &attributionId);
+
     /**
      * @brief Attributes an entity into the task and restarts its inactivity timeout
      *        window; locks tasksMutex_ internally, and stops the replaced timer only
@@ -354,7 +346,7 @@ private:
      *        tasksMutex_ internally. The inactivity timeout window is left running
      *        untouched.
      * @param taskId Indicates the attribution key of the task.
-     * @param attributionId Indicates the id returned by RegisterManagedProcess.
+     * @param attributionId Indicates the id returned by the attribution registration call.
      * @return Returns ERR_OK on success; ERR_TASK_NOT_FOUND if the task does not exist;
      *         ERR_ATTRIBUTION_NOT_FOUND if the attribution record does not exist.
      */

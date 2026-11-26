@@ -114,6 +114,7 @@ ohos_unittest("AmsServiceStartupTest") {
     "memmgr:memmgrclient",
     "memory_utils:libmeminfo",
     "os_account:os_account_innerkits",
+    "qos_manager:concurrent_task_client",
     "resource_schedule_service:ressched_client",
     "safwk:api_cache_manager",
     "safwk:system_ability_fwk",

@@ -16,6 +16,7 @@
 #ifndef OHOS_APP_EXECFWK_TASK_MGR_PROCESS_SCHEDULE_H
 #define OHOS_APP_EXECFWK_TASK_MGR_PROCESS_SCHEDULE_H
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <mutex>
@@ -28,52 +29,58 @@
 namespace OHOS {
 namespace AppExecFwk {
 
+enum class ScheduleControlScenario : uint8_t {
+    NEW_ATTRIBUTION = 0,
+    LEVEL_UP,
+    LEVEL_DOWN,
+    STRATEGY_CHANGED,
+    OTHER_TOOL_MIXED,
+    OTHER_TOOL_RECOVERED,
+    UID_RECOVERY,
+    SELECTION_RECOVERED,
+    UNSELECTED,
+    ATTRIBUTION_REMOVED,
+    PROCESS_DIED,
+    STRATEGY_REVOKED,
+};
+
+struct ScheduleAttributionInfo {
+    std::string taskId;
+    pid_t creatorPid = -1;
+    int32_t creatorUid = -1;
+    int32_t taskLevel = 0;
+    AttributionId attributionId = 0;
+    AttributionRecord record;
+    ScheduleControlScenario scenario = ScheduleControlScenario::NEW_ATTRIBUTION;
+};
+
+struct NotificationState {
+    bool started = false;
+    ScheduleAttributionInfo info;
+    int32_t effectiveLevel = 0;
+    uint8_t suppressionReasons = 0;
+};
+
+const int32_t QOS_SESSION_SIZE = 3;
+
 /**
- * @brief Owns the process-side scheduling attribution: the bidirectional task<->pid index
- *        and the effective control level per pid (max over its attributing tasks, with
- *        per taskId+pid reference counting so duplicate registrations collapse).
- *        All state is protected by scheduleMutex_, a self-contained leaf lock: the
- *        methods never call back into task_mgr or into the resource-schedule proxy while
- *        holding it.
- *
- *        The apply/revoke delivery to the resource-schedule control is a placeholder that
- *        emits the ordered events with key-path logging; the resource-schedule control
- *        module consumes the same events when wired in.
+ * @brief Owns per-attribution scheduling facts and notification state. All state is
+ *        protected by scheduleMutex_. Selection is per attribution: VIRTUAL wins over
+ *        CLI, any other tool vetoes control immediately, and removal of that other tool
+ *        starts the currently selected records immediately. Apply/revoke emit identity
+ *        snapshots through the MemMgr/RSS helpers; downstream policy is owned by those clients.
  */
 class ProcessSchedule {
 public:
     static ProcessSchedule &GetInstance();
 
-    /**
-     * @brief Event from task_mgr: an attribution was added to the task.
-     */
-    void OnAttributionAdded(const std::string &taskId, int32_t taskLevel,
-        pid_t pid, AttributionTool tool);
-
-    /**
-     * @brief Event from task_mgr: an attribution was removed from the task.
-     */
-    void OnAttributionRemoved(const std::string &taskId, pid_t pid);
-
-    /**
-     * @brief Event from task_mgr: the task level was re-judged; every pid of the task is
-     *        re-merged incrementally.
-     */
+    void OnAttributionAdded(const ScheduleAttributionInfo &info);
+    void OnAttributionUpdated(const ScheduleAttributionInfo &info);
+    void OnAttributionRemoved(const std::string &taskId, AttributionId attributionId);
+    void OnTaskAttributionsRemoved(const std::string &taskId,
+        const std::vector<AttributionId> &attributionIds);
     void OnTaskLevelChanged(const std::string &taskId, int32_t newLevel);
-
-    /**
-     * @brief Event from the process death chain: removes every attribution of the pid,
-     *        releases its control references and recomputes the remaining pids of the
-     *        touched tasks (task records themselves are untouched, so the task survives).
-     */
     void OnProcessDied(pid_t pid);
-
-    /**
-     * @brief Renders the --task psched dump sections: the bidirectional index and the
-     *        effective levels. The scheduling-control bookkeeping is internal state and is
-     *        not part of the dump surface.
-     * @return Returns the dump text.
-     */
     std::string DumpSchedule() const;
 
 private:
@@ -83,24 +90,34 @@ private:
     ProcessSchedule &operator=(const ProcessSchedule &) = delete;
 
     struct PidEntry {
-        int32_t level = 0;                       // effective level = max over taskLevels
-        std::map<std::string, int32_t> taskLevels;
-        // Mirror of the task-side attribution records per (taskId, pid): the task manager
-        // allows several attribution records for one pid, so the schedule index keeps the
-        // same cardinality and only merges/applies on the 0->1 and 1->0 transitions (F-01).
-        std::map<std::string, int32_t> taskRefs;
+        int32_t level = 0;
+        std::map<AttributionId, ScheduleAttributionInfo> attributions;
+        std::map<AttributionId, NotificationState> lastNotified;
     };
 
     static int32_t MergeLevel(const PidEntry &entry);
 
     // The following helpers assume scheduleMutex_ is held.
-    void RemoveAttributionLocked(const std::string &taskId, pid_t pid);
-    void ApplyControlLocked(pid_t pid, int32_t newLevel, int32_t oldLevel);
-    void RevokeControlLocked(pid_t pid, int32_t oldLevel);
+    void RecomputePidLocked(pid_t pid);
+    void ReconcileNotifiedControlsLocked(PidEntry &entry, int32_t merged, bool hasVirtual, bool hasOther);
+    void StartSelectedControlsLocked(PidEntry &entry, int32_t merged, bool hasVirtual, bool hasOther);
+    void RemoveAttributionsFromPidLocked(pid_t pid, PidEntry &entry, const std::string &taskId,
+        const std::set<AttributionId> &removedIds, std::set<pid_t> &affectedPids);
+    void RemoveTaskFromIndexLocked(const std::string &taskId, const std::set<pid_t> &affectedPids);
+    static bool IsControlTool(AttributionTool tool);
+    static bool IsSelfAttribution(const ScheduleAttributionInfo &info);
+    static bool IsSelected(const ScheduleAttributionInfo &info, bool hasVirtual, bool hasOther);
+    static int32_t ConvertEffectiveLevelToPriority(int32_t effectiveLevel);
+    void NotifyControlLocked(ScheduleAttributionInfo info, int32_t effectiveLevel, int32_t lastEffectiveLevel,
+        ScheduleControlScenario scenario, bool notifyMemStart = false);
+    void EnsureQosSessionsLocked();
+    void CleanupPidIfEmptyLocked(pid_t pid);
 
     mutable std::mutex scheduleMutex_;
     std::map<std::string, std::set<pid_t>> taskToPids_;
     std::map<pid_t, PidEntry> pidEntries_;
+    std::array<int32_t, QOS_SESSION_SIZE> qosSessionIds_ = {-1, -1, -1};
+    bool qosSessionsCreated_ = false;
 };
 
 }  // namespace AppExecFwk

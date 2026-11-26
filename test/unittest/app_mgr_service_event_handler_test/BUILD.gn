@@ -121,6 +121,7 @@ ohos_unittest("AMSEventHandlerTest") {
     "memmgr:memmgrclient",
     "memory_utils:libmeminfo",
     "os_account:os_account_innerkits",
+    "qos_manager:concurrent_task_client",
     "resource_schedule_service:ressched_client",
     "safwk:system_ability_fwk",
     "samgr:samgr_proxy",

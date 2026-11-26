@@ -82,8 +82,10 @@ public:
         bool subProcess, bool isKillPrecedeStart));
     MOCK_METHOD2(SetGameSAPrelaunch, int32_t(const sptr<IRemoteObject> &token, bool isGameSAPrelaunch));
     MOCK_METHOD1(NotifyGamePrelaunchForeground, void(const sptr<IRemoteObject> &token));
-    MOCK_METHOD5(AttributeProcessForAbility, int32_t(const std::string &taskId, int32_t callerUid,
-        int32_t callerPid, int32_t targetPid, int64_t &attributionId));
+    MOCK_METHOD7(AttributeProcessForAbility, int32_t(const std::string &taskId, int32_t callerUid,
+        pid_t callerPid, int32_t targetUid, pid_t targetPid, uint64_t displayId, int64_t &attributionId));
+    MOCK_METHOD4(UpdateTaskAttributionForAbility, int32_t(const std::string &taskId, int64_t attributionId,
+        int32_t targetUid, uint64_t displayId));
     MOCK_METHOD2(UnregisterTaskAttribution, int32_t(const std::string &taskId, int64_t attributionId));
     MOCK_METHOD1(RegisterTaskStateCallback, void(const sptr<ITaskStateCallback> &callback));
 

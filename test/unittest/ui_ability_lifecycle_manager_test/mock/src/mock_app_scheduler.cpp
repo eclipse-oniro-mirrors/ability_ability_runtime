@@ -14,6 +14,7 @@
  */
 
 #include "app_scheduler.h"
+#include "app_mgr_client.h"
 #include "app_scheduler_stub_probe.h"
 #include "errors.h"
 
@@ -42,15 +43,28 @@ AppScheduler::AppScheduler() {}
 
 AppScheduler::~AppScheduler() {}
 
-int32_t AppScheduler::AttributeProcessForAbility(const std::string &taskId, int32_t callerUid, int32_t callerPid,
-    int32_t targetPid, int64_t &attributionId)
+int32_t AppScheduler::AttributeProcessForAbility(const std::string &taskId, int32_t callerUid, pid_t callerPid,
+    int32_t targetUid, pid_t targetPid, uint64_t displayId, int64_t &attributionId)
 {
     ++g_appSchedulerStubState.attributeCalls;
+    if (appMgrClient_ != nullptr) {
+        return appMgrClient_->AttributeProcessForAbility(
+            taskId, callerUid, callerPid, targetUid, targetPid, displayId, attributionId);
+    }
     if (!g_appSchedulerStubState.attributeSucceeds) {
         return INNER_ERR;
     }
     attributionId = g_appSchedulerStubState.nextAttributionId++;
     return ERR_OK;
+}
+
+int32_t AppScheduler::UpdateTaskAttributionForAbility(const std::string &taskId, int64_t attributionId,
+    int32_t targetUid, uint64_t displayId)
+{
+    if (appMgrClient_ == nullptr) {
+        return INNER_ERR;
+    }
+    return appMgrClient_->UpdateTaskAttributionForAbility(taskId, attributionId, targetUid, displayId);
 }
 
 int32_t AppScheduler::UnregisterTaskAttribution(const std::string &taskId, int64_t attributionId)

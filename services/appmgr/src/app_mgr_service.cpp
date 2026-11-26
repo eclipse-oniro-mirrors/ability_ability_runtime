@@ -204,6 +204,15 @@ bool IsDebuggableBuild()
     return !OHOS::system::GetBoolParameter(SECURE_STATE, true) &&
         OHOS::system::GetBoolParameter(DEBUGGABLE_STATE, false);
 }
+
+int32_t GetTargetUidByPid(const std::shared_ptr<AppMgrServiceInner> &serviceInner, pid_t pid)
+{
+    if (serviceInner == nullptr) {
+        return -1;
+    }
+    auto appRecord = serviceInner->GetAppRunningRecordByPid(pid);
+    return appRecord == nullptr ? -1 : appRecord->GetUid();
+}
 }  // namespace
 
 REGISTER_SYSTEM_ABILITY_BY_ID(AppMgrService, APP_MGR_SERVICE_ID, true);
@@ -303,7 +312,12 @@ int32_t AppMgrService::AttributeTaskForA2A(const std::string &taskId, uint32_t c
         TAG_LOGE(AAFwkTag::APPMGR, "non-foundation caller");
         return ERR_PERMISSION_DENIED;
     }
-    return TaskManagerService::GetInstance().AttributeTaskForA2A(taskId, callerTokenId, targetPid,
+    std::shared_ptr<AppRunningRecord> appRecord;
+    if (appMgrServiceInner_ != nullptr) {
+        appRecord = appMgrServiceInner_->GetAppRunningRecordByPid(targetPid);
+    }
+    int32_t targetUid = appRecord == nullptr ? -1 : appRecord->GetUid();
+    return TaskManagerService::GetInstance().AttributeTaskForA2A(taskId, callerTokenId, targetUid, targetPid,
         attributionId);
 }
 
@@ -354,6 +368,12 @@ int32_t AppMgrService::RegisterManagedProcess(const std::string &taskId, int32_t
     AttributionRecord attribution;
     attribution.pid = pid;
     attribution.tool = static_cast<AttributionTool>(tool);
+    // Only direct climgr CLI uses creatorUid; foundation-relayed Skill resolves its target process uid.
+    if (attribution.tool == AttributionTool::CLI && IPCSkeleton::GetCallingUid() == AIMGR_SERVICE_UID) {
+        attribution.uid = callerUid;
+    } else {
+        attribution.uid = GetTargetUidByPid(appMgrServiceInner_, pid);
+    }
     return TaskManagerService::GetInstance().RegisterManagedProcessForCaller(taskId, attribution, callerUid,
         attributionId);
 }
