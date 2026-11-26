@@ -42,6 +42,7 @@
 #include "app_mgr_service_dump_error_code.h"
 #include "hilog_tag_wrapper.h"
 #include "message_parcel.h"
+#include "task_mgr/crypto_helper.h"
 
 using namespace testing;
 using namespace testing::ext;
@@ -198,6 +199,8 @@ void TaskManagerServiceTest::SetUp(void)
 void TaskManagerServiceTest::TearDown(void)
 {
     OHOS::Security::SAF::SetMockFenceResult(SAF_SUCCESS);
+    OHOS::Security::SAF::SetMockFenceToken({});
+    CryptoHelper::GetInstance().SetCryptoFuncsForTest(nullptr);
     TaskManagerService::GetInstance().SetPidValidator(nullptr);
 }
 
@@ -530,6 +533,57 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_StartTask_1200, TestSize.Lev
     }
     EXPECT_EQ(service.DumpActiveTasks().find(taskId), std::string::npos);
     OHOS::Security::SAF::SetMockFenceResult(SAF_SUCCESS);
+    EXPECT_EQ(service.StartTask(taskId, MakeTaskOptions(0)), ERR_OK);
+    EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
+}
+
+/**
+ * @tc.number: TaskManagerService_StartTask_1300
+ * @tc.name: el5 key unlocked before the task record is created
+ * @tc.desc: a token-bearing task unlocks the caller user's el5 key before
+ *           StartTaskInner inserts the record, so the unlock runs while no
+ *           active record exists; a successful unlock still creates the task.
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_StartTask_1300, TestSize.Level1)
+{
+    ResetJudgeState();
+    ResetScheduleState();
+    auto &service = TaskManagerService::GetInstance();
+    std::string taskId = MakeTaskId("start_1300");
+    OHOS::Security::SAF::SetMockFenceToken({0x01});
+    uint32_t decryptedUserId = 0;
+    bool recordExistedAtDecrypt = true;
+    CryptoHelper::GetInstance().SetCryptoFuncsForTest(
+        [&decryptedUserId, &recordExistedAtDecrypt](uint32_t userId,
+            const std::vector<uint8_t> &token) {
+            decryptedUserId = userId;
+            recordExistedAtDecrypt = !TaskManagerService::GetInstance().tasks_.empty();
+            EXPECT_EQ(token, std::vector<uint8_t>({0x01}));
+            return ERR_OK;
+        });
+    EXPECT_EQ(service.StartTask(taskId, MakeTaskOptions(0)), ERR_OK);
+    EXPECT_EQ(decryptedUserId, 100u);  // TEST_CREATOR_UID / BASE_USER_RANGE
+    EXPECT_FALSE(recordExistedAtDecrypt);
+    EXPECT_NE(service.DumpActiveTasks().find(taskId), std::string::npos);
+    EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
+}
+
+/**
+ * @tc.number: TaskManagerService_StartTask_1400
+ * @tc.name: failed el5 unlock leaves no task record
+ * @tc.desc: when the el5 unlock fails, StartTask returns INNER_ERR without any
+ *           record or timer left behind, and the task id stays reusable.
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_StartTask_1400, TestSize.Level1)
+{
+    auto &service = TaskManagerService::GetInstance();
+    std::string taskId = MakeTaskId("start_1400");
+    OHOS::Security::SAF::SetMockFenceToken({0x01});
+    CryptoHelper::GetInstance().SetCryptoFuncsForTest(
+        [](uint32_t, const std::vector<uint8_t> &) { return AAFwk::INNER_ERR; });
+    EXPECT_EQ(service.StartTask(taskId, MakeTaskOptions(0)), AAFwk::INNER_ERR);
+    EXPECT_EQ(service.DumpActiveTasks().find(taskId), std::string::npos);
+    CryptoHelper::GetInstance().SetCryptoFuncsForTest(nullptr);
     EXPECT_EQ(service.StartTask(taskId, MakeTaskOptions(0)), ERR_OK);
     EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
 }

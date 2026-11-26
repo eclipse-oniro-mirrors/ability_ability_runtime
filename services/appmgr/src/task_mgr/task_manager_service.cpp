@@ -224,35 +224,24 @@ int32_t TaskManagerService::StartTask(const std::string &taskId, const AppExecFw
         TAG_LOGW(AAFwkTag::APPMGR, "task rejected by security fence, ret: %{public}d", safRet);
         return INVALID_PARAMETERS_ERR;
     }
+    if (caller.userId > 0 && !authToken.empty()) {
+        int32_t el5Ret = CryptoHelper::GetInstance().DecryptUserKey(
+            static_cast<uint32_t>(caller.userId), authToken);
+        WipeTokenBytes(authToken.data(), authToken.size() * sizeof(uint8_t));
+        if (el5Ret != ERR_OK) {
+            TAG_LOGE(AAFwkTag::APPMGR, "unlock el5 failed, userId: %{public}d, ret: %{public}d",
+                caller.userId, el5Ret);
+            return INNER_ERR;
+        }
+        TAG_LOGI(AAFwkTag::APPMGR, "el5 user key unlocked, userId: %{public}d", caller.userId);
+    }
     RegisterScheduleListeners();
     auto &judge = TaskPriorityJudge::GetInstance();
     judge.TrackForeground(caller.pid);
     int32_t priority = judge.JudgeLevel(caller.pid);
     TAG_LOGI(AAFwkTag::APPMGR, "judged priority: %{public}d for caller uid: %{public}d",
         priority, caller.uid);
-    int32_t ret = StartTaskInner(caller, taskId, priority, options.timeout);
-    if (ret != ERR_OK) {
-        return ret;
-    }
-    // The fence emits an empty token for low-risk tasks: nothing to unlock, and a
-    // token-less unlock would be rejected by the storage manager anyway.
-    if (caller.userId <= 0 || authToken.empty()) {
-        return ERR_OK;
-    }
-    ret = CryptoHelper::GetInstance().DecryptUserKey(
-        static_cast<uint32_t>(caller.userId), authToken);
-    WipeTokenBytes(authToken.data(), authToken.size() * sizeof(uint8_t));
-    if (ret != ERR_OK) {
-        TAG_LOGE(AAFwkTag::APPMGR, "unlock el5 failed, userId: %{public}d, ret: %{public}d",
-            caller.userId, ret);
-        // Roll the record back: a token-bearing task that cannot unlock its el5 files
-        // must not run.
-        FinishTaskInner(taskId, TaskFinishReason::FINISHED_BY_START_FAILED, SYSTEM_INITIATED_UID,
-            SYSTEM_INITIATED_PID, SKIP_DEADLINE_CHECK);
-        return INNER_ERR;
-    }
-    TAG_LOGI(AAFwkTag::APPMGR, "el5 user key unlocked, userId: %{public}d", caller.userId);
-    return ERR_OK;
+    return StartTaskInner(caller, taskId, priority, options.timeout);
 }
 
 int32_t TaskManagerService::FinishTask(const std::string &taskId)

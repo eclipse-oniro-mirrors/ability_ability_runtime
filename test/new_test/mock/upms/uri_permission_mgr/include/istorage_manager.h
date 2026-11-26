@@ -15,109 +15,122 @@
 #ifndef I_STORAGE_MANAGER_SERVICE_H
 #define I_STORAGE_MANAGER_SERVICE_H
 
+#include <map>
 #include <sys/types.h>
 #include <string>
 #include <vector>
 
+#include "iremote_broker.h"
+#include "refbase.h"
+
 namespace OHOS {
 namespace StorageManager {
-class IStorageManager {
+// Minimal stand-ins for the real storage_manager types this mock interface
+// references; TDD targets compile against this file without storage_service.
+struct BundleStats {};
+struct StorageStats {};
+struct StorageFileRawData {};
+class IUeceActivationCallback;
+
+class IStorageManager : public IRemoteBroker {
 public:
+    DECLARE_INTERFACE_DESCRIPTOR(u"OHOS.StorageManager.IStorageManager");
+
     IStorageManager() {}
 
     virtual ~IStorageManager() {}
 
-    virtual int32_t PrepareAddUser(int32_t userId, uint32_t flags) override
+    virtual int32_t PrepareAddUser(int32_t userId, uint32_t flags)
     {
         return 0;
     }
 
-    virtual int32_t RemoveUser(int32_t userId, uint32_t flags) override
+    virtual int32_t RemoveUser(int32_t userId, uint32_t flags)
     {
         return 0;
     }
 
-    virtual int32_t PrepareStartUser(int32_t userId) override
+    virtual int32_t PrepareStartUser(int32_t userId)
     {
         return 0;
     }
 
-    virtual int32_t StopUser(int32_t userId) override
+    virtual int32_t StopUser(int32_t userId)
     {
         return 0;
     }
 
-    virtual int32_t CompleteAddUser(int32_t userId) override
+    virtual int32_t CompleteAddUser(int32_t userId)
     {
         return 0;
     }
 
-    virtual int32_t GetFreeSizeOfVolume(const std::string &volumeUuid, int64_t &freeSize) override
+    virtual int32_t GetFreeSizeOfVolume(const std::string &volumeUuid, int64_t &freeSize)
     {
         return 0;
     }
 
-    virtual int32_t GetTotalSizeOfVolume(const std::string &volumeUuid, int64_t &totalSize) override
+    virtual int32_t GetTotalSizeOfVolume(const std::string &volumeUuid, int64_t &totalSize)
     {
         return 0;
     }
 
     virtual int32_t SetDirEncryptionPolicy(uint32_t userId,
-        const std::string &dirPath, uint32_t level) override
+        const std::string &dirPath, uint32_t level)
     {
         return 0;
     }
 
     virtual int32_t SetDirEncryptionPolicyWithKeyDesc(const std::string &dirPath, uint32_t level,
-                                                      const std::string &keyDesc) override
+                                                      const std::string &keyDesc)
     {
         return 0;
     }
 
     virtual int32_t DecryptEl5UserKey(uint32_t userId,
                                      const std::vector<uint8_t> &token,
-                                     const std::vector<uint8_t> &secret) override
+                                     const std::vector<uint8_t> &secret)
     {
         return 0;
     }
 
     virtual int32_t GetBundleStats(const std::string &pkgName, BundleStats &bundleStats,
-        int32_t index, uint32_t statFlag) override
+        int32_t index, uint32_t statFlag)
     {
         return 0;
     }
 
-    virtual int32_t GetSystemSize(int64_t &systemSize) override
+    virtual int32_t GetSystemSize(int64_t &systemSize)
     {
         return 0;
     }
 
-    virtual int32_t GetTotalSize(int64_t &totalSize) override
+    virtual int32_t GetTotalSize(int64_t &totalSize)
     {
         return 0;
     }
 
-    virtual int32_t GetFreeSize(int64_t &freeSize) override
+    virtual int32_t GetFreeSize(int64_t &freeSize)
     {
         return 0;
     }
 
-    virtual int32_t GetUserStorageStats(StorageStats &storageStats) override
+    virtual int32_t GetUserStorageStats(StorageStats &storageStats)
     {
         return 0;
     }
 
-    virtual int32_t GetUserStorageStats(int32_t userId, StorageStats &storageStats) override
+    virtual int32_t GetUserStorageStats(int32_t userId, StorageStats &storageStats)
     {
         return 0;
     }
 
-    virtual int32_t GetCurrentBundleStats(BundleStats &bundleStats, uint32_t statFlag) override
+    virtual int32_t GetCurrentBundleStats(BundleStats &bundleStats, uint32_t statFlag)
     {
         return 0;
     }
 
-    virtual int32_t DeleteUserKeys(uint32_t userId) override
+    virtual int32_t DeleteUserKeys(uint32_t userId)
     {
         return 0;
     }
@@ -125,7 +138,7 @@ public:
     virtual int32_t UpdateUserAuth(uint32_t userId, uint64_t secureUid,
                                    const std::vector<uint8_t> &token,
                                    const std::vector<uint8_t> &oldSecret,
-                                   const std::vector<uint8_t> &newSecret) override
+                                   const std::vector<uint8_t> &newSecret)
     {
         return 0;
     }
@@ -134,52 +147,52 @@ public:
                                                  const std::vector<uint8_t> &newSecret,
                                                  uint64_t secureUid,
                                                  uint32_t userId,
-                                                 const std::vector<std::vector<uint8_t>> &plainText) override
+                                                 const std::vector<std::vector<uint8_t>> &plainText)
     {
         return 0;
     }
 
     virtual int32_t ActiveUserKey(uint32_t userId,
                                   const std::vector<uint8_t> &token,
-                                  const std::vector<uint8_t> &secret) override
+                                  const std::vector<uint8_t> &secret)
     {
         return 0;
     }
 
-    virtual int32_t InactiveUserKey(uint32_t userId) override
+    virtual int32_t InactiveUserKey(uint32_t userId)
     {
         return 0;
     }
 
-    virtual int32_t LockUserScreen(uint32_t userId) override
+    virtual int32_t LockUserScreen(uint32_t userId)
     {
         return 0;
     }
 
     virtual int32_t UnlockUserScreen(uint32_t userId,
                                      const std::vector<uint8_t> &token,
-                                     const std::vector<uint8_t> &secret) override
+                                     const std::vector<uint8_t> &secret)
     {
         return 0;
     }
 
-    virtual int32_t GetLockScreenStatus(uint32_t userId, bool &lockScreenStatus) override
+    virtual int32_t GetLockScreenStatus(uint32_t userId, bool &lockScreenStatus)
     {
         return 0;
     }
 
     virtual int32_t GenerateAppkey(uint32_t hashId, uint32_t userId,
-                                   std::string &keyId, bool needReset = false) override
+                                   std::string &keyId, bool needReset = false)
     {
         return 0;
     }
 
-    virtual int32_t DeleteAppkey(const std::string &keyId) override
+    virtual int32_t DeleteAppkey(const std::string &keyId)
     {
         return 0;
     }
 
-    virtual int32_t GetFileEncryptStatus(uint32_t userId, bool &isEncrypted, bool needCheckDirMount) override
+    virtual int32_t GetFileEncryptStatus(uint32_t userId, bool &isEncrypted, bool needCheckDirMount)
     {
         return 0;
     }
@@ -187,94 +200,94 @@ public:
     virtual int32_t CreateRecoverKey(uint32_t userId,
                                      uint32_t userType,
                                      const std::vector<uint8_t> &token,
-                                     const std::vector<uint8_t> &secret) override
+                                     const std::vector<uint8_t> &secret)
     {
         return 0;
     }
 
-    virtual int32_t SetRecoverKey(const std::vector<uint8_t> &key, bool needMountPath) override
+    virtual int32_t SetRecoverKey(const std::vector<uint8_t> &key, bool needMountPath)
     {
         return 0;
     }
 
     virtual int32_t ResetSecretWithRecoveryKey(uint32_t userId, uint32_t rkType,
-                                               const std::vector<uint8_t> &key) override
+                                               const std::vector<uint8_t> &key)
     {
         return 0;
     }
 
-    virtual int32_t UpdateKeyContext(uint32_t userId, bool needRemoveTmpKey = false) override
+    virtual int32_t UpdateKeyContext(uint32_t userId, bool needRemoveTmpKey = false)
     {
         return 0;
     }
 
-    int32_t GetUserNeedActiveStatus(uint32_t userId, bool &needActive) override
+    virtual int32_t GetUserNeedActiveStatus(uint32_t userId, bool &needActive)
     {
         return 0;
     }
 
     virtual int32_t MountDfsDocs(int32_t userId, const std::string &relativePath,
-        const std::string &networkId, const std::string &deviceId) override
+        const std::string &networkId, const std::string &deviceId)
     {
         return 0;
     }
 
     virtual int32_t UMountDfsDocs(int32_t userId, const std::string &relativePath,
-        const std::string &networkId, const std::string &deviceId) override
+        const std::string &networkId, const std::string &deviceId)
     {
         return 0;
     }
 
     virtual int32_t CreateShareFile(const StorageFileRawData &storageShareRawData,
-        uint32_t tokenId, uint32_t flag, std::vector<int32_t> &funcResult) override
+        uint32_t tokenId, uint32_t flag, std::vector<int32_t> &funcResult)
     {
         return 0;
     }
 
-    virtual int32_t DeleteShareFile(uint32_t tokenId, const StorageFileRawData &rawData) override
+    virtual int32_t DeleteShareFile(uint32_t tokenId, const StorageFileRawData &rawData)
     {
         return 0;
     }
 
     virtual int32_t GetUserStorageStatsByType(int32_t userId, StorageStats &storageStats,
-        const std::string &type) override
+        const std::string &type)
     {
         return 0;
     }
 
-    virtual int32_t UpdateMemoryPara(int32_t size, int32_t &oldSize) override
+    virtual int32_t UpdateMemoryPara(int32_t size, int32_t &oldSize)
     {
         return 0;
     }
 
-    virtual int32_t MountMediaFuse(int32_t userId, int32_t &devFd) override
+    virtual int32_t MountMediaFuse(int32_t userId, int32_t &devFd)
     {
         return 0;
     }
 
-    virtual int32_t UMountMediaFuse(int32_t userId) override
+    virtual int32_t UMountMediaFuse(int32_t userId)
     {
         return 0;
     }
 
-    virtual int32_t MountFileMgrFuse(int32_t userId, const std::string &path, int32_t &fuseFd) override
+    virtual int32_t MountFileMgrFuse(int32_t userId, const std::string &path, int32_t &fuseFd)
     {
         return 0;
     }
 
-    virtual int32_t UMountFileMgrFuse(int32_t userId, const std::string &path) override
+    virtual int32_t UMountFileMgrFuse(int32_t userId, const std::string &path)
     {
         return 0;
     }
 
     virtual int32_t IsFileOccupied(const std::string &path, const std::vector<std::string> &inputList,
-        std::vector<std::string> &outputList, bool &isOccupy) override
+        std::vector<std::string> &outputList, bool &isOccupy)
     {
         return 0;
     }
 
-    int32_t SetBundleQuota(const std::string &bundleName, int32_t uid,
-        const std::string &bundleDataDirPath, int32_t limitSizeMb) override
+    virtual int32_t SetBundleQuota(const std::string &bundleName, int32_t uid,
+        const std::string &bundleDataDirPath, int32_t limitSizeMb)
     {
         return 0;
     }
@@ -289,27 +302,27 @@ public:
         return 0;
     }
 
-    virtual int32_t InactiveUserPublicDirKey(uint32_t userId) override
+    virtual int32_t InactiveUserPublicDirKey(uint32_t userId)
     {
         return 0;
     }
 
-    virtual int32_t RegisterUeceActivationCallback(const sptr<IUeceActivationCallback> &ueceCallback) override
+    virtual int32_t RegisterUeceActivationCallback(const sptr<IUeceActivationCallback> &ueceCallback)
     {
         return 0;
     }
 
-    virtual int32_t UnregisterUeceActivationCallback() override
+    virtual int32_t UnregisterUeceActivationCallback()
     {
         return 0;
     }
 
-    virtual int32_t UpdateUserPublicDirPolicy(uint32_t userId) override
+    virtual int32_t UpdateUserPublicDirPolicy(uint32_t userId)
     {
         return 0;
     }
 
-    virtual int32_t CreateUserDir(const std::string &path, mode_t mode, uid_t uid, gid_t gid) override
+    virtual int32_t CreateUserDir(const std::string &path, mode_t mode, uid_t uid, gid_t gid)
     {
         return 0;
     }
