@@ -66,19 +66,29 @@ int AppSpawnClientInitSubspawn(const char *socketName, AppSpawnClientHandle *han
     return -1;
 }
 
+namespace {
+bool g_isSupportSubSpawn = true;
+}
+
 bool IsSupportSubSpawn(void)
 {
-    return false;
+    return g_isSupportSubSpawn;
+}
+
+void SetSubSpawnSupported(bool supported)
+{
+    g_isSupportSubSpawn = supported;
 }
 
 namespace OHOS {
 namespace AppExecFwk {
 
 // Link-level stubs for the appspawn C++ wrapper used by SubSpawnManager.
-// The stubbed C API fails every create or fork attempt before these methods
-// run, so the bodies are inert; they only satisfy the symbol references of
-// sub_spawn_manager.cpp. Every virtual must be defined because the destructor
-// definition emits the vtable, whose slots address all virtual functions.
+// The stubbed C API fails every fork attempt, and StartSubSpawn mirrors the
+// failed create at the client level, so the subspawn path stays inert; the
+// bodies only satisfy the symbol references of sub_spawn_manager.cpp. Every
+// virtual must be defined because the destructor definition emits the
+// vtable, whose slots address all virtual functions.
 AppSpawnClient::AppSpawnClient(bool isNWebSpawn)
 {
 }
@@ -97,6 +107,11 @@ int32_t AppSpawnClient::PreStartNWebSpawnProcess()
 }
 
 int32_t AppSpawnClient::StartProcess(const AppSpawnStartMsg &startMsg, pid_t &pid)
+{
+    return -1;
+}
+
+int32_t AppSpawnClient::StartSubSpawn(const AppSpawnStartMsg &startMsg, pid_t &subSpawnPid)
 {
     return -1;
 }

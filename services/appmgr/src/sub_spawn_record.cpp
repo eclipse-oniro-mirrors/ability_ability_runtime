@@ -61,5 +61,16 @@ std::chrono::system_clock::time_point SubSpawnRecord::GetStartTime() const { ret
 void SubSpawnRecord::SetKillReason(const std::string &reason) { killReason_ = reason; }
 std::string SubSpawnRecord::GetKillReason() const { return killReason_; }
 
+AppSpawnClientHandle SubSpawnRecord::GetForkHandle() const { return forkHandle_; }
+void SubSpawnRecord::SetForkHandle(AppSpawnClientHandle handle) { forkHandle_ = handle; }
+
+SubSpawnRecord::~SubSpawnRecord()
+{
+    if (forkHandle_ != nullptr) {
+        AppSpawnClientDestroy(forkHandle_);
+        forkHandle_ = nullptr;
+    }
+}
+
 } // namespace AppExecFwk
 } // namespace OHOS

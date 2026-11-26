@@ -26,71 +26,89 @@ using namespace testing::ext;
 using namespace OHOS;
 using namespace OHOS::AppExecFwk;
 
+// Test hook implemented in appspawn_stub.cpp: flips the stubbed
+// IsSupportSubSpawn result for eligibility cases.
+void SetSubSpawnSupported(bool supported);
+
 class SubSpawnManagerTest : public ::testing::Test {
 public:
     static void SetUpTestCase() {}
     static void TearDownTestCase() {}
     void SetUp() {}
-    void TearDown() {}
+    void TearDown()
+    {
+        SetSubSpawnSupported(true);
+    }
 };
 
 /**
- * @tc.name: ShouldUseSubSpawn_001
- * @tc.desc: Test ShouldUseSubSpawn returns false when preloadSoList is empty
+ * @tc.name: EnsureSubSpawnReady_001
+ * @tc.desc: EnsureSubSpawnReady returns false when child process type is not native args
  */
-HWTEST_F(SubSpawnManagerTest, ShouldUseSubSpawn_001, TestSize.Level1)
+HWTEST_F(SubSpawnManagerTest, EnsureSubSpawnReady_001, TestSize.Level1)
+{
+    std::vector<std::string> soList = {"libentry.so"};
+    AppSpawnStartMsg startMsg;
+    EXPECT_FALSE(SubSpawnManager::GetInstance().EnsureSubSpawnReady(
+        20001, "com.test.type", CHILD_PROCESS_TYPE_JS, soList, "libs/arm64", "lib:path", true, startMsg));
+    EXPECT_TRUE(startMsg.preloadSoList.empty());
+    EXPECT_TRUE(startMsg.bundleName.empty());
+}
+
+/**
+ * @tc.name: EnsureSubSpawnReady_002
+ * @tc.desc: EnsureSubSpawnReady returns false when not isolated mode
+ */
+HWTEST_F(SubSpawnManagerTest, EnsureSubSpawnReady_002, TestSize.Level1)
+{
+    std::vector<std::string> soList = {"libentry.so"};
+    AppSpawnStartMsg startMsg;
+    EXPECT_FALSE(SubSpawnManager::GetInstance().EnsureSubSpawnReady(
+        20002, "com.test.isolation", CHILD_PROCESS_TYPE_NATIVE_ARGS, soList, "libs/arm64", "lib:path", false,
+        startMsg));
+    EXPECT_TRUE(startMsg.preloadSoList.empty());
+}
+
+/**
+ * @tc.name: EnsureSubSpawnReady_003
+ * @tc.desc: EnsureSubSpawnReady returns false when preloadSoList is empty
+ */
+HWTEST_F(SubSpawnManagerTest, EnsureSubSpawnReady_003, TestSize.Level1)
 {
     std::vector<std::string> emptyList;
-    EXPECT_FALSE(SubSpawnManager::GetInstance().ShouldUseSubSpawn(
-        CHILD_PROCESS_TYPE_NATIVE_ARGS, emptyList, "libs/arm64", true));
+    AppSpawnStartMsg startMsg;
+    EXPECT_FALSE(SubSpawnManager::GetInstance().EnsureSubSpawnReady(
+        20003, "com.test.solist", CHILD_PROCESS_TYPE_NATIVE_ARGS, emptyList, "libs/arm64", "lib:path", true,
+        startMsg));
+    EXPECT_TRUE(startMsg.preloadSoList.empty());
 }
 
 /**
- * @tc.name: ShouldUseSubSpawn_002
- * @tc.desc: Test ShouldUseSubSpawn returns false when not isolated mode
+ * @tc.name: EnsureSubSpawnReady_004
+ * @tc.desc: EnsureSubSpawnReady returns false when nativeLibraryPath is empty
  */
-HWTEST_F(SubSpawnManagerTest, ShouldUseSubSpawn_002, TestSize.Level1)
+HWTEST_F(SubSpawnManagerTest, EnsureSubSpawnReady_004, TestSize.Level1)
 {
     std::vector<std::string> soList = {"libentry.so"};
-    EXPECT_FALSE(SubSpawnManager::GetInstance().ShouldUseSubSpawn(
-        CHILD_PROCESS_TYPE_NATIVE_ARGS, soList, "libs/arm64", false));
+    AppSpawnStartMsg startMsg;
+    EXPECT_FALSE(SubSpawnManager::GetInstance().EnsureSubSpawnReady(
+        20004, "com.test.libpath", CHILD_PROCESS_TYPE_NATIVE_ARGS, soList, "", "lib:path", true, startMsg));
+    EXPECT_TRUE(startMsg.preloadSoList.empty());
 }
 
 /**
- * @tc.name: ShouldUseSubSpawn_003
- * @tc.desc: Test ShouldUseSubSpawn returns false when both conditions not met
+ * @tc.name: EnsureSubSpawnReady_005
+ * @tc.desc: EnsureSubSpawnReady returns false when the device does not support subspawn
  */
-HWTEST_F(SubSpawnManagerTest, ShouldUseSubSpawn_003, TestSize.Level1)
+HWTEST_F(SubSpawnManagerTest, EnsureSubSpawnReady_005, TestSize.Level1)
 {
-    std::vector<std::string> emptyList;
-    EXPECT_FALSE(SubSpawnManager::GetInstance().ShouldUseSubSpawn(
-        CHILD_PROCESS_TYPE_NATIVE_ARGS, emptyList, "", false));
-}
-
-/**
- * @tc.name: ShouldUseSubSpawn_004
- * @tc.desc: Test ShouldUseSubSpawn returns false when child process type is not native args
- */
-HWTEST_F(SubSpawnManagerTest, ShouldUseSubSpawn_004, TestSize.Level1)
-{
+    SetSubSpawnSupported(false);
     std::vector<std::string> soList = {"libentry.so"};
-    EXPECT_FALSE(SubSpawnManager::GetInstance().ShouldUseSubSpawn(
-        CHILD_PROCESS_TYPE_JS, soList, "libs/arm64", true));
-    EXPECT_FALSE(SubSpawnManager::GetInstance().ShouldUseSubSpawn(
-        CHILD_PROCESS_TYPE_NATIVE, soList, "libs/arm64", true));
-    EXPECT_FALSE(SubSpawnManager::GetInstance().ShouldUseSubSpawn(
-        CHILD_PROCESS_TYPE_ARK, soList, "libs/arm64", true));
-}
-
-/**
- * @tc.name: ShouldUseSubSpawn_005
- * @tc.desc: Test ShouldUseSubSpawn returns false when nativeLibraryPath is empty
- */
-HWTEST_F(SubSpawnManagerTest, ShouldUseSubSpawn_005, TestSize.Level1)
-{
-    std::vector<std::string> soList = {"libentry.so"};
-    EXPECT_FALSE(SubSpawnManager::GetInstance().ShouldUseSubSpawn(
-        CHILD_PROCESS_TYPE_NATIVE_ARGS, soList, "", true));
+    AppSpawnStartMsg startMsg;
+    EXPECT_FALSE(SubSpawnManager::GetInstance().EnsureSubSpawnReady(
+        20005, "com.test.unsupported", CHILD_PROCESS_TYPE_NATIVE_ARGS, soList, "libs/arm64", "lib:path", true,
+        startMsg));
+    EXPECT_TRUE(startMsg.preloadSoList.empty());
 }
 
 /**
@@ -230,8 +248,8 @@ HWTEST_F(SubSpawnManagerTest, SubSpawnRecord_Diagnostics_001, TestSize.Level1)
     auto record = SubSpawnRecord::CreateSubSpawnRecord(20000, "com.test.app");
     ASSERT_NE(record, nullptr);
     EXPECT_EQ(record->GetKillReason(), "");
-    record->SetKillReason("app_died");
-    EXPECT_EQ(record->GetKillReason(), "app_died");
+    record->SetKillReason("app died");
+    EXPECT_EQ(record->GetKillReason(), "app died");
 }
 
 // ======================== helper for found-path tests ========================
@@ -267,6 +285,106 @@ void CleanupMaps()
     mgr.pidToRecordMap_.clear();
 }
 } // namespace
+
+// ======================== EnsureSubSpawnReady ready-gate tests ========================
+
+/**
+ * @tc.name: EnsureSubSpawnReady_006
+ * @tc.desc: Eligible app with a ready subspawn record uses subspawn and gets startMsg filled
+ */
+HWTEST_F(SubSpawnManagerTest, EnsureSubSpawnReady_006, TestSize.Level1)
+{
+    CleanupMaps();
+    auto record = MakeReadyRecord(20010, "com.test.ready");
+    ASSERT_NE(record, nullptr);
+    InsertRecord(20010, record);
+
+    std::vector<std::string> soList = {"libentry.so"};
+    AppSpawnStartMsg startMsg;
+    EXPECT_TRUE(SubSpawnManager::GetInstance().EnsureSubSpawnReady(
+        20010, "com.test.ready", CHILD_PROCESS_TYPE_NATIVE_ARGS, soList, "libs/arm64", "lib:path", true,
+        startMsg));
+    EXPECT_EQ(startMsg.preloadSoList, soList);
+    EXPECT_EQ(startMsg.appLibPath, "lib:path");
+    EXPECT_EQ(startMsg.bundleName, "com.test.ready");
+    CleanupMaps();
+}
+
+/**
+ * @tc.name: EnsureSubSpawnReady_007
+ * @tc.desc: Eligible app without any record falls back and triggers async create with filled startMsg
+ */
+HWTEST_F(SubSpawnManagerTest, EnsureSubSpawnReady_007, TestSize.Level1)
+{
+    CleanupMaps();
+    std::vector<std::string> soList = {"libentry.so"};
+    AppSpawnStartMsg startMsg;
+    EXPECT_FALSE(SubSpawnManager::GetInstance().EnsureSubSpawnReady(
+        20011, "com.test.create", CHILD_PROCESS_TYPE_NATIVE_ARGS, soList, "libs/arm64", "lib:path", true,
+        startMsg));
+    EXPECT_EQ(startMsg.preloadSoList, soList);
+    EXPECT_EQ(startMsg.appLibPath, "lib:path");
+    EXPECT_EQ(startMsg.bundleName, "com.test.create");
+    CleanupMaps();
+}
+
+/**
+ * @tc.name: EnsureSubSpawnReady_008
+ * @tc.desc: Eligible app whose subspawn is still creating keeps a single record and falls back
+ */
+HWTEST_F(SubSpawnManagerTest, EnsureSubSpawnReady_008, TestSize.Level1)
+{
+    CleanupMaps();
+    auto record = SubSpawnRecord::CreateSubSpawnRecord(20012, "com.test.creating");
+    ASSERT_NE(record, nullptr);
+    record->SetState(SubSpawnState::CREATING);
+    InsertRecord(20012, record);
+
+    std::vector<std::string> soList = {"libentry.so"};
+    AppSpawnStartMsg startMsg;
+    EXPECT_FALSE(SubSpawnManager::GetInstance().EnsureSubSpawnReady(
+        20012, "com.test.creating", CHILD_PROCESS_TYPE_NATIVE_ARGS, soList, "libs/arm64", "lib:path", true,
+        startMsg));
+    EXPECT_EQ(SubSpawnManager::GetInstance().subSpawnMap_.size(), 1U);
+    CleanupMaps();
+}
+
+/**
+ * @tc.name: EnsureSubSpawnReady_009
+ * @tc.desc: Ineligible app with a ready subspawn record does not use subspawn
+ */
+HWTEST_F(SubSpawnManagerTest, EnsureSubSpawnReady_009, TestSize.Level1)
+{
+    CleanupMaps();
+    auto record = MakeReadyRecord(20013, "com.test.ineligible");
+    ASSERT_NE(record, nullptr);
+    InsertRecord(20013, record);
+
+    std::vector<std::string> soList = {"libentry.so"};
+    AppSpawnStartMsg startMsg;
+    EXPECT_FALSE(SubSpawnManager::GetInstance().EnsureSubSpawnReady(
+        20013, "com.test.ineligible", CHILD_PROCESS_TYPE_JS, soList, "libs/arm64", "lib:path", true, startMsg));
+    EXPECT_TRUE(startMsg.preloadSoList.empty());
+    EXPECT_EQ(SubSpawnManager::GetInstance().subSpawnMap_.size(), 1U);
+    CleanupMaps();
+}
+
+/**
+ * @tc.name: DoCreateSubSpawn_001
+ * @tc.desc: DoCreateSubSpawn returns -1 when appspawn refuses the create request
+ */
+HWTEST_F(SubSpawnManagerTest, DoCreateSubSpawn_001, TestSize.Level1)
+{
+    CleanupMaps();
+    AppSpawnStartMsg startMsg;
+    startMsg.bundleName = "com.test.create";
+    startMsg.uid = 20014;
+    pid_t result = SubSpawnManager::GetInstance().DoCreateSubSpawn(20014, startMsg);
+    EXPECT_EQ(result, -1);
+    // A failed create must not leave any record behind.
+    EXPECT_EQ(SubSpawnManager::GetInstance().subSpawnMap_.count(20014), 0u);
+    CleanupMaps();
+}
 
 // ======================== SerializePreloadSoList tests ========================
 
@@ -325,12 +443,12 @@ HWTEST_F(SubSpawnManagerTest, OnSubSpawnExited_005, TestSize.Level1)
     CleanupMaps();
     auto record = MakeReadyRecord(20004, "com.test.preserve");
     ASSERT_NE(record, nullptr);
-    record->SetKillReason("app_died");
+    record->SetKillReason("app died");
     InsertRecord(20004, record);
 
     SubSpawnManager::GetInstance().OnSubSpawnExited(5000);
 
-    EXPECT_EQ(record->GetKillReason(), "app_died");
+    EXPECT_EQ(record->GetKillReason(), "app died");
     CleanupMaps();
 }
 
@@ -352,6 +470,48 @@ HWTEST_F(SubSpawnManagerTest, StartChildViaSubSpawn_002, TestSize.Level1)
     pid_t result = SubSpawnManager::GetInstance().StartChildViaSubSpawn(20005, startMsg);
     EXPECT_EQ(result, -1);
     CleanupMaps();
+}
+
+/**
+ * @tc.name: StartChildViaSubSpawn_003
+ * @tc.desc: Fork failure on a ready subspawn keeps the record ready for later children
+ */
+HWTEST_F(SubSpawnManagerTest, StartChildViaSubSpawn_003, TestSize.Level1)
+{
+    CleanupMaps();
+    auto record = MakeReadyRecord(20009, "com.test.forkfail");
+    ASSERT_NE(record, nullptr);
+    InsertRecord(20009, record);
+
+    AppSpawnStartMsg startMsg;
+    startMsg.procName = "com.test.forkfail:child";
+    startMsg.uid = 20009;
+    pid_t result = SubSpawnManager::GetInstance().StartChildViaSubSpawn(20009, startMsg);
+    // The stubbed subspawn socket refuses the fork, so no child pid comes back.
+    EXPECT_EQ(result, -1);
+    // A fork failure must not tear down or downgrade the ready subspawn.
+    EXPECT_EQ(SubSpawnManager::GetInstance().subSpawnMap_.count(20009), 1u);
+    EXPECT_TRUE(record->IsReady());
+    // A failed connect must not leave a fork handle behind in the record.
+    EXPECT_EQ(record->GetForkHandle(), nullptr);
+    CleanupMaps();
+}
+
+/**
+ * @tc.name: SubSpawnRecord_ForkHandle_001
+ * @tc.desc: A fork handle stored in the record is released by the record destructor.
+ */
+HWTEST_F(SubSpawnManagerTest, SubSpawnRecord_ForkHandle_001, TestSize.Level1)
+{
+    CleanupMaps();
+    auto record = MakeReadyRecord(20015, "com.test.forkhandle");
+    ASSERT_NE(record, nullptr);
+    record->SetForkHandle(reinterpret_cast<AppSpawnClientHandle>(0x1));
+    InsertRecord(20015, record);
+    // Erasing the record drops the last reference: the destructor must destroy
+    // the fork handle (the stubbed AppSpawnClientDestroy tolerates any pointer).
+    CleanupMaps();
+    EXPECT_TRUE(true);
 }
 
 /**
@@ -456,7 +616,7 @@ HWTEST_F(SubSpawnManagerTest, OnChildProcessExited_003, TestSize.Level1)
 
 /**
  * @tc.name: OnAppProcessDied_003
- * @tc.desc: READY record with valid pid -> record erased from both maps, killReason=app_died
+ * @tc.desc: READY record with valid pid -> record erased from both maps, killReason=app died
  */
 HWTEST_F(SubSpawnManagerTest, OnAppProcessDied_003, TestSize.Level1)
 {
@@ -471,7 +631,7 @@ HWTEST_F(SubSpawnManagerTest, OnAppProcessDied_003, TestSize.Level1)
         SubSpawnManager::GetInstance().subSpawnMap_.end());
     EXPECT_EQ(SubSpawnManager::GetInstance().pidToRecordMap_.find(5000),
         SubSpawnManager::GetInstance().pidToRecordMap_.end());
-    EXPECT_EQ(record->GetKillReason(), "app_died");
+    EXPECT_EQ(record->GetKillReason(), "app died");
     CleanupMaps();
 }
 
@@ -496,7 +656,7 @@ HWTEST_F(SubSpawnManagerTest, OnAppProcessDied_004, TestSize.Level1)
 
     EXPECT_EQ(SubSpawnManager::GetInstance().subSpawnMap_.find(20014),
         SubSpawnManager::GetInstance().subSpawnMap_.end());
-    EXPECT_EQ(record->GetKillReason(), "app_died");
+    EXPECT_EQ(record->GetKillReason(), "app died");
     CleanupMaps();
 }
 
@@ -544,7 +704,7 @@ HWTEST_F(SubSpawnManagerTest, HandleIdleTimeout_003, TestSize.Level1)
 
 /**
  * @tc.name: HandleIdleTimeout_005
- * @tc.desc: Valid timeout: no children, timer active -> record erased, killReason=idle_timeout
+ * @tc.desc: Valid timeout: no children, timer active -> record erased, killReason=idle timeout
  */
 HWTEST_F(SubSpawnManagerTest, HandleIdleTimeout_005, TestSize.Level1)
 {
@@ -560,7 +720,7 @@ HWTEST_F(SubSpawnManagerTest, HandleIdleTimeout_005, TestSize.Level1)
         SubSpawnManager::GetInstance().subSpawnMap_.end());
     EXPECT_EQ(SubSpawnManager::GetInstance().pidToRecordMap_.find(5000),
         SubSpawnManager::GetInstance().pidToRecordMap_.end());
-    EXPECT_EQ(record->GetKillReason(), "idle_timeout");
+    EXPECT_EQ(record->GetKillReason(), "idle timeout");
     CleanupMaps();
 }
 

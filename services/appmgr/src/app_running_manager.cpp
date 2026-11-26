@@ -31,6 +31,7 @@
 #include "hitrace_meter.h"
 #include "killing_process_manager.h"
 #include "os_account_manager_wrapper.h"
+#include "sub_spawn_manager.h"
 #include "perf_profile.h"
 #include "parameters.h"
 #include "quick_fix_callback_with_record.h"
@@ -782,6 +783,12 @@ std::shared_ptr<AppRunningRecord> AppRunningManager::OnRemoteDied(const wptr<IRe
             }
             AbilityRuntime::FreezeUtil::GetInstance().DeleteAppLifecycleEvent(priorityObject->GetPid());
         }
+        if (!CheckAppRunningRecordIsExistByUid(appRecord->GetUid())) {
+            SubSpawnManager::GetInstance().OnAppProcessDied(appRecord->GetUid());
+        } else {
+            TAG_LOGD(AAFwkTag::APPMGR, "keep subspawn, other live process with uid:%{public}d",
+                appRecord->GetUid());
+        }
     }
     if (appRecord != nullptr && appRecord->GetPriorityObject() != nullptr) {
         RemoveUIExtensionLauncherItem(appRecord->GetPid());
@@ -824,6 +831,16 @@ void AppRunningManager::RemoveAppRunningRecordById(const int32_t recordId)
     // unregister child process exit notify when parent exit
     if (appRecord != nullptr) {
         AppNativeSpawnManager::GetInstance().RemoveNativeChildCallbackByPid(appRecord->GetPid());
+    }
+
+    // the app may have no live process left: release its subspawn
+    if (appRecord != nullptr) {
+        if (!CheckAppRunningRecordIsExistByUid(appRecord->GetUid())) {
+            SubSpawnManager::GetInstance().OnAppProcessDied(appRecord->GetUid());
+        } else {
+            TAG_LOGD(AAFwkTag::APPMGR, "keep subspawn, other live process with uid:%{public}d",
+                appRecord->GetUid());
+        }
     }
 }
 

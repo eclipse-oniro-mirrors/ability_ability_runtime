@@ -22,6 +22,7 @@
 #include <set>
 #include <string>
 
+#include "appspawn_client.h"
 #include "nocopyable.h"
 
 namespace OHOS {
@@ -52,6 +53,8 @@ enum class SubSpawnErrorCode : int32_t {
 class SubSpawnRecord {
 public:
     SubSpawnRecord(int32_t uid, const std::string &bundleName);
+
+    ~SubSpawnRecord();
 
     static std::shared_ptr<SubSpawnRecord> CreateSubSpawnRecord(int32_t uid,
         const std::string &bundleName);
@@ -84,6 +87,9 @@ public:
     void SetKillReason(const std::string &reason);
     std::string GetKillReason() const;
 
+    AppSpawnClientHandle GetForkHandle() const;
+    void SetForkHandle(AppSpawnClientHandle handle);
+
 private:
     DISALLOW_COPY_AND_MOVE(SubSpawnRecord);
 
@@ -97,6 +103,7 @@ private:
     std::atomic<SubSpawnState> state_ {SubSpawnState::NONE};
     std::chrono::system_clock::time_point startTime_;
     std::string killReason_;
+    AppSpawnClientHandle forkHandle_ = nullptr;
 };
 
 } // namespace AppExecFwk

@@ -852,6 +852,46 @@ int32_t AppSpawnClient::StartProcess(const AppSpawnStartMsg &startMsg, pid_t &pi
     return result.result;
 }
 
+int32_t AppSpawnClient::StartSubSpawn(const AppSpawnStartMsg &startMsg, pid_t &subSpawnPid)
+{
+    TAG_LOGD(AAFwkTag::APPMGR, "StartSubSpawn");
+    HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
+    int32_t ret = OpenConnection();
+    if (ret != 0) {
+        TAG_LOGE(AAFwkTag::APPMGR, "OpenConnection fail");
+        return ret;
+    }
+
+    AppSpawnReqMsgHandle reqHandle = nullptr;
+    ret = AppSpawnReqMsgCreate(MSG_SUBSPAWN_CREATE, startMsg.bundleName.c_str(), &reqHandle);
+    if (ret != 0) {
+        TAG_LOGE(AAFwkTag::APPMGR, "AppSpawnReqMsgCreate fail");
+        return ret;
+    }
+
+    ret = AppspawnCreateDefaultMsg(startMsg, reqHandle);
+    if (ret != 0) {
+        TAG_LOGE(AAFwkTag::APPMGR, "AppspawnCreateDefaultMsg fail");
+        AppSpawnReqMsgFree(reqHandle);
+        return ret;
+    }
+
+    // AppSpawnClientSendMsg frees reqHandle on all of its exits, so it must
+    // not be touched afterwards.
+    AppSpawnResult result = {0};
+    ret = AppSpawnClientSendMsg(handle_, reqHandle, &result);
+    if (ret != 0) {
+        TAG_LOGE(AAFwkTag::APPMGR, "appspawn send msg fail, ret: %{public}d", ret);
+        return ret;
+    }
+    if (result.pid <= 0) {
+        TAG_LOGE(AAFwkTag::APPMGR, "subspawn create fail, result is %{public}d", result.result);
+        return AAFwk::ERR_PROCESS_START_INVALID_PID;
+    }
+    subSpawnPid = result.pid;
+    return result.result;
+}
+
 int32_t AppSpawnClient::StartImageProcess(const AppSpawnStartMsg &startMsg, pid_t &pid, uint64_t &checkpointId)
 {
     TAG_LOGD(AAFwkTag::APPMGR, "StartImageProcess");

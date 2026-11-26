@@ -36,8 +36,9 @@ class SubSpawnManager {
 public:
     static SubSpawnManager &GetInstance();
 
-    bool ShouldUseSubSpawn(int32_t childProcessType, const std::vector<std::string> &preloadSoList,
-        const std::string &nativeLibraryPath, bool isolationMode);
+    bool EnsureSubSpawnReady(int32_t uid, const std::string &bundleName, int32_t childProcessType,
+        const std::vector<std::string> &preloadSoList, const std::string &nativeLibraryPath,
+        const std::string &appLibPath, bool isolationMode, AppSpawnStartMsg &startMsg);
 
     pid_t StartChildViaSubSpawn(int32_t uid, const AppSpawnStartMsg &startMsg);
 
@@ -65,12 +66,11 @@ private:
 
     std::string QuerySocketNameByUid(int32_t uid);
 
-    pid_t DoCreateSubSpawn(int32_t uid, const std::string &bundleName,
-                           const AppSpawnStartMsg &startMsg);
+    pid_t DoCreateSubSpawn(int32_t uid, AppSpawnStartMsg startMsg);
 
-    bool AddCreatingRecord(int32_t uid, const std::string &bundleName);
+    bool AddSubSpawnRecord(int32_t uid, const std::string &bundleName);
 
-    void HandleCreateFailure(int32_t uid, pid_t subSpawnPid, const std::string &killReason);
+    void HandleCreateFailure(int32_t uid, pid_t subSpawnPid, const std::string &failureReason);
 
     bool MarkRecordReady(int32_t uid, pid_t subSpawnPid, int32_t pidfd, const std::string &socketName);
 
@@ -84,6 +84,8 @@ private:
     std::map<int32_t /*uid*/, std::shared_ptr<SubSpawnRecord>> subSpawnMap_;
     std::map<pid_t /*subSpawnPid*/, std::shared_ptr<SubSpawnRecord>> pidToRecordMap_;
     std::mutex mutex_;
+    std::mutex createMutex_;
+    AppSpawnClient appSpawnClient_;
 };
 
 } // namespace AppExecFwk
