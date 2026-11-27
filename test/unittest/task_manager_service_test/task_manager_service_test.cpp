@@ -583,7 +583,8 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_StartTask_1400, TestSize.Lev
         [](uint32_t, const std::vector<uint8_t> &) { return AAFwk::INNER_ERR; });
     EXPECT_EQ(service.StartTask(taskId, MakeTaskOptions(0)), AAFwk::INNER_ERR);
     EXPECT_EQ(service.DumpActiveTasks().find(taskId), std::string::npos);
-    CryptoHelper::GetInstance().SetCryptoFuncsForTest(nullptr);
+    CryptoHelper::GetInstance().SetCryptoFuncsForTest(
+        [](uint32_t, const std::vector<uint8_t> &) { return ERR_OK; });
     EXPECT_EQ(service.StartTask(taskId, MakeTaskOptions(0)), ERR_OK);
     EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
 }
