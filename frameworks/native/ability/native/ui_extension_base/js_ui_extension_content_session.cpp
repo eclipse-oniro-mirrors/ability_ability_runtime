@@ -306,7 +306,7 @@ napi_value JsUIExtensionContentSession::OnGetUIExtensionHostWindowProxy(napi_env
 
     HandleEscape handleEscape(env);
     napi_value jsExtensionWindow =
-        Rosen::JsExtensionWindow::CreateJsExtensionWindow(env, uiWindow_, sessionInfo_->hostWindowId);
+        Rosen::JsExtensionWindow::CreateJsExtensionWindow(env, uiWindow_);
     if (jsExtensionWindow == nullptr) {
         TAG_LOGE(AAFwkTag::UI_EXT, "null jsExtensionWindow");
         ThrowError(env, AbilityErrorCode::ERROR_CODE_INNER);
@@ -338,7 +338,7 @@ napi_value JsUIExtensionContentSession::OnGetUIExtensionWindowProxy(napi_env env
 
     HandleEscape handleEscape(env);
     napi_value jsExtensionWindow =
-        Rosen::JsExtensionWindow::CreateJsExtensionWindow(env, uiWindow_, sessionInfo_->hostWindowId);
+        Rosen::JsExtensionWindow::CreateJsExtensionWindow(env, uiWindow_);
     if (jsExtensionWindow == nullptr) {
         TAG_LOGE(AAFwkTag::UI_EXT, "null jsExtensionWindow");
         ThrowError(env, AbilityErrorCode::ERROR_CODE_INNER);
