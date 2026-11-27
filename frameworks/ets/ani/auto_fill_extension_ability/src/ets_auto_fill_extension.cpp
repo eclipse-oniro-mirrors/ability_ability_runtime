@@ -451,7 +451,6 @@ bool EtsAutoFillExtension::CreateSessionAndReference(sptr<AAFwk::SessionInfo> se
         return false;
     }
     contentSessions_.emplace(sessionInfo->sessionToken, ref);
-    etsUiExtContentSession_ = etsUiExtContentSession;
     return true;
 }
 
@@ -532,21 +531,6 @@ sptr<Rosen::WindowOption> EtsAutoFillExtension::CreateWindowOption(const sptr<AA
     return option;
 }
 
-void EtsAutoFillExtension::RefreshAutoFillSession(const sptr<AAFwk::SessionInfo> &info)
-{
-    auto context = GetContext();
-    if (context != nullptr) {
-        auto cachedInfo = sptr<AAFwk::SessionInfo>::MakeSptr(*info);
-        if (cachedInfo != nullptr) {
-            cachedInfo->originalCallerInfo.callerToken = nullptr;
-            context->SetSessionInfo(cachedInfo);
-        }
-    }
-    if (etsUiExtContentSession_ != nullptr) {
-        etsUiExtContentSession_->DoUpdateExtensionParent(info);
-    }
-}
-
 bool EtsAutoFillExtension::HandleAutoFillCreate(const AAFwk::Want &want, sptr<AAFwk::SessionInfo> sessionInfo)
 {
     if (sessionInfo == nullptr || sessionInfo->sessionToken == nullptr) {
@@ -566,7 +550,9 @@ bool EtsAutoFillExtension::HandleAutoFillCreate(const AAFwk::Want &want, sptr<AA
         if (parentOption == nullptr) {
             return false;
         }
-        RefreshAutoFillSession(sessionInfo);
+        TAG_LOGI(AAFwkTag::AUTOFILL_EXT, "UpdateExtensionParent called, persistentId: %{public}d, "
+            "hostWindowId: %{public}u, realHostWindowId: %{public}d",
+            sessionInfo->persistentId, sessionInfo->hostWindowId, sessionInfo->realHostWindowId);
         auto ret = uiWindow->UpdateExtensionParent(parentOption);
         if (ret != Rosen::WMError::WM_OK) {
             TAG_LOGW(AAFwkTag::AUTOFILL_EXT, "UpdateExtensionParent failed, ret: %{public}d",
@@ -660,7 +646,6 @@ void EtsAutoFillExtension::DestroyWindow(sptr<AAFwk::SessionInfo> sessionInfo)
     foregroundWindows_.erase(obj);
     contentSessions_.erase(obj);
     callbacks_.erase(obj);
-    etsUiExtContentSession_ = nullptr;
 }
 
 bool EtsAutoFillExtension::CallObjectMethod(bool withResult, const char *name, const char *signature, ...)
@@ -777,7 +762,6 @@ void EtsAutoFillExtension::CallEtsOnRequest(const AAFwk::Want &want, sptr<AAFwk:
         return;
     }
     contentSessions_.emplace(sessionInfo->sessionToken, ref);
-    etsUiExtContentSession_ = etsUiExtContentSession;
     ProcessRequest(want, sessionInfo, uiWindow, nativeContentSession);
 }
 

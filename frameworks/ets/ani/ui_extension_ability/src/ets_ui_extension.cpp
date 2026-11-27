@@ -639,9 +639,9 @@ bool EtsUIExtension::HandleSessionCreate(const AAFwk::Want &want, const sptr<AAF
         if (parentOption == nullptr) {
             return false;
         }
-        if (etsUiExtContentSession_ != nullptr) {
-            etsUiExtContentSession_->DoUpdateExtensionParent(sessionInfo);
-        }
+        TAG_LOGI(AAFwkTag::UI_EXT, "UpdateExtensionParent called, componentId: %{public}" PRIu64
+            ", persistentId: %{public}d, hostWindowId: %{public}u, realHostWindowId: %{public}d",
+            compId, sessionInfo->persistentId, sessionInfo->hostWindowId, sessionInfo->realHostWindowId);
         auto ret = uiWindow->UpdateExtensionParent(parentOption);
         if (ret != Rosen::WMError::WM_OK) {
             TAG_LOGW(AAFwkTag::UI_EXT, "UpdateExtensionParent failed, ret: %{public}d", static_cast<int32_t>(ret));

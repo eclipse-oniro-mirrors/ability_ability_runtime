@@ -761,38 +761,15 @@ bool JsUIExtension::HandleSessionCreate(const AAFwk::Want &want, const sptr<AAFw
         if (parentOption == nullptr) {
             return false;
         }
-        RefreshContentSessionParent(compId, sessionInfo);
+        TAG_LOGI(AAFwkTag::UI_EXT, "UpdateExtensionParent called, componentId: %{public}" PRIu64
+            ", persistentId: %{public}d, hostWindowId: %{public}u, realHostWindowId: %{public}d",
+            compId, sessionInfo->persistentId, sessionInfo->hostWindowId, sessionInfo->realHostWindowId);
         auto ret = uiWindow->UpdateExtensionParent(parentOption);
         if (ret != Rosen::WMError::WM_OK) {
             TAG_LOGW(AAFwkTag::UI_EXT, "UpdateExtensionParent failed, ret: %{public}d", static_cast<int32_t>(ret));
         }
     }
     return true;
-}
-
-void JsUIExtension::RefreshContentSessionParent(uint64_t compId, const sptr<AAFwk::SessionInfo> &info)
-{
-    auto sessionIt = contentSessions_.find(compId);
-    if (sessionIt == contentSessions_.end() || sessionIt->second == nullptr) {
-        TAG_LOGW(AAFwkTag::UI_EXT, "parent proxy refresh skipped, content session not found, "
-            "compId: %{public}" PRIu64, compId);
-        return;
-    }
-    HandleScope handleScope(jsRuntime_);
-    napi_env env = jsRuntime_.GetNapiEnv();
-    if (env == nullptr) {
-        TAG_LOGW(AAFwkTag::UI_EXT, "parent proxy refresh skipped, null env");
-        return;
-    }
-    napi_value contentSession = sessionIt->second->GetNapiValue();
-    void* nativeObject = nullptr;
-    napi_unwrap(env, contentSession, &nativeObject);
-    auto* contentSessionPtr = static_cast<JsUIExtensionContentSession*>(nativeObject);
-    if (contentSessionPtr == nullptr) {
-        TAG_LOGW(AAFwkTag::UI_EXT, "parent proxy refresh skipped, unwrap failed");
-        return;
-    }
-    contentSessionPtr->DoUpdateExtensionParent(info);
 }
 
 sptr<Rosen::WindowOption> JsUIExtension::CreateWindowOption(const std::shared_ptr<UIExtensionContext> context,
