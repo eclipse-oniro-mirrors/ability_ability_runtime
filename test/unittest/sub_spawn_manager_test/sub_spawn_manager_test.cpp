@@ -42,73 +42,70 @@ public:
 };
 
 /**
- * @tc.name: EnsureSubSpawnReady_001
- * @tc.desc: EnsureSubSpawnReady returns false when child process type is not native args
+ * @tc.name: ShouldUseSubSpawn_001
+ * @tc.desc: ShouldUseSubSpawn returns false when child process type is not native args
  */
-HWTEST_F(SubSpawnManagerTest, EnsureSubSpawnReady_001, TestSize.Level1)
+HWTEST_F(SubSpawnManagerTest, ShouldUseSubSpawn_001, TestSize.Level1)
 {
     std::vector<std::string> soList = {"libentry.so"};
-    AppSpawnStartMsg startMsg;
-    EXPECT_FALSE(SubSpawnManager::GetInstance().EnsureSubSpawnReady(
-        20001, "com.test.type", CHILD_PROCESS_TYPE_JS, soList, "libs/arm64", "lib:path", true, startMsg));
-    EXPECT_TRUE(startMsg.preloadSoList.empty());
-    EXPECT_TRUE(startMsg.bundleName.empty());
+    EXPECT_FALSE(SubSpawnManager::GetInstance().ShouldUseSubSpawn(
+        CHILD_PROCESS_TYPE_JS, soList, "libs/arm64", true));
 }
 
 /**
- * @tc.name: EnsureSubSpawnReady_002
- * @tc.desc: EnsureSubSpawnReady returns false when not isolated mode
+ * @tc.name: ShouldUseSubSpawn_002
+ * @tc.desc: ShouldUseSubSpawn returns false when not isolated mode
  */
-HWTEST_F(SubSpawnManagerTest, EnsureSubSpawnReady_002, TestSize.Level1)
+HWTEST_F(SubSpawnManagerTest, ShouldUseSubSpawn_002, TestSize.Level1)
 {
     std::vector<std::string> soList = {"libentry.so"};
-    AppSpawnStartMsg startMsg;
-    EXPECT_FALSE(SubSpawnManager::GetInstance().EnsureSubSpawnReady(
-        20002, "com.test.isolation", CHILD_PROCESS_TYPE_NATIVE_ARGS, soList, "libs/arm64", "lib:path", false,
-        startMsg));
-    EXPECT_TRUE(startMsg.preloadSoList.empty());
+    EXPECT_FALSE(SubSpawnManager::GetInstance().ShouldUseSubSpawn(
+        CHILD_PROCESS_TYPE_NATIVE_ARGS, soList, "libs/arm64", false));
 }
 
 /**
- * @tc.name: EnsureSubSpawnReady_003
- * @tc.desc: EnsureSubSpawnReady returns false when preloadSoList is empty
+ * @tc.name: ShouldUseSubSpawn_003
+ * @tc.desc: ShouldUseSubSpawn returns false when preloadSoList is empty
  */
-HWTEST_F(SubSpawnManagerTest, EnsureSubSpawnReady_003, TestSize.Level1)
+HWTEST_F(SubSpawnManagerTest, ShouldUseSubSpawn_003, TestSize.Level1)
 {
     std::vector<std::string> emptyList;
-    AppSpawnStartMsg startMsg;
-    EXPECT_FALSE(SubSpawnManager::GetInstance().EnsureSubSpawnReady(
-        20003, "com.test.solist", CHILD_PROCESS_TYPE_NATIVE_ARGS, emptyList, "libs/arm64", "lib:path", true,
-        startMsg));
-    EXPECT_TRUE(startMsg.preloadSoList.empty());
+    EXPECT_FALSE(SubSpawnManager::GetInstance().ShouldUseSubSpawn(
+        CHILD_PROCESS_TYPE_NATIVE_ARGS, emptyList, "libs/arm64", true));
 }
 
 /**
- * @tc.name: EnsureSubSpawnReady_004
- * @tc.desc: EnsureSubSpawnReady returns false when nativeLibraryPath is empty
+ * @tc.name: ShouldUseSubSpawn_004
+ * @tc.desc: ShouldUseSubSpawn returns false when nativeLibraryPath is empty
  */
-HWTEST_F(SubSpawnManagerTest, EnsureSubSpawnReady_004, TestSize.Level1)
+HWTEST_F(SubSpawnManagerTest, ShouldUseSubSpawn_004, TestSize.Level1)
 {
     std::vector<std::string> soList = {"libentry.so"};
-    AppSpawnStartMsg startMsg;
-    EXPECT_FALSE(SubSpawnManager::GetInstance().EnsureSubSpawnReady(
-        20004, "com.test.libpath", CHILD_PROCESS_TYPE_NATIVE_ARGS, soList, "", "lib:path", true, startMsg));
-    EXPECT_TRUE(startMsg.preloadSoList.empty());
+    EXPECT_FALSE(SubSpawnManager::GetInstance().ShouldUseSubSpawn(
+        CHILD_PROCESS_TYPE_NATIVE_ARGS, soList, "", true));
 }
 
 /**
- * @tc.name: EnsureSubSpawnReady_005
- * @tc.desc: EnsureSubSpawnReady returns false when the device does not support subspawn
+ * @tc.name: ShouldUseSubSpawn_005
+ * @tc.desc: ShouldUseSubSpawn returns false when the device does not support subspawn
  */
-HWTEST_F(SubSpawnManagerTest, EnsureSubSpawnReady_005, TestSize.Level1)
+HWTEST_F(SubSpawnManagerTest, ShouldUseSubSpawn_005, TestSize.Level1)
 {
     SetSubSpawnSupported(false);
     std::vector<std::string> soList = {"libentry.so"};
-    AppSpawnStartMsg startMsg;
-    EXPECT_FALSE(SubSpawnManager::GetInstance().EnsureSubSpawnReady(
-        20005, "com.test.unsupported", CHILD_PROCESS_TYPE_NATIVE_ARGS, soList, "libs/arm64", "lib:path", true,
-        startMsg));
-    EXPECT_TRUE(startMsg.preloadSoList.empty());
+    EXPECT_FALSE(SubSpawnManager::GetInstance().ShouldUseSubSpawn(
+        CHILD_PROCESS_TYPE_NATIVE_ARGS, soList, "libs/arm64", true));
+}
+
+/**
+ * @tc.name: ShouldUseSubSpawn_006
+ * @tc.desc: ShouldUseSubSpawn returns true when every eligibility condition is met
+ */
+HWTEST_F(SubSpawnManagerTest, ShouldUseSubSpawn_006, TestSize.Level1)
+{
+    std::vector<std::string> soList = {"libentry.so"};
+    EXPECT_TRUE(SubSpawnManager::GetInstance().ShouldUseSubSpawn(
+        CHILD_PROCESS_TYPE_NATIVE_ARGS, soList, "libs/arm64", true));
 }
 
 /**
@@ -286,53 +283,39 @@ void CleanupMaps()
 }
 } // namespace
 
-// ======================== EnsureSubSpawnReady ready-gate tests ========================
+// ======================== IsSubSpawnReady record-state tests ========================
 
 /**
- * @tc.name: EnsureSubSpawnReady_006
- * @tc.desc: Eligible app with a ready subspawn record uses subspawn and gets startMsg filled
+ * @tc.name: IsSubSpawnReady_001
+ * @tc.desc: App with a ready subspawn record reports IsSubSpawnReady true
  */
-HWTEST_F(SubSpawnManagerTest, EnsureSubSpawnReady_006, TestSize.Level1)
+HWTEST_F(SubSpawnManagerTest, IsSubSpawnReady_001, TestSize.Level1)
 {
     CleanupMaps();
     auto record = MakeReadyRecord(20010, "com.test.ready");
     ASSERT_NE(record, nullptr);
     InsertRecord(20010, record);
 
-    std::vector<std::string> soList = {"libentry.so"};
-    AppSpawnStartMsg startMsg;
-    EXPECT_TRUE(SubSpawnManager::GetInstance().EnsureSubSpawnReady(
-        20010, "com.test.ready", CHILD_PROCESS_TYPE_NATIVE_ARGS, soList, "libs/arm64", "lib:path", true,
-        startMsg));
-    EXPECT_EQ(startMsg.preloadSoList, soList);
-    EXPECT_EQ(startMsg.appLibPath, "lib:path");
-    EXPECT_EQ(startMsg.bundleName, "com.test.ready");
+    EXPECT_TRUE(SubSpawnManager::GetInstance().IsSubSpawnReady(20010));
     CleanupMaps();
 }
 
 /**
- * @tc.name: EnsureSubSpawnReady_007
- * @tc.desc: Eligible app without any record falls back and triggers async create with filled startMsg
+ * @tc.name: IsSubSpawnReady_002
+ * @tc.desc: App without any record reports IsSubSpawnReady false
  */
-HWTEST_F(SubSpawnManagerTest, EnsureSubSpawnReady_007, TestSize.Level1)
+HWTEST_F(SubSpawnManagerTest, IsSubSpawnReady_002, TestSize.Level1)
 {
     CleanupMaps();
-    std::vector<std::string> soList = {"libentry.so"};
-    AppSpawnStartMsg startMsg;
-    EXPECT_FALSE(SubSpawnManager::GetInstance().EnsureSubSpawnReady(
-        20011, "com.test.create", CHILD_PROCESS_TYPE_NATIVE_ARGS, soList, "libs/arm64", "lib:path", true,
-        startMsg));
-    EXPECT_EQ(startMsg.preloadSoList, soList);
-    EXPECT_EQ(startMsg.appLibPath, "lib:path");
-    EXPECT_EQ(startMsg.bundleName, "com.test.create");
+    EXPECT_FALSE(SubSpawnManager::GetInstance().IsSubSpawnReady(20011));
     CleanupMaps();
 }
 
 /**
- * @tc.name: EnsureSubSpawnReady_008
- * @tc.desc: Eligible app whose subspawn is still creating keeps a single record and falls back
+ * @tc.name: IsSubSpawnReady_003
+ * @tc.desc: App whose subspawn is still creating reports IsSubSpawnReady false and keeps the record
  */
-HWTEST_F(SubSpawnManagerTest, EnsureSubSpawnReady_008, TestSize.Level1)
+HWTEST_F(SubSpawnManagerTest, IsSubSpawnReady_003, TestSize.Level1)
 {
     CleanupMaps();
     auto record = SubSpawnRecord::CreateSubSpawnRecord(20012, "com.test.creating");
@@ -340,20 +323,16 @@ HWTEST_F(SubSpawnManagerTest, EnsureSubSpawnReady_008, TestSize.Level1)
     record->SetState(SubSpawnState::CREATING);
     InsertRecord(20012, record);
 
-    std::vector<std::string> soList = {"libentry.so"};
-    AppSpawnStartMsg startMsg;
-    EXPECT_FALSE(SubSpawnManager::GetInstance().EnsureSubSpawnReady(
-        20012, "com.test.creating", CHILD_PROCESS_TYPE_NATIVE_ARGS, soList, "libs/arm64", "lib:path", true,
-        startMsg));
+    EXPECT_FALSE(SubSpawnManager::GetInstance().IsSubSpawnReady(20012));
     EXPECT_EQ(SubSpawnManager::GetInstance().subSpawnMap_.size(), 1U);
     CleanupMaps();
 }
 
 /**
- * @tc.name: EnsureSubSpawnReady_009
- * @tc.desc: Ineligible app with a ready subspawn record does not use subspawn
+ * @tc.name: IsSubSpawnReady_004
+ * @tc.desc: A ready record does not bypass the ShouldUseSubSpawn eligibility gate
  */
-HWTEST_F(SubSpawnManagerTest, EnsureSubSpawnReady_009, TestSize.Level1)
+HWTEST_F(SubSpawnManagerTest, IsSubSpawnReady_004, TestSize.Level1)
 {
     CleanupMaps();
     auto record = MakeReadyRecord(20013, "com.test.ineligible");
@@ -361,10 +340,9 @@ HWTEST_F(SubSpawnManagerTest, EnsureSubSpawnReady_009, TestSize.Level1)
     InsertRecord(20013, record);
 
     std::vector<std::string> soList = {"libentry.so"};
-    AppSpawnStartMsg startMsg;
-    EXPECT_FALSE(SubSpawnManager::GetInstance().EnsureSubSpawnReady(
-        20013, "com.test.ineligible", CHILD_PROCESS_TYPE_JS, soList, "libs/arm64", "lib:path", true, startMsg));
-    EXPECT_TRUE(startMsg.preloadSoList.empty());
+    EXPECT_TRUE(SubSpawnManager::GetInstance().IsSubSpawnReady(20013));
+    EXPECT_FALSE(SubSpawnManager::GetInstance().ShouldUseSubSpawn(
+        CHILD_PROCESS_TYPE_JS, soList, "libs/arm64", true));
     EXPECT_EQ(SubSpawnManager::GetInstance().subSpawnMap_.size(), 1U);
     CleanupMaps();
 }

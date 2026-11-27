@@ -36,9 +36,10 @@ class SubSpawnManager {
 public:
     static SubSpawnManager &GetInstance();
 
-    bool EnsureSubSpawnReady(int32_t uid, const std::string &bundleName, int32_t childProcessType,
-        const std::vector<std::string> &preloadSoList, const std::string &nativeLibraryPath,
-        const std::string &appLibPath, bool isolationMode, AppSpawnStartMsg &startMsg);
+    bool ShouldUseSubSpawn(int32_t childProcessType, const std::vector<std::string> &preloadSoList,
+        const std::string &nativeLibraryPath, bool isolationMode);
+
+    bool IsSubSpawnReady(int32_t uid);
 
     pid_t StartChildViaSubSpawn(int32_t uid, const AppSpawnStartMsg &startMsg);
 

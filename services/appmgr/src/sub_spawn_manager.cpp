@@ -41,51 +41,39 @@ SubSpawnManager &SubSpawnManager::GetInstance()
     return instance;
 }
 
-bool SubSpawnManager::EnsureSubSpawnReady(int32_t uid, const std::string &bundleName,
-    int32_t childProcessType, const std::vector<std::string> &preloadSoList,
-    const std::string &nativeLibraryPath, const std::string &appLibPath, bool isolationMode,
-    AppSpawnStartMsg &startMsg)
+bool SubSpawnManager::ShouldUseSubSpawn(int32_t childProcessType,
+    const std::vector<std::string> &preloadSoList, const std::string &nativeLibraryPath,
+    bool isolationMode)
 {
     if (childProcessType != CHILD_PROCESS_TYPE_NATIVE_ARGS) {
-        TAG_LOGD(AAFwkTag::APPMGR, "EnsureSubSpawnReady: not native args child, type:%{public}d",
+        TAG_LOGD(AAFwkTag::APPMGR, "ShouldUseSubSpawn: not native args child, type:%{public}d",
             childProcessType);
         return false;
     }
     if (!IsSupportSubSpawn()) {
-        TAG_LOGD(AAFwkTag::APPMGR, "EnsureSubSpawnReady: device not support");
+        TAG_LOGD(AAFwkTag::APPMGR, "ShouldUseSubSpawn: device not support");
         return false;
     }
     if (preloadSoList.empty()) {
-        TAG_LOGD(AAFwkTag::APPMGR, "EnsureSubSpawnReady: preloadSoList empty");
+        TAG_LOGD(AAFwkTag::APPMGR, "ShouldUseSubSpawn: preloadSoList empty");
         return false;
     }
     if (nativeLibraryPath.empty()) {
-        TAG_LOGD(AAFwkTag::APPMGR, "EnsureSubSpawnReady: nativeLibraryPath empty");
+        TAG_LOGD(AAFwkTag::APPMGR, "ShouldUseSubSpawn: nativeLibraryPath empty");
         return false;
     }
     if (!isolationMode) {
-        TAG_LOGD(AAFwkTag::APPMGR, "EnsureSubSpawnReady: not isolated mode");
+        TAG_LOGD(AAFwkTag::APPMGR, "ShouldUseSubSpawn: not isolated mode");
         return false;
     }
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        auto it = subSpawnMap_.find(uid);
-        if (it != subSpawnMap_.end() && it->second->IsReady()) {
-            startMsg.preloadSoList = preloadSoList;
-            startMsg.appLibPath = appLibPath;
-            startMsg.bundleName = bundleName;
-            TAG_LOGD(AAFwkTag::APPMGR, "EnsureSubSpawnReady: true, uid:%{public}d", uid);
-            return true;
-        }
-    }
-    // Eligible app without a ready subspawn: start its async creation so later
-    // children get the preloaded fast path, and fall back for this child.
-    startMsg.preloadSoList = preloadSoList;
-    startMsg.appLibPath = appLibPath;
-    startMsg.bundleName = bundleName;
-    AsyncCreateSubSpawn(uid, bundleName, startMsg);
-    TAG_LOGD(AAFwkTag::APPMGR, "subspawn not ready, fallback to nativespawn");
-    return false;
+    return true;
+}
+
+bool SubSpawnManager::IsSubSpawnReady(int32_t uid)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto it = subSpawnMap_.find(uid);
+    return it != subSpawnMap_.end() && it->second->IsReady();
 }
 
 std::string SubSpawnManager::QuerySocketNameByUid(int32_t uid)
