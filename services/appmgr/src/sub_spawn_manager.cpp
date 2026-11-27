@@ -328,6 +328,8 @@ pid_t SubSpawnManager::StartChildViaSubSpawn(int32_t uid, const AppSpawnStartMsg
 void SubSpawnManager::OnSubSpawnExited(pid_t subSpawnPid)
 {
     std::shared_ptr<SubSpawnRecord> record;
+    int32_t uid = 0;
+    std::string killReason;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         auto pidIt = pidToRecordMap_.find(subSpawnPid);
@@ -336,14 +338,16 @@ void SubSpawnManager::OnSubSpawnExited(pid_t subSpawnPid)
             return;
         }
         record = pidIt->second;
+        if (record->GetKillReason().empty()) {
+            record->SetKillReason("external kill");
+        }
+        uid = record->GetUid();
+        killReason = record->GetKillReason();
         pidToRecordMap_.erase(pidIt);
-        subSpawnMap_.erase(record->GetUid());
-    }
-    if (record->GetKillReason().empty()) {
-        record->SetKillReason("external kill");
+        subSpawnMap_.erase(uid);
     }
     TAG_LOGI(AAFwkTag::APPMGR, "subspawn exited, pid:%{public}d, uid:%{public}d, killReason:%{public}s",
-        subSpawnPid, record->GetUid(), record->GetKillReason().c_str());
+        subSpawnPid, uid, killReason.c_str());
 }
 
 void SubSpawnManager::OnChildProcessCreated(int32_t uid, pid_t childPid)
@@ -376,6 +380,9 @@ void SubSpawnManager::OnChildProcessExited(int32_t uid, pid_t childPid)
 void SubSpawnManager::OnAppProcessDied(int32_t uid)
 {
     std::shared_ptr<SubSpawnRecord> record;
+    pid_t subSpawnPid = 0;
+    int32_t pidfd = -1;
+    std::string killReason;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         auto it = subSpawnMap_.find(uid);
@@ -385,14 +392,14 @@ void SubSpawnManager::OnAppProcessDied(int32_t uid)
         }
         record = it->second;
         record->SetKillReason("app died");
-        pidToRecordMap_.erase(record->GetSubSpawnPid());
+        CancelIdleTimer(record);
+        subSpawnPid = record->GetSubSpawnPid();
+        pidfd = record->GetPidFd();
+        killReason = record->GetKillReason();
+        pidToRecordMap_.erase(subSpawnPid);
         subSpawnMap_.erase(it);
     }
 
-    CancelIdleTimer(record);
-
-    pid_t subSpawnPid = record->GetSubSpawnPid();
-    int32_t pidfd = record->GetPidFd();
     if (pidfd >= 0) {
         AppPidFdManager::GetInstance().KillWatchedProcess(subSpawnPid, pidfd);
         TAG_LOGI(AAFwkTag::APPMGR, "killed subspawn pid:%{public}d for uid:%{public}d",
@@ -400,7 +407,7 @@ void SubSpawnManager::OnAppProcessDied(int32_t uid)
     }
 
     TAG_LOGI(AAFwkTag::APPMGR, "subspawn cleanup done for uid:%{public}d, killReason:%{public}s",
-        uid, record->GetKillReason().c_str());
+        uid, killReason.c_str());
 }
 
 void SubSpawnManager::StartIdleTimer(const std::shared_ptr<SubSpawnRecord> &record)
@@ -428,6 +435,9 @@ void SubSpawnManager::CancelIdleTimer(const std::shared_ptr<SubSpawnRecord> &rec
 void SubSpawnManager::HandleIdleTimeout(int32_t uid)
 {
     std::shared_ptr<SubSpawnRecord> record;
+    pid_t subSpawnPid = 0;
+    int32_t pidfd = -1;
+    std::string killReason;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         auto it = subSpawnMap_.find(uid);
@@ -443,12 +453,13 @@ void SubSpawnManager::HandleIdleTimeout(int32_t uid)
         }
         record->SetKillReason("idle timeout");
         record->SetIdleTimerActive(false);
-        pidToRecordMap_.erase(record->GetSubSpawnPid());
+        subSpawnPid = record->GetSubSpawnPid();
+        pidfd = record->GetPidFd();
+        killReason = record->GetKillReason();
+        pidToRecordMap_.erase(subSpawnPid);
         subSpawnMap_.erase(it);
     }
 
-    pid_t subSpawnPid = record->GetSubSpawnPid();
-    int32_t pidfd = record->GetPidFd();
     if (pidfd >= 0) {
         AppPidFdManager::GetInstance().KillWatchedProcess(subSpawnPid, pidfd);
         TAG_LOGI(AAFwkTag::APPMGR, "idle timeout, killed subspawn pid:%{public}d for uid:%{public}d",
@@ -456,7 +467,7 @@ void SubSpawnManager::HandleIdleTimeout(int32_t uid)
     }
 
     TAG_LOGI(AAFwkTag::APPMGR, "subspawn idle timeout cleanup done, uid:%{public}d, killReason:%{public}s",
-        uid, record->GetKillReason().c_str());
+        uid, killReason.c_str());
 }
 
 } // namespace AppExecFwk

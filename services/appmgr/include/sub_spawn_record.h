@@ -50,6 +50,15 @@ enum class SubSpawnErrorCode : int32_t {
     ERR_APP_DIED_DURING_CREATE,
 };
 
+/*
+ * Threading contract:
+ * - uid_, bundleName_ and startTime_ are immutable after construction and can
+ *   be read from any thread.
+ * - state_ is atomic and safe from any thread.
+ * - forkHandle_ is only accessed from the child-process start path, which the
+ *   caller serializes with startChildProcessLock_, and from the destructor.
+ * - every other member is guarded by SubSpawnManager::mutex_.
+ */
 class SubSpawnRecord {
 public:
     SubSpawnRecord(int32_t uid, const std::string &bundleName);

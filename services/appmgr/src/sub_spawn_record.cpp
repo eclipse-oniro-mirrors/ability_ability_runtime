@@ -33,36 +33,120 @@ std::shared_ptr<SubSpawnRecord> SubSpawnRecord::CreateSubSpawnRecord(int32_t uid
 SubSpawnRecord::SubSpawnRecord(int32_t uid, const std::string &bundleName)
     : uid_(uid), bundleName_(bundleName), startTime_(std::chrono::system_clock::now()) {}
 
-pid_t SubSpawnRecord::GetSubSpawnPid() const { return subSpawnPid_; }
-void SubSpawnRecord::SetSubSpawnPid(pid_t pid) { subSpawnPid_ = pid; }
-int32_t SubSpawnRecord::GetPidFd() const { return pidfd_; }
-void SubSpawnRecord::SetPidFd(int32_t pidfd) { pidfd_ = pidfd; }
-int32_t SubSpawnRecord::GetUid() const { return uid_; }
-std::string SubSpawnRecord::GetBundleName() const { return bundleName_; }
+pid_t SubSpawnRecord::GetSubSpawnPid() const
+{
+    return subSpawnPid_;
+}
 
-SubSpawnState SubSpawnRecord::GetState() const { return state_.load(); }
-void SubSpawnRecord::SetState(SubSpawnState state) { state_.store(state); }
-bool SubSpawnRecord::IsReady() const { return state_.load() == SubSpawnState::READY; }
-bool SubSpawnRecord::IsCreating() const { return state_.load() == SubSpawnState::CREATING; }
+void SubSpawnRecord::SetSubSpawnPid(pid_t pid)
+{
+    subSpawnPid_ = pid;
+}
 
-std::string SubSpawnRecord::GetSocketName() const { return socketName_; }
-void SubSpawnRecord::SetSocketName(const std::string &name) { socketName_ = name; }
+int32_t SubSpawnRecord::GetPidFd() const
+{
+    return pidfd_;
+}
 
-void SubSpawnRecord::AddChildPid(pid_t pid) { childPids_.insert(pid); }
-void SubSpawnRecord::RemoveChildPid(pid_t pid) { childPids_.erase(pid); }
-size_t SubSpawnRecord::GetChildProcessCount() const { return childPids_.size(); }
-bool SubSpawnRecord::HasChildProcesses() const { return !childPids_.empty(); }
+void SubSpawnRecord::SetPidFd(int32_t pidfd)
+{
+    pidfd_ = pidfd;
+}
 
-bool SubSpawnRecord::IsIdleTimerActive() const { return idleTimerActive_; }
-void SubSpawnRecord::SetIdleTimerActive(bool active) { idleTimerActive_ = active; }
+int32_t SubSpawnRecord::GetUid() const
+{
+    return uid_;
+}
 
-std::chrono::system_clock::time_point SubSpawnRecord::GetStartTime() const { return startTime_; }
+std::string SubSpawnRecord::GetBundleName() const
+{
+    return bundleName_;
+}
 
-void SubSpawnRecord::SetKillReason(const std::string &reason) { killReason_ = reason; }
-std::string SubSpawnRecord::GetKillReason() const { return killReason_; }
+SubSpawnState SubSpawnRecord::GetState() const
+{
+    return state_.load();
+}
 
-AppSpawnClientHandle SubSpawnRecord::GetForkHandle() const { return forkHandle_; }
-void SubSpawnRecord::SetForkHandle(AppSpawnClientHandle handle) { forkHandle_ = handle; }
+void SubSpawnRecord::SetState(SubSpawnState state)
+{
+    state_.store(state);
+}
+
+bool SubSpawnRecord::IsReady() const
+{
+    return state_.load() == SubSpawnState::READY;
+}
+
+bool SubSpawnRecord::IsCreating() const
+{
+    return state_.load() == SubSpawnState::CREATING;
+}
+
+std::string SubSpawnRecord::GetSocketName() const
+{
+    return socketName_;
+}
+
+void SubSpawnRecord::SetSocketName(const std::string &name)
+{
+    socketName_ = name;
+}
+
+void SubSpawnRecord::AddChildPid(pid_t pid)
+{
+    childPids_.insert(pid);
+}
+
+void SubSpawnRecord::RemoveChildPid(pid_t pid)
+{
+    childPids_.erase(pid);
+}
+
+size_t SubSpawnRecord::GetChildProcessCount() const
+{
+    return childPids_.size();
+}
+
+bool SubSpawnRecord::HasChildProcesses() const
+{
+    return !childPids_.empty();
+}
+
+bool SubSpawnRecord::IsIdleTimerActive() const
+{
+    return idleTimerActive_;
+}
+
+void SubSpawnRecord::SetIdleTimerActive(bool active)
+{
+    idleTimerActive_ = active;
+}
+
+std::chrono::system_clock::time_point SubSpawnRecord::GetStartTime() const
+{
+    return startTime_;
+}
+
+void SubSpawnRecord::SetKillReason(const std::string &reason)
+{
+    killReason_ = reason;
+}
+
+std::string SubSpawnRecord::GetKillReason() const
+{
+    return killReason_;
+}
+
+AppSpawnClientHandle SubSpawnRecord::GetForkHandle() const
+{
+    return forkHandle_;
+}
+
+void SubSpawnRecord::SetForkHandle(AppSpawnClientHandle handle)
+{
+    forkHandle_ = handle;
+}
 
 SubSpawnRecord::~SubSpawnRecord()
 {
