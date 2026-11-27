@@ -196,7 +196,9 @@ void SubSpawnManager::AsyncCreateSubSpawn(int32_t uid,
             SubSpawnManager::GetInstance().HandleCreateFailure(uid, subSpawnPid, "pidfd failed");
             return;
         }
-        int32_t pidfd = AppPidFdManager::GetInstance().GetWatchedPidFd(subSpawnPid);
+        // Safe here only because this runs right after our own AddWatcher on
+        // the same thread: the entry is ours unless the pid space wrapped.
+        int32_t pidfd = AppPidFdManager::GetInstance().GetWatchedPidFdUnsafe(subSpawnPid);
 
         std::string socketName = SubSpawnManager::GetInstance().QuerySocketNameByUid(uid);
         if (socketName.empty()) {

@@ -72,10 +72,14 @@ public:
     /**
      * @brief Return the registered watcher pidfd for the given pid, or -1.
      *
+     * Unsafe against pid reuse: the registry is keyed by pid, so a recycled pid
+     * re-registered by a newer watcher returns the newer fd, which may point to
+     * an unrelated process. Only meaningful immediately after the caller's own
+     * AddWatcher for the same pid, before any exit or reuse can interleave.
      * The fd is owned by the manager; the caller must not close it. A -1 result
      * means the process is not being watched (already exited and cleaned).
      */
-    int32_t GetWatchedPidFd(pid_t pid);
+    int32_t GetWatchedPidFdUnsafe(pid_t pid);
 
     /**
      * @brief Kill a watched process by pidfd (pidfd_send_signal), safe against pid reuse.

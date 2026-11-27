@@ -193,7 +193,7 @@ int32_t AppPidFdManager::IsWatchedProcessAlive(pid_t pid)
     return ESRCH;
 }
 
-int32_t AppPidFdManager::GetWatchedPidFd(pid_t pid)
+int32_t AppPidFdManager::GetWatchedPidFdUnsafe(pid_t pid)
 {
     std::lock_guard<std::mutex> lock(mapMutex_);
     auto it = pidfdMap_.find(pid);
