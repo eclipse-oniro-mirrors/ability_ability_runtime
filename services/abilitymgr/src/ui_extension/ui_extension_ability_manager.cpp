@@ -727,7 +727,6 @@ int32_t UIExtensionAbilityManager::StartAbilityLocked(const AbilityRequest &abil
     AbilityRequest effectiveRequest = abilityRequest;
     effectiveRequest.sessionInfo = RecordLatestSessionInfo(targetService, abilityRequest.sessionInfo);
     CHECK_POINTER_AND_RETURN(effectiveRequest.sessionInfo, ERR_INVALID_VALUE);
-    targetService->SetWant(abilityRequest.want);
 
     targetService->AddCallerRecord(abilityRequest.callerToken, abilityRequest.requestCode, abilityRequest.want);
     targetService->SetLaunchReason(LaunchReason::LAUNCHREASON_START_EXTENSION);
