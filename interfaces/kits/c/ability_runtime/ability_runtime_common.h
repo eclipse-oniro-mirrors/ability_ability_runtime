@@ -238,6 +238,20 @@ typedef enum {
      * @since 26.1.0
      */
     ABILITY_RUNTIME_ERROR_CODE_CHILD_PROCESS_NOT_EXIST = 16000206,
+
+    /**
+     * The specified service has already been published.
+     *
+     * @since 26.1.0
+     */
+    ABILITY_RUNTIME_ERROR_CODE_ALREADY_PUBLISHED = 16000217,
+
+    /**
+     * The specified service is invalid.
+     *
+     * @since 26.1.0
+     */
+    ABILITY_RUNTIME_ERROR_CODE_INVALID_SERVICE = 16000218,
 } AbilityRuntime_ErrorCode;
 
 #ifdef __cplusplus

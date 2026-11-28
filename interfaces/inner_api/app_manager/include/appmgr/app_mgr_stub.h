@@ -255,6 +255,10 @@ private:
     int32_t HandleSetLaunchServicesEnabled(MessageParcel &data, MessageParcel &reply);
     int32_t HandleRegisterLaunchServiceObserver(MessageParcel &data, MessageParcel &reply);
     int32_t HandleUnregisterLaunchServiceObserver(MessageParcel &data, MessageParcel &reply);
+    int32_t HandleConnectLaunchService(MessageParcel &data, MessageParcel &reply);
+    int32_t HandleDisconnectLaunchService(MessageParcel &data, MessageParcel &reply);
+    int32_t HandlePublishLaunchService(MessageParcel &data, MessageParcel &reply);
+    int32_t HandleOnLaunchServiceStubReady(MessageParcel &data, MessageParcel &reply);
     int32_t HandleStartTask(MessageParcel &data, MessageParcel &reply);
     int32_t HandleFinishTask(MessageParcel &data, MessageParcel &reply);
     int32_t HandleAttributeTaskForA2A(MessageParcel &data, MessageParcel &reply);

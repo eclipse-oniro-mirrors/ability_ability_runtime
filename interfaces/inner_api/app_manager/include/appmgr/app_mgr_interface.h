@@ -1429,6 +1429,27 @@ public:
         return ERR_OK;
     }
 
+    virtual int32_t ConnectLaunchService(const AAFwk::LaunchServiceDescriptor &descriptor,
+        sptr<IRemoteObject> callback)
+    {
+        return ERR_OK;
+    }
+
+    virtual int32_t DisconnectLaunchService(sptr<IRemoteObject> callback)
+    {
+        return ERR_OK;
+    }
+
+    virtual int32_t PublishLaunchService(sptr<IRemoteObject> scheduler)
+    {
+        return ERR_OK;
+    }
+
+    virtual int32_t OnLaunchServiceStubReady(sptr<IRemoteObject> stub)
+    {
+        return ERR_OK;
+    }
+
     /**
      * @brief Starts a task with the specified task id.
      * @param taskId Indicates the attribution key of the task.

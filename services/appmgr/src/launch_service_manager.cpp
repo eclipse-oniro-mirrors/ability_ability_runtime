@@ -40,6 +40,8 @@
 #include "hitrace_meter.h"
 #include "iam_common_defines.h"
 #include "in_process_call_wrapper.h"
+#include "ipc_skeleton.h"
+#include "launch_service_connect_manager.h"
 #include "launch_service_observer_manager.h"
 #include "parameter.h"
 #include "parameters.h"
@@ -502,10 +504,13 @@ int32_t CheckDaemonSameDeveloper(
 {
     auto bundleMgrHelper = DelayedSingleton<BundleMgrHelper>::GetInstance();
     if (bundleMgrHelper == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "check daemon developer get bundle manager helper failed");
         return AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
     }
     auto developerResult = CheckCallerDeveloper(bundleMgrHelper, callerUid, targetDeveloperId, true);
     if (developerResult == DeveloperCheckResult::QUERY_FAILED) {
+        TAG_LOGE(AAFwkTag::APPMGR, "check daemon developer query failed, bundle:%{public}s",
+            descriptor.bundleName.c_str());
         return AAFwk::ERR_LAUNCH_SERVICE_NOT_FOUND;
     }
     if (developerResult == DeveloperCheckResult::MISMATCH) {
@@ -519,12 +524,16 @@ int32_t CheckDaemonSameDeveloper(const AAFwk::LaunchServiceDescriptor &descripto
 {
     auto bundleMgrHelper = DelayedSingleton<BundleMgrHelper>::GetInstance();
     if (bundleMgrHelper == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "check daemon developer get bundle manager helper failed");
         return AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
     }
     AppProvisionInfo targetProvisionInfo;
     auto ret = IN_PROCESS_CALL(
         bundleMgrHelper->GetAppProvisionInfo(descriptor.bundleName, descriptor.userId, targetProvisionInfo));
     if (ret != ERR_OK) {
+        TAG_LOGE(AAFwkTag::APPMGR,
+            "check daemon developer get provision info failed, bundle:%{public}s, ret:%{public}d",
+            descriptor.bundleName.c_str(), ret);
         return AAFwk::ERR_LAUNCH_SERVICE_NOT_FOUND;
     }
     return CheckDaemonSameDeveloper(descriptor, callerUid, targetProvisionInfo.developerId);
@@ -674,6 +683,7 @@ int32_t SendLaunchServiceKillSignal(int32_t pid)
 LaunchServiceManager::LaunchServiceManager(const std::weak_ptr<AppMgrServiceInner> &appMgrServiceInner)
     : appMgrServiceInner_(appMgrServiceInner)
 {
+    LaunchServiceConnectManager::GetInstance().SetTaskHandler(GetTaskHandler());
 }
 
 std::shared_ptr<AAFwk::TaskHandlerWrap> LaunchServiceManager::GetTaskHandler() const
@@ -808,11 +818,18 @@ int32_t LaunchServiceManager::StopLaunchService(const LaunchServiceKey &key, int
             return ret;
         }
         launchServiceRuntimeRecords_.erase(iter);
-        TAG_LOGI(AAFwkTag::APPMGR, "stop launch service success, bundle=%{public}s, service=%{public}s, pid=%{public}d",
+        TAG_LOGI(AAFwkTag::APPMGR,
+            "stop launch service success, bundle=%{public}s, service=%{public}s, pid=%{public}d",
             key.bundleName.c_str(), key.serviceName.c_str(), pid);
-        NotifyLaunchServiceProcessStateChanged(key, pid, AbilityRuntime::LaunchServiceProcessState::TERMINATED);
     }
+    TearDownLaunchService(key, pid);
     return ERR_OK;
+}
+
+void LaunchServiceManager::TearDownLaunchService(const LaunchServiceKey &key, int32_t pid)
+{
+    NotifyLaunchServiceProcessStateChanged(key, pid, AbilityRuntime::LaunchServiceProcessState::TERMINATED);
+    LaunchServiceConnectManager::GetInstance().RemoveService(key);
 }
 
 int32_t LaunchServiceManager::RegisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor, int32_t callerUid)
@@ -931,6 +948,141 @@ int32_t LaunchServiceManager::StopDaemon(const AAFwk::LaunchServiceDescriptor &d
     LaunchServiceKey key = {resolvedDescriptor.bundleName, resolvedDescriptor.moduleName,
         resolvedDescriptor.serviceName, resolvedDescriptor.userId, resolvedDescriptor.appIndex};
     return StopLaunchService(key);
+}
+
+int32_t LaunchServiceManager::ConnectLaunchService(const AAFwk::LaunchServiceDescriptor &descriptor,
+    sptr<IRemoteObject> callback, int32_t callerUid)
+{
+    if (!IsValidDaemonIdentity(descriptor, -1)) {
+        return ERR_INVALID_VALUE;
+    }
+    if (callback == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "connect launch service callback is null");
+        return ERR_INVALID_VALUE;
+    }
+    auto resolvedDescriptor = ResolveDaemonDescriptor(descriptor, callerUid);
+    TAG_LOGI(AAFwkTag::APPMGR,
+        "connect launch service bundle:%{public}s module:%{public}s service:%{public}s "
+        "userId:%{public}d appIndex:%{public}d callerUid:%{public}d",
+        resolvedDescriptor.bundleName.c_str(), resolvedDescriptor.moduleName.c_str(),
+        resolvedDescriptor.serviceName.c_str(), resolvedDescriptor.userId, resolvedDescriptor.appIndex, callerUid);
+    // Validation chain mirrors StartDaemon: enterprise-space host user, daemon declaration, and
+    // same-developer check. Registration/active/uninstall checks are delegated to StartLaunchService.
+    auto userResult = CheckDaemonHostUser(resolvedDescriptor, callerUid);
+    if (userResult != ERR_OK) {
+        return userResult;
+    }
+    LaunchServicesResult launchServicesResult;
+    LaunchService launchService;
+    auto declarationResult = GetDaemonLaunchService(resolvedDescriptor, launchServicesResult, launchService);
+    if (declarationResult != ERR_OK) {
+        return declarationResult;
+    }
+    auto developerResult = CheckDaemonSameDeveloper(resolvedDescriptor, callerUid, launchServicesResult.developerId);
+    if (developerResult != ERR_OK) {
+        return developerResult;
+    }
+    if (!launchService.provideIpcService) {
+        TAG_LOGE(AAFwkTag::APPMGR, "launch service does not provide IPC, service:%{public}s",
+            resolvedDescriptor.serviceName.c_str());
+        return AAFwk::ERR_LAUNCH_SERVICE_IPC_NOT_PROVIDED;
+    }
+
+    LaunchServiceKey key = {resolvedDescriptor.bundleName, resolvedDescriptor.moduleName,
+        resolvedDescriptor.serviceName, resolvedDescriptor.userId, resolvedDescriptor.appIndex};
+    // Ensure the daemon process is running. StartLaunchService re-checks registration, active state,
+    // uninstall/upgrade status and liveness under launchServiceMutex_, and spawns the daemon if needed.
+    bool needStart = false;
+    {
+        std::shared_lock<std::shared_mutex> lock(launchServiceMutex_);
+        auto iter = launchServiceRuntimeRecords_.find(key);
+        if (iter == launchServiceRuntimeRecords_.end() || iter->second.pid <= 0 ||
+            !IsDaemonProcessAlive(iter->second.pid)) {
+            needStart = true;
+        }
+    }
+    if (needStart) {
+        auto startResult = StartLaunchService(key, launchService);
+        if (startResult != ERR_OK) {
+            TAG_LOGE(AAFwkTag::APPMGR, "connect launch service start daemon failed: %{public}d", startResult);
+            return startResult;
+        }
+    }
+
+    auto &connectManager = LaunchServiceConnectManager::GetInstance();
+    auto connectResult = connectManager.Connect(key, resolvedDescriptor, callback);
+    if (connectResult != ERR_OK) {
+        TAG_LOGE(AAFwkTag::APPMGR, "connect launch service add connection failed: %{public}d", connectResult);
+    }
+    return connectResult;
+}
+
+int32_t LaunchServiceManager::DisconnectLaunchService(sptr<IRemoteObject> callback, int32_t callerUid)
+{
+    TAG_LOGI(AAFwkTag::APPMGR, "disconnect launch service callerUid:%{public}d", callerUid);
+    return LaunchServiceConnectManager::GetInstance().Disconnect(callback);
+}
+
+int32_t LaunchServiceManager::PublishLaunchService(sptr<IRemoteObject> scheduler, int32_t callerPid)
+{
+    TAG_LOGI(AAFwkTag::APPMGR, "publish launch service callerPid:%{public}d", callerPid);
+    if (scheduler == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "publish launch service scheduler is null");
+        return ERR_INVALID_VALUE;
+    }
+    LaunchServiceKey key;
+    bool found = false;
+    {
+        std::shared_lock<std::shared_mutex> lock(launchServiceMutex_);
+        auto iter = std::find_if(launchServiceRuntimeRecords_.begin(), launchServiceRuntimeRecords_.end(),
+            [callerPid](const auto &item) { return item.second.pid == callerPid; });
+        if (iter != launchServiceRuntimeRecords_.end()) {
+            key = iter->first;
+            found = true;
+        }
+    }
+    if (!found) {
+        TAG_LOGE(AAFwkTag::APPMGR, "publish launch service has no running record, pid:%{public}d", callerPid);
+        return AAFwk::ERR_LAUNCH_SERVICE_NOT_RUNNING;
+    }
+    // Validate provideIpcService declaration from the runtime record.
+    {
+        std::shared_lock<std::shared_mutex> lock(launchServiceMutex_);
+        auto iter = launchServiceRuntimeRecords_.find(key);
+        if (iter != launchServiceRuntimeRecords_.end() && !iter->second.service.provideIpcService) {
+            TAG_LOGE(AAFwkTag::APPMGR, "publish launch service does not provide IPC, service:%{public}s",
+                key.serviceName.c_str());
+            return AAFwk::ERR_LAUNCH_SERVICE_IPC_NOT_PROVIDED;
+        }
+    }
+    auto &connectManager = LaunchServiceConnectManager::GetInstance();
+    return connectManager.OnServicePublished(key, scheduler);
+}
+
+int32_t LaunchServiceManager::OnLaunchServiceStubReady(sptr<IRemoteObject> stub, int32_t callerPid)
+{
+    TAG_LOGI(AAFwkTag::APPMGR, "on launch service stub ready callerPid:%{public}d", callerPid);
+    LaunchServiceKey key;
+    bool found = false;
+    {
+        std::shared_lock<std::shared_mutex> lock(launchServiceMutex_);
+        auto iter = std::find_if(launchServiceRuntimeRecords_.begin(), launchServiceRuntimeRecords_.end(),
+            [callerPid](const auto &item) { return item.second.pid == callerPid; });
+        if (iter != launchServiceRuntimeRecords_.end()) {
+            key = iter->first;
+            found = true;
+        }
+    }
+    if (!found) {
+        TAG_LOGE(AAFwkTag::APPMGR, "on launch service stub ready has no running record, pid:%{public}d", callerPid);
+        return AAFwk::ERR_LAUNCH_SERVICE_NOT_RUNNING;
+    }
+    if (stub == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "on launch service stub ready stub is null, service:%{public}s",
+            key.serviceName.c_str());
+    }
+    auto &connectManager = LaunchServiceConnectManager::GetInstance();
+    return connectManager.OnStubReady(key, stub);
 }
 
 void LaunchServiceManager::NotifyLaunchServiceStateChanged(
@@ -1225,24 +1377,6 @@ void LaunchServiceManager::HandleLaunchServiceUpgradeEnd(int32_t uid)
     }
 }
 
-bool LaunchServiceManager::LaunchServiceKey::operator==(const LaunchServiceKey &other) const
-{
-    return std::tie(bundleName, moduleName, serviceName, userId, appIndex) ==
-        std::tie(other.bundleName, other.moduleName, other.serviceName, other.userId, other.appIndex);
-}
-
-size_t LaunchServiceManager::LaunchServiceKey::Hash::operator()(const LaunchServiceKey &key) const
-{
-    size_t seed = 0;
-    auto combine = [&seed](size_t value) { seed ^= value + 0x9e3779b9 + (seed << 6) + (seed >> 2); };
-    combine(std::hash<std::string>{}(key.bundleName));
-    combine(std::hash<std::string>{}(key.moduleName));
-    combine(std::hash<std::string>{}(key.serviceName));
-    combine(std::hash<int32_t>{}(key.userId));
-    combine(std::hash<int32_t>{}(key.appIndex));
-    return seed;
-}
-
 std::string LaunchServiceManager::GetLaunchServiceRestartTaskName(
     const LaunchServiceKey &key, uint64_t generation) const
 {
@@ -1342,8 +1476,8 @@ void LaunchServiceManager::HandleLaunchServiceProcessDied(int32_t pid)
                 iter->second.restartCount++;
             }
         }
-        NotifyLaunchServiceProcessStateChanged(key, pid, AbilityRuntime::LaunchServiceProcessState::TERMINATED);
     }
+    TearDownLaunchService(key, pid);
     if (!needRestart || taskHandler == nullptr) {
         return;
     }

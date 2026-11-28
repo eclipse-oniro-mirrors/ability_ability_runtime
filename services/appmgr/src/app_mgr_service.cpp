@@ -3178,5 +3178,73 @@ int32_t AppMgrService::UnregisterLaunchServiceObserver(const sptr<AbilityRuntime
     return RunLaunchServiceTask(
         [observer](const auto &inner) { return inner->UnregisterLaunchServiceObserver(observer); });
 }
+
+int32_t AppMgrService::ConnectLaunchService(
+    const AAFwk::LaunchServiceDescriptor &descriptor, sptr<IRemoteObject> callback)
+{
+    if (!IsDaemonDeviceSupported()) {
+        return AAFwk::ERR_CAPABILITY_NOT_SUPPORT;
+    }
+    if (!IsReady() || appMgrServiceInner_ == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Service not ready");
+        return AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
+    }
+    if (!AAFwk::PermissionVerification::GetInstance()->VerifyCallingPermission(
+        AAFwk::PermissionConstants::PERMISSION_USE_DAEMON_SERVICE)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "connect launch service permission denied");
+        return AAFwk::CHECK_PERMISSION_FAILED;
+    }
+    const int32_t callerUid = IPCSkeleton::GetCallingUid();
+    return RunLaunchServiceTask(
+        [descriptor, callback, callerUid](const auto &inner) {
+            return inner->ConnectLaunchService(descriptor, callback, callerUid);
+        });
+}
+
+int32_t AppMgrService::DisconnectLaunchService(sptr<IRemoteObject> callback)
+{
+    if (!IsDaemonDeviceSupported()) {
+        return AAFwk::ERR_CAPABILITY_NOT_SUPPORT;
+    }
+    if (!IsReady() || appMgrServiceInner_ == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Service not ready");
+        return AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
+    }
+    if (!AAFwk::PermissionVerification::GetInstance()->VerifyCallingPermission(
+        AAFwk::PermissionConstants::PERMISSION_USE_DAEMON_SERVICE)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "disconnect launch service permission denied");
+        return AAFwk::CHECK_PERMISSION_FAILED;
+    }
+    const int32_t callerUid = IPCSkeleton::GetCallingUid();
+    return RunLaunchServiceTask(
+        [callback, callerUid](const auto &inner) {
+            return inner->DisconnectLaunchService(callback, callerUid);
+        });
+}
+
+int32_t AppMgrService::PublishLaunchService(sptr<IRemoteObject> scheduler)
+{
+    if (!IsReady() || appMgrServiceInner_ == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Service not ready");
+        return AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
+    }
+    const int32_t callerPid = IPCSkeleton::GetCallingPid();
+    return RunLaunchServiceTask(
+        [scheduler, callerPid](const auto &inner) { return inner->PublishLaunchService(scheduler, callerPid); });
+}
+
+int32_t AppMgrService::OnLaunchServiceStubReady(sptr<IRemoteObject> stub)
+{
+    if (!IsDaemonDeviceSupported()) {
+        return AAFwk::ERR_CAPABILITY_NOT_SUPPORT;
+    }
+    if (!IsReady() || appMgrServiceInner_ == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Service not ready");
+        return AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
+    }
+    const int32_t callerPid = IPCSkeleton::GetCallingPid();
+    return RunLaunchServiceTask(
+        [stub, callerPid](const auto &inner) { return inner->OnLaunchServiceStubReady(stub, callerPid); });
+}
 }  // namespace AppExecFwk
 }  // namespace OHOS

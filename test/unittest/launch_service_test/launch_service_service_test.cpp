@@ -24,6 +24,8 @@
 #undef private
 #include "ability_manager_errors.h"
 #include "cache_process_manager.h"
+#include "ipc_object_stub.h"
+#include "ipc_types.h"
 #include "permission_verification.h"
 #include "parameters.h"
 #include "launch_service_operation_callback.h"
@@ -87,6 +89,20 @@ public:
     }
     void TearDown() override { SetUp(); }
     std::shared_ptr<AppMgrService> service_ = std::make_shared<AppMgrService>();
+
+    // Brings the service into the ready state: a fresh inner, task queue and event handler.
+    void MakeServiceReady()
+    {
+        service_->appMgrServiceInner_ = std::make_shared<AppMgrServiceInner>();
+        service_->taskHandler_ = AAFwk::TaskHandlerWrap::CreateQueueHandler("launch_service_service_test");
+        ASSERT_NE(service_->taskHandler_, nullptr);
+        service_->eventHandler_ = std::make_shared<AMSEventHandler>(
+            service_->taskHandler_, service_->appMgrServiceInner_);
+        service_->launchServiceTaskHandler_ = AAFwk::TaskHandlerWrap::CreateConcurrentQueueHandler(
+            "launch_service_service_test_queue", 1, AAFwk::TaskQoS::USER_INTERACTIVE);
+        ASSERT_NE(service_->launchServiceTaskHandler_, nullptr);
+        ASSERT_TRUE(service_->IsReady());
+    }
 };
 
 /**
@@ -398,5 +414,264 @@ HWTEST_F(LaunchServiceServiceTest, PartialModeParameters_001, TestSize.Level1)
     g_parameterValues.erase(PC_MODE);
     EXPECT_EQ(service_->RegisterDaemon(descriptor), AAFwk::ERR_CAPABILITY_NOT_SUPPORT);
     EXPECT_EQ(g_deviceTypeReads, 0);
+}
+/**
+ * @tc.name: ConnectLaunchService_Guards_001
+ * @tc.desc: Unsupported devices, unready service and missing permission return distinct errors.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceServiceTest, ConnectLaunchService_Guards_001, TestSize.Level1)
+{
+    sptr<IPCObjectStub> callback = sptr<IPCObjectStub>::MakeSptr();
+    ASSERT_NE(callback, nullptr);
+    AAFwk::LaunchServiceDescriptor descriptor;
+    EXPECT_EQ(service_->ConnectLaunchService(descriptor, callback), AAFwk::ERR_CAPABILITY_NOT_SUPPORT);
+    g_parameterValues[ALLOW_NON_DUAL_MODE] = "true";
+    service_->appMgrServiceInner_.reset();
+    EXPECT_EQ(service_->ConnectLaunchService(descriptor, callback), AAFwk::ABILITY_SERVICE_NOT_CONNECTED);
+    MakeServiceReady();
+    g_permissionGranted = false;
+    EXPECT_EQ(service_->ConnectLaunchService(descriptor, callback), AAFwk::CHECK_PERMISSION_FAILED);
+    g_permissionGranted = true;
+    // A ready service without the launch-service queue cannot schedule the request.
+    service_->launchServiceTaskHandler_.reset();
+    EXPECT_EQ(service_->ConnectLaunchService(descriptor, callback), AAFwk::ABILITY_SERVICE_NOT_CONNECTED);
+}
+
+/**
+ * @tc.name: DisconnectLaunchService_Guards_001
+ * @tc.desc: Unsupported devices, unready service and missing permission return distinct errors.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceServiceTest, DisconnectLaunchService_Guards_001, TestSize.Level1)
+{
+    sptr<IPCObjectStub> callback = sptr<IPCObjectStub>::MakeSptr();
+    ASSERT_NE(callback, nullptr);
+    EXPECT_EQ(service_->DisconnectLaunchService(callback), AAFwk::ERR_CAPABILITY_NOT_SUPPORT);
+    g_parameterValues[ALLOW_NON_DUAL_MODE] = "true";
+    service_->appMgrServiceInner_.reset();
+    EXPECT_EQ(service_->DisconnectLaunchService(callback), AAFwk::ABILITY_SERVICE_NOT_CONNECTED);
+    MakeServiceReady();
+    g_permissionGranted = false;
+    EXPECT_EQ(service_->DisconnectLaunchService(callback), AAFwk::CHECK_PERMISSION_FAILED);
+    g_permissionGranted = true;
+    service_->launchServiceTaskHandler_.reset();
+    EXPECT_EQ(service_->DisconnectLaunchService(callback), AAFwk::ABILITY_SERVICE_NOT_CONNECTED);
+}
+
+/**
+ * @tc.name: DisconnectLaunchService_Deep_001
+ * @tc.desc: A scheduled disconnect reaches the connection manager and succeeds.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceServiceTest, DisconnectLaunchService_Deep_001, TestSize.Level1)
+{
+    g_parameterValues[ALLOW_NON_DUAL_MODE] = "true";
+    MakeServiceReady();
+    service_->appMgrServiceInner_->SetLaunchServiceTaskHandler(service_->launchServiceTaskHandler_);
+    sptr<IPCObjectStub> callback = sptr<IPCObjectStub>::MakeSptr();
+    ASSERT_NE(callback, nullptr);
+    EXPECT_EQ(service_->DisconnectLaunchService(callback), ERR_OK);
+}
+
+/**
+ * @tc.name: PublishLaunchService_Guards_001
+ * @tc.desc: Publish only requires the service to be ready.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceServiceTest, PublishLaunchService_Guards_001, TestSize.Level1)
+{
+    sptr<IPCObjectStub> scheduler = sptr<IPCObjectStub>::MakeSptr();
+    ASSERT_NE(scheduler, nullptr);
+    service_->appMgrServiceInner_.reset();
+    EXPECT_EQ(service_->PublishLaunchService(scheduler), AAFwk::ABILITY_SERVICE_NOT_CONNECTED);
+    service_->appMgrServiceInner_ = std::make_shared<AppMgrServiceInner>();
+    EXPECT_EQ(service_->PublishLaunchService(scheduler), AAFwk::ABILITY_SERVICE_NOT_CONNECTED);
+}
+
+/**
+ * @tc.name: PublishLaunchService_Deep_001
+ * @tc.desc: A scheduled publish without a running daemon record reports NOT_RUNNING.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceServiceTest, PublishLaunchService_Deep_001, TestSize.Level1)
+{
+    MakeServiceReady();
+    service_->appMgrServiceInner_->SetLaunchServiceTaskHandler(service_->launchServiceTaskHandler_);
+    sptr<IPCObjectStub> scheduler = sptr<IPCObjectStub>::MakeSptr();
+    ASSERT_NE(scheduler, nullptr);
+    EXPECT_EQ(service_->PublishLaunchService(scheduler), AAFwk::ERR_LAUNCH_SERVICE_NOT_RUNNING);
+}
+
+/**
+ * @tc.name: OnLaunchServiceStubReady_Guards_001
+ * @tc.desc: Unsupported devices and an unready service return distinct errors.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceServiceTest, OnLaunchServiceStubReady_Guards_001, TestSize.Level1)
+{
+    sptr<IPCObjectStub> stub = sptr<IPCObjectStub>::MakeSptr();
+    ASSERT_NE(stub, nullptr);
+    EXPECT_EQ(service_->OnLaunchServiceStubReady(stub), AAFwk::ERR_CAPABILITY_NOT_SUPPORT);
+    g_parameterValues[ALLOW_NON_DUAL_MODE] = "true";
+    service_->appMgrServiceInner_.reset();
+    EXPECT_EQ(service_->OnLaunchServiceStubReady(stub), AAFwk::ABILITY_SERVICE_NOT_CONNECTED);
+    MakeServiceReady();
+    service_->launchServiceTaskHandler_.reset();
+    EXPECT_EQ(service_->OnLaunchServiceStubReady(stub), AAFwk::ABILITY_SERVICE_NOT_CONNECTED);
+}
+
+/**
+ * @tc.name: OnLaunchServiceStubReady_Deep_001
+ * @tc.desc: A scheduled stub notification without a running daemon record reports NOT_RUNNING.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceServiceTest, OnLaunchServiceStubReady_Deep_001, TestSize.Level1)
+{
+    g_parameterValues[ALLOW_NON_DUAL_MODE] = "true";
+    MakeServiceReady();
+    service_->appMgrServiceInner_->SetLaunchServiceTaskHandler(service_->launchServiceTaskHandler_);
+    sptr<IPCObjectStub> stub = sptr<IPCObjectStub>::MakeSptr();
+    ASSERT_NE(stub, nullptr);
+    EXPECT_EQ(service_->OnLaunchServiceStubReady(stub), AAFwk::ERR_LAUNCH_SERVICE_NOT_RUNNING);
+}
+
+/**
+ * @tc.name: HandleConnectLaunchService_001
+ * @tc.desc: The stub handler validates the descriptor and the callback remote.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceServiceTest, HandleConnectLaunchService_001, TestSize.Level1)
+{
+    sptr<IPCObjectStub> callback = sptr<IPCObjectStub>::MakeSptr();
+    ASSERT_NE(callback, nullptr);
+    AAFwk::LaunchServiceDescriptor descriptor;
+    // An invalid descriptor is rejected before the service is consulted.
+    MessageParcel data;
+    EXPECT_TRUE(data.WriteString(descriptor.bundleName));
+    EXPECT_TRUE(data.WriteString(descriptor.moduleName));
+    EXPECT_TRUE(data.WriteString(descriptor.serviceName));
+    EXPECT_TRUE(data.WriteInt32(100));
+    EXPECT_TRUE(data.WriteInt32(0));
+    EXPECT_TRUE(data.WriteRemoteObject(callback));
+    MessageParcel reply;
+    EXPECT_EQ(service_->HandleConnectLaunchService(data, reply), NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), ERR_INVALID_VALUE);
+
+    // A null callback is rejected as well.
+    MessageParcel nullCallback;
+    EXPECT_TRUE(nullCallback.WriteString("com.example.daemon"));
+    EXPECT_TRUE(nullCallback.WriteString("entry"));
+    EXPECT_TRUE(nullCallback.WriteString("worker"));
+    EXPECT_TRUE(nullCallback.WriteInt32(100));
+    EXPECT_TRUE(nullCallback.WriteInt32(0));
+    MessageParcel nullReply;
+    EXPECT_EQ(service_->HandleConnectLaunchService(nullCallback, nullReply), NO_ERROR);
+    EXPECT_EQ(nullReply.ReadInt32(), ERR_INVALID_VALUE);
+}
+
+/**
+ * @tc.name: HandleConnectLaunchService_002
+ * @tc.desc: A valid request reaches the device capability check.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceServiceTest, HandleConnectLaunchService_002, TestSize.Level1)
+{
+    sptr<IPCObjectStub> callback = sptr<IPCObjectStub>::MakeSptr();
+    ASSERT_NE(callback, nullptr);
+    MessageParcel data;
+    EXPECT_TRUE(data.WriteString("com.example.daemon"));
+    EXPECT_TRUE(data.WriteString("entry"));
+    EXPECT_TRUE(data.WriteString("worker"));
+    EXPECT_TRUE(data.WriteInt32(100));
+    EXPECT_TRUE(data.WriteInt32(0));
+    EXPECT_TRUE(data.WriteRemoteObject(callback));
+    MessageParcel reply;
+    EXPECT_EQ(service_->HandleConnectLaunchService(data, reply), NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), AAFwk::ERR_CAPABILITY_NOT_SUPPORT);
+}
+
+/**
+ * @tc.name: HandleDisconnectLaunchService_001
+ * @tc.desc: The stub handler validates the callback remote and forwards valid requests.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceServiceTest, HandleDisconnectLaunchService_001, TestSize.Level1)
+{
+    MessageParcel empty;
+    MessageParcel emptyReply;
+    EXPECT_EQ(service_->HandleDisconnectLaunchService(empty, emptyReply), NO_ERROR);
+    EXPECT_EQ(emptyReply.ReadInt32(), ERR_INVALID_VALUE);
+
+    sptr<IPCObjectStub> callback = sptr<IPCObjectStub>::MakeSptr();
+    ASSERT_NE(callback, nullptr);
+    g_parameterValues[ALLOW_NON_DUAL_MODE] = "true";
+    MessageParcel data;
+    EXPECT_TRUE(data.WriteRemoteObject(callback));
+    MessageParcel reply;
+    EXPECT_EQ(service_->HandleDisconnectLaunchService(data, reply), NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), AAFwk::ABILITY_SERVICE_NOT_CONNECTED);
+}
+
+/**
+ * @tc.name: HandlePublishLaunchService_001
+ * @tc.desc: The stub handler validates the scheduler remote and forwards valid requests.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceServiceTest, HandlePublishLaunchService_001, TestSize.Level1)
+{
+    MessageParcel empty;
+    MessageParcel emptyReply;
+    EXPECT_EQ(service_->HandlePublishLaunchService(empty, emptyReply), NO_ERROR);
+    EXPECT_EQ(emptyReply.ReadInt32(), ERR_INVALID_VALUE);
+
+    sptr<IPCObjectStub> scheduler = sptr<IPCObjectStub>::MakeSptr();
+    ASSERT_NE(scheduler, nullptr);
+    MessageParcel data;
+    EXPECT_TRUE(data.WriteRemoteObject(scheduler));
+    MessageParcel reply;
+    EXPECT_EQ(service_->HandlePublishLaunchService(data, reply), NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), AAFwk::ABILITY_SERVICE_NOT_CONNECTED);
+}
+
+/**
+ * @tc.name: HandleOnLaunchServiceStubReady_001
+ * @tc.desc: The stub handler validates the null flag and remote and forwards both variants.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceServiceTest, HandleOnLaunchServiceStubReady_001, TestSize.Level1)
+{
+    MessageParcel empty;
+    MessageParcel emptyReply;
+    EXPECT_EQ(service_->HandleOnLaunchServiceStubReady(empty, emptyReply), NO_ERROR);
+    EXPECT_EQ(emptyReply.ReadInt32(), ERR_INVALID_VALUE);
+
+    // A non-null stub is rejected on unsupported devices.
+    sptr<IPCObjectStub> stub = sptr<IPCObjectStub>::MakeSptr();
+    ASSERT_NE(stub, nullptr);
+    MessageParcel data;
+    EXPECT_TRUE(data.WriteBool(false));
+    EXPECT_TRUE(data.WriteRemoteObject(stub));
+    MessageParcel reply;
+    EXPECT_EQ(service_->HandleOnLaunchServiceStubReady(data, reply), NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), AAFwk::ERR_CAPABILITY_NOT_SUPPORT);
+
+    // A null-stub rejection round reaches the service entry the same way.
+    MessageParcel nullData;
+    EXPECT_TRUE(nullData.WriteBool(true));
+    MessageParcel nullReply;
+    EXPECT_EQ(service_->HandleOnLaunchServiceStubReady(nullData, nullReply), NO_ERROR);
+    EXPECT_EQ(nullReply.ReadInt32(), AAFwk::ERR_CAPABILITY_NOT_SUPPORT);
+
+    // With the device supported, a null-stub rejection reaches the manager and reports
+    // NOT_RUNNING when no daemon record exists for the caller.
+    g_parameterValues[ALLOW_NON_DUAL_MODE] = "true";
+    MakeServiceReady();
+    service_->appMgrServiceInner_->SetLaunchServiceTaskHandler(service_->launchServiceTaskHandler_);
+    MessageParcel deepNull;
+    EXPECT_TRUE(deepNull.WriteBool(true));
+    MessageParcel deepNullReply;
+    EXPECT_EQ(service_->HandleOnLaunchServiceStubReady(deepNull, deepNullReply), NO_ERROR);
+    EXPECT_EQ(deepNullReply.ReadInt32(), AAFwk::ERR_LAUNCH_SERVICE_NOT_RUNNING);
 }
 } // namespace OHOS::AppExecFwk

@@ -109,6 +109,7 @@ ohos_shared_library("app_manager") {
     "${ability_runtime_innerkits_path}/daemon_service_manager/src/launch_service_info.cpp",
     "${ability_runtime_innerkits_path}/daemon_service_manager/src/launch_service_observer.cpp",
     "${ability_runtime_innerkits_path}/daemon_service_manager/src/launch_service_operation_callback.cpp",
+    "${ability_runtime_innerkits_path}/daemon_service_manager/src/launch_service_connection_proxy.cpp",
     "src/appmgr/app_process_data.cpp",
     "src/appmgr/app_record_id.cpp",
     "src/appmgr/app_running_status_proxy.cpp",

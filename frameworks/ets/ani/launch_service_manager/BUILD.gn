@@ -38,6 +38,7 @@ ohos_shared_library("launch_service_manager_ani") {
     "${ability_runtime_innerkits_path}/daemon_service_manager:daemon_service_manager",
     "${ability_runtime_innerkits_path}/error_utils:ability_runtime_error_util",
     "${ability_runtime_native_path}/ability/native:ability_business_error",
+    "${ability_runtime_native_path}/launch_service:launch_service_connection_manager",
     "${ability_runtime_path}/frameworks/ets/ani/ani_common:ani_common",
   ]
   external_deps = [
@@ -45,6 +46,8 @@ ohos_shared_library("launch_service_manager_ani") {
     "eventhandler:libeventhandler",
     "hilog:libhilog",
     "ipc:ipc_core",
+    "ipc:rpc_taihe",
+    "node:node_header_notice",
     "runtime_core:ani",
   ]
   innerapi_tags = [ "platformsdk" ]

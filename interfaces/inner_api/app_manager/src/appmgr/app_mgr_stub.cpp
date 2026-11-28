@@ -544,6 +544,14 @@ int32_t AppMgrStub::OnRemoteRequestLaunchService(uint32_t code, MessageParcel &d
             return HandleRegisterManagedProcess(data, reply);
         case static_cast<uint32_t>(AppMgrInterfaceCode::UNREGISTER_MANAGED_PROCESS):
             return HandleUnregisterManagedProcess(data, reply);
+        case static_cast<uint32_t>(AppMgrInterfaceCode::CONNECT_LAUNCH_SERVICE):
+            return HandleConnectLaunchService(data, reply);
+        case static_cast<uint32_t>(AppMgrInterfaceCode::DISCONNECT_LAUNCH_SERVICE):
+            return HandleDisconnectLaunchService(data, reply);
+        case static_cast<uint32_t>(AppMgrInterfaceCode::PUBLISH_LAUNCH_SERVICE):
+            return HandlePublishLaunchService(data, reply);
+        case static_cast<uint32_t>(AppMgrInterfaceCode::ON_LAUNCH_SERVICE_STUB_READY):
+            return HandleOnLaunchServiceStubReady(data, reply);
     }
     return INVALID_FD;
 }
@@ -905,6 +913,57 @@ int32_t AppMgrStub::HandleUnregisterLaunchServiceObserver(MessageParcel &data, M
         return ERR_INVALID_VALUE;
     }
     return NO_ERROR;
+}
+
+int32_t AppMgrStub::HandleConnectLaunchService(MessageParcel &data, MessageParcel &reply)
+{
+    AAFwk::LaunchServiceDescriptor descriptor;
+    auto result = ReadDaemonDescriptor(data, descriptor);
+    if (result != ERR_OK) {
+        return HandleDaemonResult(reply, result);
+    }
+    sptr<IRemoteObject> callback = data.ReadRemoteObject();
+    if (callback == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "connect launch service callback null");
+        return HandleDaemonResult(reply, ERR_INVALID_VALUE);
+    }
+    return HandleDaemonResult(reply, ConnectLaunchService(descriptor, callback));
+}
+
+int32_t AppMgrStub::HandleDisconnectLaunchService(MessageParcel &data, MessageParcel &reply)
+{
+    sptr<IRemoteObject> callback = data.ReadRemoteObject();
+    if (callback == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "disconnect launch service callback null");
+        return HandleDaemonResult(reply, ERR_INVALID_VALUE);
+    }
+    return HandleDaemonResult(reply, DisconnectLaunchService(callback));
+}
+
+int32_t AppMgrStub::HandlePublishLaunchService(MessageParcel &data, MessageParcel &reply)
+{
+    sptr<IRemoteObject> scheduler = data.ReadRemoteObject();
+    if (scheduler == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "publish launch service scheduler null");
+        return HandleDaemonResult(reply, ERR_INVALID_VALUE);
+    }
+    return HandleDaemonResult(reply, PublishLaunchService(scheduler));
+}
+
+int32_t AppMgrStub::HandleOnLaunchServiceStubReady(MessageParcel &data, MessageParcel &reply)
+{
+    // A null stub means the daemon rejected the connection round; forward it so the waiting
+    // clients are failed with NOT_FOUND instead of waiting for the connect timeout.
+    bool nullStub = data.ReadBool();
+    sptr<IRemoteObject> stub = nullptr;
+    if (!nullStub) {
+        stub = data.ReadRemoteObject();
+        if (stub == nullptr) {
+            TAG_LOGE(AAFwkTag::APPMGR, "on launch service stub ready stub null");
+            return HandleDaemonResult(reply, ERR_INVALID_VALUE);
+        }
+    }
+    return HandleDaemonResult(reply, OnLaunchServiceStubReady(stub));
 }
 
 int32_t AppMgrStub::HandleGetAllRunningProcesses(MessageParcel &data, MessageParcel &reply)

@@ -35,12 +35,17 @@ ohos_shared_library("launchservicemanager_napi") {
     "${ability_runtime_innerkits_path}/runtime:runtime",
     "${ability_runtime_napi_path}/inner/napi_common:napi_common",
     "${ability_runtime_native_path}/ability/native:ability_business_error",
+    "${ability_runtime_native_path}/launch_service:launch_service_connection_manager",
   ]
   external_deps = [
     "c_utils:utils",
     "hilog:libhilog",
     "ipc:ipc_core",
+    "ipc:ipc_napi",
+    "ipc:rpc",
+    "libuv:uv",
     "napi:ace_napi",
+    "node:node_header_notice",
   ]
   subsystem_name = "ability"
   part_name = "ability_runtime"
