@@ -93,6 +93,11 @@ private:
         int32_t level = 0;
         std::map<AttributionId, ScheduleAttributionInfo> attributions;
         std::map<AttributionId, NotificationState> lastNotified;
+        // Per-pid QoS session membership (0 = detached, 1/2/3 = session priority).
+        // QoS membership is a per-pid property, unlike the per-attribution notify state:
+        // it is re-derived after every recompute so that a partial removal or a
+        // stop->recover cycle can never silently drop the pid's boost.
+        int32_t qosPriority = 0;
     };
 
     static int32_t MergeLevel(const PidEntry &entry);
@@ -101,6 +106,7 @@ private:
     void RecomputePidLocked(pid_t pid);
     void ReconcileNotifiedControlsLocked(PidEntry &entry, int32_t merged, bool hasVirtual, bool hasOther);
     void StartSelectedControlsLocked(PidEntry &entry, int32_t merged, bool hasVirtual, bool hasOther);
+    void ReconcileQosSessionLocked(PidEntry &entry, pid_t pid, int32_t merged);
     void RemoveAttributionsFromPidLocked(pid_t pid, PidEntry &entry, const std::string &taskId,
         const std::set<AttributionId> &removedIds, std::set<pid_t> &affectedPids);
     void RemoveTaskFromIndexLocked(const std::string &taskId, const std::set<pid_t> &affectedPids);

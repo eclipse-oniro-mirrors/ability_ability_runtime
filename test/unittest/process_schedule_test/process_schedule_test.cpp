@@ -272,31 +272,33 @@ HWTEST_F(ProcessScheduleTest, ProcessSchedule_QosGlobalSessionLifecycle_0100, Te
     ASSERT_EQ(client.removePids.size(), static_cast<size_t>(2));
     EXPECT_EQ(client.removePids[1], TEST_PID_B);
     ASSERT_EQ(client.addCalls.size(), static_cast<size_t>(2));
-    EXPECT_EQ(client.addCalls[1], std::make_pair(3, TEST_PID_B));
+    // LOW maps to session priority 1, not 3.
+    EXPECT_EQ(client.addCalls[1], std::make_pair(1, TEST_PID_B));
 
+    // Only TEST_TASK_HIGH's pid (PID_A) is re-judged; PID_B belongs to TEST_TASK_LOW.
     sched.OnTaskLevelChanged(TEST_TASK_HIGH, TASK_PRIORITY_MEDIUM);
-    ASSERT_EQ(client.removePids.size(), static_cast<size_t>(4));
-    ASSERT_EQ(client.addCalls.size(), static_cast<size_t>(4));
+    ASSERT_EQ(client.removePids.size(), static_cast<size_t>(3));
+    ASSERT_EQ(client.addCalls.size(), static_cast<size_t>(3));
     EXPECT_EQ(client.removePids[2], TEST_PID_A);
-    EXPECT_EQ(client.removePids[3], TEST_PID_B);
     EXPECT_EQ(client.addCalls[2], std::make_pair(2, TEST_PID_A));
-    EXPECT_EQ(client.addCalls[3], std::make_pair(2, TEST_PID_B));
 
     auto sameLevel = MakeInfo(TEST_TASK_HIGH, TASK_PRIORITY_MEDIUM, TEST_PID_A,
         AttributionTool::CLI, TEST_ID_1);
     sched.NotifyControlLocked(sameLevel, TASK_PRIORITY_MEDIUM, TASK_PRIORITY_MEDIUM,
         ScheduleControlScenario::SELECTION_RECOVERED);
-    EXPECT_EQ(client.removePids.size(), static_cast<size_t>(4));
-    EXPECT_EQ(client.addCalls.size(), static_cast<size_t>(4));
+    // NotifyControlLocked no longer touches QoS membership directly; the per-pid
+    // reconciliation in RecomputePidLocked owns session attach/detach.
+    EXPECT_EQ(client.removePids.size(), static_cast<size_t>(3));
+    EXPECT_EQ(client.addCalls.size(), static_cast<size_t>(3));
 
     sched.OnAttributionRemoved(TEST_TASK_LOW, TEST_ID_2);
-    ASSERT_EQ(client.removePids.size(), static_cast<size_t>(5));
-    EXPECT_EQ(client.removePids[4], TEST_PID_B);
-    EXPECT_EQ(client.addCalls.size(), static_cast<size_t>(4));
+    ASSERT_EQ(client.removePids.size(), static_cast<size_t>(4));
+    EXPECT_EQ(client.removePids[3], TEST_PID_B);
+    EXPECT_EQ(client.addCalls.size(), static_cast<size_t>(3));
     sched.OnProcessDied(TEST_PID_A);
-    ASSERT_EQ(client.removePids.size(), static_cast<size_t>(6));
-    EXPECT_EQ(client.removePids[5], TEST_PID_A);
-    EXPECT_EQ(client.addCalls.size(), static_cast<size_t>(4));
+    ASSERT_EQ(client.removePids.size(), static_cast<size_t>(5));
+    EXPECT_EQ(client.removePids[4], TEST_PID_A);
+    EXPECT_EQ(client.addCalls.size(), static_cast<size_t>(3));
     EXPECT_EQ(client.createCallCount, 3);
     EXPECT_EQ(client.setCalls.size(), static_cast<size_t>(3));
 }
@@ -762,6 +764,80 @@ HWTEST_F(ProcessScheduleTest, ProcessSchedule_DumpScheduleDeduplicatesAndSortsTa
     std::string expected = "pid " + std::to_string(TEST_PID_A) + " -> tasks [" +
         TEST_TASK_HIGH + " " + TEST_TASK_MEDIUM + "] effectiveLevel [HIGH(300)]";
     EXPECT_NE(dump.find(expected), std::string::npos);
+}
+
+/**
+ * @tc.name: ProcessSchedule_OtherToolRecoveryReattachesQos_0100
+ * @tc.desc: CC-001: after an other-tool veto ends the control (and detaches the pid
+ *           from its QoS session), removing the veto at the SAME merged level must
+ *           re-attach the pid. The per-pid reconciliation owns membership, so the
+ *           recovery is not skipped by an unchanged-level guard.
+ */
+HWTEST_F(ProcessScheduleTest, ProcessSchedule_OtherToolRecoveryReattachesQos_0100, TestSize.Level1)
+{
+    auto &sched = ProcessSchedule::GetInstance();
+    auto &client = ConcurrentTask::ConcurrentTaskClient::GetInstance();
+    const auto &rssEvents = ResSchedUtil::GetInstance().events;
+
+    // Start a CLI control at MEDIUM (priority 2).
+    sched.OnAttributionAdded(MakeInfo(TEST_TASK_HIGH, TASK_PRIORITY_MEDIUM, TEST_PID_A,
+        AttributionTool::CLI, TEST_ID_1));
+    ASSERT_EQ(client.addCalls.size(), static_cast<size_t>(1));
+    EXPECT_EQ(client.addCalls[0], std::make_pair(2, TEST_PID_A));
+    EXPECT_EQ(sched.pidEntries_[TEST_PID_A].qosPriority, 2);
+
+    // An other-tool attribution vetoes the control: END detaches the pid.
+    sched.OnAttributionAdded(MakeInfo(TEST_TASK_LOW, TASK_PRIORITY_LOW, TEST_PID_A,
+        AttributionTool::INSIGHT, TEST_ID_2));
+    EXPECT_FALSE(sched.pidEntries_[TEST_PID_A].lastNotified[TEST_ID_1].started);
+    EXPECT_EQ(sched.pidEntries_[TEST_PID_A].qosPriority, 0);
+
+    // Removing the veto recovers the CLI control at the SAME level: the pid must be
+    // re-attached (this was skipped by the old unchanged-level early return).
+    sched.OnAttributionRemoved(TEST_TASK_LOW, TEST_ID_2);
+    EXPECT_TRUE(sched.pidEntries_[TEST_PID_A].lastNotified[TEST_ID_1].started);
+    EXPECT_EQ(sched.pidEntries_[TEST_PID_A].qosPriority, 2);
+    ASSERT_EQ(client.addCalls.size(), static_cast<size_t>(2));
+    EXPECT_EQ(client.addCalls[1], std::make_pair(2, TEST_PID_A));
+    // RSS also sees the recovery event.
+    EXPECT_EQ(rssEvents.back().type, 2);
+}
+
+/**
+ * @tc.name: ProcessSchedule_PartialRemovalKeepsSurvivorQos_0100
+ * @tc.desc: CC-002: two selected CLI attributions on one pid at the same merged level.
+ *           Removing one must NOT detach the pid from the QoS session while the
+ *           surviving attribution is still active.
+ */
+HWTEST_F(ProcessScheduleTest, ProcessSchedule_PartialRemovalKeepsSurvivorQos_0100, TestSize.Level1)
+{
+    auto &sched = ProcessSchedule::GetInstance();
+    auto &client = ConcurrentTask::ConcurrentTaskClient::GetInstance();
+
+    sched.OnAttributionAdded(MakeInfo(TEST_TASK_HIGH, TASK_PRIORITY_MEDIUM, TEST_PID_A,
+        AttributionTool::CLI, TEST_ID_1));
+    sched.OnAttributionAdded(MakeInfo(TEST_TASK_LOW, TASK_PRIORITY_MEDIUM, TEST_PID_A,
+        AttributionTool::CLI, TEST_ID_2));
+    EXPECT_TRUE(sched.pidEntries_[TEST_PID_A].lastNotified[TEST_ID_1].started);
+    EXPECT_TRUE(sched.pidEntries_[TEST_PID_A].lastNotified[TEST_ID_2].started);
+    EXPECT_EQ(sched.pidEntries_[TEST_PID_A].qosPriority, 2);
+    size_t removesBefore = client.removePids.size();
+    size_t addsBefore = client.addCalls.size();
+
+    // Remove one attribution at the SAME merged level: the survivor stays started and
+    // the pid must remain attached (no spurious detach, no redundant re-attach).
+    sched.OnAttributionRemoved(TEST_TASK_HIGH, TEST_ID_1);
+    EXPECT_EQ(sched.pidEntries_[TEST_PID_A].attributions.count(TEST_ID_1), 0);
+    EXPECT_TRUE(sched.pidEntries_[TEST_PID_A].lastNotified[TEST_ID_2].started);
+    EXPECT_EQ(sched.pidEntries_[TEST_PID_A].qosPriority, 2);
+    EXPECT_EQ(client.removePids.size(), removesBefore);
+    EXPECT_EQ(client.addCalls.size(), addsBefore);
+
+    // Removing the last attribution finally detaches the pid.
+    sched.OnAttributionRemoved(TEST_TASK_LOW, TEST_ID_2);
+    EXPECT_EQ(sched.pidEntries_.count(TEST_PID_A), 0);
+    EXPECT_EQ(client.removePids.size(), removesBefore + 1);
+    EXPECT_EQ(client.removePids.back(), TEST_PID_A);
 }
 }  // namespace AppExecFwk
 }  // namespace OHOS

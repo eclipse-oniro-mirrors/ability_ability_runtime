@@ -234,6 +234,11 @@ void ProcessSchedule::OnProcessDied(pid_t pid)
                 ScheduleControlScenario::PROCESS_DIED);
         }
     }
+    // Detach the pid from its QoS session before the entry (and its qosPriority
+    // bookkeeping) is destroyed; END notifications no longer touch QoS membership.
+    if (entryIt->second.qosPriority > 0) {
+        ConcurrentTask::ConcurrentTaskClient::GetInstance().RemoveProcessFromSession(pid);
+    }
     for (auto taskIt = taskToPids_.begin(); taskIt != taskToPids_.end();) {
         taskIt->second.erase(pid);
         if (taskIt->second.empty()) {
@@ -351,6 +356,7 @@ void ProcessSchedule::RecomputePidLocked(pid_t pid)
     ReconcileNotifiedControlsLocked(entry, merged, hasVirtual, hasOther);
     StartSelectedControlsLocked(entry, merged, hasVirtual, hasOther);
     entry.level = merged;
+    ReconcileQosSessionLocked(entry, pid, merged);
 }
 
 int32_t ProcessSchedule::ConvertEffectiveLevelToPriority(int32_t effectiveLevel)
@@ -393,7 +399,6 @@ void ProcessSchedule::NotifyControlLocked(ScheduleAttributionInfo info, int32_t 
     int32_t lastEffectiveLevel, ScheduleControlScenario scenario, bool notifyMemStart)
 {
     info.scenario = scenario;
-    auto &qosClient = ConcurrentTask::ConcurrentTaskClient::GetInstance();
     if (scenario == ScheduleControlScenario::OTHER_TOOL_MIXED ||
         scenario == ScheduleControlScenario::UNSELECTED ||
         scenario == ScheduleControlScenario::ATTRIBUTION_REMOVED ||
@@ -407,7 +412,9 @@ void ProcessSchedule::NotifyControlLocked(ScheduleAttributionInfo info, int32_t 
             TaskPriorityToString(effectiveLevel), lastEffectiveLevel, AttributionToolToString(info.record.tool));
         NotifyMemMgrLifecycle(info, false);
         NotifyRSSLifecycle(info, 0);
-        qosClient.RemoveProcessFromSession(info.record.pid);
+        // QoS session membership is per-pid and owned by ReconcileQosSessionLocked:
+        // an END for one attribution must not detach the pid while other selected
+        // attributions remain, and a later recovery must be able to re-attach it.
         return;
     }
     TAG_LOGD(AAFwkTag::APPMGR,
@@ -415,7 +422,6 @@ void ProcessSchedule::NotifyControlLocked(ScheduleAttributionInfo info, int32_t 
         "uid: %{public}d, effectiveLevel: %{public}s, lastEffectiveLevel: %{public}d, strategyTool: %{public}s",
         info.creatorPid, info.creatorUid, info.record.pid, info.record.uid,
         TaskPriorityToString(effectiveLevel), lastEffectiveLevel, AttributionToolToString(info.record.tool));
-    EnsureQosSessionsLocked();
     int32_t priority = ConvertEffectiveLevelToPriority(effectiveLevel);
     if (priority < 0) {
         TAG_LOGW(AAFwkTag::APPMGR, "invalid external priority, effectiveLevel: %{public}d", effectiveLevel);
@@ -425,17 +431,47 @@ void ProcessSchedule::NotifyControlLocked(ScheduleAttributionInfo info, int32_t 
         NotifyMemMgrLifecycle(info, true);
     }
     NotifyRSSLifecycle(info, priority);
-    if (effectiveLevel == lastEffectiveLevel) {
+    // QoS session membership is reconciled per pid in ReconcileQosSessionLocked.
+}
+
+void ProcessSchedule::ReconcileQosSessionLocked(PidEntry &entry, pid_t pid, int32_t merged)
+{
+    bool anyStarted = false;
+    for (const auto &item : entry.lastNotified) {
+        if (item.second.started) {
+            anyStarted = true;
+            break;
+        }
+    }
+    int32_t targetPriority = 0;
+    if (anyStarted) {
+        targetPriority = ConvertEffectiveLevelToPriority(merged);
+        if (targetPriority < 0) {
+            TAG_LOGW(AAFwkTag::APPMGR, "invalid merged level for qos, pid: %{public}d, level: %{public}d",
+                pid, merged);
+            targetPriority = 0;
+        }
+    }
+    if (targetPriority == entry.qosPriority) {
         return;
     }
-    qosClient.RemoveProcessFromSession(info.record.pid);
-    int32_t sessionId = qosSessionIds_[static_cast<size_t>(priority - 1)];
-    int32_t addResult = qosClient.AddProcessToSession(sessionId, info.record.pid);
-    if (addResult != 0) {
-        TAG_LOGW(AAFwkTag::APPMGR,
-            "add process to qos session failed, sessionId: %{public}d, pid: %{public}d, result: %{public}d",
-            sessionId, info.record.pid, addResult);
+    auto &qosClient = ConcurrentTask::ConcurrentTaskClient::GetInstance();
+    // Detach before every (re-)attach and on final stop: covers session switch and
+    // defensively cleans any stale membership left by a qos_manager restart.
+    if (entry.qosPriority > 0 || targetPriority > 0) {
+        qosClient.RemoveProcessFromSession(pid);
     }
+    if (targetPriority > 0) {
+        EnsureQosSessionsLocked();
+        int32_t sessionId = qosSessionIds_[static_cast<size_t>(targetPriority - 1)];
+        int32_t addResult = qosClient.AddProcessToSession(sessionId, pid);
+        if (addResult != 0) {
+            TAG_LOGW(AAFwkTag::APPMGR,
+                "add process to qos session failed, sessionId: %{public}d, pid: %{public}d, result: %{public}d",
+                sessionId, pid, addResult);
+        }
+    }
+    entry.qosPriority = targetPriority;
 }
 
 void ProcessSchedule::CleanupPidIfEmptyLocked(pid_t pid)
@@ -449,6 +485,11 @@ void ProcessSchedule::CleanupPidIfEmptyLocked(pid_t pid)
         anyStarted = anyStarted || item.second.started;
     }
     if (entryIt->second.attributions.empty() && !anyStarted) {
+        // Defensive: ReconcileQosSessionLocked normally already detached the pid when
+        // the last started attribution stopped; never leak a session membership.
+        if (entryIt->second.qosPriority > 0) {
+            ConcurrentTask::ConcurrentTaskClient::GetInstance().RemoveProcessFromSession(pid);
+        }
         pidEntries_.erase(entryIt);
     }
 }
