@@ -835,11 +835,10 @@ void UIExtensionAbilityManager::DoForegroundUIExtension(std::shared_ptr<BaseExte
     CHECK_POINTER(abilityRequest.sessionInfo);
 
     auto abilitystateStr = abilityRecord->ConvertAbilityState(abilityRecord->GetAbilityState());
-    TAG_LOGI(AAFwkTag::ABILITYMGR,
-        "foreground ability: %{public}s/%{public}s, persistentId: %{public}d, abilityState: %{public}s",
-        abilityRecord->GetInfoBundleName().c_str(),
-        abilityRecord->GetInfoAbilityName().c_str(),
-        abilityRequest.sessionInfo->persistentId, abilitystateStr.c_str());
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "foreground ability: %{public}s/%{public}s, persistentId: %{public}d, "
+        "abilityState: %{public}s", abilityRecord->GetInfoBundleName().c_str(),
+        abilityRecord->GetInfoAbilityName().c_str(), abilityRequest.sessionInfo->persistentId,
+        abilitystateStr.c_str());
 
     if (abilityRecord->IsReady() && !abilityRecord->IsAbilityState(AbilityState::INACTIVATING) &&
         !abilityRecord->IsAbilityState(AbilityState::FOREGROUNDING) &&
@@ -848,9 +847,8 @@ void UIExtensionAbilityManager::DoForegroundUIExtension(std::shared_ptr<BaseExte
         if (abilityRecord->IsAbilityState(AbilityState::FOREGROUND)) {
             abilityRecord->SetWant(abilityRequest.want);
             TAG_LOGI(AAFwkTag::UI_EXT, "foreground command issued, persistentId: %{public}d, "
-                "hostWindowId: %{public}u, realHostWindowId: %{public}d",
-                abilityRequest.sessionInfo->persistentId, abilityRequest.sessionInfo->hostWindowId,
-                abilityRequest.sessionInfo->realHostWindowId);
+                "hostWindowId: %{public}u, realHostWindowId: %{public}d", abilityRequest.sessionInfo->persistentId,
+                abilityRequest.sessionInfo->hostWindowId, abilityRequest.sessionInfo->realHostWindowId);
             CommandAbilityWindow(abilityRecord, abilityRequest.sessionInfo, WIN_CMD_FOREGROUND);
             return;
         } else {
@@ -866,9 +864,8 @@ void UIExtensionAbilityManager::DoForegroundUIExtension(std::shared_ptr<BaseExte
             }
             abilityRecord->SetWant(abilityRequest.want);
             abilityRecord->PostUIExtensionAbilityTimeoutTask(AbilityManagerService::FOREGROUND_TIMEOUT_MSG);
-            TAG_LOGI(AAFwkTag::UI_EXT, "move extension to foreground, persistentId: %{public}d, "
-                "hostWindowId: %{public}u", abilityRequest.sessionInfo->persistentId,
-                abilityRequest.sessionInfo->hostWindowId);
+            TAG_LOGI(AAFwkTag::UI_EXT, "move to foreground, persistentId: %{public}d, hostWindowId: %{public}u",
+                abilityRequest.sessionInfo->persistentId, abilityRequest.sessionInfo->hostWindowId);
             DelayedSingleton<AppScheduler>::GetInstance()->MoveToForeground(abilityRecord->GetToken());
 
             if (!abilityRecord->IsConnectionReported() && ForegroundAppConnectionManager::IsForegroundAppConnection(
