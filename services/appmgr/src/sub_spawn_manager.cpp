@@ -311,8 +311,6 @@ void SubSpawnManager::OnSubSpawnExited(pid_t subSpawnPid)
         std::lock_guard<std::mutex> lock(mutex_);
         auto pidIt = pidToRecordMap_.find(subSpawnPid);
         if (pidIt == pidToRecordMap_.end()) {
-            // Our own idle reclaim erases the record before the kill lands, so this
-            // event finding no record is the normal path, not a warning.
             TAG_LOGD(AAFwkTag::APPMGR, "unknown subspawn pid:%{public}d", subSpawnPid);
             return;
         }
@@ -322,8 +320,6 @@ void SubSpawnManager::OnSubSpawnExited(pid_t subSpawnPid)
         }
         uid = record->GetUid();
         killReason = record->GetKillReason();
-        // Drop the pending idle task with the record: a stale task left behind
-        // would fire on the next record recreated for this uid.
         CancelIdleTimer(record);
         pidToRecordMap_.erase(pidIt);
         subSpawnMap_.erase(uid);
