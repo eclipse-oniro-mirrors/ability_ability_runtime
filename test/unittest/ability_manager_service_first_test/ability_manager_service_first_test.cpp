@@ -3551,9 +3551,9 @@ HWTEST_F(AbilityManagerServiceFirstTest, KillBundleWithReason_0300, TestSize.Lev
 
 /*
  * Feature: AbilityManagerService
- * Function: KillAppWithReason
+ * Function: RecordAppWithReason
  * SubFunction: NA
- * FunctionPoints: AbilityManagerService KillAppWithReason
+ * FunctionPoints: SA/Shell call keeps the input pid, invalid exit reason -> ERR_INVALID_VALUE
  */
 HWTEST_F(AbilityManagerServiceFirstTest, RecordAppWithReason_0100, TestSize.Level1)
 {
@@ -3571,9 +3571,9 @@ HWTEST_F(AbilityManagerServiceFirstTest, RecordAppWithReason_0100, TestSize.Leve
 
 /*
  * Feature: AbilityManagerService
- * Function: KillAppWithReason
+ * Function: RecordAppWithReason
  * SubFunction: NA
- * FunctionPoints: AbilityManagerService KillAppWithReason
+ * FunctionPoints: SA/Shell call with NO_PID, invalid exit reason -> ERR_INVALID_VALUE
  */
 HWTEST_F(AbilityManagerServiceFirstTest, RecordAppWithReason_0200, TestSize.Level1)
 {
@@ -3588,6 +3588,28 @@ HWTEST_F(AbilityManagerServiceFirstTest, RecordAppWithReason_0200, TestSize.Leve
     auto res = abilityMs->RecordAppWithReason(pid, uid, exitReason);
     EXPECT_EQ(res, ERR_INVALID_VALUE);
     MyFlag::flag_ = 0;
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: RecordAppWithReason
+ * SubFunction: NA
+ * FunctionPoints: non-SA uid match -> ERR_INVALID_VALUE; uid mismatch -> ERR_PERMISSION_DENIED
+ */
+HWTEST_F(AbilityManagerServiceFirstTest, RecordAppWithReason_0300, TestSize.Level1)
+{
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    EXPECT_NE(abilityMs, nullptr);
+    MyFlag::flag_ = 0;
+    ExitReasonCompability exitReason;
+    abilityMs->appExitReasonHelper_ = std::make_shared<AppExitReasonHelper>(nullptr);
+    int32_t pid = IPCSkeleton::GetCallingPid();
+    int32_t uid = IPCSkeleton::GetCallingUid();
+    auto res = abilityMs->RecordAppWithReason(pid, uid, exitReason);
+    EXPECT_EQ(res, ERR_INVALID_VALUE);
+    uid += 1;
+    res = abilityMs->RecordAppWithReason(pid, uid, exitReason);
+    EXPECT_EQ(res, ERR_PERMISSION_DENIED);
 }
 
 /*

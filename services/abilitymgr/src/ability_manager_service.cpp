@@ -4338,19 +4338,23 @@ int32_t AbilityManagerService::RecordAppWithReason(
     if (callerPid == getpid() || callerPid <= 0) {
         callerPid = DEFAULT_INVAL_VALUE;
     }
-    if (!SupportSystemAbilityPermission::IsSupportSaKillPermission() &&
-        !AAFwk::PermissionVerification::GetInstance()->IsShellCall() &&
-        IPCSkeleton::GetCallingUid() != uid) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "permission verify failed");
-        return ERR_PERMISSION_DENIED;
+    bool isSaOrShellCall = SupportSystemAbilityPermission::IsSupportSaKillPermission() ||
+        AAFwk::PermissionVerification::GetInstance()->IsShellCall();
+    int32_t recordPid = pid;
+    if (!isSaOrShellCall) {
+        if (uid != IPCSkeleton::GetCallingUid()) {
+            TAG_LOGE(AAFwkTag::ABILITYMGR, "permission verify failed");
+            return ERR_PERMISSION_DENIED;
+        }
+        recordPid = IPCSkeleton::GetCallingPid();
     }
     CHECK_POINTER_AND_RETURN(appExitReasonHelper_, ERR_NULL_APP_EXIT_REASON_HELPER);
     if (!IsExitReasonValid(exitReason)) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "exit reason is invalid");
-        appExitReasonHelper_->RecordInvalidKillId(pid, exitReason, "", 0, callerPid);
+        appExitReasonHelper_->RecordInvalidKillId(recordPid, exitReason, "", 0, callerPid);
         return ERR_INVALID_VALUE;
     }
-    return appExitReasonHelper_->RecordAppWithReason(pid, uid, exitReason, callerPid);
+    return appExitReasonHelper_->RecordAppWithReason(recordPid, uid, exitReason, callerPid);
 }
 
 int32_t AbilityManagerService::RecordAppWithReasonByUserId(int32_t userId,
