@@ -31,6 +31,7 @@
 #include "app_scheduler.h"
 #include "errors.h"
 #include "extension_record.h"
+#include "ui_extension_record.h"
 #include "ipc_skeleton.h"
 #include "iremote_object.h"
 #include "message_option.h"
@@ -51,6 +52,80 @@ sptr<SessionInfo> MockSessionInfo(int32_t persistentId)
         sessionInfo->persistentId = persistentId;
     }
     return sessionInfo;
+}
+
+constexpr int32_t LOCK_PERSISTENT_ID = 10;
+constexpr int32_t LOCK_RECORD_ID = 5;
+constexpr uint64_t LOCK_COMPONENT_ID = 100;
+const std::string LOCK_HOST_BUNDLE = "com.example.locktest";
+
+std::shared_ptr<AbilityRecord> MakeLockHostRecord(const std::string &name)
+{
+    AbilityRequest request;
+    request.appInfo.bundleName = LOCK_HOST_BUNDLE;
+    request.abilityInfo.bundleName = LOCK_HOST_BUNDLE;
+    request.abilityInfo.name = name;
+    request.abilityInfo.type = AppExecFwk::AbilityType::PAGE;
+    request.abilityInfo.applicationInfo.bundleName = LOCK_HOST_BUNDLE;
+    return AbilityRecord::CreateAbilityRecord(request);
+}
+
+struct HostCacheLockFixture {
+    std::shared_ptr<UIExtensionAbilityManager> manager;
+    AbilityRuntime::ExtensionRecordManager *recordMgr = nullptr;
+    std::shared_ptr<BaseExtensionRecord> record;
+    std::shared_ptr<AbilityRuntime::UIExtensionRecord> wrapper;
+    std::shared_ptr<AbilityRecord> hostA;
+    std::shared_ptr<AbilityRecord> hostB;
+};
+
+HostCacheLockFixture MakeHostCacheLockFixture()
+{
+    HostCacheLockFixture fix;
+    fix.manager = std::make_shared<UIExtensionAbilityManager>(0);
+    auto taskHandler = AppExecFwk::MockTaskHandlerWrap::CreateQueueHandler("HostCacheLockFixture");
+    fix.manager->SetTaskHandler(taskHandler);
+    fix.recordMgr = fix.manager->uiExtensionAbilityRecordMgr_.get();
+
+    AbilityRequest initial;
+    initial.appInfo.bundleName = LOCK_HOST_BUNDLE;
+    initial.abilityInfo.bundleName = LOCK_HOST_BUNDLE;
+    initial.abilityInfo.name = "ExtAbility";
+    initial.abilityInfo.type = AppExecFwk::AbilityType::EXTENSION;
+    auto session = sptr<SessionInfo>::MakeSptr();
+    session->uiExtensionComponentId = LOCK_COMPONENT_ID;
+    session->persistentId = LOCK_PERSISTENT_ID;
+    initial.sessionInfo = session;
+    fix.record = BaseExtensionRecord::CreateBaseExtensionRecord(initial);
+    fix.record->SetSessionInfo(session);
+    fix.record->SetUIExtensionAbilityId(LOCK_RECORD_ID);
+    fix.wrapper = std::make_shared<AbilityRuntime::UIExtensionRecord>(fix.record);
+    fix.wrapper->hostBundleName_ = LOCK_HOST_BUNDLE;
+    fix.recordMgr->AddExtensionRecord(LOCK_RECORD_ID, fix.wrapper);
+    fix.hostA = MakeLockHostRecord("HostAbilityA");
+    fix.hostB = MakeLockHostRecord("HostAbilityB");
+    return fix;
+}
+
+AbilityRequest MakeLockedMigrationRequest(const HostCacheLockFixture &fix, bool withCredential)
+{
+    AbilityRequest request;
+    request.appInfo.bundleName = LOCK_HOST_BUNDLE;
+    request.abilityInfo.bundleName = LOCK_HOST_BUNDLE;
+    request.abilityInfo.name = "ExtAbility";
+    request.abilityInfo.type = AppExecFwk::AbilityType::EXTENSION;
+    request.abilityInfo.extensionAbilityType = AppExecFwk::ExtensionAbilityType::SYS_COMMON_UI;
+    request.callerToken = fix.hostB->GetToken();
+    auto session = sptr<SessionInfo>::MakeSptr();
+    session->uiExtensionComponentId = LOCK_COMPONENT_ID;
+    session->persistentId = LOCK_PERSISTENT_ID;
+    session->callerToken = fix.hostB->GetToken();
+    if (withCredential) {
+        session->originalCallerInfo.callerToken = fix.hostA->GetToken();
+        session->originalCallerInfo.persistentId = LOCK_PERSISTENT_ID;
+    }
+    request.sessionInfo = session;
+    return request;
 }
 }
 
@@ -693,6 +768,54 @@ HWTEST_F(UIExtensionAbilityManagerThirdTest, BackgroundAbilityWindowLocked_NoRec
     ASSERT_NE(currentSessionInfo, nullptr);
     EXPECT_EQ(currentSessionInfo.GetRefPtr(), originalSessionInfo.GetRefPtr());
     EXPECT_EQ(currentSessionInfo->hostWindowId, 7);
+}
+
+/**
+ * @tc.name: StartAbilityLockedMigrationClearsHostCaches_0100
+ * @tc.desc: A migration request clears the cached root host and focused caller tokens and
+ *           stores a stripped session info carrying the new host token.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIExtensionAbilityManagerThirdTest, StartAbilityLockedMigrationClearsHostCaches_0100,
+    TestSize.Level1)
+{
+    auto fix = MakeHostCacheLockFixture();
+    sptr<IRemoteObject> cachedRoot = fix.hostA->GetToken();
+    fix.wrapper->SetRootCallerToken(cachedRoot);
+    sptr<IRemoteObject> cachedFocused = fix.hostA->GetToken();
+    fix.wrapper->SetFocusedCallerToken(cachedFocused);
+    EXPECT_EQ(fix.hostA->GetToken().GetRefPtr(), fix.wrapper->GetRootCallerToken().GetRefPtr());
+
+    auto request = MakeLockedMigrationRequest(fix, true);
+    EXPECT_EQ(ERR_OK, fix.manager->StartAbilityLocked(request));
+
+    EXPECT_EQ(nullptr, fix.wrapper->GetRootCallerToken().GetRefPtr());
+    EXPECT_EQ(nullptr, fix.wrapper->GetFocusedCallerToken().GetRefPtr());
+    auto latest = fix.record->GetSessionInfo();
+    ASSERT_NE(latest, nullptr);
+    EXPECT_EQ(fix.hostB->GetToken().GetRefPtr(), latest->callerToken.GetRefPtr());
+    EXPECT_EQ(nullptr, latest->originalCallerInfo.callerToken.GetRefPtr());
+}
+
+/**
+ * @tc.name: StartAbilityLockedOrdinaryKeepsHostCaches_0100
+ * @tc.desc: An ordinary request without migration credential keeps the cached host tokens.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIExtensionAbilityManagerThirdTest, StartAbilityLockedOrdinaryKeepsHostCaches_0100,
+    TestSize.Level1)
+{
+    auto fix = MakeHostCacheLockFixture();
+    sptr<IRemoteObject> cachedRoot = fix.hostA->GetToken();
+    fix.wrapper->SetRootCallerToken(cachedRoot);
+    sptr<IRemoteObject> cachedFocused = fix.hostA->GetToken();
+    fix.wrapper->SetFocusedCallerToken(cachedFocused);
+
+    auto request = MakeLockedMigrationRequest(fix, false);
+    EXPECT_EQ(ERR_OK, fix.manager->StartAbilityLocked(request));
+
+    EXPECT_EQ(fix.hostA->GetToken().GetRefPtr(), fix.wrapper->GetRootCallerToken().GetRefPtr());
+    EXPECT_EQ(fix.hostA->GetToken().GetRefPtr(), fix.wrapper->GetFocusedCallerToken().GetRefPtr());
 }
 
 }  // namespace AAFwk
