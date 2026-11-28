@@ -1462,7 +1462,6 @@ private:
     std::shared_ptr<StartupTaskData> startupTaskData_ = nullptr;
     std::weak_ptr<AppMgrServiceInner> appMgrServiceInner_;
     std::weak_ptr<AppRunningRecord> parentAppRecord_;
-    mutable ffrt::mutex parentAppRecordLock_;
     sptr<AppDeathRecipient> appDeathRecipient_ = nullptr;
     sptr<IRemoteObject> browserHost_;
     mutable ffrt::mutex browserHostLock_;

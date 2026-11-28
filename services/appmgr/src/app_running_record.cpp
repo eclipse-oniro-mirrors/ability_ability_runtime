@@ -2509,13 +2509,11 @@ void AppRunningRecord::ClearChildAppRecordMap()
 
 void AppRunningRecord::SetParentAppRecord(std::shared_ptr<AppRunningRecord> appRecord)
 {
-    std::lock_guard<ffrt::mutex> lock(parentAppRecordLock_);
     parentAppRecord_ = appRecord;
 }
 
 std::shared_ptr<AppRunningRecord> AppRunningRecord::GetParentAppRecord()
 {
-    std::lock_guard<ffrt::mutex> lock(parentAppRecordLock_);
     return parentAppRecord_.lock();
 }
 
