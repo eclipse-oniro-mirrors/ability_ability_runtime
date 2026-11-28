@@ -229,6 +229,13 @@ int32_t ExtensionRecordManager::GetOrCreateExtensionRecord(const AAFwk::AbilityR
         if (isMigration && !ValidateMigrationUpdateAgainstRecord(abilityRecord, abilityRequest.sessionInfo)) {
             return ERR_INVALID_VALUE;
         }
+        if (isMigration) {
+            TAG_LOGI(AAFwkTag::ABILITYMGR,
+                "migration update accepted, reuse record, extensionRecordId: %{public}d, "
+                "persistentId: %{public}d, componentId: %{public}" PRIu64,
+                abilityRecord->GetUIExtensionAbilityId(), abilityRequest.sessionInfo->persistentId,
+                abilityRequest.sessionInfo->uiExtensionComponentId);
+        }
         isLoaded = true;
         return ERR_OK;
     }
@@ -362,6 +369,10 @@ void ExtensionRecordManager::ClearHostCallerCaches(
     if (it != extensionRecords_.end() && it->second != nullptr) {
         it->second->ClearRootCallerToken();
         it->second->ClearFocusedCallerToken();
+        TAG_LOGI(AAFwkTag::ABILITYMGR, "migration host caches cleared, extensionRecordId: %{public}d",
+            extensionRecordId);
+    } else {
+        TAG_LOGW(AAFwkTag::ABILITYMGR, "host caches not found, extensionRecordId: %{public}d", extensionRecordId);
     }
 }
 

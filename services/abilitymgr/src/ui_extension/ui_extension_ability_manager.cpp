@@ -847,6 +847,10 @@ void UIExtensionAbilityManager::DoForegroundUIExtension(std::shared_ptr<BaseExte
         abilityRecord->IsAbilityWindowReady()) {
         if (abilityRecord->IsAbilityState(AbilityState::FOREGROUND)) {
             abilityRecord->SetWant(abilityRequest.want);
+            TAG_LOGI(AAFwkTag::UI_EXT, "foreground command issued, persistentId: %{public}d, "
+                "hostWindowId: %{public}u, realHostWindowId: %{public}d",
+                abilityRequest.sessionInfo->persistentId, abilityRequest.sessionInfo->hostWindowId,
+                abilityRequest.sessionInfo->realHostWindowId);
             CommandAbilityWindow(abilityRecord, abilityRequest.sessionInfo, WIN_CMD_FOREGROUND);
             return;
         } else {
@@ -862,6 +866,9 @@ void UIExtensionAbilityManager::DoForegroundUIExtension(std::shared_ptr<BaseExte
             }
             abilityRecord->SetWant(abilityRequest.want);
             abilityRecord->PostUIExtensionAbilityTimeoutTask(AbilityManagerService::FOREGROUND_TIMEOUT_MSG);
+            TAG_LOGI(AAFwkTag::UI_EXT, "move extension to foreground, persistentId: %{public}d, "
+                "hostWindowId: %{public}u", abilityRequest.sessionInfo->persistentId,
+                abilityRequest.sessionInfo->hostWindowId);
             DelayedSingleton<AppScheduler>::GetInstance()->MoveToForeground(abilityRecord->GetToken());
 
             if (!abilityRecord->IsConnectionReported() && ForegroundAppConnectionManager::IsForegroundAppConnection(
@@ -872,6 +879,8 @@ void UIExtensionAbilityManager::DoForegroundUIExtension(std::shared_ptr<BaseExte
             return;
         }
     }
+    TAG_LOGI(AAFwkTag::UI_EXT, "extension not ready, enqueue start request, persistentId: %{public}d, "
+        "uri: %{public}s", abilityRequest.sessionInfo->persistentId, abilityRecord->GetURI().c_str());
     EnqueueStartServiceReq(abilityRequest, abilityRecord->GetURI());
 }
 
@@ -965,6 +974,8 @@ void UIExtensionAbilityManager::CompleteStartServiceReq(const std::string &servi
             if (latestSessionInfo != nullptr) {
                 replayRequest.sessionInfo = latestSessionInfo;
             }
+        } else {
+            TAG_LOGW(AAFwkTag::UI_EXT, "replay: live record not found, uri: %{public}s", serviceUri.c_str());
         }
         auto ret = StartAbilityLocked(replayRequest);
         if (ret != ERR_OK) {
