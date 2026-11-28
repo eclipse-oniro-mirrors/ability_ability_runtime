@@ -764,6 +764,9 @@ std::shared_ptr<AppRunningRecord> AppRunningManager::OnRemoteDied(const wptr<IRe
         appRecord = iter->second;
         appRunningRecordMap_.erase(iter);
     }
+    if (appRecord != nullptr && !CheckAppRunningRecordIsExistByUid(appRecord->GetUid())) {
+        SubSpawnManager::GetInstance().OnAppProcessDied(appRecord->GetUid());
+    }
     if (appRecord != nullptr) {
         TaskManagerService::GetInstance().OnProcessDied(appRecord->GetPid(), appRecord->GetUid());
     }
@@ -782,12 +785,6 @@ std::shared_ptr<AppRunningRecord> AppRunningManager::OnRemoteDied(const wptr<IRe
                 appMgrServiceInner->KillProcessByPid(priorityObject->GetPid(), "OnRemoteDied");
             }
             AbilityRuntime::FreezeUtil::GetInstance().DeleteAppLifecycleEvent(priorityObject->GetPid());
-        }
-        if (!CheckAppRunningRecordIsExistByUid(appRecord->GetUid())) {
-            SubSpawnManager::GetInstance().OnAppProcessDied(appRecord->GetUid());
-        } else {
-            TAG_LOGD(AAFwkTag::APPMGR, "keep subspawn, other live process with uid:%{public}d",
-                appRecord->GetUid());
         }
     }
     if (appRecord != nullptr && appRecord->GetPriorityObject() != nullptr) {
@@ -819,6 +816,11 @@ void AppRunningManager::RemoveAppRunningRecordById(const int32_t recordId)
         updateConfigurationDelayedMap_.erase(recordId);
     }
 
+    // the app may have no live process left: release its subspawn
+    if (appRecord != nullptr && !CheckAppRunningRecordIsExistByUid(appRecord->GetUid())) {
+        SubSpawnManager::GetInstance().OnAppProcessDied(appRecord->GetUid());
+    }
+
     if (appRecord != nullptr) {
         TaskManagerService::GetInstance().OnProcessDied(appRecord->GetPid(), appRecord->GetUid());
     }
@@ -833,15 +835,6 @@ void AppRunningManager::RemoveAppRunningRecordById(const int32_t recordId)
         AppNativeSpawnManager::GetInstance().RemoveNativeChildCallbackByPid(appRecord->GetPid());
     }
 
-    // the app may have no live process left: release its subspawn
-    if (appRecord != nullptr) {
-        if (!CheckAppRunningRecordIsExistByUid(appRecord->GetUid())) {
-            SubSpawnManager::GetInstance().OnAppProcessDied(appRecord->GetUid());
-        } else {
-            TAG_LOGD(AAFwkTag::APPMGR, "keep subspawn, other live process with uid:%{public}d",
-                appRecord->GetUid());
-        }
-    }
 }
 
 void AppRunningManager::ClearAppRunningRecordMap()
