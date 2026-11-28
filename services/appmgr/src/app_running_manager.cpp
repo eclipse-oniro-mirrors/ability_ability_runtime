@@ -834,7 +834,6 @@ void AppRunningManager::RemoveAppRunningRecordById(const int32_t recordId)
     if (appRecord != nullptr) {
         AppNativeSpawnManager::GetInstance().RemoveNativeChildCallbackByPid(appRecord->GetPid());
     }
-
 }
 
 void AppRunningManager::ClearAppRunningRecordMap()
