@@ -8773,10 +8773,11 @@ void AppMgrServiceInner::AttachRenderProcess(const pid_t pid, const sptr<IRender
 void AppMgrServiceInner::NotifyBrowserFdToRenderProcess(const std::shared_ptr<AppRunningRecord> &appRecord,
     const std::shared_ptr<RenderRecord> &renderRecord, const sptr<IRenderScheduler> &scheduler)
 {
-    if (appRecord->GetBrowserHost() != nullptr && renderRecord->GetProcessType() == ProcessType::GPU) {
+    auto browserHost = appRecord->GetBrowserHost();
+    if (browserHost != nullptr && renderRecord->GetProcessType() == ProcessType::GPU) {
         TAG_LOGD(AAFwkTag::APPMGR, "GPU has host remote object");
         scheduler->NotifyBrowserFd(renderRecord->GetIpcFd(),
-            renderRecord->GetSharedFd(), renderRecord->GetCrashFd(), appRecord->GetBrowserHost());
+            renderRecord->GetSharedFd(), renderRecord->GetCrashFd(), browserHost);
     } else {
         scheduler->NotifyBrowserFd(renderRecord->GetIpcFd(),
             renderRecord->GetSharedFd(), renderRecord->GetCrashFd(), nullptr);

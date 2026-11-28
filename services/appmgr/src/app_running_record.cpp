@@ -1588,7 +1588,7 @@ bool AppRunningRecord::IsLastPageAbilityRecord(const sptr<IRemoteObject> &token)
 
 void AppRunningRecord::SetTerminating()
 {
-    isTerminating = true;
+    isTerminating.store(true);
     auto prioObject = GetPriorityObject();
     if (prioObject) {
         AbilityRuntime::FreezeUtil::GetInstance().DeleteAppLifecycleEvent(prioObject->GetPid());
@@ -1597,7 +1597,7 @@ void AppRunningRecord::SetTerminating()
 
 bool AppRunningRecord::IsTerminating()
 {
-    return isTerminating;
+    return isTerminating.load();
 }
 
 bool AppRunningRecord::IsKeepAliveApp() const
@@ -3020,11 +3020,13 @@ bool AppRunningRecord::CancelTask(std::string msg)
 
 void AppRunningRecord::SetBrowserHost(sptr<IRemoteObject> browser)
 {
+    std::lock_guard<ffrt::mutex> lock(browserHostLock_);
     browserHost_ = browser;
 }
 
 sptr<IRemoteObject> AppRunningRecord::GetBrowserHost()
 {
+    std::lock_guard<ffrt::mutex> lock(browserHostLock_);
     return browserHost_;
 }
 

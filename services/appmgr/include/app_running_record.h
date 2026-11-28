@@ -1467,6 +1467,7 @@ private:
     std::weak_ptr<AppRunningRecord> parentAppRecord_;
     sptr<AppDeathRecipient> appDeathRecipient_ = nullptr;
     sptr<IRemoteObject> browserHost_;
+    mutable ffrt::mutex browserHostLock_;
 
     // Structs and Optional Types
     AppSpawnStartMsg startMsg_; // render record
@@ -1584,7 +1585,7 @@ private:
     bool isSingleton_ = false;
     bool isStageBasedModel_ = false;
     std::atomic_bool isStrictMode_ = false;
-    bool isTerminating = false;
+    std::atomic<bool> isTerminating = false;
     bool isUnSetPermission_ = false;
     bool isUserRequestCleaning_ = false;
     bool jitEnabled_ = false;

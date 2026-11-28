@@ -3242,7 +3242,7 @@ HWTEST_F(AppMgrServiceInnerSeventhTest, AttachRenderProcess_005, TestSize.Level1
     sptr<IRenderScheduler> renderScheduler = new MyRenderScheduler();
     const pid_t pid = 1;
     appMgrServiceInner->AttachRenderProcess(pid, renderScheduler);
-    EXPECT_EQ(AAFwk::MyStatus::GetInstance().getBrowserHostCall_, 2);
+    EXPECT_EQ(AAFwk::MyStatus::GetInstance().getBrowserHostCall_, 1);
     TAG_LOGI(AAFwkTag::TEST, "AttachRenderProcess_005 end");
 }
 
