@@ -37,7 +37,7 @@
 namespace OHOS {
 namespace AAFwk {
 namespace {
-constexpr const char* ACTION_CHOOSE = "ohos.want.action.select";
+constexpr const char* ACTION_SELECT = "ohos.want.action.select";
 constexpr const char* FOUNDATION_PROCESS_NAME = "foundation";
 }
 int32_t StartOptionsUtils::CheckProcessOptions(const Want &want, const StartOptions &options,
@@ -69,7 +69,7 @@ int32_t StartOptionsUtils::CheckProcessOptionsInner(const Want &want, const Star
         ERR_CAPABILITY_NOT_SUPPORT, "not support process options");
 
     auto element = want.GetElement();
-    CHECK_TRUE_RETURN_RET(element.GetAbilityName().empty() || want.GetActionRef().compare(ACTION_CHOOSE) == 0,
+    CHECK_TRUE_RETURN_RET(element.GetAbilityName().empty() || want.GetActionRef().compare(ACTION_SELECT) == 0,
         ERR_NOT_ALLOW_IMPLICIT_START, "not allow implicit start");
 
     if (PermissionVerification::GetInstance()->CheckSpecificSystemAbilityAccessPermission(FOUNDATION_PROCESS_NAME)
