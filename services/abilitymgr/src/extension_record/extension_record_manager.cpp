@@ -226,13 +226,12 @@ int32_t ExtensionRecordManager::GetOrCreateExtensionRecord(const AAFwk::AbilityR
     bool isMigration = IsMigrationUpdateRequest(abilityRequest.sessionInfo);
     abilityRecord = GetAbilityRecordBySessionInfo(abilityRequest.sessionInfo);
     if (abilityRecord != nullptr) {
-        if (isMigration && !ValidateMigrationUpdateAgainstRecord(abilityRecord, abilityRequest.sessionInfo)) {
-            return ERR_INVALID_VALUE;
-        }
         if (isMigration) {
-            TAG_LOGI(AAFwkTag::ABILITYMGR,
-                "migration update accepted, reuse record, extensionRecordId: %{public}d, "
-                "persistentId: %{public}d, componentId: %{public}" PRIu64,
+            if (!ValidateMigrationUpdateAgainstRecord(abilityRecord, abilityRequest.sessionInfo)) {
+                return ERR_INVALID_VALUE;
+            }
+            TAG_LOGI(AAFwkTag::ABILITYMGR, "migration update accepted, reuse record, "
+                "extensionRecordId: %{public}d, persistentId: %{public}d, componentId: %{public}" PRIu64,
                 abilityRecord->GetUIExtensionAbilityId(), abilityRequest.sessionInfo->persistentId,
                 abilityRequest.sessionInfo->uiExtensionComponentId);
         }
@@ -240,9 +239,8 @@ int32_t ExtensionRecordManager::GetOrCreateExtensionRecord(const AAFwk::AbilityR
         return ERR_OK;
     }
     if (isMigration) {
-        TAG_LOGW(AAFwkTag::ABILITYMGR,
-            "migration update: record not found by componentId, persistentId: %{public}d, rejected",
-            abilityRequest.sessionInfo->persistentId);
+        TAG_LOGW(AAFwkTag::ABILITYMGR, "migration update: record not found by componentId, "
+            "persistentId: %{public}d, rejected", abilityRequest.sessionInfo->persistentId);
         return ERR_INVALID_VALUE;
     }
 
@@ -263,9 +261,7 @@ int32_t ExtensionRecordManager::GetOrCreateExtensionRecord(const AAFwk::AbilityR
     if (ret != ERR_OK) {
         return ret;
     }
-    if (extensionRecord != nullptr) {
-        abilityRecord = extensionRecord->abilityRecord_;
-    }
+    abilityRecord = extensionRecord != nullptr ? extensionRecord->abilityRecord_ : nullptr;
     return ERR_OK;
 }
 
