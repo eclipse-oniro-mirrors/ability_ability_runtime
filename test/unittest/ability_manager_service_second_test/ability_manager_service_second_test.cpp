@@ -2023,6 +2023,56 @@ HWTEST_F(AbilityManagerServiceSecondTest, CheckSenderWantInfo_001, TestSize.Leve
 
 /*
  * Feature: AbilityManagerService
+ * Function: CheckSenderWantInfo
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService CheckSenderWantInfo
+ * EnvConditions: NA
+ * CaseDescription: Verify system app caller skips bundle name checking
+ */
+HWTEST_F(AbilityManagerServiceSecondTest, CheckSenderWantInfo_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceSecondTest CheckSenderWantInfo_002 start");
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    WantSenderInfo wantSenderInfo;
+    wantSenderInfo.bundleName = "badeName";
+    int32_t callerUid = 0;
+    int oldPerm = MyStatus::GetInstance().permPermission_;
+    bool oldIsSystemApp = MyStatus::GetInstance().isSystemAppCall_;
+    MyStatus::GetInstance().permPermission_ = 0;      // not SA call
+    MyStatus::GetInstance().isSystemAppCall_ = true;  // system app call
+    EXPECT_TRUE(abilityMs_->CheckSenderWantInfo(callerUid, wantSenderInfo));
+    MyStatus::GetInstance().permPermission_ = oldPerm;
+    MyStatus::GetInstance().isSystemAppCall_ = oldIsSystemApp;
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceSecondTest CheckSenderWantInfo_002 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: CheckSenderWantInfo
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService CheckSenderWantInfo
+ * EnvConditions: NA
+ * CaseDescription: Verify third-party (non-SA non-system app) caller still goes through bundle name checking
+ */
+HWTEST_F(AbilityManagerServiceSecondTest, CheckSenderWantInfo_003, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceSecondTest CheckSenderWantInfo_003 start");
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    WantSenderInfo wantSenderInfo;
+    wantSenderInfo.bundleName = "badeName";
+    int32_t callerUid = 0;
+    int oldPerm = MyStatus::GetInstance().permPermission_;
+    bool oldIsSystemApp = MyStatus::GetInstance().isSystemAppCall_;
+    MyStatus::GetInstance().permPermission_ = 0;       // not SA call
+    MyStatus::GetInstance().isSystemAppCall_ = false;  // not system app call
+    EXPECT_FALSE(abilityMs_->CheckSenderWantInfo(callerUid, wantSenderInfo));
+    MyStatus::GetInstance().permPermission_ = oldPerm;
+    MyStatus::GetInstance().isSystemAppCall_ = oldIsSystemApp;
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceSecondTest CheckSenderWantInfo_003 end");
+}
+
+/*
+ * Feature: AbilityManagerService
  * Function: ParseJsonFromBoot
  * SubFunction: NA
  * FunctionPoints: AbilityManagerService ParseJsonFromBoot

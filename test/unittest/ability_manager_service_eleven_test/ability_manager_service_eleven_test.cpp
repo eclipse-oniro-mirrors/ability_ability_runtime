@@ -417,42 +417,6 @@ HWTEST_F(AbilityManagerServiceElevenTest, GetWantSenderByUserId_0001, TestSize.L
 }
 
 /*
- * Feature: GetWantSenderByUserId_0002
- * Function: GetWantSenderByUserId
- * SubFunction: NA
- * FunctionPoints: AbilityManagerService GetWantSenderByUserId
- * EnvConditions: NA
- * CaseDescription: Test GetWantSenderByUserId when isSACall is true and userId is not specified
- */
-HWTEST_F(AbilityManagerServiceElevenTest, GetWantSenderByUserId_0002, TestSize.Level1)
-{
-    GTEST_LOG_(INFO) << "GetWantSenderByUserId_0002 start";
-    auto abilityMs = std::make_shared<AbilityManagerService>();
-    ASSERT_NE(abilityMs, nullptr);
-    abilityMs->subManagersHelper_ = std::make_shared<SubManagersHelper>(nullptr, nullptr);
-    ASSERT_NE(abilityMs->subManagersHelper_, nullptr);
-    MyFlag::flag_ = 1;
-
-    WantSenderInfo wantSenderInfo;
-    wantSenderInfo.userId = -1;
-    AAFwk::Want want;
-    AAFwk::Operation operation;
-    std::string bundleName = "com.ohos.settings";
-    operation.SetBundleName(bundleName);
-    want.SetOperation(operation);
-    WantsInfo wantsInfo;
-    wantsInfo.want = want;
-    wantsInfo.resolvedTypes = want.GetType();
-    wantSenderInfo.allWants.emplace_back(wantsInfo);
-    int32_t callerUid = 20010080;
-    int32_t callerUserId = 0;
-    abilityMs->subManagersHelper_->pendingWantManagers_.clear();
-    auto result = abilityMs->GetWantSenderByUserId(wantSenderInfo, nullptr, callerUid, callerUid, callerUserId);
-    EXPECT_EQ(result, nullptr);
-    GTEST_LOG_(INFO) << "GetWantSenderByUserId_0002 end";
-}
-
-/*
  * Feature: SendLocalWantSender_0001
  * Function: SendLocalWantSender
  * SubFunction: NA
@@ -476,43 +440,6 @@ HWTEST_F(AbilityManagerServiceElevenTest, SendLocalWantSender_0001, TestSize.Lev
     auto result = abilityMs->SendLocalWantSender(senderInfo);
     EXPECT_EQ(result, CHECK_PERMISSION_FAILED);
     GTEST_LOG_(INFO) << "SendLocalWantSender_0001 end";
-}
-
-/*
- * Feature: GetWantSenderByUserId_0003
- * Function: GetWantSenderByUserId
- * SubFunction: NA
- * FunctionPoints: AbilityManagerService GetWantSenderByUserId
- * EnvConditions: NA
- * CaseDescription: Test GetWantSenderByUserId when isSACall is true and userId is not specified
- */
-HWTEST_F(AbilityManagerServiceElevenTest, GetWantSenderByUserId_0003, TestSize.Level1)
-{
-    GTEST_LOG_(INFO) << "GetWantSenderByUserId_0003 start";
-    auto abilityMs = std::make_shared<AbilityManagerService>();
-    ASSERT_NE(abilityMs, nullptr);
-    abilityMs->subManagersHelper_ = std::make_shared<SubManagersHelper>(nullptr, nullptr);
-    ASSERT_NE(abilityMs->subManagersHelper_, nullptr);
-
-    MyFlag::flag_ = 1;
-    WantSenderInfo wantSenderInfo;
-    wantSenderInfo.userId = -1;
-    AAFwk::Want want;
-    AAFwk::Operation operation;
-    std::string bundleName = "com.ohos.settings";
-    operation.SetBundleName(bundleName);
-    want.SetOperation(operation);
-    WantsInfo wantsInfo;
-    wantsInfo.want = want;
-    wantsInfo.resolvedTypes = want.GetType();
-    wantSenderInfo.allWants.emplace_back(wantsInfo);
-    int32_t uid = -1;
-    int32_t callerUid = 20010080;
-    int32_t callerUserId = 0;
-    abilityMs->subManagersHelper_->pendingWantManagers_.clear();
-    auto result = abilityMs->GetWantSenderByUserId(wantSenderInfo, nullptr, uid, callerUid, callerUserId);
-    EXPECT_EQ(result, nullptr);
-    GTEST_LOG_(INFO) << "GetWantSenderByUserId_0003 end";
 }
 
 /*
@@ -550,6 +477,42 @@ HWTEST_F(AbilityManagerServiceElevenTest, GetWantSenderByUserId_0004, TestSize.L
     auto result = abilityMs->GetWantSenderByUserId(wantSenderInfo, nullptr, uid, callerUid, callerUserId);
     EXPECT_EQ(result, nullptr);
     GTEST_LOG_(INFO) << "GetWantSenderByUserId_0004 end";
+}
+
+/*
+ * Feature: GetWantSenderByUserId_0005
+ * Function: GetWantSenderByUserId
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService GetWantSenderByUserId
+ * EnvConditions: NA
+ * CaseDescription: Test GetWantSenderByUserId when caller is neither SA nor system app
+ */
+HWTEST_F(AbilityManagerServiceElevenTest, GetWantSenderByUserId_0005, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "GetWantSenderByUserId_0005 start";
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs, nullptr);
+    abilityMs->subManagersHelper_ = std::make_shared<SubManagersHelper>(nullptr, nullptr);
+    ASSERT_NE(abilityMs->subManagersHelper_, nullptr);
+    MyFlag::flag_ = MyFlag::FLAG::IS_NOT_SYSTEM_APP_CALL;
+    WantSenderInfo wantSenderInfo;
+    wantSenderInfo.userId = 200;
+    AAFwk::Want want;
+    AAFwk::Operation operation;
+    std::string bundleName = "com.ohos.settings";
+    operation.SetBundleName(bundleName);
+    want.SetOperation(operation);
+    WantsInfo wantsInfo;
+    wantsInfo.want = want;
+    wantsInfo.resolvedTypes = want.GetType();
+    wantSenderInfo.allWants.emplace_back(wantsInfo);
+    int32_t uid = -1;
+    int32_t callerUid = 20010080;
+    int32_t callerUserId = 100;
+    abilityMs->subManagersHelper_->pendingWantManagers_.clear();
+    auto result = abilityMs->GetWantSenderByUserId(wantSenderInfo, nullptr, uid, callerUid, callerUserId);
+    EXPECT_EQ(result, nullptr);
+    GTEST_LOG_(INFO) << "GetWantSenderByUserId_0005 end";
 }
 
 /*
