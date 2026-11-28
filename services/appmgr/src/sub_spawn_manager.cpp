@@ -90,7 +90,8 @@ std::string SubSpawnManager::QuerySocketNameByUid(int32_t uid)
     return result;
 }
 
-pid_t SubSpawnManager::DoCreateSubSpawn(int32_t uid, AppSpawnStartMsg startMsg)
+pid_t SubSpawnManager::DoCreateSubSpawn(int32_t uid, AppSpawnStartMsg startMsg,
+    const std::shared_ptr<AppSpawnClient> &spawnClient)
 {
     auto startTime = std::chrono::system_clock::now();
     TAG_LOGI(AAFwkTag::APPMGR, "DoCreateSubSpawn uid:%{public}d, bundle:%{public}s",
@@ -105,7 +106,7 @@ pid_t SubSpawnManager::DoCreateSubSpawn(int32_t uid, AppSpawnStartMsg startMsg)
     pid_t subSpawnPid = 0;
     {
         std::lock_guard<std::mutex> lock(createMutex_);
-        int32_t ret = appSpawnClient_.StartSubSpawn(startMsg, subSpawnPid);
+        int32_t ret = spawnClient->StartSubSpawn(startMsg, subSpawnPid);
         if (ret != 0) {
             TAG_LOGE(AAFwkTag::APPMGR, "StartSubSpawn fail, ret:%{public}d, pid:%{public}d, uid:%{public}d",
                 ret, subSpawnPid, uid);
@@ -168,18 +169,27 @@ bool SubSpawnManager::MarkRecordReady(int32_t uid, pid_t subSpawnPid, int32_t pi
     record->SetSocketName(socketName);
     record->SetState(SubSpawnState::READY);
     pidToRecordMap_[subSpawnPid] = record;
+    // Arm on ready: an unused subspawn is reclaimed by the idle timeout;
+    // the first fork cancels the timer and the last child exit re-arms it.
+    StartIdleTimer(record);
     return true;
 }
 
 void SubSpawnManager::AsyncCreateSubSpawn(int32_t uid,
-    const std::string &bundleName, const AppSpawnStartMsg &startMsg)
+    const std::string &bundleName, const AppSpawnStartMsg &startMsg,
+    const std::shared_ptr<AppSpawnClient> &spawnClient)
 {
+    if (!spawnClient) {
+        TAG_LOGE(AAFwkTag::APPMGR, "AsyncCreateSubSpawn: null spawn client, uid:%{public}d", uid);
+        return;
+    }
     if (!AddSubSpawnRecord(uid, bundleName)) {
         return;
     }
 
-    ffrt::submit([uid, startMsg]() mutable {
-        pid_t subSpawnPid = SubSpawnManager::GetInstance().DoCreateSubSpawn(uid, std::move(startMsg));
+    ffrt::submit([uid, startMsg, spawnClient]() mutable {
+        pid_t subSpawnPid = SubSpawnManager::GetInstance().DoCreateSubSpawn(
+            uid, std::move(startMsg), spawnClient);
         if (subSpawnPid <= 0) {
             TAG_LOGE(AAFwkTag::APPMGR, "async create subspawn fail, uid:%{public}d", uid);
             SubSpawnManager::GetInstance().HandleCreateFailure(uid, subSpawnPid, "create failed");
@@ -220,35 +230,16 @@ void SubSpawnManager::AsyncCreateSubSpawn(int32_t uid,
     });
 }
 
-std::string SubSpawnManager::GetReadySocketName(int32_t uid)
+pid_t SubSpawnManager::StartChildViaSubSpawn(int32_t uid, const AppSpawnStartMsg &startMsg,
+    const std::shared_ptr<AppSpawnClient> &spawnClient)
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-    auto it = subSpawnMap_.find(uid);
-    if (it == subSpawnMap_.end()) {
-        return "";
+    if (!spawnClient) {
+        TAG_LOGE(AAFwkTag::APPMGR, "null spawn client, uid:%{public}d", uid);
+        return -1;
     }
-    return it->second->GetSocketName();
-}
-
-AppSpawnStartMsg SubSpawnManager::BuildSubSpawnChildMsg(const AppSpawnStartMsg &startMsg)
-{
-    AppSpawnStartMsg childMsg = startMsg;
-    childMsg.preloadSoList.clear();
-    childMsg.appLibPath.clear();
-    // The isolated child runs under startMsg.uid (already overridden by the caller), and
-    // appspawn expects the fork message to carry the same uid as appUid. Only the fork
-    // message: the create message and the nativespawn fallback keep the app's uid.
-    childMsg.appUid = childMsg.uid;
-    return childMsg;
-}
-
-pid_t SubSpawnManager::ForkChildOnSubSpawn(int32_t uid, const std::string &socketName,
-    const AppSpawnStartMsg &startMsg)
-{
     auto forkStartTime = std::chrono::system_clock::now();
-    TAG_LOGD(AAFwkTag::APPMGR, "ForkChildOnSubSpawn: connecting to subspawn socket: %{public}s",
-        socketName.c_str());
     std::shared_ptr<SubSpawnRecord> record;
+    std::string socketName;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         auto it = subSpawnMap_.find(uid);
@@ -257,7 +248,14 @@ pid_t SubSpawnManager::ForkChildOnSubSpawn(int32_t uid, const std::string &socke
             return -1;
         }
         record = it->second;
+        socketName = record->GetSocketName();
     }
+    if (socketName.empty()) {
+        TAG_LOGD(AAFwkTag::APPMGR, "no ready subspawn for uid:%{public}d", uid);
+        return -1;
+    }
+    TAG_LOGD(AAFwkTag::APPMGR, "StartChildViaSubSpawn: connecting to subspawn socket: %{public}s",
+        socketName.c_str());
     AppSpawnClientHandle handle = record->GetForkHandle();
     if (handle == nullptr) {
         int ret = AppSpawnClientInitSubspawn(socketName.c_str(), &handle);
@@ -278,8 +276,7 @@ pid_t SubSpawnManager::ForkChildOnSubSpawn(int32_t uid, const std::string &socke
         return -1;
     }
 
-    AppSpawnStartMsg childMsg = BuildSubSpawnChildMsg(startMsg);
-    ret = AppSpawnClient::AppspawnCreateDefaultMsg(childMsg, reqHandle);
+    ret = spawnClient->AppspawnCreateDefaultMsg(startMsg, reqHandle);
     if (ret != 0) {
         TAG_LOGE(AAFwkTag::APPMGR, "AppspawnCreateDefaultMsg fail, errCode:%{public}d, ret:%{public}d",
             static_cast<int32_t>(SubSpawnErrorCode::ERR_MSG_FILL_FAILED), ret);
@@ -288,9 +285,9 @@ pid_t SubSpawnManager::ForkChildOnSubSpawn(int32_t uid, const std::string &socke
     }
 
     AppSpawnResult result = {0};
-    TAG_LOGD(AAFwkTag::APPMGR, "ForkChildOnSubSpawn: sending MSG_APP_SPAWN to subspawn");
+    TAG_LOGD(AAFwkTag::APPMGR, "StartChildViaSubSpawn: sending MSG_APP_SPAWN to subspawn");
     TAG_LOGD(AAFwkTag::APPMGR, "fork msg: procName:%{public}s, uid:%{public}d, gid:%{public}d, fds:%{public}zu",
-        childMsg.procName.c_str(), childMsg.uid, childMsg.gid, childMsg.fds.size());
+        startMsg.procName.c_str(), startMsg.uid, startMsg.gid, startMsg.fds.size());
     ret = AppSpawnClientSendMsg(handle, reqHandle, &result);
     if (ret != 0 || result.pid <= 0) {
         TAG_LOGE(AAFwkTag::APPMGR, "subspawn fork child fail, errCode:%{public}d, ret:%{public}d, pid:%{public}d",
@@ -303,16 +300,6 @@ pid_t SubSpawnManager::ForkChildOnSubSpawn(int32_t uid, const std::string &socke
     TAG_LOGI(AAFwkTag::APPMGR, "child created via subspawn, pid:%{public}d, uid:%{public}d, cost:%{public}lld ms",
         result.pid, uid, costMs);
     return result.pid;
-}
-
-pid_t SubSpawnManager::StartChildViaSubSpawn(int32_t uid, const AppSpawnStartMsg &startMsg)
-{
-    std::string socketName = GetReadySocketName(uid);
-    if (socketName.empty()) {
-        TAG_LOGD(AAFwkTag::APPMGR, "no ready subspawn for uid:%{public}d", uid);
-        return -1;
-    }
-    return ForkChildOnSubSpawn(uid, socketName, startMsg);
 }
 
 void SubSpawnManager::OnSubSpawnExited(pid_t subSpawnPid)

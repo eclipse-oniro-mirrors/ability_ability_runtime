@@ -205,7 +205,7 @@ public:
      * @param startMsg, request message.
      * @param reqHandle, handle for request message
      */
-    static int32_t SetDacInfo(const AppSpawnStartMsg &startMsg, AppSpawnReqMsgHandle reqHandle);
+    int32_t SetDacInfo(const AppSpawnStartMsg &startMsg, AppSpawnReqMsgHandle reqHandle);
 
     /**
      * Set mount permission.
@@ -213,7 +213,7 @@ public:
      * @param startMsg, request message.
      * @param reqHandle, handle for request message
      */
-    static int32_t SetMountPermission(const AppSpawnStartMsg &startMsg, AppSpawnReqMsgHandle reqHandle);
+    int32_t SetMountPermission(const AppSpawnStartMsg &startMsg, AppSpawnReqMsgHandle reqHandle);
 
     /**
      * Set start flags.
@@ -221,7 +221,7 @@ public:
      * @param startMsg, request message.
      * @param reqHandle, handle for request message
      */
-    static int32_t SetStartFlags(const AppSpawnStartMsg &startMsg, AppSpawnReqMsgHandle reqHandle);
+    int32_t SetStartFlags(const AppSpawnStartMsg &startMsg, AppSpawnReqMsgHandle reqHandle);
 
     /**
      * Set extra info: render-cmd, HspList, Overlay, DataGroup, AppEnv.
@@ -229,7 +229,7 @@ public:
      * @param startMsg, request message.
      * @param reqHandle, handle for request message
      */
-    static int32_t AppspawnSetExtMsg(const AppSpawnStartMsg &startMsg, AppSpawnReqMsgHandle reqHandle);
+    int32_t AppspawnSetExtMsg(const AppSpawnStartMsg &startMsg, AppSpawnReqMsgHandle reqHandle);
 
     /**
      * Set extra info: provision_type, max_child_process.
@@ -237,7 +237,7 @@ public:
      * @param startMsg, request message.
      * @param reqHandle, handle for request message
      */
-    static int32_t AppspawnSetExtMsgMore(const AppSpawnStartMsg &startMsg, AppSpawnReqMsgHandle reqHandle);
+    int32_t AppspawnSetExtMsgMore(const AppSpawnStartMsg &startMsg, AppSpawnReqMsgHandle reqHandle);
 
     /**
      * Set extra info: parent uid.
@@ -247,7 +247,7 @@ public:
      *
      * Return the Message Set result.
      */
-    static int32_t AppspawnSetExtMsgSec(const AppSpawnStartMsg &startMsg, AppSpawnReqMsgHandle reqHandle);
+    int32_t AppspawnSetExtMsgSec(const AppSpawnStartMsg &startMsg, AppSpawnReqMsgHandle reqHandle);
 
     /**
      * Create default appspawn msg.
@@ -255,7 +255,7 @@ public:
      * @param startMsg, request message.
      * @param reqHandle, handle for request message
      */
-    static int32_t AppspawnCreateDefaultMsg(const AppSpawnStartMsg &startMsg, AppSpawnReqMsgHandle reqHandle);
+    int32_t AppspawnCreateDefaultMsg(const AppSpawnStartMsg &startMsg, AppSpawnReqMsgHandle reqHandle);
 
     /**
      * Verify startMsg.
@@ -311,9 +311,9 @@ private:
     mutable std::mutex connectionLock_;
 
 #ifdef SUPPORT_CHILD_PROCESS
-    static int32_t SetDefaultMsgIdentity(const AppSpawnStartMsg &startMsg, AppSpawnReqMsgHandle reqHandle);
-    static int32_t SetDaemonMsgOptions(const AppSpawnStartMsg &startMsg, AppSpawnReqMsgHandle reqHandle);
-    static int32_t SetDefaultMsgOptions(const AppSpawnStartMsg &startMsg, AppSpawnReqMsgHandle reqHandle);
+    int32_t SetDefaultMsgIdentity(const AppSpawnStartMsg &startMsg, AppSpawnReqMsgHandle reqHandle);
+    int32_t SetDaemonMsgOptions(const AppSpawnStartMsg &startMsg, AppSpawnReqMsgHandle reqHandle);
+    int32_t SetDefaultMsgOptions(const AppSpawnStartMsg &startMsg, AppSpawnReqMsgHandle reqHandle);
     bool VerifyStartMsgGroups(const AppSpawnStartMsg &startMsg);
     bool VerifyProcessStartMsg(const AppSpawnStartMsg &startMsg);
     int32_t SetChildProcessTypeStartFlag(const AppSpawnReqMsgHandle &reqHandle, int32_t childProcessType);

@@ -157,7 +157,10 @@ HWTEST_F(SubSpawnManagerTest, StartChildViaSubSpawn_001, TestSize.Level1)
     AppSpawnStartMsg startMsg;
     startMsg.procName = "test";
     startMsg.uid = 10000;
-    pid_t result = SubSpawnManager::GetInstance().StartChildViaSubSpawn(10000, startMsg);
+    auto spawnClient = std::make_shared<AppSpawnClient>();
+    // A null client is rejected before any map access.
+    EXPECT_EQ(SubSpawnManager::GetInstance().StartChildViaSubSpawn(10000, startMsg, nullptr), -1);
+    pid_t result = SubSpawnManager::GetInstance().StartChildViaSubSpawn(10000, startMsg, spawnClient);
     EXPECT_LE(result, 0);
     // Pure create entry: an absent record must not trigger an async create
     // (the caller decides that through AsyncCreateSubSpawn).
@@ -357,10 +360,45 @@ HWTEST_F(SubSpawnManagerTest, DoCreateSubSpawn_001, TestSize.Level1)
     AppSpawnStartMsg startMsg;
     startMsg.bundleName = "com.test.create";
     startMsg.uid = 20014;
-    pid_t result = SubSpawnManager::GetInstance().DoCreateSubSpawn(20014, startMsg);
+    auto spawnClient = std::make_shared<AppSpawnClient>();
+    pid_t result = SubSpawnManager::GetInstance().DoCreateSubSpawn(20014, startMsg, spawnClient);
     EXPECT_EQ(result, -1);
     // A failed create must not leave any record behind.
     EXPECT_EQ(SubSpawnManager::GetInstance().subSpawnMap_.count(20014), 0u);
+    CleanupMaps();
+}
+
+/**
+ * @tc.name: MarkRecordReady_001
+ * @tc.desc: Marking a record ready arms the idle timer (create-as-idle)
+ */
+HWTEST_F(SubSpawnManagerTest, MarkRecordReady_001, TestSize.Level1)
+{
+    CleanupMaps();
+    auto record = SubSpawnRecord::CreateSubSpawnRecord(20024, "com.test.readyarm");
+    ASSERT_NE(record, nullptr);
+    record->SetState(SubSpawnState::CREATING);
+    InsertRecord(20024, record);
+
+    bool marked = SubSpawnManager::GetInstance().MarkRecordReady(20024, 5000, -1, "test_socket");
+    EXPECT_TRUE(marked);
+    EXPECT_TRUE(record->IsReady());
+    // An unused subspawn must not outlive the idle window once ready.
+    EXPECT_TRUE(record->IsIdleTimerActive());
+    CleanupMaps();
+}
+
+/**
+ * @tc.name: AsyncCreateSubSpawn_001
+ * @tc.desc: Null spawn client is rejected without leaving a creating record
+ */
+HWTEST_F(SubSpawnManagerTest, AsyncCreateSubSpawn_001, TestSize.Level1)
+{
+    CleanupMaps();
+    AppSpawnStartMsg startMsg;
+    startMsg.bundleName = "com.test.nullclient";
+    SubSpawnManager::GetInstance().AsyncCreateSubSpawn(20025, "com.test.nullclient", startMsg, nullptr);
+    EXPECT_EQ(SubSpawnManager::GetInstance().subSpawnMap_.count(20025), 0u);
     CleanupMaps();
 }
 
@@ -445,7 +483,8 @@ HWTEST_F(SubSpawnManagerTest, StartChildViaSubSpawn_002, TestSize.Level1)
     InsertRecord(20005, record);
 
     AppSpawnStartMsg startMsg;
-    pid_t result = SubSpawnManager::GetInstance().StartChildViaSubSpawn(20005, startMsg);
+    auto spawnClient = std::make_shared<AppSpawnClient>();
+    pid_t result = SubSpawnManager::GetInstance().StartChildViaSubSpawn(20005, startMsg, spawnClient);
     EXPECT_EQ(result, -1);
     CleanupMaps();
 }
@@ -464,7 +503,8 @@ HWTEST_F(SubSpawnManagerTest, StartChildViaSubSpawn_003, TestSize.Level1)
     AppSpawnStartMsg startMsg;
     startMsg.procName = "com.test.forkfail:child";
     startMsg.uid = 20009;
-    pid_t result = SubSpawnManager::GetInstance().StartChildViaSubSpawn(20009, startMsg);
+    auto spawnClient = std::make_shared<AppSpawnClient>();
+    pid_t result = SubSpawnManager::GetInstance().StartChildViaSubSpawn(20009, startMsg, spawnClient);
     // The stubbed subspawn socket refuses the fork, so no child pid comes back.
     EXPECT_EQ(result, -1);
     // A fork failure must not tear down or downgrade the ready subspawn.
@@ -504,7 +544,8 @@ HWTEST_F(SubSpawnManagerTest, StartChildViaSubSpawn_004, TestSize.Level1)
     InsertRecord(20007, record);
 
     AppSpawnStartMsg startMsg;
-    pid_t result = SubSpawnManager::GetInstance().StartChildViaSubSpawn(20007, startMsg);
+    auto spawnClient = std::make_shared<AppSpawnClient>();
+    pid_t result = SubSpawnManager::GetInstance().StartChildViaSubSpawn(20007, startMsg, spawnClient);
     EXPECT_EQ(result, -1);
     CleanupMaps();
 }
@@ -772,36 +813,3 @@ HWTEST_F(SubSpawnManagerTest, SubSpawnRecord_PidFd_001, TestSize.Level1)
     EXPECT_EQ(record->GetPidFd(), 100);
 }
 
-/**
- * @tc.name: BuildSubSpawnChildMsg_001
- * @tc.desc: Fork msg carries the isolated uid as appUid, clears spawner-owned paths, passes the rest through
- */
-HWTEST_F(SubSpawnManagerTest, BuildSubSpawnChildMsg_001, TestSize.Level1)
-{
-    AppSpawnStartMsg startMsg = {};
-    startMsg.uid = 99001;
-    startMsg.gid = 99001;
-    startMsg.appUid = 20010034;
-    startMsg.procName = "com.test.app:isolated_child";
-    startMsg.bundleName = "com.test.app";
-    startMsg.preloadSoList = {"libentry.so"};
-    startMsg.appLibPath = "/data/app/el1/bundle/libs/arm64";
-    startMsg.fds = {{"code", 1}};
-
-    AppSpawnStartMsg childMsg = SubSpawnManager::BuildSubSpawnChildMsg(startMsg);
-    // The fork message reports the isolated uid as the ownership uid.
-    EXPECT_EQ(childMsg.appUid, startMsg.uid);
-    EXPECT_EQ(childMsg.uid, startMsg.uid);
-    EXPECT_EQ(childMsg.gid, startMsg.gid);
-    // The spawner owns the preload list and so search path, not the child.
-    EXPECT_TRUE(childMsg.preloadSoList.empty());
-    EXPECT_TRUE(childMsg.appLibPath.empty());
-    // Everything else is passed through untouched.
-    EXPECT_EQ(childMsg.procName, "com.test.app:isolated_child");
-    EXPECT_EQ(childMsg.bundleName, "com.test.app");
-    EXPECT_EQ(childMsg.fds.size(), static_cast<size_t>(1));
-    // The caller's message must stay intact: the builder only touches its own copy.
-    EXPECT_EQ(startMsg.appUid, 20010034);
-    EXPECT_EQ(startMsg.preloadSoList.size(), static_cast<size_t>(1));
-    EXPECT_EQ(startMsg.appLibPath, "/data/app/el1/bundle/libs/arm64");
-}

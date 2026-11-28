@@ -41,10 +41,12 @@ public:
 
     bool IsSubSpawnReady(int32_t uid);
 
-    pid_t StartChildViaSubSpawn(int32_t uid, const AppSpawnStartMsg &startMsg);
+    pid_t StartChildViaSubSpawn(int32_t uid, const AppSpawnStartMsg &startMsg,
+        const std::shared_ptr<AppSpawnClient> &spawnClient);
 
     void AsyncCreateSubSpawn(int32_t uid, const std::string &bundleName,
-                             const AppSpawnStartMsg &startMsg);
+                             const AppSpawnStartMsg &startMsg,
+                             const std::shared_ptr<AppSpawnClient> &spawnClient);
 
     void OnSubSpawnExited(pid_t subSpawnPid);
 
@@ -67,7 +69,8 @@ private:
 
     std::string QuerySocketNameByUid(int32_t uid);
 
-    pid_t DoCreateSubSpawn(int32_t uid, AppSpawnStartMsg startMsg);
+    pid_t DoCreateSubSpawn(int32_t uid, AppSpawnStartMsg startMsg,
+        const std::shared_ptr<AppSpawnClient> &spawnClient);
 
     bool AddSubSpawnRecord(int32_t uid, const std::string &bundleName);
 
@@ -75,18 +78,10 @@ private:
 
     bool MarkRecordReady(int32_t uid, pid_t subSpawnPid, int32_t pidfd, const std::string &socketName);
 
-    std::string GetReadySocketName(int32_t uid);
-
-    static AppSpawnStartMsg BuildSubSpawnChildMsg(const AppSpawnStartMsg &startMsg);
-
-    pid_t ForkChildOnSubSpawn(int32_t uid, const std::string &socketName,
-                               const AppSpawnStartMsg &startMsg);
-
     std::map<int32_t /*uid*/, std::shared_ptr<SubSpawnRecord>> subSpawnMap_;
     std::map<pid_t /*subSpawnPid*/, std::shared_ptr<SubSpawnRecord>> pidToRecordMap_;
     std::mutex mutex_;
     std::mutex createMutex_;
-    AppSpawnClient appSpawnClient_;
 };
 
 } // namespace AppExecFwk

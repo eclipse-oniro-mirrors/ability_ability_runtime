@@ -11187,19 +11187,19 @@ int32_t AppMgrServiceInner::StartChildProcessImpl(const std::shared_ptr<ChildPro
         if (appInfo) {
             nativeLibraryPath = appInfo->nativeLibraryPath;
         }
-        std::string appLibPath;
-        if (appInfo) {
-            appLibPath = GetDefaultAppLibPath(appInfo->nativeLibraryPath);
-        }
         if (SubSpawnManager::GetInstance().ShouldUseSubSpawn(
                 childProcessRecord->GetChildProcessType(), preloadSoList, nativeLibraryPath,
                 options.isolationMode)) {
+            std::string appLibPath;
+            if (appInfo) {
+                appLibPath = GetDefaultAppLibPath(appInfo->nativeLibraryPath);
+            }
             startMsg.preloadSoList = preloadSoList;
             startMsg.appLibPath = appLibPath;
             startMsg.bundleName = appRecord->GetBundleName();
             if (SubSpawnManager::GetInstance().IsSubSpawnReady(appRecord->GetUid())) {
                 pid_t subSpawnChildPid = SubSpawnManager::GetInstance().StartChildViaSubSpawn(
-                    appRecord->GetUid(), startMsg);
+                    appRecord->GetUid(), startMsg, remoteClientManager_->GetSpawnClient());
                 if (subSpawnChildPid > 0) {
                     childPid = subSpawnChildPid;
                     childProcessRecord->SetPid(subSpawnChildPid);
@@ -11221,7 +11221,8 @@ int32_t AppMgrServiceInner::StartChildProcessImpl(const std::shared_ptr<ChildPro
                 // creation so later children get the preloaded fast path, and fall
                 // back to nativespawn for this child.
                 SubSpawnManager::GetInstance().AsyncCreateSubSpawn(
-                    appRecord->GetUid(), appRecord->GetBundleName(), startMsg);
+                    appRecord->GetUid(), appRecord->GetBundleName(), startMsg,
+                    remoteClientManager_->GetSpawnClient());
                 TAG_LOGD(AAFwkTag::APPMGR, "subspawn not ready, fallback to nativespawn");
             }
         }
