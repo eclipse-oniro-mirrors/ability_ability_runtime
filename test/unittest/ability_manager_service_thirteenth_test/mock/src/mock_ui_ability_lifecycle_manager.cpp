@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023-2025 Huawei Device Co., Ltd.
+ * Copyright (c) 2023-2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -34,6 +34,14 @@ bool UIAbilityLifecycleManager::IsBundleStarting(pid_t pid)
         return true;
     }
     return false;
+}
+
+void UIAbilityLifecycleManager::HandleAppDataCleared(const std::string &bundleName, uint32_t accessTokenId)
+{
+    auto &status = MyStatus::GetInstance();
+    status.ualmHandleAppDataClearedCalled_ = true;
+    status.ualmHandleAppDataClearedBundle_ = bundleName;
+    status.ualmHandleAppDataClearedTokenId_ = accessTokenId;
 }
 
 void UIAbilityLifecycleManager::AddStartingPid(pid_t pid)
@@ -208,7 +216,7 @@ void UIAbilityLifecycleManager::UpdateAbilityRecordLaunchReason(
 UIAbilityRecordPtr UIAbilityLifecycleManager::GetUIAbilityRecordBySessionInfo(
     const sptr<SessionInfo> &sessionInfo)
 {
-    return nullptr;
+    return MyStatus::GetInstance().ualmGetUIAbilityRecordBySessionInfo_;
 }
 
 int32_t UIAbilityLifecycleManager::NotifySCBToMinimizeUIAbility(const sptr<IRemoteObject> token,
@@ -222,12 +230,22 @@ int32_t UIAbilityLifecycleManager::SetGamePreLaunchCompleteTime(int64_t complete
     return 0;
 }
 
+int32_t UIAbilityLifecycleManager::ExtendGamePreLaunchTimeout(int32_t pid, int64_t extendTime)
+{
+    return 0;
+}
+
 int32_t UIAbilityLifecycleManager::NotifyCancelGamePreLaunch(const sptr<IRemoteObject> callerToken)
 {
     return 0;
 }
 
 int32_t UIAbilityLifecycleManager::NotifyCompleteGamePreLaunch(const sptr<IRemoteObject> callerToken)
+{
+    return 0;
+}
+
+int32_t UIAbilityLifecycleManager::NotifyCompleteGamePreLaunchByPid(int32_t pid)
 {
     return 0;
 }
@@ -310,8 +328,9 @@ void UIAbilityLifecycleManager::CompleteBackground(const UIAbilityRecordPtr &abi
 }
 
 int32_t UIAbilityLifecycleManager::BackToCallerAbilityWithResult(std::shared_ptr<AbilityRecord> abilityRecord,
-    int resultCode, const Want *resultWant, int64_t callerRequestCode)
+    int resultCode, const Want &resultWant, int64_t callerRequestCode, bool isBackToCallerApp)
 {
+    MyStatus::GetInstance().ualmIsBackToCallerApp_ = isBackToCallerApp;
     return ERR_OK;
 }
 
@@ -654,7 +673,8 @@ void UIAbilityLifecycleManager::TerminateSession(std::shared_ptr<AbilityRecord> 
 {
 }
 
-int UIAbilityLifecycleManager::ChangeAbilityVisibility(sptr<IRemoteObject> token, bool isShow)
+int UIAbilityLifecycleManager::ChangeAbilityVisibility(sptr<IRemoteObject> token, bool isShow,
+    const std::shared_ptr<Rosen::WindowShowParams> &params)
 {
     return 0;
 }
@@ -827,6 +847,11 @@ void UIAbilityLifecycleManager::RemoveAbilitySessionInfo(int32_t requestId)
     if (it != abilitySessionInfoMap_.end()) {
         abilitySessionInfoMap_.erase(it);
     }
+}
+
+size_t UIAbilityLifecycleManager::CleanTaskAttributionsByTaskId(const std::string &taskId)
+{
+    return 0;
 }
 }  // namespace AAFwk
 }  // namespace OHOS

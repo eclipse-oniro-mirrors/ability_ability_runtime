@@ -742,7 +742,7 @@ std::shared_ptr<AppRunningRecord> AppRunningManager::OnRemoteDied(const wptr<IRe
     TAG_LOGD(AAFwkTag::APPMGR, "called");
     sptr<IRemoteObject> object = remote.promote();
     if (!object) {
-        TAG_LOGE(AAFwkTag::APPMGR, "null object");
+        TAG_LOGE(AAFwkTag::APPMGR, "null obj");
         return nullptr;
     }
 
@@ -942,6 +942,9 @@ void AppRunningManager::PrepareTerminate(const sptr<IRemoteObject> &token, bool 
     auto abilityRecord = appRecord->GetAbilityRunningRecordByToken(token);
     if (abilityRecord) {
         abilityRecord->SetTerminating();
+        if (clearMissionFlag) {
+            abilityRecord->SetClearSessionStatus();
+        }
     }
 
     // set app record terminating when close last page ability
@@ -1018,7 +1021,7 @@ void AppRunningManager::TerminateAbility(const sptr<IRemoteObject> &token, bool 
     }
     auto isLauncherApp = appInfo->isLauncherApp;
     auto isKeepAliveApp = appRecord->IsKeepAliveApp();
-    TAG_LOGI(AAFwkTag::PROCESSMGR, "term isLast:%{public}d,%{public}d alive:%{public}d",
+    TAG_LOGI(AAFwkTag::PROCESSMGR, "term il:%{public}d,%{public}d al:%{public}d",
         isLastAbility, isLastAgentAbility, isKeepAliveApp);
     if ((isLastAbility || isLastAgentAbility) && !isKeepAliveApp && !isLauncherApp) {
         auto cacheProcMgr = DelayedSingleton<CacheProcessManager>::GetInstance();
@@ -1034,7 +1037,7 @@ void AppRunningManager::TerminateAbility(const sptr<IRemoteObject> &token, bool 
             }
             return;
         }
-        TAG_LOGI(AAFwkTag::PROCESSMGR, "Terminate last:%{public}s.", appRecord->GetName().c_str());
+        TAG_LOGI(AAFwkTag::PROCESSMGR, "Term last:%{public}s.", appRecord->GetName().c_str());
         appRecord->SetTerminating();
         if (!isLastAbility && isLastAgentAbility && appMgrServiceInner != nullptr) {
             TAG_LOGD(AAFwkTag::APPMGR, "NotifyTerminateAgentUIExtensionAbility");
@@ -2300,6 +2303,10 @@ bool AppRunningManager::IsAppProcessesAllCached(const std::string &bundleName, i
 
 int32_t AppRunningManager::UpdateConfigurationDelayed(const std::shared_ptr<AppRunningRecord>& appRecord)
 {
+    if (appRecord == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "appRecord is null");
+        return ERR_INVALID_VALUE;
+    }
     std::lock_guard guard(updateConfigurationDelayedLock_);
     int32_t result = ERR_OK;
     auto it = updateConfigurationDelayedMap_.find(appRecord->GetRecordId());
@@ -2307,6 +2314,7 @@ int32_t AppRunningManager::UpdateConfigurationDelayed(const std::shared_ptr<AppR
         auto delayConfig = appRecord->GetDelayConfiguration();
         if (delayConfig == nullptr) {
             appRecord->ResetDelayConfiguration();
+            delayConfig = appRecord->GetDelayConfiguration();
         }
         TAG_LOGI(AAFwkTag::APPKIT, "delayConfig: %{public}s", delayConfig->GetName().c_str());
         result = appRecord->UpdateConfiguration(*delayConfig);

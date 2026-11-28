@@ -22,6 +22,7 @@
 #include "hilog_tag_wrapper.h"
 #ifdef RESOURCE_SCHEDULE_SERVICE_ENABLE
 #include "res_sched_client.h"
+#include "res_sched_json_client.h"
 #include "res_type.h"
 #endif
 
@@ -234,7 +235,7 @@ void ResSchedUtil::ReportEventToRSS(const int32_t uid, const std::string &bundle
     payload.emplace("isCreateFromImage", isCreateFromImage);
     nlohmann::json reply;
     TAG_LOGD(AAFwkTag::DEFAULT, "call");
-    ResourceSchedule::ResSchedClient::GetInstance().ReportSyncEvent(resType, 0, payload, reply);
+    ResourceSchedule::ResSchedJsonClient::GetInstance().ReportSyncEvent(resType, 0, payload, reply);
 #endif
 }
 
@@ -256,6 +257,27 @@ void ResSchedUtil::PromotePriorityToRSS(int32_t callerUid, int32_t callerPid, co
 #endif
 }
 
+void ResSchedUtil::PromoteExtensionPriorityToRSS(const ExtensionPromoteInfo &info)
+{
+#ifdef RESOURCE_SCHEDULE_SERVICE_ENABLE
+    TAG_LOGD(AAFwkTag::DEFAULT,
+        "PromoteExtensionPriorityToRSS---caller:%{public}d_%{public}d target:%{public}s_%{public}d_%{public}d "
+        "extensionType:%{public}d",
+        info.callerUid, info.callerPid, info.targetBundleName.c_str(), info.targetUid, info.targetPid,
+        info.extensionType);
+    uint32_t resType = ResourceSchedule::ResType::RES_TYPE_EXTENSION_START_PERF;
+    std::unordered_map<std::string, std::string> eventParams {
+        { "callerUid", std::to_string(info.callerUid) },
+        { "callerPid", std::to_string(info.callerPid) },
+        { "targetUid", std::to_string(info.targetUid) },
+        { "targetPid", std::to_string(info.targetPid) },
+        { "targetBundleName", info.targetBundleName },
+        { "extensionType", std::to_string(info.extensionType) },
+    };
+    ResourceSchedule::ResSchedClient::GetInstance().ReportData(resType, 0, eventParams);
+#endif
+}
+
 void ResSchedUtil::GetAllFrozenPidsFromRSS(std::unordered_set<int32_t> &frozenPids)
 {
 #ifdef RESOURCE_SCHEDULE_SERVICE_ENABLE
@@ -263,7 +285,7 @@ void ResSchedUtil::GetAllFrozenPidsFromRSS(std::unordered_set<int32_t> &frozenPi
     nlohmann::json payload;
     nlohmann::json reply;
     TAG_LOGD(AAFwkTag::DEFAULT, "call");
-    int32_t ret = ResourceSchedule::ResSchedClient::GetInstance().ReportSyncEvent(resType, 0, payload, reply);
+    int32_t ret = ResourceSchedule::ResSchedJsonClient::GetInstance().ReportSyncEvent(resType, 0, payload, reply);
     if (ret != 0 || !reply.contains("allSuspendState") || !reply["allSuspendState"].is_array()) {
         TAG_LOGE(AAFwkTag::DEFAULT, "ReportSyncEvent fail");
         return;
@@ -300,7 +322,7 @@ bool ResSchedUtil::CheckShouldForceKillProcess(int32_t pid, const std::string& b
     nlohmann::json payload;
     nlohmann::json reply;
     payload.emplace("pid", pid);
-    ResourceSchedule::ResSchedClient::GetInstance().ReportSyncEvent(resType, 0, payload, reply);
+    ResourceSchedule::ResSchedJsonClient::GetInstance().ReportSyncEvent(resType, 0, payload, reply);
     if (!reply.contains("ShouldForceKillProcess") || !reply["ShouldForceKillProcess"].is_number_integer()) {
         return true;
     }
@@ -347,7 +369,7 @@ std::unordered_set<std::string> ResSchedUtil::GetNWebPreloadSet() const
     uint32_t resType = ResourceSchedule::ResType::SYNC_RES_TYPE_GET_NWEB_PRELOAD_SET;
     nlohmann::json payload;
     nlohmann::json reply;
-    ResourceSchedule::ResSchedClient::GetInstance().ReportSyncEvent(resType, 0, payload, reply);
+    ResourceSchedule::ResSchedJsonClient::GetInstance().ReportSyncEvent(resType, 0, payload, reply);
     if (!reply.contains("NWebPreloadSet")) {
         TAG_LOGW(AAFwkTag::DEFAULT, "does not get preload process set");
         return {};

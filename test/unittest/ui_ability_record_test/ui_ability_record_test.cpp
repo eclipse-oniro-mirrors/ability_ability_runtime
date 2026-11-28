@@ -13,8 +13,17 @@
  * limitations under the License.
  */
 
+#include <unistd.h>
+
+#include <algorithm>
+#include <mutex>
+#include <string>
+#include <utility>
+#include <vector>
+
 #include <gtest/gtest.h>
 
+#include "app_scheduler.h"
 #include "ui_ability_record.h"
 #include "global_constant.h"
 #include "native_ability_util.h"
@@ -656,6 +665,362 @@ HWTEST_F(UIAbilityRecordTest, NotifyCallersOnPrelaunchTimeout_0100, TestSize.Lev
     abilityRecord->callContainer_ = callContainer;
     EXPECT_CALL(*callContainer, NotifyDisconnectOnTimeout(_)).Times(1);
     abilityRecord->NotifyCallersOnPrelaunchTimeout();
+}
+/**
+ * @tc.name: TaskAttributionBookkeeping_0001
+ * @tc.desc: The first attribution for a taskId is bookkept in the handle map.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityRecordTest, TaskAttributionBookkeeping_0001, TestSize.Level1)
+{
+    AbilityRequest abilityRequest;
+    auto abilityRecord = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
+    ASSERT_NE(abilityRecord, nullptr);
+
+    EXPECT_FALSE(abilityRecord->GetTaskAttributions().count("task-1"));
+    abilityRecord->AddTaskAttribution("task-1", 42);
+
+    const auto &attributions = abilityRecord->GetTaskAttributions();
+    ASSERT_EQ(attributions.size(), static_cast<size_t>(1));
+    ASSERT_EQ(attributions.at("task-1").size(), static_cast<size_t>(1));
+    EXPECT_EQ(attributions.at("task-1").front(), 42);
+    EXPECT_TRUE(abilityRecord->GetTaskAttributions().count("task-1"));
+}
+
+/**
+ * @tc.name: TaskAttributionBookkeeping_0002
+ * @tc.desc: Distinct taskIds are bookkept in parallel, one handle list each.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityRecordTest, TaskAttributionBookkeeping_0002, TestSize.Level1)
+{
+    AbilityRequest abilityRequest;
+    auto abilityRecord = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
+    ASSERT_NE(abilityRecord, nullptr);
+
+    abilityRecord->AddTaskAttribution("task-1", 42);
+    abilityRecord->AddTaskAttribution("task-2", 43);
+
+    const auto &attributions = abilityRecord->GetTaskAttributions();
+    EXPECT_EQ(attributions.size(), static_cast<size_t>(2));
+    ASSERT_EQ(attributions.at("task-1").size(), static_cast<size_t>(1));
+    ASSERT_EQ(attributions.at("task-2").size(), static_cast<size_t>(1));
+    EXPECT_EQ(attributions.at("task-1").front(), 42);
+    EXPECT_EQ(attributions.at("task-2").front(), 43);
+    EXPECT_TRUE(abilityRecord->GetTaskAttributions().count("task-1"));
+    EXPECT_TRUE(abilityRecord->GetTaskAttributions().count("task-2"));
+    EXPECT_FALSE(abilityRecord->GetTaskAttributions().count("task-3"));
+}
+
+/**
+ * @tc.name: TaskAttributionBookkeeping_0003
+ * @tc.desc: A repeated attribution for the same taskId appends a second handle:
+ *           a genuine re-open in the same task flow must be bookkept again.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityRecordTest, TaskAttributionBookkeeping_0003, TestSize.Level1)
+{
+    AbilityRequest abilityRequest;
+    auto abilityRecord = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
+    ASSERT_NE(abilityRecord, nullptr);
+
+    abilityRecord->AddTaskAttribution("task-1", 42);
+    abilityRecord->AddTaskAttribution("task-1", 43);
+
+    const auto &attributions = abilityRecord->GetTaskAttributions();
+    ASSERT_EQ(attributions.size(), static_cast<size_t>(1));
+    ASSERT_EQ(attributions.at("task-1").size(), static_cast<size_t>(2));
+    EXPECT_EQ(attributions.at("task-1").front(), 42);
+    EXPECT_EQ(attributions.at("task-1").back(), 43);
+}
+
+/**
+ * @tc.name: TaskAttributionBookkeeping_0004
+ * @tc.desc: The same handle attributed to different taskIds coexists (keyed by taskId).
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityRecordTest, TaskAttributionBookkeeping_0004, TestSize.Level1)
+{
+    AbilityRequest abilityRequest;
+    auto abilityRecord = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
+    ASSERT_NE(abilityRecord, nullptr);
+
+    abilityRecord->AddTaskAttribution("task-a", 7);
+    abilityRecord->AddTaskAttribution("task-b", 7);
+
+    const auto &attributions = abilityRecord->GetTaskAttributions();
+    ASSERT_EQ(attributions.size(), static_cast<size_t>(2));
+    ASSERT_EQ(attributions.at("task-a").size(), static_cast<size_t>(1));
+    ASSERT_EQ(attributions.at("task-b").size(), static_cast<size_t>(1));
+    EXPECT_EQ(attributions.at("task-a").front(), 7);
+    EXPECT_EQ(attributions.at("task-b").front(), 7);
+}
+
+/**
+ * @tc.name: TaskAttributionBookkeeping_0005
+ * @tc.desc: A mixed sequence keeps every handle of every distinct taskId.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityRecordTest, TaskAttributionBookkeeping_0005, TestSize.Level1)
+{
+    AbilityRequest abilityRequest;
+    auto abilityRecord = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
+    ASSERT_NE(abilityRecord, nullptr);
+
+    abilityRecord->AddTaskAttribution("task-1", 1);
+    abilityRecord->AddTaskAttribution("task-2", 2);
+    abilityRecord->AddTaskAttribution("task-1", 3); // same taskId re-open: second handle
+    abilityRecord->AddTaskAttribution("task-3", 1);
+
+    const auto &attributions = abilityRecord->GetTaskAttributions();
+    ASSERT_EQ(attributions.size(), static_cast<size_t>(3));
+    ASSERT_EQ(attributions.at("task-1").size(), static_cast<size_t>(2));
+    EXPECT_EQ(attributions.at("task-1").front(), 1);
+    EXPECT_EQ(attributions.at("task-1").back(), 3);
+    ASSERT_EQ(attributions.at("task-2").size(), static_cast<size_t>(1));
+    EXPECT_EQ(attributions.at("task-2").front(), 2);
+    ASSERT_EQ(attributions.at("task-3").size(), static_cast<size_t>(1));
+    EXPECT_EQ(attributions.at("task-3").front(), 1);
+}
+
+/**
+ * @tc.name: TaskAttributionBookkeeping_0006
+ * @tc.desc: Boundary keys and handles are bookkept verbatim (validation lives upstream).
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityRecordTest, TaskAttributionBookkeeping_0006, TestSize.Level1)
+{
+    AbilityRequest abilityRequest;
+    auto abilityRecord = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
+    ASSERT_NE(abilityRecord, nullptr);
+
+    abilityRecord->AddTaskAttribution("", 0);
+    abilityRecord->AddTaskAttribution("task-neg", -100);
+
+    const auto &attributions = abilityRecord->GetTaskAttributions();
+    ASSERT_EQ(attributions.size(), static_cast<size_t>(2));
+    ASSERT_EQ(attributions.at("").size(), static_cast<size_t>(1));
+    EXPECT_EQ(attributions.at("").front(), 0);
+    ASSERT_EQ(attributions.at("task-neg").size(), static_cast<size_t>(1));
+    EXPECT_EQ(attributions.at("task-neg").front(), -100);
+    EXPECT_TRUE(abilityRecord->GetTaskAttributions().count(""));
+    EXPECT_TRUE(abilityRecord->GetTaskAttributions().count("task-neg"));
+}
+
+/**
+ * @tc.name: TaskAttributionBookkeeping_0007
+ * @tc.desc: The handle map keys on the taskId string, not on the handle.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityRecordTest, TaskAttributionBookkeeping_0007, TestSize.Level1)
+{
+    AbilityRequest abilityRequest;
+    auto abilityRecord = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
+    ASSERT_NE(abilityRecord, nullptr);
+
+    abilityRecord->AddTaskAttribution("task-chain", 100);
+    abilityRecord->AddTaskAttribution("task-chain-other", 100);
+
+    const auto &attributions = abilityRecord->GetTaskAttributions();
+    ASSERT_EQ(attributions.size(), static_cast<size_t>(2));
+    ASSERT_EQ(attributions.at("task-chain").size(), static_cast<size_t>(1));
+    EXPECT_EQ(attributions.at("task-chain").front(), 100);
+    EXPECT_TRUE(abilityRecord->GetTaskAttributions().count("task-chain"));
+    EXPECT_FALSE(abilityRecord->GetTaskAttributions().count("task-chain-2"));
+}
+
+/**
+ * @tc.name: TaskAttributionBookkeeping_0008
+ * @tc.desc: Cleanup removes exactly the finished task's handles; removal is idempotent.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityRecordTest, TaskAttributionBookkeeping_0008, TestSize.Level1)
+{
+    AbilityRequest abilityRequest;
+    auto abilityRecord = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
+    ASSERT_NE(abilityRecord, nullptr);
+
+    abilityRecord->AddTaskAttribution("task-finished", 101);
+    abilityRecord->AddTaskAttribution("task-alive", 102);
+
+    EXPECT_EQ(abilityRecord->RemoveTaskAttributionByTaskId("task-finished"), static_cast<size_t>(1));
+    EXPECT_FALSE(abilityRecord->GetTaskAttributions().count("task-finished"));
+    EXPECT_TRUE(abilityRecord->GetTaskAttributions().count("task-alive"));
+    ASSERT_EQ(abilityRecord->GetTaskAttributions().at("task-alive").size(), static_cast<size_t>(1));
+    EXPECT_EQ(abilityRecord->GetTaskAttributions().at("task-alive").front(), 102);
+    EXPECT_EQ(abilityRecord->RemoveTaskAttributionByTaskId("task-finished"), static_cast<size_t>(0));
+    EXPECT_EQ(abilityRecord->RemoveTaskAttributionByTaskId("task-never-was"), static_cast<size_t>(0));
+    EXPECT_EQ(abilityRecord->RemoveTaskAttributionByTaskId(""), static_cast<size_t>(0));
+    EXPECT_TRUE(abilityRecord->GetTaskAttributions().count("task-alive"));
+
+    abilityRecord->AddTaskAttribution("task-finished", 9001);
+    EXPECT_TRUE(abilityRecord->GetTaskAttributions().count("task-finished"));
+    ASSERT_EQ(abilityRecord->GetTaskAttributions().at("task-finished").size(), static_cast<size_t>(1));
+    EXPECT_EQ(abilityRecord->GetTaskAttributions().at("task-finished").front(), 9001);
+}
+
+/**
+ * @tc.name: TaskAttributionBookkeeping_0009
+ * @tc.desc: Cleanup drops every accumulated handle of the finished task id.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityRecordTest, TaskAttributionBookkeeping_0009, TestSize.Level1)
+{
+    AbilityRequest abilityRequest;
+    auto abilityRecord = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
+    ASSERT_NE(abilityRecord, nullptr);
+
+    // re-open in the same task flow: two handles accumulated under one id
+    abilityRecord->AddTaskAttribution("task-reopen", 11);
+    abilityRecord->AddTaskAttribution("task-reopen", 12);
+    abilityRecord->AddTaskAttribution("task-other", 13);
+
+    EXPECT_EQ(abilityRecord->RemoveTaskAttributionByTaskId("task-reopen"), static_cast<size_t>(2));
+    EXPECT_FALSE(abilityRecord->GetTaskAttributions().count("task-reopen"));
+    EXPECT_TRUE(abilityRecord->GetTaskAttributions().count("task-other"));
+    EXPECT_EQ(abilityRecord->GetTaskAttributions().size(), static_cast<size_t>(1));
+}
+
+/**
+ * @tc.name: PendingTaskAttribution_0001
+ * @tc.desc: Parallel task stashes do not displace each other.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityRecordTest, PendingTaskAttribution_0001, TestSize.Level1)
+{
+    AbilityRequest abilityRequest;
+    auto abilityRecord = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
+    ASSERT_NE(abilityRecord, nullptr);
+
+    abilityRecord->AddPendingTaskAttribution("task-a", 11, 21);
+    abilityRecord->AddPendingTaskAttribution("task-b", 12, 22);
+
+    const auto &pending = abilityRecord->GetPendingTaskAttributions();
+    ASSERT_EQ(pending.size(), static_cast<size_t>(2));
+    EXPECT_EQ(pending.at("task-a").front().callerUid, 11);
+    EXPECT_EQ(pending.at("task-a").front().callerPid, 21);
+    EXPECT_EQ(pending.at("task-b").front().callerUid, 12);
+    EXPECT_EQ(pending.at("task-b").front().callerPid, 22);
+}
+
+/**
+ * @tc.name: PendingTaskAttribution_0002
+ * @tc.desc: Re-stashing the same taskId appends a second activation context: every
+ *           pre-attach start must report once at attach, none is displaced.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityRecordTest, PendingTaskAttribution_0002, TestSize.Level1)
+{
+    AbilityRequest abilityRequest;
+    auto abilityRecord = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
+    ASSERT_NE(abilityRecord, nullptr);
+
+    abilityRecord->AddPendingTaskAttribution("task-a", 11, 21);
+    abilityRecord->AddPendingTaskAttribution("task-a", 12, 22);
+
+    const auto &pending = abilityRecord->GetPendingTaskAttributions();
+    ASSERT_EQ(pending.size(), static_cast<size_t>(1));
+    ASSERT_EQ(pending.at("task-a").size(), static_cast<size_t>(2));
+    // stash order preserved: first context, then the re-stash
+    EXPECT_EQ(pending.at("task-a").front().callerUid, 11);
+    EXPECT_EQ(pending.at("task-a").front().callerPid, 21);
+    EXPECT_EQ(pending.at("task-a").back().callerUid, 12);
+    EXPECT_EQ(pending.at("task-a").back().callerPid, 22);
+}
+
+/**
+ * @tc.name: PendingTaskAttribution_0004
+ * @tc.desc: Mixed stash sequence keeps every activation context of every task id.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityRecordTest, PendingTaskAttribution_0004, TestSize.Level1)
+{
+    AbilityRequest abilityRequest;
+    auto abilityRecord = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
+    ASSERT_NE(abilityRecord, nullptr);
+
+    abilityRecord->AddPendingTaskAttribution("task-1", 11, 21);
+    abilityRecord->AddPendingTaskAttribution("task-2", 12, 22);
+    abilityRecord->AddPendingTaskAttribution("task-1", 13, 23); // same task, second activation
+
+    const auto &pending = abilityRecord->GetPendingTaskAttributions();
+    ASSERT_EQ(pending.size(), static_cast<size_t>(2));
+    ASSERT_EQ(pending.at("task-1").size(), static_cast<size_t>(2));
+    EXPECT_EQ(pending.at("task-1").front().callerUid, 11);
+    EXPECT_EQ(pending.at("task-1").back().callerUid, 13);
+    ASSERT_EQ(pending.at("task-2").size(), static_cast<size_t>(1));
+    EXPECT_EQ(pending.at("task-2").front().callerPid, 22);
+}
+
+/**
+ * @tc.name: PendingTaskAttribution_0003
+ * @tc.desc: Clear empties the pending map; a later stash starts fresh.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityRecordTest, PendingTaskAttribution_0003, TestSize.Level1)
+{
+    AbilityRequest abilityRequest;
+    auto abilityRecord = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
+    ASSERT_NE(abilityRecord, nullptr);
+    EXPECT_TRUE(abilityRecord->GetPendingTaskAttributions().empty());
+
+    abilityRecord->AddPendingTaskAttribution("task-a", 11, 21);
+    abilityRecord->ClearPendingTaskAttributions();
+    EXPECT_TRUE(abilityRecord->GetPendingTaskAttributions().empty());
+
+    abilityRecord->AddPendingTaskAttribution("task-b", 12, 22);
+    const auto &pending = abilityRecord->GetPendingTaskAttributions();
+    ASSERT_EQ(pending.size(), static_cast<size_t>(1));
+    EXPECT_EQ(pending.at("task-b").front().callerUid, 12);
+}
+
+/**
+ * @tc.name: TaskAttributionDestructorAsyncUnregister_0001
+ * @tc.desc: The destructor must post the async unregister with the bookkept pairs.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityRecordTest, TaskAttributionDestructorAsyncUnregister_0001, TestSize.Level1)
+{
+    AppScheduler::ResetUnregisterRecords();
+
+    auto first = std::make_pair(std::string("task-dtor-async-1"), static_cast<int64_t>(101));
+    auto second = std::make_pair(std::string("task-dtor-async-2"), static_cast<int64_t>(102));
+
+    {
+        AbilityRequest abilityRequest;
+        auto abilityRecord = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
+        ASSERT_NE(abilityRecord, nullptr);
+        abilityRecord->AddTaskAttribution("task-dtor-async-1", 101);
+        abilityRecord->AddTaskAttribution("task-dtor-async-2", 102);
+    } // record dropped: ~UIAbilityRecord posts the async unregister task
+
+    // Poll on the expected pairs, never on the raw call count: unregister tasks
+    // posted by earlier tests may execute after the reset and inflate the
+    // counter without ever recording this test's pairs. The unique taskIds
+    // guarantee only this test's destructor tasks can satisfy the condition.
+    bool bothRecorded = false;
+    for (int waitedMs = 0; waitedMs < 5000 && !bothRecorded; waitedMs += 10) {
+        std::vector<std::pair<std::string, int64_t>> snapshot;
+        {
+            std::lock_guard lock(AppScheduler::unregisterMutex);
+            snapshot = AppScheduler::recordedUnregisters;
+        }
+        bothRecorded = std::count(snapshot.begin(), snapshot.end(), first) == 1 &&
+            std::count(snapshot.begin(), snapshot.end(), second) == 1;
+        if (!bothRecorded) {
+            usleep(10 * 1000); // 10ms
+        }
+    }
+    ASSERT_TRUE(bothRecorded);
+
+    // copy the records under the mutex before asserting on them
+    std::vector<std::pair<std::string, int64_t>> recorded;
+    {
+        std::lock_guard lock(AppScheduler::unregisterMutex);
+        recorded = AppScheduler::recordedUnregisters;
+    }
+    EXPECT_EQ(std::count(recorded.begin(), recorded.end(), first), 1);
+    EXPECT_EQ(std::count(recorded.begin(), recorded.end(), second), 1);
 }
 }  // namespace AAFwk
 }  // namespace OHOS

@@ -127,12 +127,13 @@ struct VerificationInfo {
 
     bool VerifySuperviseKiaServicePermission() const;
 
+    bool VerifySAInterceptorPermission() const;
+
     bool VerifyStartLocalDebug(int32_t tokenId) const;
 
     bool VerifyLocalDebugOtherApps() const;
 
     bool IsAllowLocalDebugOtherApps(bool isDebugFromLocal) const;
-    bool IsLocalDebugOtherAppsCall() const;
 
     bool VerifyStartSelfUIAbility(int tokenId) const;
 
@@ -141,12 +142,20 @@ struct VerificationInfo {
     bool VerifyCustomSandbox(uint32_t accessTokenId) const;
 
     bool VerifySupportCrossAppEmbedForOaPermission() const;
+
+    bool IsLocalDebugOtherAppsCall(const uint32_t specifyTokenId = 0, int32_t targetUserId = -1) const;
+
+    bool IsCustomSandboxCall(const uint32_t specifyTokenId = 0, int32_t targetUserId = -1) const;
+
+    bool CheckPermissionForForceStopProcess(int32_t targetUserId) const;
 private:
     DISALLOW_COPY_AND_MOVE(PermissionVerification);
 
     constexpr static int32_t API8 = 8;
 
     unsigned int GetCallingTokenID() const;
+
+    bool IsCrossUserForSandboxCall(int32_t targetUserId) const;
 
     bool JudgeStartInvisibleAbility(const uint32_t accessTokenId, const bool visible,
         const uint32_t specifyTokenId = 0) const;

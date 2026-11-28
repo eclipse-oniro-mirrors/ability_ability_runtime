@@ -23,6 +23,7 @@
 #include <mutex>
 #include <string>
 #include <sys/wait.h>
+#include <time.h>
 #include <thread>
 #include <unistd.h>
 #include <cerrno>
@@ -38,11 +39,14 @@
 #undef protected
 
 #include "ability_manager_errors.h"
+#include "app_service_manager.h"
 #include "cli_error_code.h"
 #include "cli_tool_app_state_observer.h"
 #include "cli_tool_manager_scheduler_stub.h"
 #include "cli_tool_data_manager_mock.h"
+#include "services_appmgr_test/include/mock_app_mgr_service.h"
 #include "permission_util_mock.h"
+#include "task_attribution_manager.h"
 #include "cli_hook_interface_stub.h"
 #include "exec_cmd_param.h"
 #include "exec_result_wrap.h"
@@ -54,15 +58,19 @@
 #include "function_info.h"
 #include "ipc_skeleton.h"
 #include "io_monitor.h"
+#include "message_parcel.h"
 #include "nativetoken_kit.h"
 #include "parameters.h"
 #include "skill/skill_execute_result.h"
 #include "string_wrapper.h"
 #include "token_setproc.h"
 #include "accesstoken_kit.h"
+#include "array_wrapper.h"
+#include "test_pid_max_helper.h"
 #include "tool_info.h"
 #include "tool_util.h"
 #include "want_params.h"
+#include "want_params_wrapper.h"
 #include "hilog_tag_wrapper.h"
 
 using namespace testing::ext;
@@ -90,11 +98,7 @@ bool IsCapabilityGateResult(int32_t result)
     return result == AAFwk::ERR_CAPABILITY_NOT_SUPPORT;
 }
 
-// RAII guard that flips the two test-only permission toggles for the duration of
-// a single test case and restores the previous values on scope exit — including
-// when an ASSERT_* fails and the test body returns early. This eliminates the
-// cross-test pollution that the previous "set false / set true by hand" pattern
-// was prone to.
+// RAII: flip permission toggles for one case; restores even when ASSERT_* returns early.
 class PermissionScope {
 public:
     PermissionScope(bool execCliTool, bool execPublicCliTool, bool registerAgentHook = true)
@@ -119,7 +123,228 @@ private:
     bool prevExecPublicCliTool_;
     bool prevRegisterAgentHook_;
 };
+
+constexpr int32_t ATTR_TEST_CALLER_UID = 3099;
+constexpr int64_t ATTR_TEST_ATTRIBUTION_ID = 5555;
+constexpr int32_t ATTR_TEST_WAIT_MS = 1000;
+
+// A live anchor with no command child: mirrors claw_sandbox before its pid-ns fork (and the
+// exec-in-place form). The 5s sleep bounds the leak window if a case dies mid-flight.
+pid_t ForkLiveAnchor()
+{
+    pid_t pid = fork();
+    if (pid == 0) {
+        struct timespec ts = { 5, 0 };
+        nanosleep(&ts, nullptr);
+        _exit(0);
+    }
+    return pid;
+}
+
+// Session-anchor teardown for cases that forked a live anchor: kill if it is still running,
+// then reap so no child lingers into the next case.
+void ReapAnchor(pid_t pid)
+{
+    if (pid > 0) {
+        kill(pid, SIGKILL);
+        waitpid(pid, nullptr, 0);
+    }
+}
+
+// Live anchor with a live command child (the pid-ns form): mirrors claw_sandbox after its
+// pid-ns fork — the discovery must resolve and register the COMMAND pid, never the anchor.
+// Group topology is deliberately NOT production's: production has the anchor lead its own
+// process group (the command child inherits that group, then seccomp seals group escape),
+// while here the child simply inherits the test process's group — so this helper must only
+// be used for pid discovery and attribution assertions; never derive kill-group semantics
+// from it (a session kill in production is Killpg on an anchor-led group, which none of
+// these cases exercise). The anchor hands the child's pid over the pipe and then waits like
+// the monitor does; the 5s sleeps bound the leak window if a case dies mid-flight. Returns
+// -1 (with everything reaped) when the pipe dance fails; otherwise the anchor pid, with
+// the child's pid in the out-param.
+pid_t ForkAnchorWithCommand(pid_t &commandPid)
+{
+    int fds[2];
+    if (pipe(fds) != 0) {
+        return -1;
+    }
+    pid_t anchorPid = fork();
+    if (anchorPid == 0) {
+        // Anchor role: fork the command child, report it, then wait like the monitor does.
+        close(fds[0]);
+        pid_t childPid = fork();
+        if (childPid == 0) {
+            close(fds[1]);
+            // No setpgid: the command child inherits the forking process's group, matching
+            // production's inheritance step (the child never leads a group of its own).
+            struct timespec ts = { 5, 0 };
+            nanosleep(&ts, nullptr);
+            _exit(0);
+        }
+        ssize_t written = write(fds[1], &childPid, sizeof(childPid));
+        (void)written;
+        close(fds[1]);
+        waitpid(childPid, nullptr, 0);
+        _exit(0);
+    }
+    close(fds[1]);
+    pid_t childPid = -1;
+    ssize_t received = read(fds[0], &childPid, sizeof(childPid));
+    close(fds[0]);
+    if (anchorPid < 0 || received != static_cast<ssize_t>(sizeof(childPid)) || childPid <= 0) {
+        if (anchorPid > 0) {
+            kill(anchorPid, SIGKILL);
+            waitpid(anchorPid, nullptr, 0);
+        }
+        return -1;
+    }
+    commandPid = childPid;
+    return anchorPid;
+}
+
+// Teardown for the pid-ns form: kill the command child, then the anchor (it would otherwise
+// linger on its 5s sleep), and reap the anchor so no child lingers into the next case. Both
+// pids are this case's own fork chain, so the kills are exact. The command zombie is reaped
+// by the anchor when its waitpid wins the race, or by init when the SIGKILL wins; after a
+// service OnStop (SIGCHLD left at SIG_IGN) the kernel auto-reaps both and the waitpid below
+// harmlessly returns -1/ECHILD — which is why its verdict is not asserted here.
+void ReapAnchorAndCommand(pid_t anchorPid, pid_t commandPid)
+{
+    if (commandPid > 0) {
+        kill(commandPid, SIGKILL);
+    }
+    if (anchorPid > 0) {
+        kill(anchorPid, SIGKILL);
+        waitpid(anchorPid, nullptr, 0);
+    }
+}
+
+// In-process appmgr endpoint: AppMgrClient resolves it via the test-side GetAppMgrService
+// below; posted detaches arrive asynchronously on an ffrt worker.
+class MockAppMgrEndpoint : public AppExecFwk::MockAppMgrService {
+public:
+    int32_t RegisterManagedProcess(const std::string &taskId, int32_t pid, int32_t tool,
+        int32_t callerUid, int64_t &attributionId) override
+    {
+        {
+            std::unique_lock<std::mutex> lock(mtx);
+            ++registerEntered;
+            cv.notify_all();
+            // Interleaving control (SEC-01): park inside the endpoint so a teardown can run
+            // while the attach IPC is in flight (PENDING marked, session-table lock released).
+            if (blockRegister) {
+                cv.wait(lock, [this] { return !blockRegister; });
+            }
+        }
+        ++registerCalls;
+        lastRegisterTaskId = taskId;
+        lastRegisterPid = pid;
+        lastRegisterTool = tool;
+        lastRegisterCallerUid = callerUid;
+        attributionId = registerRet == ERR_OK ? registerAttributionId : 0;
+        return registerRet;
+    }
+
+    int32_t UnregisterManagedProcess(const std::string &taskId, int64_t attributionId,
+        int32_t callerUid) override
+    {
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            ++unregisterCalls;
+            lastUnregisterTaskId = taskId;
+            lastUnregisterAttributionId = attributionId;
+            lastUnregisterCallerUid = callerUid;
+            unregisterThreadId = std::this_thread::get_id();
+        }
+        cv.notify_all();
+        return unregisterRet;
+    }
+
+    // Keep pre-existing RegisterAppStateObserver consumers on the explicit "registration failed" branch.
+    int32_t RegisterApplicationStateObserver(const sptr<AppExecFwk::IApplicationStateObserver> &observer,
+        const std::vector<std::string> &bundleNameList) override
+    {
+        return AAFwk::INNER_ERR;
+    }
+
+    std::mutex mtx;
+    std::condition_variable cv;
+    std::string lastRegisterTaskId;
+    int32_t lastRegisterPid = 0;
+    int32_t lastRegisterTool = -1;
+    int32_t lastRegisterCallerUid = -1;
+    int registerCalls = 0;
+    std::string lastUnregisterTaskId;
+    int64_t lastUnregisterAttributionId = 0;
+    int32_t lastUnregisterCallerUid = -1;
+    int unregisterCalls = 0;
+    std::thread::id unregisterThreadId {};
+    int32_t registerRet = ERR_OK;
+    int32_t unregisterRet = ERR_OK;
+    int64_t registerAttributionId = ATTR_TEST_ATTRIBUTION_ID;
+    // Interleaving control (SEC-01): park flag + entered counter for the attach entry point.
+    std::atomic<bool> blockRegister {false};
+    int registerEntered = 0;
+};
+
+sptr<MockAppMgrEndpoint> g_mockAppMgr;
+
+// Every case that triggers a posted detach MUST wait here, or it leaks into the next case.
+bool WaitForUnregister(int expectedCalls)
+{
+    std::unique_lock<std::mutex> lock(g_mockAppMgr->mtx);
+    return g_mockAppMgr->cv.wait_for(lock, std::chrono::milliseconds(ATTR_TEST_WAIT_MS),
+        [&expectedCalls] { return g_mockAppMgr->unregisterCalls >= expectedCalls; });
+}
+
+// Interleaving control (SEC-01): the attach thread has entered the parked endpoint — PENDING is
+// marked and the session-table lock is released, so a teardown can now run concurrently.
+bool WaitForRegisterEntered(int expectedEntries)
+{
+    std::unique_lock<std::mutex> lock(g_mockAppMgr->mtx);
+    return g_mockAppMgr->cv.wait_for(lock, std::chrono::milliseconds(ATTR_TEST_WAIT_MS),
+        [&expectedEntries] { return g_mockAppMgr->registerEntered >= expectedEntries; });
+}
+
+// The attach write-back lands the terminal attribution state after the register IPC returns,
+// so registerCalls alone is observable too early: poll the state itself. The state is guarded
+// by sessionsMutex_: read it under the same lock. Acquiring that lock also orders the worker's
+// mock counter increments (done before the locked write-back) before every later EXPECT on
+// those counters, so the post-wait assertions are race-free (TSAN-clean).
+template<typename ServicePtr, typename RecordPtr>
+bool WaitForAttributionState(const ServicePtr &service, const RecordPtr &record, AttributionState state)
+{
+    for (int waited = 0; waited < ATTR_TEST_WAIT_MS; waited += 10) {
+        {
+            std::lock_guard<ffrt::mutex> guard(service->sessionsMutex_);
+            if (record->attributionState == state) {
+                return true;
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    std::lock_guard<ffrt::mutex> guard(service->sessionsMutex_);
+    return record->attributionState == state;
+}
 } // namespace {
+} // namespace CliTool
+} // namespace OHOS
+
+namespace OHOS {
+namespace AppExecFwk {
+// Test-side samgr replacement: AppMgrClient connects to the in-process mock endpoint.
+sptr<IRemoteObject> AppServiceManager::GetAppMgrService() const
+{
+    if (OHOS::CliTool::g_mockAppMgr == nullptr) {
+        return nullptr;
+    }
+    return OHOS::CliTool::g_mockAppMgr->AsObject();
+}
+} // namespace AppExecFwk
+} // namespace OHOS
+
+namespace OHOS {
+namespace CliTool {
 
 class TestScheduler : public CliToolManagerSchedulerStub {
 public:
@@ -139,6 +364,60 @@ public:
     }
 };
 
+// CancelSession side-effect probe (REQ 20261029538734, INV-3/INV-4): a scheduler whose
+// subscriber keeps receiving events unless something wrongly cleared the session's
+// subscriptions (DispatchExitEvent reaches the scheduler iff the subscriber is alive).
+class CancelProbeScheduler : public CliToolManagerSchedulerStub {
+public:
+    int32_t SchedulerSessionEvent(const std::string &, const std::string &, const CliToolEvent &) override
+    {
+        eventCount++;
+        return ERR_OK;
+    }
+
+    int32_t SchedulerInputReplyEvent(const std::string &, int32_t) override
+    {
+        return ERR_OK;
+    }
+
+    int32_t SchedulerExecToolReplyEvent(const std::string &, int32_t, const CliSessionInfo &) override
+    {
+        return ERR_OK;
+    }
+
+    std::atomic<int32_t> eventCount { 0 };
+};
+
+// Registers a subscriber for the session and returns the probe scheduler (nullptr on failure).
+// The session record must carry a valid callerPid/callerUid.
+sptr<CancelProbeScheduler> ArmCancelSessionProbe(const std::shared_ptr<SessionRecord> &record)
+{
+    auto scheduler = sptr<CancelProbeScheduler>::MakeSptr();
+    auto &dispatcher = EventDispatcher::GetInstance();
+    if (scheduler == nullptr ||
+        !dispatcher.SetScheduler(record->callerPid, record->callerUid, scheduler) ||
+        !dispatcher.RegisterSubscriber(record->sessionId, "cancel_probe_sub", record->callerPid,
+            record->callerUid)) {
+        return nullptr;
+    }
+    return scheduler;
+}
+
+// INV-3: a rejected CancelSession must not migrate state_, drop the session, clear
+// subscriptions, or mark CANCELLING.
+void AssertCancelRejectionNoSideEffect(CliToolManagerService *service,
+    const std::shared_ptr<SessionRecord> &record, SessionState expectedState,
+    const sptr<CancelProbeScheduler> &probe)
+{
+    EXPECT_EQ(record->GetState(), expectedState); // never CANCELLING on rejection
+    EXPECT_NE(service->GetSessionRecord(record->sessionId), nullptr);
+    if (probe != nullptr) {
+        int32_t before = probe->eventCount.load();
+        EventDispatcher::GetInstance().DispatchExitEvent(record->sessionId, 0);
+        EXPECT_GT(probe->eventCount.load(), before); // subscription still delivers
+    }
+}
+
 class CliToolManagerServiceTest : public testing::Test {
 public:
     static void SetUpTestCase(void);
@@ -147,7 +426,14 @@ public:
     void TearDown();
 
     sptr<CliToolManagerService> service_;
+
+    // Production discovery defaults captured on the first SetUp (restored in TearDown).
+    static int32_t defaultDiscoveryTimeoutMs_;
+    static int32_t defaultDiscoveryPollMs_;
 };
+
+int32_t CliToolManagerServiceTest::defaultDiscoveryTimeoutMs_ = -1;
+int32_t CliToolManagerServiceTest::defaultDiscoveryPollMs_ = -1;
 
 void CliToolManagerServiceTest::SetUpTestCase(void)
 {
@@ -177,6 +463,11 @@ void CliToolManagerServiceTest::SetUp()
     CliToolDataManagerMock::Reset();
     CliFunctionDataManagerMock::Reset();
     EventDispatcher::GetInstance().ClearAll();
+    // Fresh endpoint per case: attribution counters must not leak between cases.
+    g_mockAppMgr = new MockAppMgrEndpoint();
+    // Drop the cached AppMgrClient connection so this case's calls reach the fresh endpoint above
+    // (the client survives cases; without this, case N's attribution IPC hits case 1's dead endpoint).
+    TaskAttributionManager::GetInstance().ResetConnection();
     std::lock_guard<ffrt::mutex> guard(service_->sessionsMutex_);
     service_->sessionRecords_.clear();
     service_->bundleObservers_.clear();
@@ -192,19 +483,21 @@ void CliToolManagerServiceTest::SetUp()
     auto &ccmUtil = CcmUtil::GetInstance();
     ccmUtil.isSupportExecCmd_.isLoaded = false;
     ccmUtil.isSupportExecCmd_.value = false;
-    // Default permissive state for every case. Tests that need a denied verdict
-    // should use PermissionScope to flip the toggles within a bounded scope;
-    // TearDown will re-assert this default as a safety net.
     PermissionUtilMock::Reset();
+    // Async command-process discovery: shorten the window so attach-path cases resolve fast.
+    // The production defaults are captured once and restored in TearDown.
+    if (defaultDiscoveryTimeoutMs_ < 0) {
+        defaultDiscoveryTimeoutMs_ = CliToolManagerService::commandDiscoveryTimeoutMs_;
+        defaultDiscoveryPollMs_ = CliToolManagerService::commandDiscoveryPollMs_;
+    }
+    CliToolManagerService::commandDiscoveryTimeoutMs_ = 50;
+    CliToolManagerService::commandDiscoveryPollMs_ = 10;
 }
 
 void CliToolManagerServiceTest::TearDown()
 {
-    // Safety net: guarantee the permission toggles are restored to their default
-    // permissive state even if a test body forgot to use PermissionScope or an
-    // ASSERT failed before its manual restore. This keeps later cases from
-    // inheriting a "permission denied" verdict.
     PermissionUtilMock::Reset();
+    g_mockAppMgr = nullptr;
 
     service_->interfaceCalledCount_.store(0);
     CliToolDataManagerMock::Reset();
@@ -227,6 +520,18 @@ void CliToolManagerServiceTest::TearDown()
     // Safety net (outside sessionsMutex_: StopReaper joins the reaper, whose WaitPid takes sessionsMutex_):
     // stop the reaper if a test started it and did not stop it. No-op if never started.
     service_->StopReaper();
+    // StopReaper deliberately leaves SIGCHLD at SIG_IGN process-wide (auto-reap). That must not
+    // leak into the NEXT cases of this binary: they fork anchors/commands and assert on waitpid,
+    // which returns -1/ECHILD for kernel-auto-reaped children. Restore the default disposition.
+    struct sigaction restoreSa = {};
+    restoreSa.sa_handler = SIG_DFL;
+    sigemptyset(&restoreSa.sa_mask);
+    sigaction(SIGCHLD, &restoreSa, nullptr);
+    // Restore the production discovery defaults for the next case.
+    if (defaultDiscoveryTimeoutMs_ >= 0) {
+        CliToolManagerService::commandDiscoveryTimeoutMs_ = defaultDiscoveryTimeoutMs_;
+        CliToolManagerService::commandDiscoveryPollMs_ = defaultDiscoveryPollMs_;
+    }
 }
 
 /**
@@ -278,6 +583,47 @@ HWTEST_F(CliToolManagerServiceTest, Init_0100, TestSize.Level1)
 
     TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_Init_0100 end");
 }
+
+/**
+ * @tc.name: CliToolManagerService_GetIOMonitor_0100
+ * @tc.desc: GetIOMonitor must hand out mutex-guarded snapshots: the current monitor while it
+ *           is set, nullptr after the OnStop-style locked clear, and a snapshot taken before
+ *           the clear keeps the monitor alive via the shared_ptr refcount (in-flight readers
+ *           cannot UAF after unload).
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetIOMonitor_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetIOMonitor_0100 start");
+
+    auto oldMonitor = service_->ioMonitor_;
+    auto monitor = IOMonitor::Create();
+    ASSERT_NE(monitor, nullptr);
+    service_->ioMonitor_ = monitor;
+
+    auto snapshot = service_->GetIOMonitor();
+    EXPECT_EQ(snapshot, monitor);
+
+    // OnStop-style teardown: swap the monitor out under ioMonitorMutex_, then Stop outside the lock.
+    std::shared_ptr<IOMonitor> stopped;
+    {
+        std::lock_guard<ffrt::mutex> guard(service_->ioMonitorMutex_);
+        stopped = std::move(service_->ioMonitor_);
+    }
+    EXPECT_EQ(service_->GetIOMonitor(), nullptr);
+    stopped->Stop();
+
+    // The pre-clear snapshot is still valid — same contract that protects in-flight IPC readers.
+    EXPECT_NE(snapshot, nullptr);
+    EXPECT_EQ(snapshot, monitor);
+
+    snapshot = nullptr;
+    monitor = nullptr;
+    service_->ioMonitor_ = oldMonitor;
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetIOMonitor_0100 end");
+}
+
 
 /**
  * @tc.name: CliToolManagerService_OnIdle_0100
@@ -822,6 +1168,58 @@ HWTEST_F(CliToolManagerServiceTest, GetToolInfoByName_Permission_0100, TestSize.
 }
 
 /**
+ * @tc.name: CliToolManagerService_GetToolInfoByName_IsLongRunning_0100
+ * @tc.desc: TC (AC-1.1/AC-2.1/VM-5) GetToolInfoByName passes isLongRunning through unchanged
+ *           (tool-level and subcommand-level values from the data manager)
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetToolInfoByName_IsLongRunning_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetToolInfoByName_IsLongRunning_0100 start");
+
+    CliToolDataManagerMock::getToolByNameResult = ERR_OK;
+    CliToolDataManagerMock::toolIsLongRunning = true;
+    CliToolDataManagerMock::toolHasSubCommand = true;
+    CliToolDataManagerMock::subCommandIsLongRunning = false;
+
+    ToolInfo tool;
+    int32_t result = service_->GetToolInfoByName("ohos-long_mock_tool", tool);
+
+    ASSERT_EQ(result, ERR_OK);
+    EXPECT_EQ(tool.name, "ohos-long_mock_tool");
+    EXPECT_TRUE(tool.isLongRunning);
+    ASSERT_EQ(tool.subcommands.size(), 1u);
+    EXPECT_FALSE(tool.subcommands[CliToolDataManagerMock::subCommandName].isLongRunning);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetToolInfoByName_IsLongRunning_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_GetToolInfoByName_IsLongRunning_0200
+ * @tc.desc: TC (AC-1.2/INV-1) GetToolInfoByName keeps isLongRunning false for legacy tools
+ *           (data manager mock defaults: no long-running declaration)
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetToolInfoByName_IsLongRunning_0200, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetToolInfoByName_IsLongRunning_0200 start");
+
+    CliToolDataManagerMock::getToolByNameResult = ERR_OK;
+    // toolIsLongRunning / subCommandIsLongRunning stay false (Reset defaults)
+
+    ToolInfo tool;
+    int32_t result = service_->GetToolInfoByName("ohos-legacy_mock_tool", tool);
+
+    ASSERT_EQ(result, ERR_OK);
+    EXPECT_FALSE(tool.isLongRunning);
+    if (tool.hasSubCommand) {
+        EXPECT_FALSE(tool.subcommands[CliToolDataManagerMock::subCommandName].isLongRunning);
+    }
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetToolInfoByName_IsLongRunning_0200 end");
+}
+
+/**
  * @tc.name: CliToolManagerService_QueryPermission_Required_0100
  * @tc.desc: Test that query methods require ohos.permission.QUERY_CLI_TOOL permission
  * @tc.type: FUNC
@@ -972,6 +1370,33 @@ HWTEST_F(CliToolManagerServiceTest, CreateSessionRecord_0100, TestSize.Level1)
 }
 
 /**
+ * @tc.name: CliToolManagerService_CreateSessionRecord_0200
+ * @tc.desc: Test CreateSessionRecord persists param.subcommand verbatim (INV-1) and leaves
+ *           it empty when the caller declared no subcommand (execCmd/shell semantics)
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, CreateSessionRecord_0200, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CreateSessionRecord_0200 start");
+
+    ExecToolParam param;
+    param.toolName = "create_tool";
+    param.subcommand = "build";
+    auto record = service_->CreateSessionRecord(param, "event-id");
+    ASSERT_NE(record, nullptr);
+    EXPECT_EQ(record->toolName, "create_tool");
+    EXPECT_EQ(record->subcommand, "build");
+
+    ExecToolParam noSubcommandParam;
+    noSubcommandParam.toolName = "create_tool";
+    auto noSubcommandRecord = service_->CreateSessionRecord(noSubcommandParam, "event-id");
+    ASSERT_NE(noSubcommandRecord, nullptr);
+    EXPECT_TRUE(noSubcommandRecord->subcommand.empty());
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CreateSessionRecord_0200 end");
+}
+
+/**
  * @tc.name: CliToolManagerService_SessionRecords_0100
  * @tc.desc: Test session record lookup, leak cleanup, snapshot filtering and removal branches
  * @tc.type: FUNC
@@ -1099,7 +1524,9 @@ HWTEST_F(CliToolManagerServiceTest, HandleProcessTimeout_0100, TestSize.Level1)
     auto record = std::make_shared<SessionRecord>();
     record->sessionId = "timeout_session";
     record->eventId = "timeout_event";
-    record->processId = 999999;
+    pid_t deadPid = ReadKernelPidMax();
+    ASSERT_GT(deadPid, 0) << "pid_max unreadable: kill-test safety cannot be established";
+    record->processId = deadPid;
     record->SetBackground(true);
     service_->AddSessionRecord(record);
 
@@ -1126,7 +1553,9 @@ HWTEST_F(CliToolManagerServiceTest, HandleProcessTimeout_0200, TestSize.Level1)
     record->sessionId = "timeout_foreground_session";
     record->eventId = "timeout_foreground_event";
     record->callerPid = IPCSkeleton::GetCallingPid();
-    record->processId = 999999;
+    pid_t deadPid = ReadKernelPidMax();
+    ASSERT_GT(deadPid, 0) << "pid_max unreadable: kill-test safety cannot be established";
+    record->processId = deadPid;
     record->SetBackground(false);
     service_->AddSessionRecord(record);
 
@@ -1609,9 +2038,11 @@ HWTEST_F(CliToolManagerServiceTest, WaitPid_0300, TestSize.Level1)
     record->MarkStderrClosed();
     service_->AddSessionRecord(record);
 
-    // Simulate process killed by SIGKILL (signal 9)
-    int status = 0;
-    status = (9 << 8) | 0x7f; // WIFSIGNALED(status) = true, WTERMSIG(status) = 9
+    // Simulate process killed by SIGKILL. Raw waitpid encoding of a signal death: the low byte
+    // IS the signal number, so WIFSIGNALED(9) is true and WTERMSIG(9) == 9. (The old
+    // (sig << 8) | 0x7f encoding was a WIFSTOPPED-style value: WIFSIGNALED false, WTERMSIG 127 —
+    // the SIGKILL filter below would never have run.)
+    int status = 9;
     service_->WaitPid(record->processId, status, SIGCHLD);
 
     EXPECT_TRUE(record->HasProcessExited());
@@ -1637,9 +2068,10 @@ HWTEST_F(CliToolManagerServiceTest, WaitPid_0400, TestSize.Level1)
     record->MarkStderrClosed();
     service_->AddSessionRecord(record);
 
-    // Simulate process terminated by SIGTERM (signal 15) - should not report
-    int status = 0;
-    status = (15 << 8) | 0x7f; // WIFSIGNALED(status) = true, WTERMSIG(status) = 15
+    // Simulate process terminated by SIGTERM — a reported-signals filter target: WIFSIGNALED
+    // true, WTERMSIG == SIGTERM, which WaitPid must suppress (no CliSignal event). Same raw
+    // encoding note as WaitPid_0300: the low byte is the signal number.
+    int status = SIGTERM;
     service_->WaitPid(record->processId, status, SIGCHLD);
 
     EXPECT_TRUE(record->HasProcessExited());
@@ -1737,7 +2169,9 @@ HWTEST_F(CliToolManagerServiceTest, ClearSession_0300, TestSize.Level1)
     record->sessionId = "clear_cli_not_kill_session";
     record->callerPid = IPCSkeleton::GetCallingPid();
     record->sessionType = SessionType::CLI;
-    record->processId = 999999;
+    pid_t deadPid = ReadKernelPidMax();
+    ASSERT_GT(deadPid, 0) << "pid_max unreadable: kill-test safety cannot be established";
+    record->processId = deadPid;
     record->SetState(SessionState::RUNNING);
     service_->AddSessionRecord(record);
 
@@ -1775,6 +2209,1264 @@ HWTEST_F(CliToolManagerServiceTest, ClearSession_0400, TestSize.Level1)
     }
 
     TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ClearSession_0400 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_ClearSession_0500
+ * @tc.desc: Test ClearSession still rejects a non-owner caller with the generic
+ *           ERR_PERMISSION_DENIED (contrast case for CancelSession_0400: only
+ *           cancelSession reports ownership violations through the dedicated
+ *           ERR_CLI_NOT_SESSION_OWNER error code)
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, ClearSession_0500, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ClearSession_0500 start");
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "clear_not_owner_session";
+    record->callerPid = IPCSkeleton::GetCallingPid() + 1; // mismatch -> not owner
+    record->sessionType = SessionType::CLI;
+    record->processId = 999999;
+    record->SetState(SessionState::RUNNING);
+    service_->AddSessionRecord(record);
+
+    EXPECT_EQ(service_->ClearSession(record->sessionId), ERR_PERMISSION_DENIED);
+    // Rejected before any state change or record removal (owner gate fires first).
+    EXPECT_EQ(record->GetState(), SessionState::RUNNING);
+    EXPECT_NE(service_->GetSessionRecord(record->sessionId), nullptr);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ClearSession_0500 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_CancelSession_0100
+ * @tc.desc: Test CancelSession rejects non-system app callers before touching the session
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, CancelSession_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_0100 start");
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "cancel_not_system_session";
+    record->callerPid = IPCSkeleton::GetCallingPid();
+    record->callerUid = IPCSkeleton::GetCallingUid();
+    record->sessionType = SessionType::CLI;
+    record->toolName = "cancel_tool";
+    record->processId = 999999;
+    record->SetState(SessionState::RUNNING);
+    service_->AddSessionRecord(record);
+    auto probe = ArmCancelSessionProbe(record);
+
+    IPCSkeleton::callingFullTokenId = 1; // non-zero -> IsSystemApp() returns false
+    EXPECT_EQ(service_->CancelSession(record->sessionId, 2), ERR_NOT_SYSTEM_APP);
+    IPCSkeleton::Reset();
+
+    AssertCancelRejectionNoSideEffect(service_, record, SessionState::RUNNING, probe);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_CancelSession_0200
+ * @tc.desc: Test CancelSession rejects callers without EXEC_CLI_TOOL (EXEC_PUBLIC alone is not enough)
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, CancelSession_0200, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_0200 start");
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "cancel_no_permission_session";
+    record->callerPid = IPCSkeleton::GetCallingPid();
+    record->callerUid = IPCSkeleton::GetCallingUid();
+    record->sessionType = SessionType::CLI;
+    record->toolName = "cancel_tool";
+    record->processId = 999999;
+    record->SetState(SessionState::RUNNING);
+    service_->AddSessionRecord(record);
+    auto probe = ArmCancelSessionProbe(record);
+
+    // EXEC_PUBLIC_CLI_TOOL stays granted: proves CancelSession checks EXEC_CLI_TOOL only
+    // (unlike the clearSession/subscribe gate that accepts either permission).
+    PermissionScope scope(false, true);
+    EXPECT_EQ(service_->CancelSession(record->sessionId, 2), ERR_PERMISSION_DENIED);
+
+    AssertCancelRejectionNoSideEffect(service_, record, SessionState::RUNNING, probe);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_0200 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_CancelSession_0300
+ * @tc.desc: Test CancelSession with a missing session returns not-found
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, CancelSession_0300, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_0300 start");
+
+    EXPECT_EQ(service_->CancelSession("cancel_missing_session", 2), ERR_CLI_SESSION_NOT_FOUND);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_0300 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_CancelSession_0400
+ * @tc.desc: Test CancelSession rejects a caller that does not own the session with the
+ *           cancelSession-only ERR_CLI_NOT_SESSION_OWNER error (other session APIs keep
+ *           returning ERR_PERMISSION_DENIED for the same ownership violation)
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, CancelSession_0400, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_0400 start");
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "cancel_not_owner_session";
+    record->callerPid = IPCSkeleton::GetCallingPid() + 1; // mismatch -> not owner
+    record->callerUid = IPCSkeleton::GetCallingUid();
+    record->sessionType = SessionType::CLI;
+    record->toolName = "cancel_tool";
+    record->processId = 999999;
+    record->SetState(SessionState::RUNNING);
+    service_->AddSessionRecord(record);
+    auto probe = ArmCancelSessionProbe(record);
+
+    EXPECT_EQ(service_->CancelSession(record->sessionId, 2), ERR_CLI_NOT_SESSION_OWNER);
+
+    AssertCancelRejectionNoSideEffect(service_, record, SessionState::RUNNING, probe);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_0400 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_CancelSession_0500
+ * @tc.desc: Test CancelSession rejects a session that is not RUNNING/SPAWNING
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, CancelSession_0500, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_0500 start");
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "cancel_completed_session";
+    record->callerPid = IPCSkeleton::GetCallingPid();
+    record->callerUid = IPCSkeleton::GetCallingUid();
+    record->sessionType = SessionType::CLI;
+    record->toolName = "cancel_tool";
+    record->processId = 999999;
+    record->cancelable = true; // snapshot says cancellable: rejection must come from the state gate
+    record->SetState(SessionState::COMPLETED);
+    service_->AddSessionRecord(record);
+    auto probe = ArmCancelSessionProbe(record);
+
+    EXPECT_EQ(service_->CancelSession(record->sessionId, 2), ERR_CLI_SESSION_NOT_FOUND);
+
+    AssertCancelRejectionNoSideEffect(service_, record, SessionState::COMPLETED, probe);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_0500 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_CancelSession_0600
+ * @tc.desc: Test CancelSession accepts an execCmd shell session running an unresolvable
+ *           command (snapshot true, best-effort); the eligibility gate passes and the dead
+ *           pid surfaces as ERR_CLI_SEND_SIGNAL, not ERR_CLI_NOT_SUPPORT_CANCEL
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, CancelSession_0600, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_0600 start");
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "cancel_shell_session";
+    record->callerPid = IPCSkeleton::GetCallingPid();
+    record->callerUid = IPCSkeleton::GetCallingUid();
+    record->sessionType = SessionType::CLI_CMD;
+    record->toolName = "shell";
+    record->processId = 999999;
+    // Snapshot mirrors the creation path: an unresolvable shell command snapshots true
+    // (no declaration to consult, cooperative cancel is best-effort).
+    record->cancelable = true;
+    record->SetState(SessionState::RUNNING);
+    service_->AddSessionRecord(record);
+    auto probe = ArmCancelSessionProbe(record);
+
+    // The shell gate is gone: eligibility passes and the failure is the dead pid.
+    EXPECT_EQ(service_->CancelSession(record->sessionId, 2), ERR_CLI_SEND_SIGNAL);
+
+    AssertCancelRejectionNoSideEffect(service_, record, SessionState::RUNNING, probe);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_0600 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_CancelSession_0700
+ * @tc.desc: Test CancelSession rejects SKILL sessions without clearing them (unlike ClearSession)
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, CancelSession_0700, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_0700 start");
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "cancel_skill_session";
+    record->callerPid = IPCSkeleton::GetCallingPid();
+    record->callerUid = IPCSkeleton::GetCallingUid();
+    record->sessionType = SessionType::SKILL;
+    record->toolName = "ohos-arkTSScript";
+    record->processId = -1;
+    // Snapshot set true on purpose: the SKILL short-circuit must win over the snapshot.
+    record->cancelable = true;
+    record->SetState(SessionState::RUNNING);
+    service_->AddSessionRecord(record);
+    auto probe = ArmCancelSessionProbe(record);
+
+    EXPECT_EQ(service_->CancelSession(record->sessionId, 2), ERR_CLI_NOT_SUPPORT_CANCEL);
+
+    // ClearSession removes SKILL sessions and marks CANCELLING; CancelSession must touch nothing.
+    AssertCancelRejectionNoSideEffect(service_, record, SessionState::RUNNING, probe);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_0700 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_CancelSession_0800
+ * @tc.desc: Test CancelSession rejects a tool that never declared cancelable
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, CancelSession_0800, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_0800 start");
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "cancel_undeclared_session";
+    record->callerPid = IPCSkeleton::GetCallingPid();
+    record->callerUid = IPCSkeleton::GetCallingUid();
+    record->sessionType = SessionType::CLI;
+    record->toolName = "cancel_tool";
+    record->processId = 999999;
+    record->cancelable = false; // snapshot taken from an undeclared tool at creation
+    record->SetState(SessionState::RUNNING);
+    service_->AddSessionRecord(record);
+    auto probe = ArmCancelSessionProbe(record);
+
+    EXPECT_EQ(service_->CancelSession(record->sessionId, 2), ERR_CLI_NOT_SUPPORT_CANCEL);
+
+    AssertCancelRejectionNoSideEffect(service_, record, SessionState::RUNNING, probe);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_0800 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_CancelSession_0900
+ * @tc.desc: Test CancelSession whitelists signal values: 9/0/-1 are rejected without signaling
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, CancelSession_0900, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_0900 start");
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "cancel_bad_signal_session";
+    record->callerPid = IPCSkeleton::GetCallingPid();
+    record->callerUid = IPCSkeleton::GetCallingUid();
+    record->sessionType = SessionType::CLI;
+    record->toolName = "cancel_tool";
+    record->subcommand = "build";
+    record->processId = 999999; // dead pid: the tool process is not found
+    record->cancelable = true; // snapshot passed so the signal whitelist is what fails
+    record->SetState(SessionState::RUNNING);
+    service_->AddSessionRecord(record);
+    auto probe = ArmCancelSessionProbe(record);
+
+    EXPECT_EQ(service_->CancelSession(record->sessionId, 9), ERR_INVALID_PARAM);  // SIGKILL is clearSession-only
+    EXPECT_EQ(service_->CancelSession(record->sessionId, 0), ERR_INVALID_PARAM);
+    EXPECT_EQ(service_->CancelSession(record->sessionId, -1), ERR_INVALID_PARAM);
+
+    AssertCancelRejectionNoSideEffect(service_, record, SessionState::RUNNING, probe);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_0900 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_CancelSession_1000
+ * @tc.desc: Test the cancelable creation-time snapshot: the sub-command's own declared value
+ *           governs (independent of the tool level), an undeclared or unregistered
+ *           sub-command is false (no tool-level fallback), and later config changes never
+ *           affect an existing session (dev-spec 6.2)
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, CancelSession_1000, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_1000 start");
+
+    ExecToolParam param;
+    param.toolName = "cancel_tool";
+    param.subcommand = "build";
+
+    // Sub-command declares support, tool-level does not: the sub-command value governs.
+    CliToolDataManagerMock::getToolByNameResult = ERR_OK;
+    CliToolDataManagerMock::toolHasSubCommand = true;
+    CliToolDataManagerMock::subCommandCancelable = true;
+    CliToolDataManagerMock::toolCancelable = false;
+    auto subWinsRecord = service_->CreateSessionRecord(param, "event_cancel_snapshot_sub_wins");
+    ASSERT_NE(subWinsRecord, nullptr);
+    EXPECT_TRUE(subWinsRecord->cancelable);
+
+    // Sub-command declares no support while the tool-level does: still the sub-command value.
+    CliToolDataManagerMock::subCommandCancelable = false;
+    CliToolDataManagerMock::toolCancelable = true;
+    auto subBlocksRecord = service_->CreateSessionRecord(param, "event_cancel_snapshot_sub_blocks");
+    ASSERT_NE(subBlocksRecord, nullptr);
+    EXPECT_FALSE(subBlocksRecord->cancelable);
+
+    // Sub-command missing from the tool map: undeclared means false, no tool-level fallback
+    // (even with the tool level declaring true).
+    param.subcommand = "nosuch";
+    auto fallbackRecord = service_->CreateSessionRecord(param, "event_cancel_snapshot_fallback");
+    ASSERT_NE(fallbackRecord, nullptr);
+    EXPECT_FALSE(fallbackRecord->cancelable);
+
+    // Unregistered tool: snapshot defaults to false.
+    CliToolDataManagerMock::getToolByNameResult = ERR_TOOL_NOT_EXIST;
+    auto unknownToolRecord = service_->CreateSessionRecord(param, "event_cancel_snapshot_unknown");
+    ASSERT_NE(unknownToolRecord, nullptr);
+    EXPECT_FALSE(unknownToolRecord->cancelable);
+
+    // Dev-spec 6.2 promise: config changes after creation never affect the snapshot. Create a
+    // session without a subcommand dimension while the tool declares support (tool-level
+    // declaration governs), flip the config afterwards, then run the service path: cancel
+    // must still pass the eligibility gate (dead pid -> ERR_CLI_SEND_SIGNAL, not
+    // ERR_CLI_NOT_SUPPORT_CANCEL).
+    param.toolName = "cancel_tool";
+    param.subcommand = ""; // restore the no-subcommand dimension for this scenario
+    CliToolDataManagerMock::getToolByNameResult = ERR_OK;
+    CliToolDataManagerMock::toolHasSubCommand = false;
+    CliToolDataManagerMock::toolCancelable = true;
+    auto record = service_->CreateSessionRecord(param, "event_cancel_snapshot_service");
+    ASSERT_NE(record, nullptr);
+    EXPECT_TRUE(record->cancelable);
+    CliToolDataManagerMock::toolCancelable = false; // hot-update after creation
+    record->sessionId = "cancel_snapshot_service_session";
+    record->callerPid = IPCSkeleton::GetCallingPid();
+    record->callerUid = IPCSkeleton::GetCallingUid();
+    record->sessionType = SessionType::CLI;
+    record->toolName = "cancel_tool";
+    record->processId = 999999; // gate passed <=> failure is ERR_CLI_SEND_SIGNAL, not 35600037
+    record->SetState(SessionState::RUNNING);
+    service_->AddSessionRecord(record);
+    auto probe = ArmCancelSessionProbe(record);
+
+    EXPECT_EQ(service_->CancelSession(record->sessionId, 2), ERR_CLI_SEND_SIGNAL);
+
+    AssertCancelRejectionNoSideEffect(service_, record, SessionState::RUNNING, probe);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_1000 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_SnapshotShellCancelable_0100
+ * @tc.desc: Test the execCmd shell-mode snapshot: a registered CLI tool resolved from the
+ *           command is governed by its own declaration (registered subcommand token wins,
+ *           unknown token falls to the tool level); unresolvable commands are best-effort true
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, SnapshotShellCancelable_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_SnapshotShellCancelable_0100 start");
+
+    // Arbitrary shell commands: no registered tool resolved, no declaration to consult,
+    // best-effort true (covers empty and whitespace-only input too).
+    CliToolDataManagerMock::getToolByNameResult = ERR_TOOL_NOT_EXIST;
+    EXPECT_TRUE(service_->SnapshotShellCancelable("sleep 1000"));
+    EXPECT_TRUE(service_->SnapshotShellCancelable(""));
+    EXPECT_TRUE(service_->SnapshotShellCancelable("   "));
+
+    // Registered CLI tool with a registered subcommand token: the subcommand's own declared
+    // value governs (true even with the tool level false; false even with the tool level
+    // true) -- the same declaration model as execTool sessions.
+    CliToolDataManagerMock::getToolByNameResult = ERR_OK;
+    CliToolDataManagerMock::toolHasSubCommand = true;
+    CliToolDataManagerMock::toolCancelable = false;
+    CliToolDataManagerMock::subCommandCancelable = true;
+    CliToolDataManagerMock::subCommandName = "build";
+    EXPECT_TRUE(service_->SnapshotShellCancelable("cancel_tool build --verbose"));
+    CliToolDataManagerMock::subCommandCancelable = false;
+    CliToolDataManagerMock::toolCancelable = true;
+    EXPECT_FALSE(service_->SnapshotShellCancelable("cancel_tool build"));
+
+    // Unregistered second token (options or bare tool name): the subcommand dimension is
+    // unknown, so the tool-level declaration governs.
+    EXPECT_TRUE(service_->SnapshotShellCancelable("cancel_tool --help"));
+    EXPECT_TRUE(service_->SnapshotShellCancelable("cancel_tool"));
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_SnapshotShellCancelable_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_SnapshotShellCancelable_0200
+ * @tc.desc: Test the shell-mode snapshot against abnormal inputs: line endings and mixed
+ *           whitespace runs after (or between) the tool and subcommand tokens resolve the
+ *           same subcommand a plain single-space command would; degenerate inputs stay
+ *           best-effort true
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, SnapshotShellCancelable_0200, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_SnapshotShellCancelable_0200 start");
+
+    CliToolDataManagerMock::getToolByNameResult = ERR_OK;
+    CliToolDataManagerMock::toolHasSubCommand = true;
+    CliToolDataManagerMock::toolCancelable = false;
+    CliToolDataManagerMock::subCommandCancelable = true;
+    CliToolDataManagerMock::subCommandName = "build";
+
+    // Abnormal whitespace around the subcommand token: trailing line endings (a shell
+    // command commonly ends with \n or \r\n), a newline instead of a space after the
+    // subcommand, tab runs, and leading whitespace before the tool name all still
+    // resolve the registered subcommand, so its declaration (true) governs.
+    EXPECT_TRUE(service_->SnapshotShellCancelable("cancel_tool build\n"));
+    EXPECT_TRUE(service_->SnapshotShellCancelable("cancel_tool build\r\n"));
+    EXPECT_TRUE(service_->SnapshotShellCancelable("cancel_tool build\n--verbose"));
+    EXPECT_TRUE(service_->SnapshotShellCancelable("cancel_tool\tbuild\t--verbose"));
+    EXPECT_TRUE(service_->SnapshotShellCancelable(" \t cancel_tool \t build"));
+
+    // The subcommand declaration still wins over the tool level under abnormal spacing.
+    CliToolDataManagerMock::subCommandCancelable = false;
+    CliToolDataManagerMock::toolCancelable = true;
+    EXPECT_FALSE(service_->SnapshotShellCancelable("cancel_tool\tbuild\r\n"));
+    EXPECT_FALSE(service_->SnapshotShellCancelable("cancel_tool build\f\v"));
+
+    // Tool-name dimension (CC-001): a trailing line ending must not break registry
+    // resolution, so the tool-level declaration (false here) governs instead of falling
+    // to best-effort true. The mock records the queried key to prove the lookup used the
+    // trimmed name; whitespace inside the token ("tool\nbuild" = two shell commands)
+    // stays unresolvable.
+    CliToolDataManagerMock::toolCancelable = false;
+    CliToolDataManagerMock::subCommandCancelable = true;
+    EXPECT_FALSE(service_->SnapshotShellCancelable("cancel_tool\n"));
+    EXPECT_EQ(CliToolDataManagerMock::lastQueriedName, "cancel_tool");
+    EXPECT_FALSE(service_->SnapshotShellCancelable("cancel_tool\r\n"));
+    EXPECT_EQ(CliToolDataManagerMock::lastQueriedName, "cancel_tool");
+    CliToolDataManagerMock::getToolByNameResult = ERR_TOOL_NOT_EXIST;
+    EXPECT_TRUE(service_->SnapshotShellCancelable("cancel_tool\nbuild"));
+
+    // Degenerate inputs stay best-effort true: empty, whitespace-only (any mix), single
+    // bare tool token (no subcommand dimension, tool level undeclared-value path).
+    CliToolDataManagerMock::getToolByNameResult = ERR_TOOL_NOT_EXIST;
+    EXPECT_TRUE(service_->SnapshotShellCancelable(""));
+    EXPECT_TRUE(service_->SnapshotShellCancelable(" \t\r\n\f\v"));
+    EXPECT_TRUE(service_->SnapshotShellCancelable("\n"));
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_SnapshotShellCancelable_0200 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_CancelSession_1100
+ * @tc.desc: Test CancelSession with a real anchor+tool topology whose tool ignores the
+ *           signals: the direct delivery succeeds (ERR_OK), the resolution is cached, and
+ *           the best-effort semantics keep the session running
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, CancelSession_1100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_1100 start");
+
+    // Prior cases may have left SIGCHLD as SIG_IGN (StopReaper), which would auto-reap the child
+    // and break the explicit waitpid below; restore the default disposition for determinism.
+    signal(SIGCHLD, SIG_DFL);
+    // Real topology: anchor (no group of its own) + tool child that ignores SIGINT/SIGTERM,
+    // so the delivery lands but the tool keeps running — cooperative cancel is best-effort.
+    int fds[2];
+    ASSERT_EQ(pipe(fds), 0);
+    pid_t anchorPid = fork();
+    ASSERT_GE(anchorPid, 0) << "fork failed: " << errno;
+    pid_t toolPid = -1;
+    if (anchorPid == 0) {
+        close(fds[0]);
+        toolPid = fork();
+        if (toolPid == 0) {
+            close(fds[1]);
+            signal(SIGINT, SIG_IGN);
+            signal(SIGTERM, SIG_IGN);
+            while (true) {
+                pause();
+            }
+            _exit(0);
+        }
+        ssize_t written = write(fds[1], &toolPid, sizeof(toolPid));
+        (void)written;
+        close(fds[1]);
+        waitpid(toolPid, nullptr, 0);
+        _exit(0);
+    }
+    close(fds[1]);
+    ssize_t received = read(fds[0], &toolPid, sizeof(toolPid));
+    close(fds[0]);
+    ASSERT_EQ(received, static_cast<ssize_t>(sizeof(toolPid)));
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "cancel_success_session";
+    record->callerPid = IPCSkeleton::GetCallingPid();
+    record->callerUid = IPCSkeleton::GetCallingUid();
+    record->sessionType = SessionType::CLI;
+    record->toolName = "cancel_tool";
+    record->processId = anchorPid; // no setpgid: the direct delivery is the only viable path
+    record->cancelable = true;
+    record->SetState(SessionState::RUNNING);
+    service_->AddSessionRecord(record);
+    auto probe = ArmCancelSessionProbe(record);
+
+    EXPECT_EQ(service_->CancelSession(record->sessionId, 2), ERR_OK);   // SIGINT (default)
+    EXPECT_EQ(service_->CancelSession(record->sessionId, 15), ERR_OK);  // SIGTERM (explicit)
+    // The on-demand resolution located and cached the tool process.
+    EXPECT_EQ(record->commandPid.load(std::memory_order_relaxed), toolPid);
+    // INV-4: best-effort semantics — signal delivered, but the ignoring tool stays alive,
+    // and the session state, table entry and subscription stay untouched.
+    EXPECT_EQ(record->GetState(), SessionState::RUNNING);
+    EXPECT_NE(service_->GetSessionRecord(record->sessionId), nullptr);
+    ASSERT_NE(probe, nullptr);
+    int32_t before = probe->eventCount.load();
+    EventDispatcher::GetInstance().DispatchExitEvent(record->sessionId, 0);
+    EXPECT_GT(probe->eventCount.load(), before);
+
+    ReapAnchorAndCommand(anchorPid, toolPid);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_1100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_CancelSession_1200
+ * @tc.desc: Test CancelSession returns ERR_CLI_SEND_SIGNAL when the process is already gone
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, CancelSession_1200, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_1200 start");
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "cancel_dead_process_session";
+    record->callerPid = IPCSkeleton::GetCallingPid();
+    record->callerUid = IPCSkeleton::GetCallingUid();
+    record->sessionType = SessionType::CLI;
+    record->toolName = "cancel_tool";
+    record->processId = 999999; // nonexistent: killpg delivery fails (single killpg path)
+    record->cancelable = true; // gate passed so the send failure is what surfaces
+    record->SetState(SessionState::RUNNING);
+    service_->AddSessionRecord(record);
+    auto probe = ArmCancelSessionProbe(record);
+
+    EXPECT_EQ(service_->CancelSession(record->sessionId, 2), ERR_CLI_SEND_SIGNAL);
+
+    AssertCancelRejectionNoSideEffect(service_, record, SessionState::RUNNING, probe);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_1200 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_CancelSession_1300
+ * @tc.desc: Test CancelSession accepts SPAWNING sessions but requires a live processId to signal
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, CancelSession_1300, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_1300 start");
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "cancel_spawning_session";
+    record->callerPid = IPCSkeleton::GetCallingPid();
+    record->callerUid = IPCSkeleton::GetCallingUid();
+    record->sessionType = SessionType::CLI;
+    record->toolName = "cancel_tool";
+    record->processId = -1; // SPAWNING before the fork completes: second pid confirmation fails
+    record->cancelable = true;
+    record->SetState(SessionState::SPAWNING);
+    service_->AddSessionRecord(record);
+    auto probe = ArmCancelSessionProbe(record);
+
+    EXPECT_EQ(service_->CancelSession(record->sessionId, 2), ERR_CLI_SEND_SIGNAL);
+
+    AssertCancelRejectionNoSideEffect(service_, record, SessionState::SPAWNING, probe);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_1300 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_CancelSession_1400
+ * @tc.desc: Test the resolved-commandPid direct path: live commandPid gets SIGINT and dies
+ *           of it, a dead commandPid fails with ERR_CLI_SEND_SIGNAL even with a live anchor,
+ *           and an unresolved commandPid (-1) is resolved by bounded polling and fails with
+ *           ERR_CLI_SEND_SIGNAL
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, CancelSession_1400, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_1400 start");
+    signal(SIGCHLD, SIG_DFL);
+
+    // Part 1 — real pid topology: processId = anchor, commandPid = the command child. The
+    // anchor is not a group leader, so ERR_OK proves the direct path was taken.
+    pid_t commandPid = -1;
+    pid_t anchorPid = ForkAnchorWithCommand(commandPid);
+    ASSERT_GT(anchorPid, 0);
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "cancel_direct_session";
+    record->callerPid = IPCSkeleton::GetCallingPid();
+    record->callerUid = IPCSkeleton::GetCallingUid();
+    record->sessionType = SessionType::CLI;
+    record->toolName = "cancel_tool";
+    record->processId = anchorPid;
+    record->commandPid.store(commandPid, std::memory_order_relaxed);
+    record->cancelable = true;
+    record->SetState(SessionState::RUNNING);
+    service_->AddSessionRecord(record);
+    auto probe = ArmCancelSessionProbe(record);
+
+    EXPECT_EQ(service_->CancelSession(record->sessionId, 2), ERR_OK); // SIGINT straight to commandPid
+
+    // The command child only ends before its own 5s nanosleep if the SIGINT really reached
+    // it; poll until the pid disappears (bounded at 3s, well under the 5s sleep, so a missed
+    // delivery cannot pass off as success).
+    struct timespec fiftyMs = { 0, 50 * 1000 * 1000 };
+    int32_t polls = 0;
+    while (kill(commandPid, 0) == 0 && polls < 60) {
+        nanosleep(&fiftyMs, nullptr);
+        ++polls;
+    }
+    EXPECT_NE(kill(commandPid, 0), 0); // gone: delivered SIGINT terminated the tool child
+    ReapAnchorAndCommand(anchorPid, commandPid); // command dead; clean up the anchor side
+
+    // INV-4: best-effort semantics — state, table entry and subscription stay.
+    EXPECT_EQ(record->GetState(), SessionState::RUNNING);
+    EXPECT_NE(service_->GetSessionRecord(record->sessionId), nullptr);
+    ASSERT_NE(probe, nullptr);
+    int32_t before = probe->eventCount.load();
+    EventDispatcher::GetInstance().DispatchExitEvent(record->sessionId, 0);
+    EXPECT_GT(probe->eventCount.load(), before);
+
+    // Part 2 — exact exit-status proof: a live child with the default SIGINT disposition
+    // dies OF the signal. The anchor is the test process itself, so the child is a real
+    // live child of the anchor and the re-verification scan confirms the cached pid.
+    pid_t childPid = fork();
+    ASSERT_GE(childPid, 0) << "fork failed: " << errno;
+    if (childPid == 0) {
+        // Real-tool shape: no setpgid, default SIGINT disposition (dies on the signal).
+        while (true) {
+            pause();
+        }
+        _exit(0);
+    }
+
+    auto statusRecord = std::make_shared<SessionRecord>();
+    statusRecord->sessionId = "cancel_direct_status_session";
+    statusRecord->callerPid = IPCSkeleton::GetCallingPid();
+    statusRecord->callerUid = IPCSkeleton::GetCallingUid();
+    statusRecord->sessionType = SessionType::CLI;
+    statusRecord->toolName = "cancel_tool";
+    statusRecord->processId = getpid(); // live anchor: the forked child is its real child
+    statusRecord->commandPid.store(childPid, std::memory_order_relaxed);
+    statusRecord->cancelable = true;
+    statusRecord->SetState(SessionState::RUNNING);
+    service_->AddSessionRecord(statusRecord);
+
+    EXPECT_EQ(service_->CancelSession(statusRecord->sessionId, 2), ERR_OK);
+    int32_t status = 0;
+    ASSERT_EQ(waitpid(childPid, &status, 0), childPid);
+    EXPECT_TRUE(WIFSIGNALED(status));
+    EXPECT_EQ(WTERMSIG(status), SIGINT);
+    // Best-effort semantics: the session itself is untouched.
+    EXPECT_EQ(statusRecord->GetState(), SessionState::RUNNING);
+    EXPECT_NE(service_->GetSessionRecord(statusRecord->sessionId), nullptr);
+
+    // Part 3 — dead commandPid: the delivery surfaces ERR_CLI_SEND_SIGNAL even
+    // while the anchor is alive, so the error plus the still-alive anchor pin the path.
+    pid_t anchorChildPid = fork();
+    ASSERT_GE(anchorChildPid, 0) << "fork failed: " << errno;
+    if (anchorChildPid == 0) {
+        setpgid(0, 0);
+        while (true) {
+            pause();
+        }
+        _exit(0);
+    }
+    ASSERT_EQ(setpgid(anchorChildPid, anchorChildPid), 0);
+
+    auto deadCommandRecord = std::make_shared<SessionRecord>();
+    deadCommandRecord->sessionId = "cancel_dead_command_session";
+    deadCommandRecord->callerPid = IPCSkeleton::GetCallingPid();
+    deadCommandRecord->callerUid = IPCSkeleton::GetCallingUid();
+    deadCommandRecord->sessionType = SessionType::CLI;
+    deadCommandRecord->toolName = "cancel_tool";
+    deadCommandRecord->processId = anchorChildPid; // live anchor-keyed group
+    deadCommandRecord->commandPid.store(999999, std::memory_order_relaxed); // dead tool pid
+    deadCommandRecord->cancelable = true;
+    deadCommandRecord->SetState(SessionState::RUNNING);
+    service_->AddSessionRecord(deadCommandRecord);
+    auto deadCommandProbe = ArmCancelSessionProbe(deadCommandRecord);
+
+    EXPECT_EQ(service_->CancelSession(deadCommandRecord->sessionId, 2), ERR_CLI_SEND_SIGNAL);
+    EXPECT_EQ(kill(anchorChildPid, 0), 0); // group untouched: the direct path was attempted
+    AssertCancelRejectionNoSideEffect(service_, deadCommandRecord, SessionState::RUNNING,
+        deadCommandProbe);
+
+    kill(anchorChildPid, SIGKILL);
+    waitpid(anchorChildPid, nullptr, 0);
+
+    // Part 4 — unresolved commandPid (default -1) with a dead anchor: the /proc scan finds
+    // no tool process and the delivery surfaces ERR_CLI_SEND_SIGNAL.
+    auto unresolvedRecord = std::make_shared<SessionRecord>();
+    unresolvedRecord->sessionId = "cancel_unresolved_fallback_session";
+    unresolvedRecord->callerPid = IPCSkeleton::GetCallingPid();
+    unresolvedRecord->callerUid = IPCSkeleton::GetCallingUid();
+    unresolvedRecord->sessionType = SessionType::CLI;
+    unresolvedRecord->toolName = "cancel_tool";
+    unresolvedRecord->processId = 999999; // dead anchor: the fallback also fails
+    unresolvedRecord->cancelable = true;
+    unresolvedRecord->SetState(SessionState::RUNNING);
+    service_->AddSessionRecord(unresolvedRecord);
+    auto unresolvedProbe = ArmCancelSessionProbe(unresolvedRecord);
+
+    EXPECT_EQ(service_->CancelSession(unresolvedRecord->sessionId, 2), ERR_CLI_SEND_SIGNAL);
+    AssertCancelRejectionNoSideEffect(service_, unresolvedRecord, SessionState::RUNNING,
+        unresolvedProbe);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_1400 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_CancelSession_1500
+ * @tc.desc: Test the on-demand resolution: a session without taskId (attribution chain never
+ *           started, commandPid unresolved) still gets cancelled — the /proc scan finds the
+ *           real tool process and delivers the signal directly
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, CancelSession_1500, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_1500 start");
+    signal(SIGCHLD, SIG_DFL);
+
+    // Real topology, no taskId and no resolved commandPid — the production shape observed
+    // on device: the anchor is not a group leader, so only the direct path can succeed.
+    pid_t commandPid = -1;
+    pid_t anchorPid = ForkAnchorWithCommand(commandPid);
+    ASSERT_GT(anchorPid, 0);
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "cancel_ondemand_resolve_session";
+    record->callerPid = IPCSkeleton::GetCallingPid();
+    record->callerUid = IPCSkeleton::GetCallingUid();
+    record->sessionType = SessionType::CLI;
+    record->toolName = "cancel_tool";
+    record->processId = anchorPid;
+    record->cancelable = true;
+    record->SetState(SessionState::RUNNING);
+    service_->AddSessionRecord(record);
+    auto probe = ArmCancelSessionProbe(record);
+
+    EXPECT_EQ(service_->CancelSession(record->sessionId, 2), ERR_OK);
+    EXPECT_GT(record->commandPid.load(std::memory_order_relaxed), 0); // resolved and cached
+
+    // The tool child dies of the delivered SIGINT well before its own 5s sleep ends.
+    struct timespec fiftyMs = { 0, 50 * 1000 * 1000 };
+    int32_t polls = 0;
+    while (kill(commandPid, 0) == 0 && polls < 60) {
+        nanosleep(&fiftyMs, nullptr);
+        ++polls;
+    }
+    EXPECT_NE(kill(commandPid, 0), 0);
+    ReapAnchorAndCommand(anchorPid, commandPid);
+
+    AssertCancelRejectionNoSideEffect(service_, record, SessionState::RUNNING, probe);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_1500 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_CancelSession_1700
+ * @tc.desc: Test the stale-commandPid guard: a cached commandPid pointing at an unrelated
+ *           live process is rejected by the re-verification scan, the signal goes to the
+ *           anchor's real child, and the unrelated process is left untouched
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, CancelSession_1700, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_1700 start");
+    signal(SIGCHLD, SIG_DFL);
+
+    // Real pid topology: processId = anchor, and the anchor's live child is the tool.
+    pid_t realCommandPid = -1;
+    pid_t anchorPid = ForkAnchorWithCommand(realCommandPid);
+    ASSERT_GT(anchorPid, 0);
+
+    // An unrelated live process forked by the test process itself: not a child of the
+    // anchor, so a stale cache entry pointing at it must never receive the signal.
+    pid_t decoyPid = fork();
+    ASSERT_GE(decoyPid, 0) << "fork failed: " << errno;
+    if (decoyPid == 0) {
+        while (true) {
+            pause();
+        }
+        _exit(0);
+    }
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "cancel_stale_pid_session";
+    record->callerPid = IPCSkeleton::GetCallingPid();
+    record->callerUid = IPCSkeleton::GetCallingUid();
+    record->sessionType = SessionType::CLI;
+    record->toolName = "cancel_tool";
+    record->processId = anchorPid;
+    record->commandPid.store(decoyPid, std::memory_order_relaxed); // poisoned cache
+    record->cancelable = true;
+    record->SetState(SessionState::RUNNING);
+    service_->AddSessionRecord(record);
+
+    EXPECT_EQ(service_->CancelSession(record->sessionId, 2), ERR_OK);
+
+    // The signal went to the anchor's real child (gone by SIGINT), not to the decoy.
+    struct timespec fiftyMs = { 0, 50 * 1000 * 1000 };
+    int32_t polls = 0;
+    while (kill(realCommandPid, 0) == 0 && polls < 60) {
+        nanosleep(&fiftyMs, nullptr);
+        ++polls;
+    }
+    EXPECT_NE(kill(realCommandPid, 0), 0);
+    EXPECT_EQ(kill(decoyPid, 0), 0); // the unrelated process was spared
+    // The cache was corrected to the anchor's real child.
+    EXPECT_EQ(record->commandPid.load(std::memory_order_relaxed), realCommandPid);
+
+    kill(decoyPid, SIGKILL);
+    waitpid(decoyPid, nullptr, 0);
+    ReapAnchorAndCommand(anchorPid, realCommandPid);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_1700 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_CancelSession_1600
+ * @tc.desc: Test the on-demand polling: a session without taskId whose tool child is forked
+ *           some delay after the anchor still gets cancelled — the bounded poll waits for
+ *           the child to appear within the discovery window and then delivers directly
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, CancelSession_1600, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_1600 start");
+    signal(SIGCHLD, SIG_DFL);
+    // Widen the seam for this case only: the child is born 200ms after the anchor, beyond
+    // the 50ms window the fixture installs; the poll must bridge the delay.
+    int32_t savedTimeoutMs = CliToolManagerService::commandDiscoveryTimeoutMs_;
+    int32_t savedPollMs = CliToolManagerService::commandDiscoveryPollMs_;
+    CliToolManagerService::commandDiscoveryTimeoutMs_ = 1000;
+    CliToolManagerService::commandDiscoveryPollMs_ = 20;
+
+    // Anchor forks the tool child only after a 200ms delay, handing the pid over a pipe.
+    int fds[2];
+    ASSERT_EQ(pipe(fds), 0);
+    pid_t anchorPid = fork();
+    ASSERT_GE(anchorPid, 0) << "fork failed: " << errno;
+    if (anchorPid == 0) {
+        close(fds[0]);
+        struct timespec birthDelay = { 0, 200 * 1000 * 1000 };
+        nanosleep(&birthDelay, nullptr);
+        pid_t toolPid = fork();
+        if (toolPid == 0) {
+            close(fds[1]);
+            struct timespec ts = { 5, 0 }; // dies of the delivered SIGINT well before this
+            nanosleep(&ts, nullptr);
+            _exit(0);
+        }
+        ssize_t written = write(fds[1], &toolPid, sizeof(toolPid));
+        (void)written;
+        close(fds[1]);
+        waitpid(toolPid, nullptr, 0);
+        _exit(0);
+    }
+    close(fds[1]);
+
+    // The session is registered before the tool child exists: commandPid starts unresolved.
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "cancel_ondemand_poll_session";
+    record->callerPid = IPCSkeleton::GetCallingPid();
+    record->callerUid = IPCSkeleton::GetCallingUid();
+    record->sessionType = SessionType::CLI;
+    record->toolName = "cancel_tool";
+    record->processId = anchorPid;
+    record->cancelable = true;
+    record->SetState(SessionState::RUNNING);
+    service_->AddSessionRecord(record);
+    auto probe = ArmCancelSessionProbe(record);
+
+    EXPECT_EQ(service_->CancelSession(record->sessionId, 2), ERR_OK);
+    EXPECT_GT(record->commandPid.load(std::memory_order_relaxed), 0); // resolved by polling
+
+    pid_t toolPid = -1;
+    ASSERT_EQ(read(fds[0], &toolPid, sizeof(toolPid)),
+        static_cast<ssize_t>(sizeof(toolPid)));
+    close(fds[0]);
+    EXPECT_EQ(record->commandPid.load(std::memory_order_relaxed), toolPid);
+    // The tool child dies of the delivered SIGINT well before its own 5s sleep ends.
+    struct timespec fiftyMs = { 0, 50 * 1000 * 1000 };
+    int32_t polls = 0;
+    while (kill(toolPid, 0) == 0 && polls < 60) {
+        nanosleep(&fiftyMs, nullptr);
+        ++polls;
+    }
+    EXPECT_NE(kill(toolPid, 0), 0);
+    ReapAnchorAndCommand(anchorPid, toolPid);
+
+    AssertCancelRejectionNoSideEffect(service_, record, SessionState::RUNNING, probe);
+
+    CliToolManagerService::commandDiscoveryTimeoutMs_ = savedTimeoutMs;
+    CliToolManagerService::commandDiscoveryPollMs_ = savedPollMs;
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CancelSession_1600 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_CheckCancelEligibility_0100
+ * @tc.desc: Test the owner gate: a caller pid that does not match the record's callerPid
+ *           is rejected with ERR_CLI_NOT_SESSION_OWNER before any other gate
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, CheckCancelEligibility_0100, TestSize.Level1)
+{
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "elig_owner_session";
+    record->callerPid = static_cast<int32_t>(IPCSkeleton::GetCallingPid()) + 100; // not the owner
+    record->callerUid = IPCSkeleton::GetCallingUid();
+    record->sessionType = SessionType::CLI;
+    record->toolName = "elig_tool";
+    record->processId = 12345;
+    record->cancelable = true;
+    record->SetState(SessionState::RUNNING);
+
+    EXPECT_EQ(service_->CheckCancelEligibility(record, record->sessionId, 2), ERR_CLI_NOT_SESSION_OWNER);
+}
+
+/**
+ * @tc.name: CliToolManagerService_CheckCancelEligibility_0200
+ * @tc.desc: Test the state gate: a session not in RUNNING/SPAWNING is rejected with
+ *           ERR_CLI_SESSION_NOT_FOUND even when the caller owns it
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, CheckCancelEligibility_0200, TestSize.Level1)
+{
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "elig_state_session";
+    record->callerPid = IPCSkeleton::GetCallingPid();
+    record->callerUid = IPCSkeleton::GetCallingUid();
+    record->sessionType = SessionType::CLI;
+    record->toolName = "elig_tool";
+    record->processId = 12345;
+    record->cancelable = true;
+    record->SetState(SessionState::COMPLETED);
+
+    EXPECT_EQ(service_->CheckCancelEligibility(record, record->sessionId, 2), ERR_CLI_SESSION_NOT_FOUND);
+}
+
+/**
+ * @tc.name: CliToolManagerService_CheckCancelEligibility_0300
+ * @tc.desc: Test the cancelable gate: a session whose creation-time snapshot says
+ *           cancelable=false is rejected with ERR_CLI_NOT_SUPPORT_CANCEL
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, CheckCancelEligibility_0300, TestSize.Level1)
+{
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "elig_snapshot_session";
+    record->callerPid = IPCSkeleton::GetCallingPid();
+    record->callerUid = IPCSkeleton::GetCallingUid();
+    record->sessionType = SessionType::CLI;
+    record->toolName = "elig_tool";
+    record->processId = 12345;
+    record->cancelable = false; // creation-time snapshot governs, no cancel support
+    record->SetState(SessionState::RUNNING);
+
+    EXPECT_EQ(service_->CheckCancelEligibility(record, record->sessionId, 2), ERR_CLI_NOT_SUPPORT_CANCEL);
+}
+
+/**
+ * @tc.name: CliToolManagerService_CheckCancelEligibility_0400
+ * @tc.desc: Test the signal whitelist: a signal outside SIGINT/SIGTERM (e.g. SIGKILL) is
+ *           rejected with ERR_INVALID_PARAM
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, CheckCancelEligibility_0400, TestSize.Level1)
+{
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "elig_signal_session";
+    record->callerPid = IPCSkeleton::GetCallingPid();
+    record->callerUid = IPCSkeleton::GetCallingUid();
+    record->sessionType = SessionType::CLI;
+    record->toolName = "elig_tool";
+    record->processId = 12345;
+    record->cancelable = true;
+    record->SetState(SessionState::RUNNING);
+
+    EXPECT_EQ(service_->CheckCancelEligibility(record, record->sessionId, 9), ERR_INVALID_PARAM);
+    EXPECT_EQ(service_->CheckCancelEligibility(record, record->sessionId, 0), ERR_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: CliToolManagerService_CheckCancelEligibility_0500
+ * @tc.desc: Test the pid snapshot gate: a non-positive processId is rejected with
+ *           ERR_CLI_SEND_SIGNAL (invalid pid to signal, after all earlier gates pass)
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, CheckCancelEligibility_0500, TestSize.Level1)
+{
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "elig_pid_session";
+    record->callerPid = IPCSkeleton::GetCallingPid();
+    record->callerUid = IPCSkeleton::GetCallingUid();
+    record->sessionType = SessionType::CLI;
+    record->toolName = "elig_tool";
+    record->processId = 0; // invalid pid: gate passed so far, but nothing to signal
+    record->cancelable = true;
+    record->SetState(SessionState::RUNNING);
+
+    EXPECT_EQ(service_->CheckCancelEligibility(record, record->sessionId, 2), ERR_CLI_SEND_SIGNAL);
+}
+
+/**
+ * @tc.name: CliToolManagerService_CheckCancelEligibility_0600
+ * @tc.desc: Test the all-gates-pass path: owner + RUNNING + cancelable + whitelisted signal
+ *           + positive live processId returns ERR_OK
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, CheckCancelEligibility_0600, TestSize.Level1)
+{
+    signal(SIGCHLD, SIG_DFL);
+    pid_t anchorPid = ForkLiveAnchor();
+    ASSERT_GT(anchorPid, 0);
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "elig_ok_session";
+    record->callerPid = IPCSkeleton::GetCallingPid();
+    record->callerUid = IPCSkeleton::GetCallingUid();
+    record->sessionType = SessionType::CLI;
+    record->toolName = "elig_tool";
+    record->processId = anchorPid; // live process, nothing is signaled by this check
+    record->cancelable = true;
+    record->SetState(SessionState::RUNNING);
+
+    EXPECT_EQ(service_->CheckCancelEligibility(record, record->sessionId, 2), ERR_OK);
+    EXPECT_EQ(service_->CheckCancelEligibility(record, record->sessionId, 15), ERR_OK);
+
+    ReapAnchor(anchorPid);
+}
+
+/**
+ * @tc.name: CliToolManagerService_ResolveCommandPid_0100
+ * @tc.desc: Test the cache-hit path: a cached commandPid that the re-scan still confirms
+ *           (the anchor's real live child) is returned as-is and the cache stays unchanged
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, ResolveCommandPid_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ResolveCommandPid_0100 start");
+    signal(SIGCHLD, SIG_DFL);
+
+    pid_t commandPid = -1;
+    pid_t anchorPid = ForkAnchorWithCommand(commandPid);
+    ASSERT_GT(anchorPid, 0);
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "resolve_cache_hit_session";
+    record->callerPid = IPCSkeleton::GetCallingPid();
+    record->callerUid = IPCSkeleton::GetCallingUid();
+    record->sessionType = SessionType::CLI;
+    record->toolName = "resolve_tool";
+    record->processId = anchorPid;
+    record->commandPid.store(commandPid, std::memory_order_relaxed); // consistent cache
+
+    EXPECT_EQ(service_->ResolveCommandPid(record, record->sessionId), commandPid);
+    EXPECT_EQ(record->commandPid.load(std::memory_order_relaxed), commandPid); // cache untouched
+
+    ReapAnchorAndCommand(anchorPid, commandPid);
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ResolveCommandPid_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_ResolveCommandPid_0200
+ * @tc.desc: Test the stale-cache guard: a cached commandPid pointing at an unrelated live
+ *           process is corrected by the re-scan to the anchor's real child and written back
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, ResolveCommandPid_0200, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ResolveCommandPid_0200 start");
+    signal(SIGCHLD, SIG_DFL);
+
+    pid_t realCommandPid = -1;
+    pid_t anchorPid = ForkAnchorWithCommand(realCommandPid);
+    ASSERT_GT(anchorPid, 0);
+
+    // An unrelated live process forked by the test process: not a child of the anchor, so
+    // the stale cache entry pointing at it must be replaced, and it must stay untouched.
+    pid_t decoyPid = fork();
+    ASSERT_GE(decoyPid, 0) << "fork failed: " << errno;
+    if (decoyPid == 0) {
+        while (true) {
+            pause();
+        }
+        _exit(0);
+    }
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "resolve_stale_session";
+    record->callerPid = IPCSkeleton::GetCallingPid();
+    record->callerUid = IPCSkeleton::GetCallingUid();
+    record->sessionType = SessionType::CLI;
+    record->toolName = "resolve_tool";
+    record->processId = anchorPid;
+    record->commandPid.store(decoyPid, std::memory_order_relaxed); // poisoned cache
+
+    EXPECT_EQ(service_->ResolveCommandPid(record, record->sessionId), realCommandPid);
+    EXPECT_EQ(record->commandPid.load(std::memory_order_relaxed), realCommandPid); // corrected
+    EXPECT_EQ(kill(decoyPid, 0), 0); // the unrelated process was spared (no signal sent)
+
+    kill(decoyPid, SIGKILL);
+    waitpid(decoyPid, nullptr, 0);
+    ReapAnchorAndCommand(anchorPid, realCommandPid);
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ResolveCommandPid_0200 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_ResolveCommandPid_0300
+ * @tc.desc: Test the bounded polling: with no cached pid, a tool child born 200ms after the
+ *           anchor is found by the poll within the discovery window and cached
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, ResolveCommandPid_0300, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ResolveCommandPid_0300 start");
+    signal(SIGCHLD, SIG_DFL);
+    // Widen the seam for this case only: the child is born 200ms after the anchor, beyond
+    // the 50ms window the fixture installs; the poll must bridge the delay.
+    int32_t savedTimeoutMs = CliToolManagerService::commandDiscoveryTimeoutMs_;
+    int32_t savedPollMs = CliToolManagerService::commandDiscoveryPollMs_;
+    CliToolManagerService::commandDiscoveryTimeoutMs_ = 1000;
+    CliToolManagerService::commandDiscoveryPollMs_ = 20;
+
+    // Anchor forks the tool child only after a 200ms delay, handing the pid over a pipe.
+    int fds[2];
+    ASSERT_EQ(pipe(fds), 0);
+    pid_t anchorPid = fork();
+    ASSERT_GE(anchorPid, 0) << "fork failed: " << errno;
+    if (anchorPid == 0) {
+        close(fds[0]);
+        struct timespec birthDelay = { 0, 200 * 1000 * 1000 };
+        nanosleep(&birthDelay, nullptr);
+        pid_t toolPid = fork();
+        if (toolPid == 0) {
+            close(fds[1]);
+            struct timespec ts = { 5, 0 };
+            nanosleep(&ts, nullptr);
+            _exit(0);
+        }
+        ssize_t written = write(fds[1], &toolPid, sizeof(toolPid));
+        (void)written;
+        close(fds[1]);
+        waitpid(toolPid, nullptr, 0);
+        _exit(0);
+    }
+    close(fds[1]);
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "resolve_poll_session";
+    record->callerPid = IPCSkeleton::GetCallingPid();
+    record->callerUid = IPCSkeleton::GetCallingUid();
+    record->sessionType = SessionType::CLI;
+    record->toolName = "resolve_tool";
+    record->processId = anchorPid;
+    record->commandPid.store(-1, std::memory_order_relaxed); // no cache yet
+
+    pid_t resolved = service_->ResolveCommandPid(record, record->sessionId);
+    EXPECT_GT(resolved, 0);
+
+    pid_t toolPid = -1;
+    ASSERT_EQ(read(fds[0], &toolPid, sizeof(toolPid)),
+        static_cast<ssize_t>(sizeof(toolPid)));
+    close(fds[0]);
+    EXPECT_EQ(resolved, toolPid); // the poll found the late-born tool child
+    EXPECT_EQ(record->commandPid.load(std::memory_order_relaxed), toolPid); // cached
+
+    ReapAnchorAndCommand(anchorPid, toolPid);
+    CliToolManagerService::commandDiscoveryTimeoutMs_ = savedTimeoutMs;
+    CliToolManagerService::commandDiscoveryPollMs_ = savedPollMs;
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ResolveCommandPid_0300 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_ResolveCommandPid_0400
+ * @tc.desc: Test the dead-anchor early exit: with no cached pid and the anchor already dead,
+ *           the poll stops at the liveness check and returns -1 without waiting the window
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, ResolveCommandPid_0400, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ResolveCommandPid_0400 start");
+    signal(SIGCHLD, SIG_DFL);
+
+    pid_t anchorPid = ForkLiveAnchor();
+    ASSERT_GT(anchorPid, 0);
+    ReapAnchor(anchorPid); // kill + reap: the anchor is gone before the resolve call
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "resolve_dead_anchor_session";
+    record->callerPid = IPCSkeleton::GetCallingPid();
+    record->callerUid = IPCSkeleton::GetCallingUid();
+    record->sessionType = SessionType::CLI;
+    record->toolName = "resolve_tool";
+    record->processId = anchorPid;
+    record->commandPid.store(-1, std::memory_order_relaxed);
+
+    EXPECT_EQ(service_->ResolveCommandPid(record, record->sessionId), -1);
+    EXPECT_EQ(record->commandPid.load(std::memory_order_relaxed), -1); // nothing cached
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ResolveCommandPid_0400 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_ResolveCommandPid_0500
+ * @tc.desc: Test the timeout path: with no cached pid and a live anchor that never forks a
+ *           child, the bounded poll lapses and returns -1
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, ResolveCommandPid_0500, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ResolveCommandPid_0500 start");
+    signal(SIGCHLD, SIG_DFL);
+
+    pid_t anchorPid = ForkLiveAnchor(); // alive for its 5s sleep, no command child
+    ASSERT_GT(anchorPid, 0);
+    // Keep the seam window short for this case (fixture already shortens it; be explicit).
+    int32_t savedTimeoutMs = CliToolManagerService::commandDiscoveryTimeoutMs_;
+    int32_t savedPollMs = CliToolManagerService::commandDiscoveryPollMs_;
+    CliToolManagerService::commandDiscoveryTimeoutMs_ = 100;
+    CliToolManagerService::commandDiscoveryPollMs_ = 10;
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "resolve_timeout_session";
+    record->callerPid = IPCSkeleton::GetCallingPid();
+    record->callerUid = IPCSkeleton::GetCallingUid();
+    record->sessionType = SessionType::CLI;
+    record->toolName = "resolve_tool";
+    record->processId = anchorPid;
+    record->commandPid.store(-1, std::memory_order_relaxed);
+
+    EXPECT_EQ(service_->ResolveCommandPid(record, record->sessionId), -1);
+    EXPECT_EQ(record->commandPid.load(std::memory_order_relaxed), -1); // nothing cached
+
+    ReapAnchor(anchorPid);
+    CliToolManagerService::commandDiscoveryTimeoutMs_ = savedTimeoutMs;
+    CliToolManagerService::commandDiscoveryPollMs_ = savedPollMs;
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ResolveCommandPid_0500 end");
 }
 
 /**
@@ -2215,14 +3907,18 @@ HWTEST_F(CliToolManagerServiceTest, OnStop_0200, TestSize.Level1)
     TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_OnStop_0200 start");
 
     service_->initialized_ = true;
+    // One never-allocatable pid serves both records: OnStop kills each active target
+    // independently, and the same value stays a deterministic ESRCH for both.
+    pid_t deadPid = ReadKernelPidMax();
+    ASSERT_GT(deadPid, 0) << "pid_max unreadable: kill-test safety cannot be established";
     auto liveRecord = std::make_shared<SessionRecord>();
     liveRecord->sessionId = "stop_live_session";
-    liveRecord->processId = 999999;
+    liveRecord->processId = deadPid;
     service_->AddSessionRecord(liveRecord);
 
     auto exitedRecord = std::make_shared<SessionRecord>();
     exitedRecord->sessionId = "stop_exited_session";
-    exitedRecord->processId = 999998;
+    exitedRecord->processId = deadPid;
     exitedRecord->SetTerminalResult(0, 0); // mark process exited
     service_->AddSessionRecord(exitedRecord);
 
@@ -3407,6 +5103,271 @@ HWTEST_F(CliToolManagerServiceTest, FunctionInterfaces_0100, TestSize.Level1)
 }
 
 /**
+ * @tc.name: CliToolManagerService_GetPublicFunctions_0100
+ * @tc.desc: Test GetPublicFunctions filters out non-visible functions
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetPublicFunctions_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetPublicFunctions_0100 start");
+
+    FunctionInfo funcVisible;
+    funcVisible.functionName = "visible_func";
+    funcVisible.functionNamespace = "test_ns";
+    funcVisible.userId = 0;
+    funcVisible.visible = true;
+
+    FunctionInfo funcHidden;
+    funcHidden.functionName = "hidden_func";
+    funcHidden.functionNamespace = "test_ns";
+    funcHidden.userId = 0;
+    funcHidden.visible = false;
+
+    CliFunctionDataManagerMock::mockFunctions = {funcVisible, funcHidden};
+
+    FunctionsRawData rawData;
+    int32_t ret = service_->GetPublicFunctions(rawData);
+
+    EXPECT_EQ(ret, ERR_OK);
+    std::vector<FunctionInfo> result;
+    FunctionsRawData::ToFunctionInfoVec(rawData, result);
+    EXPECT_EQ(result.size(), 1u);
+    EXPECT_EQ(result[0].functionName, "visible_func");
+
+    CliFunctionDataManagerMock::Reset();
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetPublicFunctions_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_GetPublicFunctions_0200
+ * @tc.desc: Test GetPublicFunctions with permission denied
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetPublicFunctions_0200, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetPublicFunctions_0200 start");
+
+    PermissionUtilMock::accessPublicFunctionPermitted = false;
+
+    FunctionsRawData rawData;
+    int32_t ret = service_->GetPublicFunctions(rawData);
+
+    EXPECT_EQ(ret, ERR_PERMISSION_DENIED);
+
+    PermissionUtilMock::Reset();
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetPublicFunctions_0200 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_GetPublicFunctions_0300
+ * @tc.desc: Test GetPublicFunctions with data manager failure
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetPublicFunctions_0300, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetPublicFunctions_0300 start");
+
+    CliFunctionDataManagerMock::getAllFunctionsResult = ERR_NO_INIT;
+
+    FunctionsRawData rawData;
+    int32_t ret = service_->GetPublicFunctions(rawData);
+
+    EXPECT_EQ(ret, ERR_NO_INIT);
+
+    CliFunctionDataManagerMock::Reset();
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetPublicFunctions_0300 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_GetFunctionInfo_0300
+ * @tc.desc: Test GetFunctionInfo rejected for non-system callers (system API only)
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetFunctionInfo_0300, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetFunctionInfo_0300 start");
+
+    // Third-party caller (non-system app, non-SA): GetFunctionInfo is a system API,
+    // CheckSystemAndPermission must reject it before any data access.
+    IPCSkeleton::callingFullTokenId = 1;
+    IPCSkeleton::callingTokenId = TOKEN_HAP;
+
+    FunctionInfo retrieved;
+    int32_t ret = service_->GetFunctionInfo("test_ns", "any_func", retrieved);
+
+    EXPECT_EQ(ret, ERR_NOT_SYSTEM_APP);
+
+    IPCSkeleton::Reset();
+    CliFunctionDataManagerMock::Reset();
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetFunctionInfo_0300 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_GetFunctionInfo_0400
+ * @tc.desc: Test GetFunctionInfo system caller with a function not open to third-party apps
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetFunctionInfo_0400, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetFunctionInfo_0400 start");
+
+    // Default fixture caller is a system app; system apps may query any function
+    // regardless of its open-to-third-party (visible) state -- behavior unchanged.
+    FunctionInfo func;
+    func.functionName = "hidden_func";
+    func.functionNamespace = "test_ns";
+    func.userId = 0;
+    func.visible = false;
+    CliFunctionDataManagerMock::mockFunctionInfo = func;
+    CliFunctionDataManagerMock::getFunctionResult = ERR_OK;
+
+    FunctionInfo retrieved;
+    int32_t ret = service_->GetFunctionInfo("test_ns", "hidden_func", retrieved);
+
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(retrieved.functionName, "hidden_func");
+
+    CliFunctionDataManagerMock::Reset();
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetFunctionInfo_0400 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_GetFunctionInfo_0500
+ * @tc.desc: Test GetFunctionInfo with data manager failure propagated
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetFunctionInfo_0500, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetFunctionInfo_0500 start");
+
+    // Default fixture caller is a system app; data manager failure is propagated.
+    CliFunctionDataManagerMock::getFunctionResult = ERR_NO_INIT;
+
+    FunctionInfo retrieved;
+    int32_t ret = service_->GetFunctionInfo("test_ns", "any_func", retrieved);
+
+    EXPECT_EQ(ret, ERR_NO_INIT);
+
+    CliFunctionDataManagerMock::Reset();
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetFunctionInfo_0500 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_GetPublicFunctionInfo_0100
+ * @tc.desc: Test GetPublicFunctionInfo success with a function open to third-party apps
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetPublicFunctionInfo_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetPublicFunctionInfo_0100 start");
+
+    FunctionInfo func;
+    func.functionName = "visible_func";
+    func.functionNamespace = "test_ns";
+    func.userId = 0;
+    func.visible = true;
+    CliFunctionDataManagerMock::mockFunctionInfo = func;
+    CliFunctionDataManagerMock::getFunctionResult = ERR_OK;
+
+    // Third-party caller holding the ACL permission may query functions open to
+    // third-party apps.
+    IPCSkeleton::callingFullTokenId = 1;
+    IPCSkeleton::callingTokenId = TOKEN_HAP;
+
+    FunctionInfo retrieved;
+    int32_t ret = service_->GetPublicFunctionInfo("test_ns", "visible_func", retrieved);
+
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(retrieved.functionName, "visible_func");
+    EXPECT_TRUE(retrieved.visible);
+
+    IPCSkeleton::Reset();
+    CliFunctionDataManagerMock::Reset();
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetPublicFunctionInfo_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_GetPublicFunctionInfo_0200
+ * @tc.desc: Test GetPublicFunctionInfo with permission denied
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetPublicFunctionInfo_0200, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetPublicFunctionInfo_0200 start");
+
+    PermissionUtilMock::accessPublicFunctionPermitted = false;
+
+    FunctionInfo retrieved;
+    int32_t ret = service_->GetPublicFunctionInfo("test_ns", "any_func", retrieved);
+
+    EXPECT_EQ(ret, ERR_PERMISSION_DENIED);
+
+    PermissionUtilMock::Reset();
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetPublicFunctionInfo_0200 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_GetPublicFunctionInfo_0300
+ * @tc.desc: Test GetPublicFunctionInfo with a function not open to third-party apps
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetPublicFunctionInfo_0300, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetPublicFunctionInfo_0300 start");
+
+    FunctionInfo func;
+    func.functionName = "hidden_func";
+    func.functionNamespace = "test_ns";
+    func.userId = 0;
+    func.visible = false;
+    CliFunctionDataManagerMock::mockFunctionInfo = func;
+    CliFunctionDataManagerMock::getFunctionResult = ERR_OK;
+
+    IPCSkeleton::callingFullTokenId = 1;
+    IPCSkeleton::callingTokenId = TOKEN_HAP;
+
+    FunctionInfo retrieved;
+    int32_t ret = service_->GetPublicFunctionInfo("test_ns", "hidden_func", retrieved);
+
+    // Not open to third-party apps is indistinguishable from "does not exist".
+    EXPECT_EQ(ret, ERR_FUNCTION_NOT_EXIST);
+
+    IPCSkeleton::Reset();
+    CliFunctionDataManagerMock::Reset();
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetPublicFunctionInfo_0300 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_GetPublicFunctionInfo_0400
+ * @tc.desc: Test GetPublicFunctionInfo with data manager failure propagated
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetPublicFunctionInfo_0400, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetPublicFunctionInfo_0400 start");
+
+    CliFunctionDataManagerMock::getFunctionResult = ERR_NO_INIT;
+
+    FunctionInfo retrieved;
+    int32_t ret = service_->GetPublicFunctionInfo("test_ns", "any_func", retrieved);
+
+    EXPECT_EQ(ret, ERR_NO_INIT);
+
+    CliFunctionDataManagerMock::Reset();
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetPublicFunctionInfo_0400 end");
+}
+
+/**
  * @tc.name: CliToolManagerService_PostExecToolTask_0100
  * @tc.desc: Test PostExecToolTask routes isTimeout=true to HandleProcessTimeout on the ffrt worker
  * @tc.type: FUNC
@@ -3418,8 +5379,11 @@ HWTEST_F(CliToolManagerServiceTest, PostExecToolTask_0100, TestSize.Level1)
     auto record = std::make_shared<SessionRecord>();
     record->sessionId = "postexec_timeout_session";
     record->eventId = "postexec_timeout_event";
-    // nonexistent process-group id, same convention as HandleProcessTimeout_* tests, so Killpg is a safe no-op.
-    record->processId = 999999;
+    // Never-allocatable pid, same convention as HandleProcessTimeout_* tests, so the session
+    // kill (group + direct) is a deterministic ESRCH no-op.
+    pid_t deadPid = ReadKernelPidMax();
+    ASSERT_GT(deadPid, 0) << "pid_max unreadable: kill-test safety cannot be established";
+    record->processId = deadPid;
     record->SetBackground(true);
     service_->AddSessionRecord(record);
 
@@ -3499,9 +5463,12 @@ HWTEST_F(CliToolManagerServiceTest, OnProcessDied_0200, TestSize.Level1)
     auto matchingRecord = std::make_shared<SessionRecord>();
     matchingRecord->sessionId = "active_died_session";
     matchingRecord->callerPid = diedPid;
-    // nonexistent process-group id (same convention as HandleProcessTimeout_* tests) so the post-lock
-    // ProcessManager::Killpg targets nothing real (ESRCH) while still exercising the activePids branch.
-    matchingRecord->processId = 999999;
+    // Never-allocatable pid (same convention as HandleProcessTimeout_* tests) so the post-lock
+    // session kill targets nothing real (deterministic ESRCH) while still exercising the
+    // activeTargets branch.
+    pid_t deadPid = ReadKernelPidMax();
+    ASSERT_GT(deadPid, 0) << "pid_max unreadable: kill-test safety cannot be established";
+    matchingRecord->processId = deadPid;
     auto otherRecord = std::make_shared<SessionRecord>();
     otherRecord->sessionId = "other_active_died_session";
     otherRecord->callerPid = 2004;
@@ -3531,14 +5498,18 @@ HWTEST_F(CliToolManagerServiceTest, OnProcessDied_0300, TestSize.Level1)
     TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_OnProcessDied_0300 start");
 
     const int32_t diedPid = 2005;
+    // One never-allocatable pid serves both matching records: OnProcessDied kills every
+    // collected target, and the same value stays a deterministic ESRCH for both.
+    pid_t deadPid = ReadKernelPidMax();
+    ASSERT_GT(deadPid, 0) << "pid_max unreadable: kill-test safety cannot be established";
     auto recA = std::make_shared<SessionRecord>();
     recA->sessionId = "multi_died_session_a";
     recA->callerPid = diedPid;
-    recA->processId = 999999;
+    recA->processId = deadPid;
     auto recB = std::make_shared<SessionRecord>();
     recB->sessionId = "multi_died_session_b";
     recB->callerPid = diedPid;
-    recB->processId = 999998;
+    recB->processId = deadPid;
     auto otherRecord = std::make_shared<SessionRecord>();
     otherRecord->sessionId = "multi_died_other_session";
     otherRecord->callerPid = 2006;
@@ -3802,6 +5773,7 @@ HWTEST_F(CliToolManagerServiceTest, BatchRegisterFunctionsAsync_0100, TestSize.L
         function.functionName = "async_test_func_" + std::to_string(i);
         function.functionNamespace = "async_test_ns";
         function.functionType = FunctionType::INTENT_FUNCTION;
+        function.userId = 0;
         functions.push_back(function);
     }
     FunctionsRawData rawData;
@@ -4251,10 +6223,6 @@ HWTEST_F(CliToolManagerServiceTest, ExecCmd_1500, TestSize.Level1)
     TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ExecCmd_1500 end");
 }
 
-// ---------------------------------------------------------------------------
-// Hook tests — covers T-P0-1 through T-P0-7, T-P1-1 through T-P1-3, API-01
-// ---------------------------------------------------------------------------
-
 class MockCliHook : public CliHookInterfaceStub {
 public:
     ErrCode BeforeCallTool(ExecToolParam& param) override
@@ -4262,8 +6230,12 @@ public:
         beforeCallToolCount++;
         lastBeforeToolCallId = param.options.toolCallId;
         lastBeforeDmSessionId = param.options.dmSessionId;
+        lastBeforeTaskId = param.options.taskId;
         if (modifyParam) {
             param.toolName = "modified_tool";
+        }
+        if (modifyTaskId) {
+            param.options.taskId = "hook_injected_task";
         }
         return ERR_OK;
     }
@@ -4285,6 +6257,10 @@ public:
         beforeCallCmdCount++;
         lastBeforeCmdToolCallId = param.execCmdOptions.toolCallId;
         lastBeforeCmdDmSessionId = param.execCmdOptions.dmSessionId;
+        lastBeforeCmdTaskId = param.execCmdOptions.taskId;
+        if (modifyTaskId) {
+            param.execCmdOptions.taskId = "hook_injected_task";
+        }
         if (modifyCmdIsShell) {
             param.execCmdOptions.isShellCommand = targetIsShell;
         }
@@ -4310,12 +6286,15 @@ public:
     int afterCallCmdCount = 0;
     std::string lastBeforeToolCallId;
     std::string lastBeforeDmSessionId;
+    std::string lastBeforeTaskId;
     std::string lastBeforeCmdToolCallId;
     std::string lastBeforeCmdDmSessionId;
+    std::string lastBeforeCmdTaskId;
     std::string lastWrapToolCallId;
     std::string lastWrapDmSessionId;
     bool modifyParam = false;
     bool modifyResult = false;
+    bool modifyTaskId = false;
     bool modifyCmdIsShell = false;
     bool targetIsShell = false;
     bool modifyCmdString = false;
@@ -4372,6 +6351,1399 @@ public:
     int beforeCallToolCount = 0;
     int afterCallToolCount = 0;
 };
+
+/**
+ * @tc.name: CliToolManagerService_ExecTool_TaskIdHookScenario_0100
+ * @tc.desc: With a registered before-hook the serialized options carry the
+ *           taskId across the real InvokeHookAsync round-trip: the hook SEES
+ *           the attribution key (serialized tail), and the call is not
+ *           blocked
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, ExecTool_TaskIdHookScenario_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ExecTool_TaskIdHookScenario_0100 start");
+
+    auto hook = sptr<MockCliHook>::MakeSptr();
+    ASSERT_NE(hook, nullptr);
+    service_->isDeveloperMode_ = true;
+    service_->cliHook_ = hook;
+    service_->cliHookActiveMethods_ = 0;
+
+    ExecToolParam param;
+    param.toolName = "hook_task_tool";
+    param.options.taskId = "task_hook-001";
+    sptr<TestScheduler> scheduler = new TestScheduler();
+
+    int32_t result = service_->ExecTool(param, "event_hook_task", scheduler);
+
+    EXPECT_EQ(hook->beforeCallToolCount, 1);
+    EXPECT_EQ(hook->lastBeforeTaskId, "task_hook-001");
+    EXPECT_TRUE(result == ERR_TOOL_NOT_EXIST || IsPermissionGateResult(result));
+
+    service_->cliHook_ = nullptr;
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ExecTool_TaskIdHookScenario_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_ExecTool_TaskIdHookModifyIgnored_0100
+ * @tc.desc: The hook face is read-only: the before-hook saw the authoritative
+ *           taskId, then tried to inject its own — the server re-asserts the
+ *           authoritative value after the round-trip, and the call is not
+ *           blocked by the modification
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, ExecTool_TaskIdHookModifyIgnored_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ExecTool_TaskIdHookModifyIgnored_0100 start");
+
+    auto hook = sptr<MockCliHook>::MakeSptr();
+    ASSERT_NE(hook, nullptr);
+    service_->isDeveloperMode_ = true;
+    service_->cliHook_ = hook;
+    service_->cliHookActiveMethods_ = 0;
+    hook->modifyTaskId = true;
+
+    ExecToolParam param;
+    param.toolName = "hook_modify_task_tool";
+    param.options.taskId = "task_hook-003";
+    sptr<TestScheduler> scheduler = new TestScheduler();
+
+    int32_t result = service_->ExecTool(param, "event_hook_modify_task", scheduler);
+
+    EXPECT_EQ(hook->beforeCallToolCount, 1);
+    EXPECT_EQ(hook->lastBeforeTaskId, "task_hook-003");
+    EXPECT_TRUE(result == ERR_TOOL_NOT_EXIST || IsPermissionGateResult(result));
+
+    service_->cliHook_ = nullptr;
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ExecTool_TaskIdHookModifyIgnored_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_ExecCmd_TaskIdHookScenario_0100
+ * @tc.desc: Same discipline on ExecCmd: the serialized options carry the
+ *           taskId across the before-hook round-trip (the hook sees it) and
+ *           the call is not blocked
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, ExecCmd_TaskIdHookScenario_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ExecCmd_TaskIdHookScenario_0100 start");
+
+    auto hook = sptr<MockCliHook>::MakeSptr();
+    ASSERT_NE(hook, nullptr);
+    service_->isDeveloperMode_ = true;
+    service_->cliHook_ = hook;
+    service_->cliHookActiveMethods_ = 0;
+
+    ExecCmdParam param;
+    param.cmd = "echo test";
+    param.execCmdOptions.isShellCommand = false; // bypass the unset capability param (hook fires before routing)
+    param.execCmdOptions.taskId = "task_hook-002";
+    sptr<TestScheduler> scheduler = new TestScheduler();
+
+    int32_t result = service_->ExecCmd(param, "event_hook_cmd_task", scheduler, "sub_hook_task");
+
+    EXPECT_EQ(hook->beforeCallCmdCount, 1);
+    EXPECT_EQ(hook->lastBeforeCmdTaskId, "task_hook-002");
+    EXPECT_TRUE(result == ERR_NO_INIT || result == ERR_NOT_HAP || result == ERR_INVALID_PARAM ||
+        result == ERR_TOOL_NOT_EXIST || IsPermissionGateResult(result));
+
+    service_->cliHook_ = nullptr;
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ExecCmd_TaskIdHookScenario_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_ExecTool_TaskIdInvalid_0100
+ * @tc.desc: An invalid-format taskId is treated as "not provided": the call
+ *           completes with the same result as a not-carried taskId (no new
+ *           error code, no block)
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, ExecTool_TaskIdInvalid_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ExecTool_TaskIdInvalid_0100 start");
+
+    ExecToolParam param;
+    param.toolName = "invalid_task_tool";
+    sptr<TestScheduler> scheduler = new TestScheduler();
+
+    int32_t notCarried = service_->ExecTool(param, "event_no_task", scheduler);
+    std::string tooLong(TRACE_ID_MAX_LEN + 1, 'a');
+    std::string illegal = "task;rm -rf";
+    param.options.taskId = tooLong;
+    int32_t overlongResult = service_->ExecTool(param, "event_long_task", scheduler);
+    param.options.taskId = illegal;
+    int32_t illegalResult = service_->ExecTool(param, "event_bad_task", scheduler);
+
+    EXPECT_EQ(notCarried, overlongResult);
+    EXPECT_EQ(notCarried, illegalResult);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ExecTool_TaskIdInvalid_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_ExecCmd_TaskIdInvalid_0100
+ * @tc.desc: Same treat-as-not-provided discipline on ExecCmd
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, ExecCmd_TaskIdInvalid_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ExecCmd_TaskIdInvalid_0100 start");
+
+    ExecCmdParam param;
+    param.cmd = "echo test";
+    param.execCmdOptions.isShellCommand = false; // bypass the unset capability param (sanitize path still runs)
+    sptr<TestScheduler> scheduler = new TestScheduler();
+
+    int32_t notCarried = service_->ExecCmd(param, "event_cmd_no_task", scheduler, "sub_invalid");
+    std::string tooLong(TRACE_ID_MAX_LEN + 1, 'a');
+    std::string illegal = "task;rm -rf";
+    param.execCmdOptions.taskId = tooLong;
+    int32_t overlongResult = service_->ExecCmd(param, "event_cmd_long_task", scheduler, "sub_invalid");
+    param.execCmdOptions.taskId = illegal;
+    int32_t illegalResult = service_->ExecCmd(param, "event_cmd_bad_task", scheduler, "sub_invalid");
+
+    EXPECT_EQ(notCarried, overlongResult);
+    EXPECT_EQ(notCarried, illegalResult);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ExecCmd_TaskIdInvalid_0100 end");
+}
+
+class TaskIdCaptureStub : public CliToolManagerStub {
+public:
+    ErrCode ExecTool(const ExecToolParam &param, const std::string &eventId,
+        const sptr<ICliToolManagerScheduler> &) override
+    {
+        lastEventId = eventId;
+        lastExecToolTaskId = param.options.taskId;
+        return ERR_OK;
+    }
+
+    ErrCode ExecCmd(const ExecCmdParam &param, const std::string &eventId,
+        const sptr<ICliToolManagerScheduler> &, const std::string &) override
+    {
+        lastEventId = eventId;
+        lastExecCmdTaskId = param.execCmdOptions.taskId;
+        return ERR_OK;
+    }
+
+    ErrCode GetAllToolSummaries(std::vector<ToolSummary> &) override { return ERR_OK; }
+    ErrCode GetToolInfoByName(const std::string &, ToolInfo &) override { return ERR_OK; }
+    ErrCode GetAllToolInfos(ToolsRawData &) override { return ERR_OK; }
+    ErrCode SubscribeSession(const std::string &, const std::string &,
+        const sptr<ICliToolManagerScheduler> &) override { return ERR_OK; }
+    ErrCode UnsubscribeSession(const std::string &, const std::string &) override { return ERR_OK; }
+    ErrCode ClearSession(const std::string &) override { return ERR_OK; }
+    ErrCode CancelSession(const std::string &, int32_t) override { return ERR_OK; }
+    ErrCode QuerySession(const std::string &, CliSessionInfo &) override { return ERR_OK; }
+    ErrCode SendMessage(const std::string &, const std::string &, const std::string &,
+        const sptr<ICliToolManagerScheduler> &) override { return ERR_OK; }
+    ErrCode BatchQueryPermissionBySubCommand(const std::vector<Command> &,
+        std::vector<CommandPermission> &) override { return ERR_OK; }
+    ErrCode RegisterFunction(const FunctionInfo &) override { return ERR_OK; }
+    ErrCode BatchRegisterFunctions(const FunctionsRawData &, int32_t &) override { return ERR_OK; }
+    ErrCode GetFunctionInfo(const std::string &, const std::string &, FunctionInfo &) override
+    {
+        return ERR_OK;
+    }
+    ErrCode UnregisterFunction(int32_t, const std::string &, const std::string &) override
+    {
+        return ERR_OK;
+    }
+    ErrCode UnregisterIntentFunctionsByNamespace(int32_t, const std::string &) override
+    {
+        return ERR_OK;
+    }
+    ErrCode ResetNamespaceFunctions(int32_t, const std::string &, const FunctionsRawData &,
+        int32_t &) override { return ERR_OK; }
+    ErrCode GetAllFunctions(FunctionsRawData &) override { return ERR_OK; }
+    ErrCode GetPublicFunctions(FunctionsRawData &) override { return ERR_OK; }
+    ErrCode GetPublicFunctionInfo(const std::string &, const std::string &, FunctionInfo &) override
+    {
+        return ERR_OK;
+    }
+    ErrCode BatchRegisterFunctionsAsync(const FunctionsRawData &) override { return ERR_OK; }
+    ErrCode UnregisterIntentFunctionsByNamespaceAsync(int32_t, const std::string &) override
+    {
+        return ERR_OK;
+    }
+    ErrCode ResetNamespaceFunctionsAsync(int32_t, const std::string &, const FunctionsRawData &) override
+    {
+        return ERR_OK;
+    }
+    ErrCode RegisterCliHook(const sptr<ICliHookInterface> &, int32_t) override { return ERR_OK; }
+    ErrCode UnregisterCliHook(const sptr<ICliHookInterface> &) override { return ERR_OK; }
+    ErrCode RegisterFunctionHook(const sptr<IFunctionHookInterface> &, int32_t) override
+    {
+        return ERR_OK;
+    }
+    ErrCode UnregisterFunctionHook(const sptr<IFunctionHookInterface> &) override { return ERR_OK; }
+    ErrCode BeforeInvokeFunction(InvokeFunctionParam &) override { return ERR_OK; }
+    ErrCode AfterInvokeFunction(FunctionResultWrap &) override { return ERR_OK; }
+
+    std::string lastEventId;
+    std::string lastExecToolTaskId;
+    std::string lastExecCmdTaskId;
+};
+
+/**
+ * @tc.name: CliToolManagerService_MixedDeploy_OldWriteNewRead_0100
+ * @tc.desc: Old-format options parcel (six pre-taskId fields, no taskId tail)
+ *           read by the new Unmarshalling: taskId defaults to empty, other fields intact
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, MixedDeploy_OldWriteNewRead_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_MixedDeploy_OldWriteNewRead_0100 start");
+
+    MessageParcel data;
+    ASSERT_TRUE(data.WriteBool(false));
+    ASSERT_TRUE(data.WriteInt64(0));
+    ASSERT_TRUE(data.WriteInt64(30000));
+    ASSERT_TRUE(data.WriteString("tc_mixed_old"));
+    ASSERT_TRUE(data.WriteString("dm_mixed_old"));
+    ASSERT_TRUE(data.WriteString("policy_old"));
+
+    auto *read = ExecOptions::Unmarshalling(data);
+    ASSERT_NE(read, nullptr);
+    EXPECT_TRUE(read->taskId.empty());
+    EXPECT_FALSE(read->background);
+    EXPECT_EQ(read->timeout, 30000);
+    EXPECT_EQ(read->toolCallId, "tc_mixed_old");
+    EXPECT_EQ(read->dmSessionId, "dm_mixed_old");
+    EXPECT_EQ(read->policy, "policy_old");
+    delete read;
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_MixedDeploy_OldWriteNewRead_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_MixedDeploy_NewWriteOldRead_0100
+ * @tc.desc: New-format options parcel (taskId tail) read with the pre-taskId
+ *           field order: all fields aligned, taskId tail left unread
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, MixedDeploy_NewWriteOldRead_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_MixedDeploy_NewWriteOldRead_0100 start");
+
+    ExecOptions options;
+    options.timeout = 30000;
+    options.toolCallId = "tc_mixed_new";
+    options.policy = "policy_new";
+    options.taskId = "task_mixed-788";
+    MessageParcel data;
+    ASSERT_TRUE(options.Marshalling(data));
+
+    bool background = true;
+    int64_t yieldMs = 0;
+    int64_t timeout = 0;
+    std::string toolCallId;
+    std::string dmSessionId;
+    std::string policy;
+    ASSERT_TRUE(data.ReadBool(background));
+    ASSERT_TRUE(data.ReadInt64(yieldMs));
+    ASSERT_TRUE(data.ReadInt64(timeout));
+    ASSERT_TRUE(data.ReadString(toolCallId));
+    ASSERT_TRUE(data.ReadString(dmSessionId));
+    ASSERT_TRUE(data.ReadString(policy));
+    EXPECT_EQ(timeout, 30000);
+    EXPECT_EQ(toolCallId, "tc_mixed_new");
+    EXPECT_EQ(policy, "policy_new");
+    std::string leftover;
+    EXPECT_TRUE(data.ReadString(leftover));
+    EXPECT_EQ(leftover, "task_mixed-788");
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_MixedDeploy_NewWriteOldRead_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_MixedDeploy_NewWriteNewRead_0100
+ * @tc.desc: New-format ExecCmd message dispatched by the real stub delivers
+ *           the carried taskId to the override
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, MixedDeploy_NewWriteNewRead_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_MixedDeploy_NewWriteNewRead_0100 start");
+
+    sptr<TaskIdCaptureStub> stub = sptr<TaskIdCaptureStub>::MakeSptr();
+    ASSERT_NE(stub, nullptr);
+
+    MessageParcel data;
+    ASSERT_TRUE(data.WriteInterfaceToken(ICliToolManager::GetDescriptor()));
+    ExecCmdParam param;
+    param.cmd = "echo mixed_new";
+    param.execCmdOptions.taskId = "task_mixed-789";
+    ASSERT_TRUE(data.WriteParcelable(&param));
+    ASSERT_TRUE(data.WriteString16(u"event_mixed_new"));
+    sptr<TestScheduler> scheduler = new TestScheduler();
+    ASSERT_NE(scheduler, nullptr);
+    ASSERT_TRUE(data.WriteRemoteObject(scheduler->AsObject()));
+    ASSERT_TRUE(data.WriteString16(u"sub_mixed_new"));
+
+    MessageParcel reply;
+    MessageOption option;
+    EXPECT_EQ(stub->OnRemoteRequest(
+        static_cast<uint32_t>(ICliToolManagerIpcCode::COMMAND_EXEC_CMD), data, reply, option), ERR_NONE);
+    EXPECT_EQ(stub->lastExecCmdTaskId, "task_mixed-789");
+    EXPECT_EQ(stub->lastEventId, "event_mixed_new");
+    EXPECT_EQ(reply.ReadInt32(), ERR_OK);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_MixedDeploy_NewWriteNewRead_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_AttachTaskAttribution_0100
+ * @tc.desc: attach hook, unresolved discovery (the window lapses with no sandboxed command
+ *           child): NO attribution is registered at all — not even on the anchor (ISSUE-4
+ *           ruling) — the record lands FAILED with zero IPC, zero detaches, and commandPid
+ *           keeps the -1 sentinel
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, AttachTaskAttribution_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_AttachTaskAttribution_0100 start");
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "attach_attrib_session";
+    record->taskId = "task_attach_attrib_0100";
+    pid_t anchorPid = ForkLiveAnchor();
+    record->processId = anchorPid;
+    record->callerUid = ATTR_TEST_CALLER_UID;
+    service_->AddSessionRecord(record);
+
+    service_->AttachTaskAttribution(record);
+    // The discovery chain runs on an ffrt worker: the live anchor has no command child, so
+    // the short seam window (SetUp) lapses into the unresolved outcome — nothing is
+    // registered, not even the anchor (the exec-in-place form now deliberately ends
+    // unattributed, by maintainer decree).
+    EXPECT_TRUE(WaitForAttributionState(service_, record, AttributionState::FAILED));
+
+    EXPECT_EQ(g_mockAppMgr->registerCalls, 0);
+    EXPECT_EQ(g_mockAppMgr->unregisterCalls, 0);
+    EXPECT_EQ(record->commandPid.load(), -1);
+    EXPECT_EQ(record->attributionId, 0);
+    EXPECT_EQ(record->attributionState, AttributionState::FAILED);
+    EXPECT_EQ(record->taskId, "task_attach_attrib_0100");
+
+    ReapAnchor(anchorPid);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_AttachTaskAttribution_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_AttachTaskAttribution_0200
+ * @tc.desc: attach hook, taskId not carried: zero attribution side
+ *           effects — no IPC, no attributionId (AC-4 not-carried baseline).
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, AttachTaskAttribution_0200, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_AttachTaskAttribution_0200 start");
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "attach_empty_session";
+    record->taskId = "";
+    pid_t deadPid = ReadKernelPidMax();
+    ASSERT_GT(deadPid, 0) << "pid_max unreadable: kill-test safety cannot be established";
+    record->processId = deadPid;
+    record->callerUid = ATTR_TEST_CALLER_UID;
+    service_->AddSessionRecord(record);
+
+    service_->AttachTaskAttribution(record);
+
+    EXPECT_EQ(g_mockAppMgr->registerCalls, 0);
+    EXPECT_EQ(record->attributionId, 0);
+    EXPECT_EQ(record->attributionState, AttributionState::NONE);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_AttachTaskAttribution_0200 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_AttachTaskAttribution_0300
+ * @tc.desc: attach hook with a resolved command pid, rejected verdict: the register IPC is
+ *           attempted on the command pid, appmgr rejects it, attributionId stays 0 and
+ *           the record moves to FAILED; no teardown path produces a stray unregister
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, AttachTaskAttribution_0300, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_AttachTaskAttribution_0300 start");
+
+    g_mockAppMgr->registerRet = AAFwk::ERR_TASK_NOT_FOUND;
+    // Rejected verdicts only exist on the resolved path now (an unresolved window never
+    // registers): give the anchor a live command child so the register IPC runs.
+    pid_t commandPid = -1;
+    pid_t anchorPid = ForkAnchorWithCommand(commandPid);
+    ASSERT_GT(anchorPid, 0);
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "attach_reject_session";
+    record->taskId = "task_attach_attrib_0300";
+    record->processId = anchorPid;
+    record->callerUid = ATTR_TEST_CALLER_UID;
+    service_->AddSessionRecord(record);
+
+    service_->AttachTaskAttribution(record);
+    EXPECT_TRUE(WaitForAttributionState(service_, record, AttributionState::FAILED));
+
+    EXPECT_EQ(g_mockAppMgr->registerCalls, 1);
+    EXPECT_EQ(g_mockAppMgr->lastRegisterPid, static_cast<int32_t>(commandPid));
+    EXPECT_EQ(record->taskId, "task_attach_attrib_0300");
+    EXPECT_EQ(record->attributionId, 0);
+    EXPECT_EQ(record->attributionState, AttributionState::FAILED);
+
+    ReapAnchorAndCommand(anchorPid, commandPid);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_AttachTaskAttribution_0300 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_AttachTaskAttribution_0400
+ * @tc.desc: attach hook, invalid anchor pid (e.g. the reaper already
+ *           invalidated processId before the hook ran): no IPC is attempted.
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, AttachTaskAttribution_0400, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_AttachTaskAttribution_0400 start");
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "attach_invalid_pid_session";
+    record->taskId = "task_attach_attrib_0400";
+    record->processId = -1;
+    record->callerUid = ATTR_TEST_CALLER_UID;
+    service_->AddSessionRecord(record);
+
+    service_->AttachTaskAttribution(record);
+
+    EXPECT_EQ(g_mockAppMgr->registerCalls, 0);
+    EXPECT_EQ(record->attributionId, 0);
+    EXPECT_EQ(record->attributionState, AttributionState::NONE);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_AttachTaskAttribution_0400 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_CreateSessionRecord_TaskId_0100
+ * @tc.desc: key write on the CreateSessionRecord path (shared by the
+ *           SetupAndStartSession and SetupCmdSession setup points): the
+ *           carried taskId lands on the record; not carried stays empty
+ *           (the shell path writes it explicitly).
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, CreateSessionRecord_TaskId_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CreateSessionRecord_TaskId_0100 start");
+
+    ExecToolParam param;
+    param.toolName = "taskid_carry_tool";
+    param.options.taskId = "task_create_record_0100";
+    auto record = service_->CreateSessionRecord(param, "event_taskid_carry");
+    ASSERT_NE(record, nullptr);
+    EXPECT_EQ(record->taskId, "task_create_record_0100");
+    EXPECT_EQ(record->attributionId, 0);
+
+    ExecToolParam notCarried;
+    notCarried.toolName = "taskid_absent_tool";
+    auto bare = service_->CreateSessionRecord(notCarried, "event_taskid_absent");
+    ASSERT_NE(bare, nullptr);
+    EXPECT_TRUE(bare->taskId.empty());
+    EXPECT_EQ(bare->attributionId, 0);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_CreateSessionRecord_TaskId_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_RemoveSessionRecord_Detach_0100
+ * @tc.desc: unified teardown entry: RemoveSessionRecord snapshots the
+ *           attribution inside the session-table lock and posts the detach —
+ *           the unregister object is attributionId (NOT processId) with the
+ *           forensic uid from the record.
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, RemoveSessionRecord_Detach_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_RemoveSessionRecord_Detach_0100 start");
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "remove_detach_session";
+    record->taskId = "task_remove_detach_0100";
+    record->processId = 6666;
+    record->attributionId = ATTR_TEST_ATTRIBUTION_ID;
+    record->attributionState = AttributionState::ATTACHED;
+    record->callerUid = ATTR_TEST_CALLER_UID;
+    service_->AddSessionRecord(record);
+
+    service_->RemoveSessionRecord(record->sessionId);
+
+    EXPECT_TRUE(WaitForUnregister(1));
+    EXPECT_EQ(g_mockAppMgr->unregisterCalls, 1);
+    EXPECT_EQ(g_mockAppMgr->lastUnregisterTaskId, "task_remove_detach_0100");
+    EXPECT_EQ(g_mockAppMgr->lastUnregisterAttributionId, ATTR_TEST_ATTRIBUTION_ID);
+    EXPECT_EQ(g_mockAppMgr->lastUnregisterCallerUid, ATTR_TEST_CALLER_UID);
+    EXPECT_EQ(service_->GetSessionRecord(record->sessionId), nullptr);
+    EXPECT_EQ(record->attributionState, AttributionState::CONSUMED);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_RemoveSessionRecord_Detach_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_RemoveSessionRecord_Detach_0200
+ * @tc.desc: teardown with no attribution (never carried, attach
+ *           rejected, or already consumed): RemoveSessionRecord produces no
+ *           unregister call at all (AC-4: no stray side effects).
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, RemoveSessionRecord_Detach_0200, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_RemoveSessionRecord_Detach_0200 start");
+
+    auto noKey = std::make_shared<SessionRecord>();
+    noKey->sessionId = "remove_nokey_session";
+    noKey->attributionId = 0;
+    service_->AddSessionRecord(noKey);
+
+    auto noAttribution = std::make_shared<SessionRecord>();
+    noAttribution->sessionId = "remove_noattr_session";
+    noAttribution->taskId = "task_remove_detach_0200";
+    noAttribution->attributionId = 0;
+    service_->AddSessionRecord(noAttribution);
+
+    service_->RemoveSessionRecord(noKey->sessionId);
+    service_->RemoveSessionRecord(noAttribution->sessionId);
+
+    std::unique_lock<std::mutex> lock(g_mockAppMgr->mtx);
+    EXPECT_EQ(g_mockAppMgr->unregisterCalls, 0);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_RemoveSessionRecord_Detach_0200 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_WaitPid_Detach_0100
+ * @tc.desc: process-death teardown: WaitPid consumes the attribution
+ *           inside the lock (attributionId reset to 0), posts the detach with
+ *           attributionId as the unregister key, and the IPC runs on an ffrt
+ *           worker — NOT inline on the WaitPid caller (reaper) thread.
+ *           The later finalize/RemoveSessionRecord pass stays a no-op thanks
+ *           to the consumption (single detach per attribution).
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, WaitPid_Detach_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_WaitPid_Detach_0100 start");
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "waitpid_detach_session";
+    record->taskId = "task_waitpid_detach_0100";
+    record->processId = 7777;
+    record->attributionId = ATTR_TEST_ATTRIBUTION_ID;
+    record->attributionState = AttributionState::ATTACHED;
+    record->callerUid = ATTR_TEST_CALLER_UID;
+    record->MarkStdoutClosed();
+    record->MarkStderrClosed();
+    service_->AddSessionRecord(record);
+
+    auto reaperThreadId = std::this_thread::get_id();
+    service_->WaitPid(record->processId, 0, 0);
+
+    EXPECT_TRUE(WaitForUnregister(1));
+    EXPECT_EQ(g_mockAppMgr->unregisterCalls, 1);
+    EXPECT_EQ(g_mockAppMgr->lastUnregisterTaskId, "task_waitpid_detach_0100");
+    EXPECT_EQ(g_mockAppMgr->lastUnregisterAttributionId, ATTR_TEST_ATTRIBUTION_ID);
+    EXPECT_EQ(g_mockAppMgr->lastUnregisterCallerUid, ATTR_TEST_CALLER_UID);
+    EXPECT_NE(g_mockAppMgr->unregisterThreadId, reaperThreadId);
+    EXPECT_EQ(record->attributionId, 0);
+    EXPECT_EQ(record->attributionState, AttributionState::CONSUMED);
+    service_->FinalizeBackgroundSession(record);
+    {
+        std::unique_lock<std::mutex> lock(g_mockAppMgr->mtx);
+        EXPECT_EQ(g_mockAppMgr->unregisterCalls, 1);
+    }
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_WaitPid_Detach_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_OnProcessDied_Detach_0100
+ * @tc.desc: caller-death teardown: OnProcessDied erases the caller's
+ *           sessions without going through RemoveSessionRecord, so it posts
+ *           their detaches itself (snapshot under the table lock, post
+ *           outside).
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, OnProcessDied_Detach_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_OnProcessDied_Detach_0100 start");
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "died_detach_session";
+    record->callerPid = 2001;
+    record->processId = -1;
+    record->taskId = "task_died_detach_0100";
+    record->attributionId = ATTR_TEST_ATTRIBUTION_ID;
+    record->attributionState = AttributionState::ATTACHED;
+    record->callerUid = ATTR_TEST_CALLER_UID;
+    service_->AddSessionRecord(record);
+
+    auto otherRecord = std::make_shared<SessionRecord>();
+    otherRecord->sessionId = "died_other_session";
+    otherRecord->callerPid = 2002;
+    otherRecord->taskId = "task_died_other_0100";
+    otherRecord->attributionId = 4444;
+    otherRecord->attributionState = AttributionState::ATTACHED;
+    otherRecord->callerUid = ATTR_TEST_CALLER_UID;
+    service_->AddSessionRecord(otherRecord);
+
+    service_->OnProcessDied("test.bundle", record->callerPid);
+
+    EXPECT_TRUE(WaitForUnregister(1));
+    EXPECT_EQ(g_mockAppMgr->unregisterCalls, 1);
+    EXPECT_EQ(g_mockAppMgr->lastUnregisterTaskId, "task_died_detach_0100");
+    EXPECT_EQ(g_mockAppMgr->lastUnregisterAttributionId, ATTR_TEST_ATTRIBUTION_ID);
+    EXPECT_EQ(g_mockAppMgr->lastUnregisterCallerUid, ATTR_TEST_CALLER_UID);
+    EXPECT_EQ(service_->GetSessionRecord(otherRecord->sessionId), otherRecord);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_OnProcessDied_Detach_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_HandleProcessTimeout_NoDetach_0100
+ * @tc.desc: timeout path: HandleProcessTimeout kills the process and
+ *           reports the timeout but does NOT detach by itself — the detach
+ *           belongs to the process-death collection (WaitPid), and the task
+ *           window itself is refreshed by the attach (600s semantics live on
+ *           the appmgr side; the task does not end with the tool).
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, HandleProcessTimeout_NoDetach_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_HandleProcessTimeout_NoDetach_0100 start");
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "timeout_no_detach_session";
+    record->taskId = "task_timeout_0100";
+    pid_t deadPid = ReadKernelPidMax(); // not a live pid: the session kill fails harmlessly
+    ASSERT_GT(deadPid, 0) << "pid_max unreadable: kill-test safety cannot be established";
+    record->processId = deadPid;
+    record->attributionId = ATTR_TEST_ATTRIBUTION_ID;
+    record->attributionState = AttributionState::ATTACHED;
+    record->callerUid = ATTR_TEST_CALLER_UID;
+    record->SetBackground(true); // already background: avoid the reply dispatch branch
+    service_->AddSessionRecord(record);
+
+    service_->HandleProcessTimeout(record->sessionId);
+
+    {
+        std::unique_lock<std::mutex> lock(g_mockAppMgr->mtx);
+        EXPECT_EQ(g_mockAppMgr->unregisterCalls, 0);
+    }
+    // Consume the detach WaitPid posts when the killed process is reaped.
+    service_->WaitPid(record->processId, 0, SIGCHLD);
+    EXPECT_TRUE(WaitForUnregister(1));
+    {
+        std::unique_lock<std::mutex> lock(g_mockAppMgr->mtx);
+        EXPECT_EQ(g_mockAppMgr->unregisterCalls, 1);
+        EXPECT_EQ(g_mockAppMgr->lastUnregisterTaskId, "task_timeout_0100");
+        EXPECT_EQ(g_mockAppMgr->lastUnregisterAttributionId, ATTR_TEST_ATTRIBUTION_ID);
+    }
+    EXPECT_TRUE(record->Timeout());
+    EXPECT_EQ(record->GetState(), SessionState::CANCELLING);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_HandleProcessTimeout_NoDetach_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_ExecTool_NotCarried_NoAttribution_0100
+ * @tc.desc: AC-4 full-entry baseline: an ExecTool call without a taskId
+ *           (empty options field) never reaches the attribution face,
+ *           regardless of where the environment gates stop it.
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, ExecTool_NotCarried_NoAttribution_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ExecTool_NotCarried_NoAttribution_0100 start");
+
+    ExecToolParam param;
+    param.toolName = "not_carried_tool";
+    sptr<TestScheduler> scheduler = new TestScheduler();
+
+    int32_t result = service_->ExecTool(param, "event_not_carried", scheduler);
+
+    EXPECT_TRUE(result == ERR_TOOL_NOT_EXIST || result == ERR_NO_INIT || result == ERR_NOT_HAP ||
+        IsPermissionGateResult(result));
+    EXPECT_EQ(g_mockAppMgr->registerCalls, 0);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ExecTool_NotCarried_NoAttribution_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_OnStop_Detach_0100
+ * @tc.desc: OnStop clears the table without RemoveSessionRecord, so it must
+ *           post best-effort detaches itself before shutdown continues
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, OnStop_Detach_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_OnStop_Detach_0100 start");
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "stop_detach_session";
+    record->taskId = "task_stop_detach_0100";
+    record->processId = -1;
+    record->attributionId = ATTR_TEST_ATTRIBUTION_ID;
+    record->attributionState = AttributionState::ATTACHED;
+    record->callerUid = ATTR_TEST_CALLER_UID;
+    service_->AddSessionRecord(record);
+
+    service_->OnStop();
+
+    EXPECT_TRUE(WaitForUnregister(1));
+    EXPECT_EQ(g_mockAppMgr->unregisterCalls, 1);
+    EXPECT_EQ(g_mockAppMgr->lastUnregisterTaskId, "task_stop_detach_0100");
+    EXPECT_EQ(g_mockAppMgr->lastUnregisterAttributionId, ATTR_TEST_ATTRIBUTION_ID);
+    EXPECT_EQ(g_mockAppMgr->lastUnregisterCallerUid, ATTR_TEST_CALLER_UID);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_OnStop_Detach_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_AttachTaskAttribution_RelayDetach_0100
+ * @tc.desc: SEC-01, teardown wins the race: the register IPC (parked in-flight, targeting the
+ *           resolved command pid) races RemoveSessionRecord — the write-back finds CONSUMED
+ *           and posts the compensating detach; exactly one unregister, keyed by attributionId
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, AttachTaskAttribution_RelayDetach_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_AttachTaskAttribution_RelayDetach_0100 start");
+
+    pid_t commandPid = -1;
+    pid_t anchorPid = ForkAnchorWithCommand(commandPid);
+    ASSERT_GT(anchorPid, 0);
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "relay_teardown_wins_session";
+    record->taskId = "task_relay_detach_0100";
+    record->processId = anchorPid;
+    record->callerUid = ATTR_TEST_CALLER_UID;
+    service_->AddSessionRecord(record);
+
+    g_mockAppMgr->blockRegister = true;
+    // Attach snapshots PENDING synchronously; the first discovery round resolves the command
+    // child, so the register IPC runs (and parks) on an ffrt worker.
+    service_->AttachTaskAttribution(record);
+    ASSERT_TRUE(WaitForRegisterEntered(1));
+
+    service_->RemoveSessionRecord(record->sessionId);
+
+    g_mockAppMgr->blockRegister = false;
+    g_mockAppMgr->cv.notify_all();
+
+    EXPECT_TRUE(WaitForUnregister(1));
+    EXPECT_EQ(g_mockAppMgr->unregisterCalls, 1);
+    EXPECT_EQ(g_mockAppMgr->lastUnregisterTaskId, "task_relay_detach_0100");
+    EXPECT_EQ(g_mockAppMgr->lastUnregisterAttributionId, ATTR_TEST_ATTRIBUTION_ID);
+    EXPECT_EQ(g_mockAppMgr->lastUnregisterCallerUid, ATTR_TEST_CALLER_UID);
+    EXPECT_EQ(record->attributionId, 0);
+    EXPECT_EQ(record->attributionState, AttributionState::CONSUMED);
+
+    ReapAnchorAndCommand(anchorPid, commandPid);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_AttachTaskAttribution_RelayDetach_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_AttachTaskAttribution_RelayDetach_0200
+ * @tc.desc: SEC-01, attach wins the race: registration completes first on the resolved
+ *           command pid (ATTACHED), teardown consumes it normally — one unregister
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, AttachTaskAttribution_RelayDetach_0200, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_AttachTaskAttribution_RelayDetach_0200 start");
+
+    pid_t commandPid = -1;
+    pid_t anchorPid = ForkAnchorWithCommand(commandPid);
+    ASSERT_GT(anchorPid, 0);
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "relay_attach_wins_session";
+    record->taskId = "task_relay_detach_0200";
+    record->processId = anchorPid;
+    record->callerUid = ATTR_TEST_CALLER_UID;
+    service_->AddSessionRecord(record);
+
+    service_->AttachTaskAttribution(record);
+    EXPECT_TRUE(WaitForAttributionState(service_, record, AttributionState::ATTACHED));
+    EXPECT_EQ(g_mockAppMgr->lastRegisterPid, static_cast<int32_t>(commandPid));
+
+    service_->RemoveSessionRecord(record->sessionId);
+
+    EXPECT_TRUE(WaitForUnregister(1));
+    EXPECT_EQ(g_mockAppMgr->unregisterCalls, 1);
+    EXPECT_EQ(g_mockAppMgr->lastUnregisterTaskId, "task_relay_detach_0200");
+    EXPECT_EQ(record->attributionState, AttributionState::CONSUMED);
+
+    ReapAnchorAndCommand(anchorPid, commandPid);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_AttachTaskAttribution_RelayDetach_0200 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_AttachTaskAttribution_RelayDetach_0300
+ * @tc.desc: SEC-01, teardown wins and attach is then rejected (on the resolved command pid):
+ *           nothing was registered, the write-back must NOT compensate — zero unregisters
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, AttachTaskAttribution_RelayDetach_0300, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_AttachTaskAttribution_RelayDetach_0300 start");
+
+    g_mockAppMgr->registerRet = AAFwk::ERR_TASK_NOT_FOUND;
+    pid_t commandPid = -1;
+    pid_t anchorPid = ForkAnchorWithCommand(commandPid);
+    ASSERT_GT(anchorPid, 0);
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "relay_reject_session";
+    record->taskId = "task_relay_detach_0300";
+    record->processId = anchorPid;
+    record->callerUid = ATTR_TEST_CALLER_UID;
+    service_->AddSessionRecord(record);
+
+    g_mockAppMgr->blockRegister = true;
+    // Attach snapshots PENDING synchronously; the first discovery round resolves the command
+    // child, so the register IPC runs (and parks) on an ffrt worker.
+    service_->AttachTaskAttribution(record);
+    ASSERT_TRUE(WaitForRegisterEntered(1));
+
+    service_->RemoveSessionRecord(record->sessionId);
+
+    g_mockAppMgr->blockRegister = false;
+    g_mockAppMgr->cv.notify_all();
+
+    std::unique_lock<std::mutex> lock(g_mockAppMgr->mtx);
+    EXPECT_EQ(g_mockAppMgr->unregisterCalls, 0);
+    EXPECT_EQ(record->attributionState, AttributionState::CONSUMED);
+
+    ReapAnchorAndCommand(anchorPid, commandPid);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_AttachTaskAttribution_RelayDetach_0300 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_AttachTaskAttribution_RelayDetach_0400
+ * @tc.desc: SEC-01, rejected attach (on the resolved command pid) with teardown after:
+ *           FAILED terminal state is skipped — no relay wait, no unregister
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, AttachTaskAttribution_RelayDetach_0400, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_AttachTaskAttribution_RelayDetach_0400 start");
+
+    g_mockAppMgr->registerRet = AAFwk::ERR_TASK_NOT_FOUND;
+    pid_t commandPid = -1;
+    pid_t anchorPid = ForkAnchorWithCommand(commandPid);
+    ASSERT_GT(anchorPid, 0);
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "relay_failed_session";
+    record->taskId = "task_relay_detach_0400";
+    record->processId = anchorPid;
+    record->callerUid = ATTR_TEST_CALLER_UID;
+    service_->AddSessionRecord(record);
+
+    service_->AttachTaskAttribution(record);
+    EXPECT_TRUE(WaitForAttributionState(service_, record, AttributionState::FAILED));
+    EXPECT_EQ(g_mockAppMgr->registerCalls, 1);
+    EXPECT_EQ(record->taskId, "task_relay_detach_0400");
+
+    service_->RemoveSessionRecord(record->sessionId);
+
+    std::unique_lock<std::mutex> lock(g_mockAppMgr->mtx);
+    EXPECT_EQ(g_mockAppMgr->unregisterCalls, 0);
+
+    ReapAnchorAndCommand(anchorPid, commandPid);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_AttachTaskAttribution_RelayDetach_0400 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_WaitPid_RelayDetach_0100
+ * @tc.desc: SEC-01 interleaving on the reaper face: the child is reaped
+ *           while the attach IPC (targeting the resolved command pid) is parked in-flight
+ *           — WaitPid invalidates the anchor pid and relays (CONSUMED, no triple), the
+ *           write-back then compensates: exactly one unregister, attributionId key.
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, WaitPid_RelayDetach_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_WaitPid_RelayDetach_0100 start");
+
+    pid_t commandPid = -1;
+    pid_t anchorPid = ForkAnchorWithCommand(commandPid);
+    ASSERT_GT(anchorPid, 0);
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "relay_waitpid_session";
+    record->taskId = "task_waitpid_relay_0100";
+    record->processId = anchorPid;
+    record->callerUid = ATTR_TEST_CALLER_UID;
+    service_->AddSessionRecord(record);
+
+    g_mockAppMgr->blockRegister = true;
+    // Attach snapshots PENDING synchronously; the first discovery round resolves the command
+    // child, so the register IPC runs (and parks) on an ffrt worker.
+    service_->AttachTaskAttribution(record);
+    ASSERT_TRUE(WaitForRegisterEntered(1));
+
+    service_->WaitPid(record->processId, 0, 0);
+
+    g_mockAppMgr->blockRegister = false;
+    g_mockAppMgr->cv.notify_all();
+
+    EXPECT_TRUE(WaitForUnregister(1));
+    EXPECT_EQ(g_mockAppMgr->unregisterCalls, 1);
+    EXPECT_EQ(g_mockAppMgr->lastUnregisterTaskId, "task_waitpid_relay_0100");
+    EXPECT_EQ(g_mockAppMgr->lastUnregisterAttributionId, ATTR_TEST_ATTRIBUTION_ID);
+    EXPECT_EQ(record->processId, -1);
+    EXPECT_EQ(record->attributionState, AttributionState::CONSUMED);
+
+    ReapAnchorAndCommand(anchorPid, commandPid);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_WaitPid_RelayDetach_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_OnStop_RelayDetach_0100
+ * @tc.desc: SEC-01 on the service-stop face: OnStop must relay PENDING
+ *           sessions (attributionId still 0) so the in-flight write-back
+ *           compensates instead of leaking the registration
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, OnStop_RelayDetach_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_OnStop_RelayDetach_0100 start");
+
+    pid_t commandPid = -1;
+    pid_t anchorPid = ForkAnchorWithCommand(commandPid);
+    ASSERT_GT(anchorPid, 0);
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "relay_onstop_session";
+    record->taskId = "task_onstop_relay_0100";
+    record->processId = anchorPid;
+    record->callerUid = ATTR_TEST_CALLER_UID;
+    service_->AddSessionRecord(record);
+
+    g_mockAppMgr->blockRegister = true;
+    // Attach snapshots PENDING synchronously; the first discovery round resolves the command
+    // child, so the register IPC runs (and parks) on an ffrt worker.
+    service_->AttachTaskAttribution(record);
+    ASSERT_TRUE(WaitForRegisterEntered(1));
+
+    service_->OnStop();
+
+    g_mockAppMgr->blockRegister = false;
+    g_mockAppMgr->cv.notify_all();
+
+    EXPECT_TRUE(WaitForUnregister(1));
+    EXPECT_EQ(g_mockAppMgr->unregisterCalls, 1);
+    EXPECT_EQ(g_mockAppMgr->lastUnregisterTaskId, "task_onstop_relay_0100");
+    EXPECT_EQ(g_mockAppMgr->lastUnregisterAttributionId, ATTR_TEST_ATTRIBUTION_ID);
+    EXPECT_EQ(record->attributionState, AttributionState::CONSUMED);
+
+    // OnStop leaves SIGCHLD at SIG_IGN (auto-reap): the kernel reaps the case's fork chain,
+    // so the waitpids inside the helpers return -1/ECHILD harmlessly.
+    ReapAnchorAndCommand(anchorPid, commandPid);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_OnStop_RelayDetach_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_AttachTaskAttribution_0500
+ * @tc.desc: transitional discovery, pid-ns form: the anchor (claw_sandbox monitor) forks the
+ *           real command child, which inherits the anchor's group and never becomes a group
+ *           leader (production: claw_sandbox setpgids before forking and seccomp blocks
+ *           setpgid/setsid in the child) — the registration must target the command pid
+ *           (not the anchor) with the CLI tool contract and the session-record uid;
+ *           record->commandPid caches it (the kill paths key on the anchor pid again since
+ *           the group-kill revert, so the cache is diagnostics only)
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, AttachTaskAttribution_0500, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_AttachTaskAttribution_0500 start");
+
+    int fds[2];
+    ASSERT_EQ(pipe(fds), 0);
+    pid_t anchorPid = fork();
+    ASSERT_GE(anchorPid, 0);
+    if (anchorPid == 0) {
+        // Anchor role: fork the command child (mirrors claw_sandbox's pid-ns fork), hand its
+        // pid to the test, then wait for it like the monitor does.
+        close(fds[0]);
+        pid_t commandPid = fork();
+        if (commandPid == 0) {
+            close(fds[1]);
+            // No setpgid: the command child inherits the forking process's group, matching
+            // production's inheritance step (the child never leads a group of its own).
+            struct timespec ts = { 5, 0 };
+            nanosleep(&ts, nullptr);
+            _exit(0);
+        }
+        ssize_t written = write(fds[1], &commandPid, sizeof(commandPid));
+        (void)written;
+        close(fds[1]);
+        waitpid(commandPid, nullptr, 0);
+        _exit(0);
+    }
+    close(fds[1]);
+    pid_t commandPid = -1;
+    ASSERT_EQ(read(fds[0], &commandPid, sizeof(commandPid)), static_cast<ssize_t>(sizeof(commandPid)));
+    close(fds[0]);
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "attach_discovery_session";
+    record->taskId = "task_attach_attrib_0500";
+    record->processId = anchorPid;
+    record->callerUid = ATTR_TEST_CALLER_UID;
+    service_->AddSessionRecord(record);
+
+    service_->AttachTaskAttribution(record);
+    EXPECT_TRUE(WaitForAttributionState(service_, record, AttributionState::ATTACHED));
+
+    EXPECT_EQ(g_mockAppMgr->registerCalls, 1);
+    EXPECT_EQ(g_mockAppMgr->lastRegisterTaskId, "task_attach_attrib_0500");
+    EXPECT_EQ(g_mockAppMgr->lastRegisterPid, static_cast<int32_t>(commandPid));
+    EXPECT_EQ(g_mockAppMgr->lastRegisterTool, ATTRIBUTION_TOOL_CLI);
+    EXPECT_EQ(g_mockAppMgr->lastRegisterCallerUid, ATTR_TEST_CALLER_UID);
+    EXPECT_EQ(record->commandPid.load(), commandPid);
+    EXPECT_EQ(record->attributionId, ATTR_TEST_ATTRIBUTION_ID);
+    EXPECT_EQ(record->attributionState, AttributionState::ATTACHED);
+
+    // Teardown: kill the command, reap the anchor, then detach through the session teardown.
+    EXPECT_EQ(kill(commandPid, SIGKILL), 0);
+    ASSERT_GT(waitpid(anchorPid, nullptr, 0), 0);
+    service_->RemoveSessionRecord(record->sessionId);
+    EXPECT_TRUE(WaitForUnregister(1));
+    EXPECT_EQ(g_mockAppMgr->unregisterCalls, 1);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_AttachTaskAttribution_0500 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_AttachTaskAttribution_0600
+ * @tc.desc: transitional discovery, teardown during the poll window: RemoveSessionRecord
+ *           consumes the PENDING snapshot before the anchor's child exists, so the discovery
+ *           worker aborts with zero registrations and zero compensating unregisters (SEC-01).
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, AttachTaskAttribution_0600, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_AttachTaskAttribution_0600 start");
+
+    pid_t anchorPid = fork();
+    ASSERT_GE(anchorPid, 0);
+    if (anchorPid == 0) {
+        // Live anchor with no command child yet: discovery must keep polling.
+        struct timespec ts = { 5, 0 };
+        nanosleep(&ts, nullptr);
+        _exit(0);
+    }
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "attach_discovery_abort_session";
+    record->taskId = "task_attach_attrib_0600";
+    record->processId = anchorPid;
+    record->callerUid = ATTR_TEST_CALLER_UID;
+    service_->AddSessionRecord(record);
+
+    // Widen the window to the production default so only the teardown (not the deadline)
+    // can end the discovery loop.
+    CliToolManagerService::commandDiscoveryTimeoutMs_ = defaultDiscoveryTimeoutMs_;
+
+    service_->AttachTaskAttribution(record);
+    // Let the discovery loop start polling (first scan: no children yet).
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    service_->RemoveSessionRecord(record->sessionId);
+    // Allow the worker to observe CONSUMED on its next poll.
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+    EXPECT_EQ(g_mockAppMgr->registerCalls, 0);
+    EXPECT_EQ(g_mockAppMgr->unregisterCalls, 0);
+    EXPECT_EQ(record->attributionState, AttributionState::CONSUMED);
+
+    EXPECT_EQ(kill(anchorPid, SIGKILL), 0);
+    ASSERT_GT(waitpid(anchorPid, nullptr, 0), 0);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_AttachTaskAttribution_0600 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_AttachTaskAttribution_0700
+ * @tc.desc: anchor observed alive first, then definitively gone mid-discovery: the discovery
+ *           aborts with zero registrations, so no attribution record is ever created — the
+ *           teardown consume is the whole cleanup (no register-then-compensate churn, and
+ *           nothing lingers in appmgr waiting for a detach).
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, AttachTaskAttribution_0700, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_AttachTaskAttribution_0700 start");
+
+    pid_t anchorPid = ForkLiveAnchor();
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "attach_dead_anchor_session";
+    record->taskId = "task_attach_attrib_0700";
+    record->processId = anchorPid;
+    record->callerUid = ATTR_TEST_CALLER_UID;
+    service_->AddSessionRecord(record);
+
+    // Production window: the deadline cannot fire first; only the ALIVE->DEAD verdict aborts.
+    CliToolManagerService::commandDiscoveryTimeoutMs_ = defaultDiscoveryTimeoutMs_;
+
+    service_->AttachTaskAttribution(record);
+    // Let the discovery worker observe the anchor ALIVE at least once (poll seam: 10ms).
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    // Then the anchor really exits (kill + reap: the pid is gone for good).
+    ASSERT_EQ(kill(anchorPid, SIGKILL), 0);
+    ASSERT_GT(waitpid(anchorPid, nullptr, 0), 0);
+    // Allow the worker to observe DEAD on its next poll round and abort.
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+    EXPECT_EQ(g_mockAppMgr->registerCalls, 0);
+    EXPECT_EQ(record->commandPid.load(), -1);
+
+    // The reaper face of the teardown consumes PENDING — and that is the entire cleanup.
+    service_->RemoveSessionRecord(record->sessionId);
+    EXPECT_EQ(record->attributionState, AttributionState::CONSUMED);
+    EXPECT_EQ(g_mockAppMgr->unregisterCalls, 0);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_AttachTaskAttribution_0700 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_AttachTaskAttribution_0800
+ * @tc.desc: anchor DEAD on the FIRST observation (already reaped, or invisible on a hidepid
+ *           system without the readproc gid): the anchor was forked by climgr moments ago, so
+ *           this is an observation artifact, not a death — the discovery must NOT skip; it
+ *           polls out and, by the ISSUE-4 ruling, registers nothing at all (FAILED, zero
+ *           IPC, and a teardown then posts no unregister)
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, AttachTaskAttribution_0800, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_AttachTaskAttribution_0800 start");
+
+    // A pid the kernel can never allocate: every liveness observation says DEAD, from the
+    // very first one — deterministically, with no pid-reuse caveat.
+    pid_t anchorPid = ReadKernelPidMax();
+    ASSERT_GT(anchorPid, 0) << "pid_max unreadable: kill-test safety cannot be established";
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "attach_first_obs_dead_session";
+    record->taskId = "task_attach_attrib_0800";
+    record->processId = anchorPid;
+    record->callerUid = ATTR_TEST_CALLER_UID;
+    service_->AddSessionRecord(record);
+
+    service_->AttachTaskAttribution(record);
+    // The discovery window (seam: 50ms) lapses without finding a command child: the
+    // unresolved outcome registers nothing — not even the never-seen-alive anchor.
+    EXPECT_TRUE(WaitForAttributionState(service_, record, AttributionState::FAILED));
+
+    EXPECT_EQ(g_mockAppMgr->registerCalls, 0);
+    EXPECT_EQ(record->commandPid.load(), -1);
+
+    // FAILED teardown: nothing was registered, so nothing can be unregistered.
+    service_->RemoveSessionRecord(record->sessionId);
+    std::unique_lock<std::mutex> lock(g_mockAppMgr->mtx);
+    EXPECT_EQ(g_mockAppMgr->unregisterCalls, 0);
+    EXPECT_EQ(record->attributionState, AttributionState::FAILED);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_AttachTaskAttribution_0800 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_AttachTaskAttribution_UnresolvedNoRegister_0100
+ * @tc.desc: the unresolved finisher's two legs, driven deterministically through the private
+ *           terminal (no timing race): a still-PENDING record is concluded PENDING -> FAILED
+ *           with zero IPC and nothing posted, and a finisher that finds the PENDING state
+ *           already consumed by a teardown (the TryConsumeAttribution relay) is a strict
+ *           no-op — the sessionsMutex_-guarded PENDING re-check inside WriteBackAttachResult
+ *           is the single-finisher arbitration for both legs
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, AttachTaskAttribution_UnresolvedNoRegister_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_AttachTaskAttribution_UnresolvedNoRegister_0100 start");
+
+    // Leg 1: still PENDING + unresolved finisher -> FAILED, zero IPC, nothing posted.
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "unresolved_pending_session";
+    record->taskId = "task_unresolved_0100";
+    record->processId = -1;
+    record->callerUid = ATTR_TEST_CALLER_UID;
+    service_->AddSessionRecord(record);
+    {
+        std::lock_guard<ffrt::mutex> guard(service_->sessionsMutex_);
+        record->attributionState = AttributionState::PENDING;
+    }
+    auto state = std::make_shared<CliToolManagerService::DiscoveryState>();
+    state->record = record;
+    state->taskId = record->taskId;
+    state->anchor = -1;
+    state->callerUid = record->callerUid;
+    state->pollMs = 10;
+    state->deadline = std::chrono::steady_clock::now();
+    state->observedAlive = false;
+
+    service_->FinishCommandAttribution(state, -1);
+    {
+        std::lock_guard<ffrt::mutex> guard(service_->sessionsMutex_);
+        EXPECT_EQ(record->attributionState, AttributionState::FAILED);
+    }
+    EXPECT_EQ(record->attributionId, 0);
+    EXPECT_EQ(record->commandPid.load(), -1);
+    {
+        std::unique_lock<std::mutex> lock(g_mockAppMgr->mtx);
+        EXPECT_EQ(g_mockAppMgr->registerCalls, 0);
+        EXPECT_EQ(g_mockAppMgr->unregisterCalls, 0);
+    }
+    // A later teardown on the FAILED record posts nothing either.
+    service_->RemoveSessionRecord(record->sessionId);
+    {
+        std::unique_lock<std::mutex> lock(g_mockAppMgr->mtx);
+        EXPECT_EQ(g_mockAppMgr->unregisterCalls, 0);
+    }
+
+    // Leg 2: teardown already consumed the PENDING state -> the same finisher is a no-op.
+    auto consumed = std::make_shared<SessionRecord>();
+    consumed->sessionId = "unresolved_consumed_session";
+    consumed->taskId = "task_unresolved_0100_consumed";
+    consumed->processId = -1;
+    consumed->callerUid = ATTR_TEST_CALLER_UID;
+    service_->AddSessionRecord(consumed);
+    {
+        std::lock_guard<ffrt::mutex> guard(service_->sessionsMutex_);
+        consumed->attributionState = AttributionState::CONSUMED;
+    }
+    auto consumedState = std::make_shared<CliToolManagerService::DiscoveryState>();
+    consumedState->record = consumed;
+    consumedState->taskId = consumed->taskId;
+    consumedState->anchor = -1;
+    consumedState->callerUid = consumed->callerUid;
+    consumedState->pollMs = 10;
+    consumedState->deadline = std::chrono::steady_clock::now();
+    consumedState->observedAlive = false;
+
+    service_->FinishCommandAttribution(consumedState, -1);
+    {
+        std::lock_guard<ffrt::mutex> guard(service_->sessionsMutex_);
+        EXPECT_EQ(consumed->attributionState, AttributionState::CONSUMED);
+    }
+    {
+        std::unique_lock<std::mutex> lock(g_mockAppMgr->mtx);
+        EXPECT_EQ(g_mockAppMgr->registerCalls, 0);
+        EXPECT_EQ(g_mockAppMgr->unregisterCalls, 0);
+    }
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_AttachTaskAttribution_UnresolvedNoRegister_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_SetupAndStartSkillSession_DispatchFail_0100
+ * @tc.desc: failed dispatch rolls the session record back with zero
+ *           attribution side effects (skill attribution is AMS-owned)
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, SetupAndStartSkillSession_DispatchFail_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_SetupAndStartSkillSession_DispatchFail_0100 start");
+
+    ExecToolParam param;
+    param.toolName = "ohos-arkTSScript";
+    param.args.SetParam("bundleName", AAFwk::String::Box("com.example.skill.host"));
+    param.args.SetParam("skillName", AAFwk::String::Box("testSkill"));
+    param.options.taskId = "task_skill_dispatch_0100";
+    ToolInfo toolInfo;
+
+    auto ret = service_->SetupAndStartSkillSession(param, "event_skill_dispatch", toolInfo);
+
+    EXPECT_NE(ret, ERR_OK);
+    EXPECT_TRUE(service_->GetSessionRecords().empty());
+    std::unique_lock<std::mutex> lock(g_mockAppMgr->mtx);
+    EXPECT_EQ(g_mockAppMgr->unregisterCalls, 0);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_SetupAndStartSkillSession_DispatchFail_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_HandleSkillSessionTimeout_Detach_0100
+ * @tc.desc: Skill session exit (timeout) unified detach: the
+ *           RemoveSessionRecord entry posts the unregister for an attributed
+ *           skill session — the unregister object is the server-located
+ *           attributionId (NOT processId, which stays -1 for skill sessions)
+ *           with the forensic uid from the record.
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, HandleSkillSessionTimeout_Detach_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_HandleSkillSessionTimeout_Detach_0100 start");
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "skill_timeout_detach_session";
+    record->eventId = "skill_timeout_detach_event";
+    record->taskId = "task_skill_timeout_0100";
+    record->attributionId = ATTR_TEST_ATTRIBUTION_ID;
+    record->attributionState = AttributionState::ATTACHED;
+    record->callerUid = ATTR_TEST_CALLER_UID;
+    record->sessionType = SessionType::SKILL;
+    service_->AddSessionRecord(record);
+
+    service_->HandleSkillSessionTimeout(record->sessionId);
+
+    EXPECT_TRUE(WaitForUnregister(1));
+    EXPECT_EQ(g_mockAppMgr->unregisterCalls, 1);
+    EXPECT_EQ(g_mockAppMgr->lastUnregisterTaskId, "task_skill_timeout_0100");
+    EXPECT_EQ(g_mockAppMgr->lastUnregisterAttributionId, ATTR_TEST_ATTRIBUTION_ID);
+    EXPECT_EQ(g_mockAppMgr->lastUnregisterCallerUid, ATTR_TEST_CALLER_UID);
+    EXPECT_EQ(service_->GetSessionRecord(record->sessionId), nullptr);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_HandleSkillSessionTimeout_Detach_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_ClearSession_SKILL_Detach_0100
+ * @tc.desc: Skill session cancel (ClearSession SKILL branch) rides the same
+ *           unified teardown: an attributed skill session produces exactly one
+ *           posted unregister with the attributed anchor.
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, ClearSession_SKILL_Detach_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ClearSession_SKILL_Detach_0100 start");
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "skill_clear_detach_session";
+    record->taskId = "task_skill_clear_0100";
+    record->attributionId = ATTR_TEST_ATTRIBUTION_ID;
+    record->attributionState = AttributionState::ATTACHED;
+    record->callerUid = ATTR_TEST_CALLER_UID;
+    record->callerPid = IPCSkeleton::GetCallingPid(); // satisfy the ClearSession owner gate
+    record->sessionType = SessionType::SKILL;
+    record->SetState(SessionState::RUNNING);
+    service_->AddSessionRecord(record);
+
+    auto ret = service_->ClearSession(record->sessionId);
+
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_TRUE(WaitForUnregister(1));
+    EXPECT_EQ(g_mockAppMgr->unregisterCalls, 1);
+    EXPECT_EQ(g_mockAppMgr->lastUnregisterTaskId, "task_skill_clear_0100");
+    EXPECT_EQ(g_mockAppMgr->lastUnregisterAttributionId, ATTR_TEST_ATTRIBUTION_ID);
+    EXPECT_EQ(g_mockAppMgr->lastUnregisterCallerUid, ATTR_TEST_CALLER_UID);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ClearSession_SKILL_Detach_0100 end");
+}
 
 static void SetDeveloperMode(bool enabled)
 {
@@ -5112,6 +8484,37 @@ HWTEST_F(CliToolManagerServiceTest, ExecCmd_ToolMode_CliCmdType_DispatchesAfterC
 }
 
 /**
+ * @tc.name: InvokeAfterCallTool_SkillType_DispatchesAfterCallTool_0100
+ * @tc.desc: SKILL sessionType dispatches AfterCallTool (not AfterCallCmd) and modifies result
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, InvokeAfterCallTool_SkillType_DispatchesAfterCallTool_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "InvokeAfterCallTool_SkillType_DispatchesAfterCallTool_0100 start");
+    SetDeveloperMode(true);
+
+    auto hook = sptr<MockCliHook>::MakeSptr();
+    hook->modifyResult = true;
+    service_->RegisterCliHook(hook, 0x0F);
+
+    CliSessionInfo session = MakeSessionWithResult(0, "skill_original");
+    SessionRecord record;
+    PrepareHookRecord(record, SessionType::SKILL, "tcid-skill-0100", "dmsid-skill-0100");
+    service_->InvokeAfterCallTool(session, record);
+
+    EXPECT_EQ(hook->afterCallToolCount, 1);
+    EXPECT_EQ(hook->afterCallCmdCount, 0);
+    EXPECT_EQ(session.result->exitCode, 1);
+    EXPECT_EQ(session.result->outputText, "modified_output");
+    EXPECT_EQ(hook->lastWrapToolCallId, "tcid-skill-0100");
+    EXPECT_EQ(hook->lastWrapDmSessionId, "dmsid-skill-0100");
+
+    service_->UnregisterCliHook(hook);
+    SetDeveloperMode(false);
+    TAG_LOGI(AAFwkTag::TEST, "InvokeAfterCallTool_SkillType_DispatchesAfterCallTool_0100 end");
+}
+
+/**
  * @tc.name: ExecCmd_ToolMode_HookFlipsIsShellCommand_0100
  * @tc.desc: BeforeCallCmd hook flips isShellCommand false→true; shell path is taken instead of tool path
  * @tc.type: FUNC
@@ -5270,6 +8673,382 @@ HWTEST_F(CliToolManagerServiceTest, UnregisterFunctionHook_NotRegistered_0100, T
     EXPECT_EQ(result, ERR_HOOK_NOT_REGISTERED);
 
     TAG_LOGI(AAFwkTag::TEST, "UnregisterFunctionHook_NotRegistered_0100 end");
+}
+
+// ==================== SA Query Permission Tiers & Visibility Filtering Tests (REQ 20260812019200) ====================
+
+namespace {
+// RAII scope for the two query permission toggles; restores previous state on scope exit.
+class QueryPermScope {
+public:
+    QueryPermScope(bool queryCliTool, bool queryPublicCliTool)
+        : prevQueryCliTool_(PermissionUtilMock::queryCliToolPermitted),
+          prevQueryPublicCliTool_(PermissionUtilMock::queryPublicCliToolPermitted)
+    {
+        PermissionUtilMock::queryCliToolPermitted = queryCliTool;
+        PermissionUtilMock::queryPublicCliToolPermitted = queryPublicCliTool;
+    }
+    ~QueryPermScope()
+    {
+        PermissionUtilMock::queryCliToolPermitted = prevQueryCliTool_;
+        PermissionUtilMock::queryPublicCliToolPermitted = prevQueryPublicCliTool_;
+    }
+    QueryPermScope(const QueryPermScope &) = delete;
+    QueryPermScope &operator=(const QueryPermScope &) = delete;
+private:
+    bool prevQueryCliTool_;
+    bool prevQueryPublicCliTool_;
+};
+
+// Mixed-visibility fixture tools: one public, one private, a second public.
+constexpr const char *PUBLIC_TOOL_NAME = "ohos-public_tool";
+constexpr const char *PRIVATE_TOOL_NAME = "ohos-private_tool";
+constexpr const char *OTHER_PUBLIC_TOOL_NAME = "ohos-public_tool2";
+
+ToolInfo MakeVisibilityTool(const std::string &name, const std::string &visibility)
+{
+    ToolInfo tool;
+    tool.name = name;
+    tool.version = "1.0.0";
+    tool.description = "description of " + name;
+    tool.executablePath = "/system/bin/" + name;
+    tool.inputSchema = "{}";
+    tool.outputSchema = "{}";
+    tool.visibility = visibility;
+    return tool;
+}
+
+std::vector<ToolInfo> MakeMixedTools()
+{
+    return {
+        MakeVisibilityTool(PUBLIC_TOOL_NAME, "public"),
+        MakeVisibilityTool(PRIVATE_TOOL_NAME, "private"),
+        MakeVisibilityTool(OTHER_PUBLIC_TOOL_NAME, "public"),
+    };
+}
+} // namespace
+
+/**
+ * @tc.name: CliToolManagerService_GetAllToolInfos_PublicPermReturnsOnlyPublic_0100
+ * @tc.desc: TC-2.1 (VM-1/AC-1.1) Only QUERY_PUBLIC_CLI_TOOL granted: returns only visibility=="public" tools
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetAllToolInfos_PublicPermReturnsOnlyPublic_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetAllToolInfos_PublicPermReturnsOnlyPublic_0100 start");
+
+    QueryPermScope permScope(false, true); // QUERY_CLI_TOOL denied, QUERY_PUBLIC_CLI_TOOL granted
+    CliToolDataManagerMock::allTools = MakeMixedTools();
+
+    ToolsRawData rawData;
+    EXPECT_EQ(service_->GetAllToolInfos(rawData), ERR_OK);
+    std::vector<ToolInfo> tools;
+    ASSERT_EQ(ToolsRawData::ToToolInfoVec(rawData, tools), ERR_OK);
+    ASSERT_EQ(tools.size(), 2u);
+    EXPECT_EQ(tools[0].name, PUBLIC_TOOL_NAME);
+    EXPECT_EQ(tools[0].visibility, "public");
+    EXPECT_EQ(tools[1].name, OTHER_PUBLIC_TOOL_NAME);
+    EXPECT_EQ(tools[1].visibility, "public");
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetAllToolInfos_PublicPermReturnsOnlyPublic_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_GetAllToolSummaries_PublicPermReturnsOnlyPublic_0100
+ * @tc.desc: TC-2.2 (VM-2/AC-1.2) Only QUERY_PUBLIC_CLI_TOOL granted: public-only summaries with projected fields
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetAllToolSummaries_PublicPermReturnsOnlyPublic_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetAllToolSummaries_PublicPermReturnsOnlyPublic_0100 start");
+
+    QueryPermScope permScope(false, true);
+    CliToolDataManagerMock::allTools = MakeMixedTools();
+
+    std::vector<ToolSummary> summaries;
+    EXPECT_EQ(service_->GetAllToolSummaries(summaries), ERR_OK);
+    ASSERT_EQ(summaries.size(), 2u);
+    // Projection fields name/version/description match the source tool data
+    EXPECT_EQ(summaries[0].name, PUBLIC_TOOL_NAME);
+    EXPECT_EQ(summaries[0].version, "1.0.0");
+    EXPECT_EQ(summaries[0].description, std::string("description of ") + PUBLIC_TOOL_NAME);
+    EXPECT_EQ(summaries[1].name, OTHER_PUBLIC_TOOL_NAME);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetAllToolSummaries_PublicPermReturnsOnlyPublic_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_QueryMethods_NoPermDenied_0100
+ * @tc.desc: TC-2.3 (VM-3/AC-1.3) All three query methods with no query permission return ERR_PERMISSION_DENIED
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, QueryMethods_NoPermDenied_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_QueryMethods_NoPermDenied_0100 start");
+
+    QueryPermScope permScope(false, false); // neither query permission granted
+    CliToolDataManagerMock::allTools = MakeMixedTools();
+
+    ToolsRawData rawData;
+    EXPECT_EQ(service_->GetAllToolInfos(rawData), ERR_PERMISSION_DENIED);
+    std::vector<ToolSummary> summaries;
+    EXPECT_EQ(service_->GetAllToolSummaries(summaries), ERR_PERMISSION_DENIED);
+    ToolInfo tool;
+    EXPECT_EQ(service_->GetToolInfoByName(PUBLIC_TOOL_NAME, tool), ERR_PERMISSION_DENIED);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_QueryMethods_NoPermDenied_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_QueryMethods_BothPermsFullReturn_0100
+ * @tc.desc: TC-2.4 (INV-2/AC-2.1) Both permissions granted: QUERY_CLI_TOOL wins, full result returned
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, QueryMethods_BothPermsFullReturn_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_QueryMethods_BothPermsFullReturn_0100 start");
+
+    QueryPermScope permScope(true, true); // QUERY_CLI_TOOL takes priority over QUERY_PUBLIC_CLI_TOOL
+    CliToolDataManagerMock::allTools = MakeMixedTools();
+
+    ToolsRawData rawData;
+    EXPECT_EQ(service_->GetAllToolInfos(rawData), ERR_OK);
+    std::vector<ToolInfo> tools;
+    ASSERT_EQ(ToolsRawData::ToToolInfoVec(rawData, tools), ERR_OK);
+    ASSERT_EQ(tools.size(), 3u); // unfiltered: includes the private tool
+
+    std::vector<ToolSummary> summaries;
+    EXPECT_EQ(service_->GetAllToolSummaries(summaries), ERR_OK);
+    EXPECT_EQ(summaries.size(), 3u);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_QueryMethods_BothPermsFullReturn_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_QueryMethods_FullPermOnlyUnfiltered_0100
+ * @tc.desc: TC-2.5 (VM-6/AC-2.1/INV-4) Only QUERY_CLI_TOOL granted: unfiltered result, same as before the change
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, QueryMethods_FullPermOnlyUnfiltered_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_QueryMethods_FullPermOnlyUnfiltered_0100 start");
+
+    QueryPermScope permScope(true, false);
+    CliToolDataManagerMock::allTools = MakeMixedTools();
+
+    ToolsRawData rawData;
+    EXPECT_EQ(service_->GetAllToolInfos(rawData), ERR_OK);
+    std::vector<ToolInfo> tools;
+    ASSERT_EQ(ToolsRawData::ToToolInfoVec(rawData, tools), ERR_OK);
+    ASSERT_EQ(tools.size(), 3u);
+    EXPECT_EQ(tools[1].name, PRIVATE_TOOL_NAME); // private tool still present for full permission
+
+    std::vector<ToolSummary> summaries;
+    EXPECT_EQ(service_->GetAllToolSummaries(summaries), ERR_OK);
+    EXPECT_EQ(summaries.size(), 3u);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_QueryMethods_FullPermOnlyUnfiltered_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_GetAllToolInfos_NonSystemAppPublicPerm_0100
+ * @tc.desc: TC-2.6 (ADR-2/AC-1.1) Non-system app holding only QUERY_PUBLIC_CLI_TOOL gets the public subset,
+ *           no longer ERR_NOT_SYSTEM_APP (system app check removed from query paths)
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetAllToolInfos_NonSystemAppPublicPerm_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetAllToolInfos_NonSystemAppPublicPerm_0100 start");
+
+    IPCSkeleton::callingFullTokenId = 1; // non-zero -> IsSystemApp() returns false
+    QueryPermScope permScope(false, true);
+    CliToolDataManagerMock::allTools = MakeMixedTools();
+
+    ToolsRawData rawData;
+    EXPECT_EQ(service_->GetAllToolInfos(rawData), ERR_OK); // NOT ERR_NOT_SYSTEM_APP
+    std::vector<ToolInfo> tools;
+    ASSERT_EQ(ToolsRawData::ToToolInfoVec(rawData, tools), ERR_OK);
+    ASSERT_EQ(tools.size(), 2u); // public subset only
+
+    IPCSkeleton::Reset();
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetAllToolInfos_NonSystemAppPublicPerm_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_GetAllToolInfos_NonSystemAppFullPerm_0100
+ * @tc.desc: TC-2.7 (ADR-2) Non-system app holding QUERY_CLI_TOOL gets the full result;
+ *           access control is fully permission-based (same semantics as the execCmd precedent)
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetAllToolInfos_NonSystemAppFullPerm_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetAllToolInfos_NonSystemAppFullPerm_0100 start");
+
+    IPCSkeleton::callingFullTokenId = 1; // IsSystemApp() returns false
+    QueryPermScope permScope(true, false);
+    CliToolDataManagerMock::allTools = MakeMixedTools();
+
+    ToolsRawData rawData;
+    EXPECT_EQ(service_->GetAllToolInfos(rawData), ERR_OK); // NOT ERR_NOT_SYSTEM_APP
+    std::vector<ToolInfo> tools;
+    ASSERT_EQ(ToolsRawData::ToToolInfoVec(rawData, tools), ERR_OK);
+    ASSERT_EQ(tools.size(), 3u); // full result, access control carried by permission alone
+
+    IPCSkeleton::Reset();
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetAllToolInfos_NonSystemAppFullPerm_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_GetToolInfoByName_PublicPermPrivateTool_0100
+ * @tc.desc: TC-2.8 (VM-4/AC-1.4/INV-3) Only public permission + existing private tool -> ERR_TOOL_NOT_EXIST
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetToolInfoByName_PublicPermPrivateTool_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetToolInfoByName_PublicPermPrivateTool_0100 start");
+
+    QueryPermScope permScope(false, true);
+    CliToolDataManagerMock::getToolByNameResult = ERR_OK; // tool exists in the store
+    CliToolDataManagerMock::toolVisibility = "private";
+
+    ToolInfo tool;
+    EXPECT_EQ(service_->GetToolInfoByName(PRIVATE_TOOL_NAME, tool), ERR_TOOL_NOT_EXIST);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetToolInfoByName_PublicPermPrivateTool_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_GetToolInfoByName_PublicPermUnknownTool_0100
+ * @tc.desc: TC-2.9 (VM-4/AC-1.4/INV-3) Only public permission + truly absent tool -> ERR_TOOL_NOT_EXIST;
+ *           paired with TC-2.8: indistinguishable from the private-tool case
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetToolInfoByName_PublicPermUnknownTool_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetToolInfoByName_PublicPermUnknownTool_0100 start");
+
+    QueryPermScope permScope(false, true);
+    CliToolDataManagerMock::getToolByNameResult = ERR_TOOL_NOT_EXIST; // tool does not exist
+
+    ToolInfo tool;
+    EXPECT_EQ(service_->GetToolInfoByName("ohos-not_exist_tool", tool), ERR_TOOL_NOT_EXIST);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetToolInfoByName_PublicPermUnknownTool_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_GetToolInfoByName_FullPermPrivateTool_0100
+ * @tc.desc: TC-2.10 (VM-7/AC-2.2) Full permission + private tool -> returns the ToolInfo incl. internal visibility
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetToolInfoByName_FullPermPrivateTool_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetToolInfoByName_FullPermPrivateTool_0100 start");
+
+    QueryPermScope permScope(true, false);
+    CliToolDataManagerMock::getToolByNameResult = ERR_OK;
+    CliToolDataManagerMock::toolVisibility = "private";
+
+    ToolInfo tool;
+    EXPECT_EQ(service_->GetToolInfoByName(PRIVATE_TOOL_NAME, tool), ERR_OK);
+    EXPECT_EQ(tool.name, PRIVATE_TOOL_NAME);
+    EXPECT_EQ(tool.visibility, "private"); // internal field visible to the full-permission caller
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetToolInfoByName_FullPermPrivateTool_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_QueryMethods_PublicPermNoPublicTools_0100
+ * @tc.desc: TC-2.11 (VM-5/AC-1.5) Only public permission + no public tools: empty result with ERR_OK, not an error
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, QueryMethods_PublicPermNoPublicTools_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_QueryMethods_PublicPermNoPublicTools_0100 start");
+
+    QueryPermScope permScope(false, true);
+    CliToolDataManagerMock::allTools = {
+        MakeVisibilityTool(PRIVATE_TOOL_NAME, "private"),
+        MakeVisibilityTool("ohos-private_tool2", "private"),
+    };
+
+    ToolsRawData rawData;
+    EXPECT_EQ(service_->GetAllToolInfos(rawData), ERR_OK);
+    std::vector<ToolInfo> tools;
+    ASSERT_EQ(ToolsRawData::ToToolInfoVec(rawData, tools), ERR_OK);
+    EXPECT_TRUE(tools.empty());
+
+    std::vector<ToolSummary> summaries;
+    EXPECT_EQ(service_->GetAllToolSummaries(summaries), ERR_OK);
+    EXPECT_TRUE(summaries.empty());
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_QueryMethods_PublicPermNoPublicTools_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_QueryMethods_EmptyStore_0100
+ * @tc.desc: TC-2.12 (AC-1.5) Empty store (no tools at all): both permission tiers get empty results with ERR_OK
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, QueryMethods_EmptyStore_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_QueryMethods_EmptyStore_0100 start");
+
+    // allTools left empty (mock default) for both permission tiers
+    {
+        QueryPermScope permScope(true, false); // full permission
+        ToolsRawData rawData;
+        EXPECT_EQ(service_->GetAllToolInfos(rawData), ERR_OK);
+        std::vector<ToolInfo> tools;
+        ASSERT_EQ(ToolsRawData::ToToolInfoVec(rawData, tools), ERR_OK);
+        EXPECT_TRUE(tools.empty());
+
+        std::vector<ToolSummary> summaries;
+        EXPECT_EQ(service_->GetAllToolSummaries(summaries), ERR_OK);
+        EXPECT_TRUE(summaries.empty());
+    }
+    {
+        QueryPermScope permScope(false, true); // public-only permission
+        ToolsRawData rawData;
+        EXPECT_EQ(service_->GetAllToolInfos(rawData), ERR_OK);
+        std::vector<ToolInfo> tools;
+        ASSERT_EQ(ToolsRawData::ToToolInfoVec(rawData, tools), ERR_OK);
+        EXPECT_TRUE(tools.empty());
+
+        std::vector<ToolSummary> summaries;
+        EXPECT_EQ(service_->GetAllToolSummaries(summaries), ERR_OK);
+        EXPECT_TRUE(summaries.empty());
+    }
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_QueryMethods_EmptyStore_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_QueryMethods_DataManagerErrorPropagates_0100
+ * @tc.desc: TC-2.13 (R-8) GetAllTools failure (ERR_NO_INIT) propagates unchanged through both permission tiers
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, QueryMethods_DataManagerErrorPropagates_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_QueryMethods_DataManagerErrorPropagates_0100 start");
+
+    CliToolDataManagerMock::getAllToolsResult = ERR_NO_INIT;
+    {
+        QueryPermScope permScope(true, false); // full permission
+        ToolsRawData rawData;
+        EXPECT_EQ(service_->GetAllToolInfos(rawData), ERR_NO_INIT);
+        std::vector<ToolSummary> summaries;
+        EXPECT_EQ(service_->GetAllToolSummaries(summaries), ERR_NO_INIT);
+    }
+    {
+        QueryPermScope permScope(false, true); // public-only permission
+        ToolsRawData rawData;
+        EXPECT_EQ(service_->GetAllToolInfos(rawData), ERR_NO_INIT);
+        std::vector<ToolSummary> summaries;
+        EXPECT_EQ(service_->GetAllToolSummaries(summaries), ERR_NO_INIT);
+    }
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_QueryMethods_DataManagerErrorPropagates_0100 end");
 }
 
 // ==================== Hook Edge Case Tests ====================
@@ -5882,6 +9661,161 @@ HWTEST_F(CliToolManagerServiceTest, UnregisterFunctionHook_PermissionDenied_0100
 
     IPCSkeleton::Reset();
     TAG_LOGI(AAFwkTag::TEST, "UnregisterFunctionHook_PermissionDenied_0100 end");
+}
+
+// ==================== TryAddSessionRecord Tests ====================
+
+/**
+ * @tc.name: CliToolManagerService_TryAddSessionRecord_0100
+ * @tc.desc: Test TryAddSessionRecord returns ERR_NO_INIT when record is nullptr
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, TryAddSessionRecord_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_TryAddSessionRecord_0100 start");
+
+    EXPECT_EQ(service_->TryAddSessionRecord(nullptr), ERR_NO_INIT);
+    EXPECT_EQ(service_->sessionRecords_.size(), 0u);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_TryAddSessionRecord_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_TryAddSessionRecord_0200
+ * @tc.desc: Test TryAddSessionRecord returns ERR_SESSION_LIMIT_EXCEEDED when limit is reached
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, TryAddSessionRecord_0200, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_TryAddSessionRecord_0200 start");
+
+    auto cliQuantity = CcmUtil::GetInstance().GetCliConcurrencyLimit();
+    for (int32_t i = 0; i < cliQuantity; ++i) {
+        auto record = std::make_shared<SessionRecord>();
+        record->sessionId = "try_limit_session_" + std::to_string(i);
+        service_->AddSessionRecord(record);
+    }
+
+    auto newRecord = std::make_shared<SessionRecord>();
+    newRecord->sessionId = "try_overflow_session";
+    EXPECT_EQ(service_->TryAddSessionRecord(newRecord), ERR_SESSION_LIMIT_EXCEEDED);
+    EXPECT_EQ(service_->sessionRecords_.find("try_overflow_session"), service_->sessionRecords_.end());
+    EXPECT_EQ(static_cast<int32_t>(service_->sessionRecords_.size()), cliQuantity);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_TryAddSessionRecord_0200 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_TryAddSessionRecord_0300
+ * @tc.desc: Test TryAddSessionRecord succeeds when below limit and stores the record
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, TryAddSessionRecord_0300, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_TryAddSessionRecord_0300 start");
+
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = "try_success_session";
+    EXPECT_EQ(service_->TryAddSessionRecord(record), ERR_OK);
+    EXPECT_EQ(service_->GetSessionRecord("try_success_session"), record);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_TryAddSessionRecord_0300 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_TryAddSessionRecord_0400
+ * @tc.desc: Test TryAddSessionRecord succeeds at exactly one below the limit boundary
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, TryAddSessionRecord_0400, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_TryAddSessionRecord_0400 start");
+
+    auto cliQuantity = CcmUtil::GetInstance().GetCliConcurrencyLimit();
+    for (int32_t i = 0; i < cliQuantity - 1; ++i) {
+        auto record = std::make_shared<SessionRecord>();
+        record->sessionId = "boundary_session_" + std::to_string(i);
+        ASSERT_EQ(service_->TryAddSessionRecord(record), ERR_OK);
+    }
+
+    auto lastRecord = std::make_shared<SessionRecord>();
+    lastRecord->sessionId = "boundary_last_session";
+    EXPECT_EQ(service_->TryAddSessionRecord(lastRecord), ERR_OK);
+    EXPECT_EQ(static_cast<int32_t>(service_->sessionRecords_.size()), cliQuantity);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_TryAddSessionRecord_0400 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_TryAddSessionRecord_0500
+ * @tc.desc: Test TryAddSessionRecord with null does not affect existing sessions
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, TryAddSessionRecord_0500, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_TryAddSessionRecord_0500 start");
+
+    auto existingRecord = std::make_shared<SessionRecord>();
+    existingRecord->sessionId = "existing_before_null";
+    ASSERT_EQ(service_->TryAddSessionRecord(existingRecord), ERR_OK);
+
+    EXPECT_EQ(service_->TryAddSessionRecord(nullptr), ERR_NO_INIT);
+
+    EXPECT_EQ(service_->GetSessionRecord("existing_before_null"), existingRecord);
+    EXPECT_EQ(service_->sessionRecords_.size(), 1u);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_TryAddSessionRecord_0500 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_TryAddSessionRecord_0600
+ * @tc.desc: Test TryAddSessionRecord overwrites when sessionId already exists
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, TryAddSessionRecord_0600, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_TryAddSessionRecord_0600 start");
+
+    auto firstRecord = std::make_shared<SessionRecord>();
+    firstRecord->sessionId = "duplicate_session";
+    ASSERT_EQ(service_->TryAddSessionRecord(firstRecord), ERR_OK);
+
+    auto secondRecord = std::make_shared<SessionRecord>();
+    secondRecord->sessionId = "duplicate_session";
+    EXPECT_EQ(service_->TryAddSessionRecord(secondRecord), ERR_OK);
+    EXPECT_EQ(service_->GetSessionRecord("duplicate_session"), secondRecord);
+    EXPECT_EQ(service_->sessionRecords_.size(), 1u);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_TryAddSessionRecord_0600 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_TryAddSessionRecord_0700
+ * @tc.desc: Test TryAddSessionRecord fails at limit but prior sessions remain intact
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, TryAddSessionRecord_0700, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_TryAddSessionRecord_0700 start");
+
+    auto cliQuantity = CcmUtil::GetInstance().GetCliConcurrencyLimit();
+    for (int32_t i = 0; i < cliQuantity; ++i) {
+        auto record = std::make_shared<SessionRecord>();
+        record->sessionId = "intact_session_" + std::to_string(i);
+        ASSERT_EQ(service_->TryAddSessionRecord(record), ERR_OK);
+    }
+
+    auto overflowRecord = std::make_shared<SessionRecord>();
+    overflowRecord->sessionId = "overflow_should_fail";
+    EXPECT_EQ(service_->TryAddSessionRecord(overflowRecord), ERR_SESSION_LIMIT_EXCEEDED);
+
+    for (int32_t i = 0; i < cliQuantity; ++i) {
+        auto sid = "intact_session_" + std::to_string(i);
+        EXPECT_NE(service_->GetSessionRecord(sid), nullptr);
+    }
+    EXPECT_EQ(service_->GetSessionRecord("overflow_should_fail"), nullptr);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_TryAddSessionRecord_0700 end");
 }
 } // namespace CliTool
 } // namespace OHOS

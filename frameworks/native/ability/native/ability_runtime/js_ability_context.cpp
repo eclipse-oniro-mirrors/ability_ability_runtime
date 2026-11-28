@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021-2025 Huawei Device Co., Ltd.
+ * Copyright (c) 2021-2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -48,8 +48,10 @@
 #include "napi_remote_object.h"
 #include "open_link_options.h"
 #include "open_link/napi_common_open_link_options.h"
+#include "js_window_animation_utils.h"
 #include "start_options.h"
 #include "tokenid_kit.h"
+#include "wm_animation_common.h"
 #include "ui_ability_servicehost_stub_impl.h"
 #include "ui_service_extension_connection_constants.h"
 #include "uri.h"
@@ -376,6 +378,11 @@ napi_value JsAbilityContext::TerminateSelfWithResult(napi_env env, napi_callback
 napi_value JsAbilityContext::BackToCallerAbilityWithResult(napi_env env, napi_callback_info info)
 {
     GET_NAPI_INFO_AND_CALL(env, info, JsAbilityContext, OnBackToCallerAbilityWithResult);
+}
+
+napi_value JsAbilityContext::BackToCallerAppWithResult(napi_env env, napi_callback_info info)
+{
+    GET_NAPI_INFO_AND_CALL(env, info, JsAbilityContext, OnBackToCallerAppWithResult);
 }
 
 napi_value JsAbilityContext::RestoreWindowStage(napi_env env, napi_callback_info info)
@@ -1871,6 +1878,63 @@ napi_value JsAbilityContext::OnBackToCallerAbilityWithResult(napi_env env, NapiC
     return result;
 }
 
+napi_value JsAbilityContext::OnBackToCallerAppWithResult(napi_env env, NapiCallbackInfo& info)
+{
+#ifdef HIVIEWDFX_RUNTIME_API_METRICS
+    HISTOGRAM_BOOLEAN("AbilityKit.UIAbilityContext.backToCallerAppWithResult", 1);
+#endif
+    if (info.argc < ARGC_TWO) {
+        TAG_LOGE(AAFwkTag::CONTEXT, "invalid argc");
+        ThrowTooFewParametersError(env);
+        return CreateJsUndefined(env);
+    }
+
+    int resultCode = 0;
+    AAFwk::Want want;
+    if (!AppExecFwk::UnWrapAbilityResult(env, info.argv[INDEX_ZERO], resultCode, want)) {
+        TAG_LOGE(AAFwkTag::CONTEXT, "parse ability result failed");
+        ThrowInvalidParamError(env, "Parse param want failed, want must be Want.");
+        return CreateJsUndefined(env);
+    }
+
+    std::string requestCodeStr;
+    if (!OHOS::AppExecFwk::UnwrapStringFromJS2(env, info.argv[INDEX_ONE], requestCodeStr)) {
+        TAG_LOGE(AAFwkTag::CONTEXT, "invalid requestCode");
+        ThrowInvalidParamError(env, "Parse param requestCode failed, requestCode must be string.");
+        return CreateJsUndefined(env);
+    }
+    auto requestCode = RequestCodeFromStringToInt64(requestCodeStr);
+    if (requestCode == 0 && requestCodeStr != "0") {
+        TAG_LOGE(AAFwkTag::CONTEXT, "invalid requestCode");
+        ThrowInvalidParamError(env, "Parse param requestCode failed.");
+        return CreateJsUndefined(env);
+    }
+    TAG_LOGD(AAFwkTag::CONTEXT, "requestCode: %{public}s", requestCodeStr.c_str());
+
+    auto innerErrCode = std::make_shared<int32_t>(ERR_OK);
+    NapiAsyncTask::ExecuteCallback execute = [weak = context_, want, resultCode, requestCode, innerErrCode]() {
+        TAG_LOGI(AAFwkTag::CONTEXT, "async execute");
+        auto context = weak.lock();
+        if (!context) {
+            TAG_LOGW(AAFwkTag::CONTEXT, "null context");
+            *innerErrCode = static_cast<int32_t>(AAFwk::ERR_INVALID_CONTEXT);
+            return;
+        }
+
+        *innerErrCode = context->BackToCallerAbilityWithResult(want, resultCode, requestCode, true);
+    };
+
+    NapiAsyncTask::CompleteCallback complete = [innerErrCode](napi_env env, NapiAsyncTask& task, int32_t status) {
+        HandleScope handleScope(env);
+        (*innerErrCode == ERR_OK) ? task.ResolveWithNoError(env, CreateJsUndefined(env)) :
+            task.Reject(env, CreateJsErrorByNativeErr(env, *innerErrCode));
+    };
+    napi_value result = nullptr;
+    NapiAsyncTask::ScheduleHighQos("JsAbilityContext::OnBackToCallerAppWithResult",
+        env, CreateAsyncTaskWithLastParam(env, nullptr, std::move(execute), std::move(complete), &result));
+    return result;
+}
+
 napi_value JsAbilityContext::OnConnectAbility(napi_env env, NapiCallbackInfo& info)
 {
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
@@ -2503,6 +2567,8 @@ napi_value CreateJsAbilityContext(napi_env env, std::shared_ptr<AbilityContext> 
         JsAbilityContext::TerminateSelfWithResult);
     BindNativeFunction(env, object, "backToCallerAbilityWithResult", moduleName,
         JsAbilityContext::BackToCallerAbilityWithResult);
+    BindNativeFunction(env, object, "backToCallerAppWithResult", moduleName,
+        JsAbilityContext::BackToCallerAppWithResult);
     BindNativeFunction(env, object, "restoreWindowStage", moduleName, JsAbilityContext::RestoreWindowStage);
     BindNativeFunction(env, object, "isTerminating", moduleName, JsAbilityContext::IsTerminating);
     BindNativeFunction(env, object, "startRecentAbility", moduleName,
@@ -3304,7 +3370,27 @@ napi_value JsAbilityContext::OnShowAbility(napi_env env, NapiCallbackInfo& info)
 #ifdef HIVIEWDFX_RUNTIME_API_METRICS
     HISTOGRAM_BOOLEAN("AbilityKit.UIAbilityContext.showAbility", 1);
 #endif
-    return ChangeAbilityVisibility(env, info, true);
+    std::shared_ptr<Rosen::WindowShowParams> params;
+    if (info.argc > ARGC_ZERO) {
+        if (!CheckTypeForNapiValue(env, info.argv[INDEX_ZERO], napi_object)) {
+            TAG_LOGE(AAFwkTag::CONTEXT, "parse params failed");
+            ThrowInvalidParamError(env, "Parse param params failed, params must be ShowParams.");
+            return CreateJsUndefined(env);
+        }
+        napi_value windowShowParamsObj = nullptr;
+        napi_status status = napi_get_named_property(env, info.argv[INDEX_ZERO],
+            "windowShowParams", &windowShowParamsObj);
+        if (status == napi_ok && !CheckTypeForNapiValue(env, windowShowParamsObj, napi_undefined)) {
+            Rosen::WindowShowParams paramsTmp;
+            if (!Rosen::ConvertWindowShowParamsFromJsValue(env, windowShowParamsObj, paramsTmp)) {
+                TAG_LOGE(AAFwkTag::CONTEXT, "parse windowShowParams failed");
+                ThrowInvalidParamError(env, "Parse param params failed, params must be ShowParams.");
+                return CreateJsUndefined(env);
+            }
+            params = std::make_shared<Rosen::WindowShowParams>(paramsTmp);
+        }
+    }
+    return ChangeAbilityVisibility(env, info, true, params);
 }
 
 napi_value JsAbilityContext::OnHideAbility(napi_env env, NapiCallbackInfo& info)
@@ -3312,15 +3398,16 @@ napi_value JsAbilityContext::OnHideAbility(napi_env env, NapiCallbackInfo& info)
 #ifdef HIVIEWDFX_RUNTIME_API_METRICS
     HISTOGRAM_BOOLEAN("AbilityKit.UIAbilityContext.hideAbility", 1);
 #endif
-    return ChangeAbilityVisibility(env, info, false);
+    return ChangeAbilityVisibility(env, info, false, nullptr);
 }
 
-napi_value JsAbilityContext::ChangeAbilityVisibility(napi_env env, NapiCallbackInfo& info, bool isShow)
+napi_value JsAbilityContext::ChangeAbilityVisibility(
+    napi_env env, NapiCallbackInfo& info, bool isShow, const std::shared_ptr<Rosen::WindowShowParams> &params)
 {
     TAG_LOGI(AAFwkTag::CONTEXT, "called, isShow:%{public}d", isShow);
     // use complete only to maintain order
     NapiAsyncTask::CompleteCallback complete =
-        [weak = context_, isShow](napi_env env, NapiAsyncTask& task, int32_t status) {
+        [weak = context_, isShow, params](napi_env env, NapiAsyncTask& task, int32_t status) {
             HandleScope handleScope(env);
             auto context = weak.lock();
             if (!context) {
@@ -3328,7 +3415,7 @@ napi_value JsAbilityContext::ChangeAbilityVisibility(napi_env env, NapiCallbackI
                 task.Reject(env, CreateJsError(env, AbilityErrorCode::ERROR_CODE_INVALID_CONTEXT));
                 return;
             }
-            auto innerErrCode = context->ChangeAbilityVisibility(isShow);
+            auto innerErrCode = context->ChangeAbilityVisibility(isShow, params);
             if (innerErrCode == ERR_OK) {
                 task.ResolveWithNoError(env, CreateJsUndefined(env));
             } else {

@@ -13,13 +13,17 @@
  * limitations under the License.
  */
 #include <gtest/gtest.h>
+#include <unistd.h>
 #include "mock_my_status.h"
 
+#define private public
 #include "ability_manager_service.h"
+#undef private
 #include "ability_manager_errors.h"
 #include "hilog_tag_wrapper.h"
 #include "rate_limiter.h"
 #include "sub_managers_helper.h"
+#include "ui_extension_ability_manager.h"
 #include "mission_list_manager.h"
 #include "scene_board_judgement.h"
 #include "call_record.h"
@@ -36,6 +40,25 @@ namespace {
 constexpr int32_t EXTENSION_MAX_LIMIT = 50;
 constexpr int32_t GAME_SA_UID = 7800;
 constexpr const char* DMS_CALLER_APP_ID = "ohos.dms.param.sourceCallerAppId";
+// Rate-limit window of RateLimiter::CheckExtensionLimit is 1s and the first tier is
+// EXTENSION_MAX_LIMIT, so the test loop must land 50+ calls inside one window. On
+// slow or shared environments (e.g. TCG emulator under host load) a single burst
+// can straddle the window; retry with a budget instead of asserting a one-shot
+// burst, so transient slowness is tolerated while a real rate-limit regression
+// (limit never reached inside the budget) still fails the test.
+constexpr int32_t RATE_RETRY_MAX_ROUNDS = 10;
+constexpr int32_t RATE_WINDOW_FLUSH_MS = 1200;
+
+// One burst of EXTENSION_MAX_LIMIT + 1 calls. Caller checks the rate limiter
+// right after the burst (stamps are still inside the window) and sleeps for
+// RATE_WINDOW_FLUSH_MS only when a retry is needed, so the next burst starts
+// from a clean window.
+void BurstExtensionRateLimit(const std::shared_ptr<AbilityManagerService> &ams, const Want &want)
+{
+    for (int i = 0; i < EXTENSION_MAX_LIMIT + 1; ++i) {
+        ams->CheckExtensionRateLimit(want);
+    }
+}
 }
 class AbilityManagerServiceFourteenthTest : public testing::Test {
 public:
@@ -1336,13 +1359,17 @@ HWTEST_F(AbilityManagerServiceFourteenthTest, CheckExtensionRateLimit_002, TestS
     Want want;
     ElementName element("", "com.acts.testCheckExtensionRateLimit", "TestAbility");
     want.SetElement(element);
-    for (int i = 0; i < EXTENSION_MAX_LIMIT + 1; i++) {
-        abilityMs_->CheckExtensionRateLimit(want);
-    }
-
+    // retry until one burst lands inside a single 1s window (or the budget is up)
     auto &rateLimiter = RateLimiter::GetInstance();
-    auto isLimit = rateLimiter.CheckExtensionLimit(uid);
-    EXPECT_EQ(isLimit.limited, true);
+    bool limited = false;
+    for (int round = 0; round < RATE_RETRY_MAX_ROUNDS && !limited; ++round) {
+        BurstExtensionRateLimit(abilityMs_, want);
+        limited = rateLimiter.CheckExtensionLimit(uid).limited;
+        if (!limited) {
+            usleep(RATE_WINDOW_FLUSH_MS * 1000);
+        }
+    }
+    EXPECT_EQ(limited, true);
 
     TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest CheckExtensionRateLimit_002 end");
 }
@@ -1366,13 +1393,18 @@ HWTEST_F(AbilityManagerServiceFourteenthTest, CheckExtensionRateLimit_003, TestS
     Want want;
     ElementName element("", "com.acts.testCheckExtensionRateLimit", "TestAbility");
     want.SetElement(element);
-    for (int i = 0; i < EXTENSION_MAX_LIMIT + 1; i++) {
-        abilityMs_->CheckExtensionRateLimit(want);
-    }
-
+    // retry until the burst lands inside one 1s window (report window is 5s, so a
+    // burst that triggered the limit is still reported when checked right after)
     auto &rateLimiter = RateLimiter::GetInstance();
-    auto isLimit = rateLimiter.CheckReportLimit(uid, 50);
-    EXPECT_EQ(isLimit, true);
+    bool reported = false;
+    for (int round = 0; round < RATE_RETRY_MAX_ROUNDS && !reported; ++round) {
+        BurstExtensionRateLimit(abilityMs_, want);
+        reported = rateLimiter.CheckReportLimit(uid, 50);
+        if (!reported) {
+            usleep(RATE_WINDOW_FLUSH_MS * 1000);
+        }
+    }
+    EXPECT_EQ(reported, true);
 
     TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest CheckExtensionRateLimit_003 end");
 }
@@ -1777,6 +1809,67 @@ HWTEST_F(AbilityManagerServiceFourteenthTest, SetGamePreLaunchCompleteTime_001, 
 }
 
 /**
+ * @tc.name: ExtendGamePreLaunchTimeout_001
+ * @tc.desc: Test ExtendGamePreLaunchTimeout with invalid permission (wrong UID).
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, ExtendGamePreLaunchTimeout_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest ExtendGamePreLaunchTimeout_001 start");
+    int32_t pid = 100;
+    int64_t extendTime = 60 * 1000 * 1000; // 60s in microseconds
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_NE(abilityMs_, nullptr);
+    auto result = abilityMs_->ExtendGamePreLaunchTimeout(pid, extendTime);
+    if (IPCSkeleton::GetCallingUid() != GAME_SA_UID) {
+        EXPECT_EQ(result, CHECK_PERMISSION_FAILED);
+    }
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest ExtendGamePreLaunchTimeout_001 end");
+}
+
+/**
+ * @tc.name: ExtendGamePreLaunchTimeout_002
+ * @tc.desc: Test ExtendGamePreLaunchTimeout with invalid extendTime (<=30s).
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, ExtendGamePreLaunchTimeout_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest ExtendGamePreLaunchTimeout_002 start");
+    int32_t pid = 100;
+    int64_t extendTime = 30 * 1000 * 1000; // 30s, at the boundary
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_NE(abilityMs_, nullptr);
+    auto result = abilityMs_->ExtendGamePreLaunchTimeout(pid, extendTime);
+    if (IPCSkeleton::GetCallingUid() != GAME_SA_UID) {
+        EXPECT_EQ(result, CHECK_PERMISSION_FAILED);
+    } else {
+        EXPECT_EQ(result, ERR_INVALID_VALUE);
+    }
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest ExtendGamePreLaunchTimeout_002 end");
+}
+
+/**
+ * @tc.name: ExtendGamePreLaunchTimeout_003
+ * @tc.desc: Test ExtendGamePreLaunchTimeout with invalid extendTime (>=4h).
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, ExtendGamePreLaunchTimeout_003, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest ExtendGamePreLaunchTimeout_003 start");
+    int32_t pid = 100;
+    int64_t extendTime = 4LL * 60 * 60 * 1000 * 1000; // 4h, at the boundary
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_NE(abilityMs_, nullptr);
+    auto result = abilityMs_->ExtendGamePreLaunchTimeout(pid, extendTime);
+    if (IPCSkeleton::GetCallingUid() != GAME_SA_UID) {
+        EXPECT_EQ(result, CHECK_PERMISSION_FAILED);
+    } else {
+        EXPECT_EQ(result, ERR_INVALID_VALUE);
+    }
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest ExtendGamePreLaunchTimeout_003 end");
+}
+
+/**
  * @tc.name: NotifyCancelGamePreLaunch_001
  * @tc.desc: Test NotifyCancelGamePreLaunch when scene board is not enabled.
  * @tc.type: FUNC
@@ -1814,6 +1907,88 @@ HWTEST_F(AbilityManagerServiceFourteenthTest, NotifyCompleteGamePreLaunch_001, T
         EXPECT_EQ(result, ERR_INVALID_VALUE);
     }
     TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest NotifyCompleteGamePreLaunch_001 end");
+}
+
+/**
+ * @tc.name: NotifyCompleteGamePreLaunchByPid_001
+ * @tc.desc: Test NotifyCompleteGamePreLaunchByPid invalid premission (wrong UID).
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, NotifyCompleteGamePreLaunchByPid_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest NotifyCompleteGamePreLaunchByPid_001 start");
+    MyStatus::GetInstance().ipcGetCallingUid_ = 20010001;
+    MyStatus::GetInstance().sbjIsSceneBoardEnabled_ = true;
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_NE(abilityMs_, nullptr);
+    auto result = abilityMs_->NotifyCompleteGamePreLaunchByPid(12345);
+    EXPECT_EQ(result, CHECK_PERMISSION_FAILED);
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest NotifyCompleteGamePreLaunchByPid_001 end");
+}
+
+/**
+ * @tc.name: NotifyCompleteGamePreLaunchByPid_002
+ * @tc.desc: Test NotifyCompleteGamePreLaunchByPid when scene board is not enabled.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, NotifyCompleteGamePreLaunchByPid_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest NotifyCompleteGamePreLaunchByPid_002 start");
+    MyStatus::GetInstance().ipcGetCallingUid_ = GAME_SA_UID;
+    MyStatus::GetInstance().sbjIsSceneBoardEnabled_ = false;
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_NE(abilityMs_, nullptr);
+    auto result = abilityMs_->NotifyCompleteGamePreLaunchByPid(12345);
+    EXPECT_EQ(result, ERR_CAPABILITY_NOT_SUPPORT);
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest NotifyCompleteGamePreLaunchByPid_002 end");
+}
+
+/**
+ * @tc.name: NotifyCompleteGamePreLaunchByPid_003
+ * @tc.desc: Test NotifyCompleteGamePreLaunchByPid when UIAbilityLifecycleManager is nullptr.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, NotifyCompleteGamePreLaunchByPid_003, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest NotifyCompleteGamePreLaunchByPid_003 start");
+    MyStatus::GetInstance().ipcGetCallingUid_ = GAME_SA_UID;
+    MyStatus::GetInstance().sbjIsSceneBoardEnabled_ = true;
+    MyStatus::GetInstance().smhGetUIAbilityManagerByUid_ = true;
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_NE(abilityMs_, nullptr);
+    auto mockSubManagersHelper = std::make_shared<SubManagersHelper>(nullptr, nullptr);
+    EXPECT_NE(mockSubManagersHelper, nullptr);
+    abilityMs_->subManagersHelper_ = mockSubManagersHelper;
+    abilityMs_->subManagersHelper_->currentUIAbilityManager_ = nullptr;
+ 
+    auto result = abilityMs_->NotifyCompleteGamePreLaunchByPid(12345);
+    EXPECT_EQ(result, ERR_INVALID_VALUE);
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest NotifyCompleteGamePreLaunchByPid_003 end");
+}
+
+/**
+ * @tc.name: NotifyCompleteGamePreLaunchByPid_004
+ * @tc.desc: Test NotifyCompleteGamePreLaunchByPid when UIAbilityLifecycleManager is nullptr.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, NotifyCompleteGamePreLaunchByPid_004, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest NotifyCompleteGamePreLaunchByPid_004 start");
+    MyStatus::GetInstance().ipcGetCallingUid_ = GAME_SA_UID;
+    MyStatus::GetInstance().sbjIsSceneBoardEnabled_ = true;
+    MyStatus::GetInstance().smhGetUIAbilityManagerByUid_ = true;
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_NE(abilityMs_, nullptr);
+    auto mockSubManagersHelper = std::make_shared<SubManagersHelper>(nullptr, nullptr);
+    EXPECT_NE(mockSubManagersHelper, nullptr);
+    auto mockCurrentUIAbilityManager = std::make_shared<UIAbilityLifecycleManager>(0);
+    EXPECT_NE(mockCurrentUIAbilityManager, nullptr);
+    abilityMs_->subManagersHelper_ = mockSubManagersHelper;
+    abilityMs_->subManagersHelper_->currentUIAbilityManager_ = mockCurrentUIAbilityManager;
+ 
+    auto result = abilityMs_->NotifyCompleteGamePreLaunchByPid(12345);
+    EXPECT_EQ(result, ERR_OK);
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest NotifyCompleteGamePreLaunchByPid_004 end");
 }
 
 /**
@@ -1966,6 +2141,258 @@ HWTEST_F(AbilityManagerServiceFourteenthTest, IsDmsSameAPP_001, TestSize.Level1)
     abilityRequest.want.SetParam(DMS_CALLER_APP_ID, AppId);
     EXPECT_FALSE(abilityMs->IsDmsSameAPP(abilityRequest));
     TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest IsDmsSameAPP_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: OnTaskFinished
+ * SubFunction:
+ * FunctionPoints: OnTaskFinished guard paths
+ * EnvConditions: NA
+ * CaseDescription: Verify the following:
+ * 1. Empty taskId → early return without crash
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, OnTaskFinished_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest OnTaskFinished_001 start");
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs, nullptr);
+    abilityMs->OnTaskFinished("", 0);
+    SUCCEED();
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest OnTaskFinished_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: OnTaskFinished
+ * SubFunction:
+ * FunctionPoints: OnTaskFinished guard paths
+ * EnvConditions: NA
+ * CaseDescription: Verify the following:
+ * 1. Non-empty taskId but subManagersHelper_ is null → manager not found, early return without crash
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, OnTaskFinished_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest OnTaskFinished_002 start");
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs, nullptr);
+    abilityMs->OnTaskFinished("testTaskId", 0);
+    SUCCEED();
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest OnTaskFinished_002 end");
+}
+
+/**
+ * @tc.name: StartUIAbilityByPreInstall_TaskAttributionKeyRestored_0100
+ * @tc.desc: Free-install completion restores the key from the task's original want.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, StartUIAbilityByPreInstall_TaskAttributionKeyRestored_0100,
+    TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest StartUIAbilityByPreInstall_Restore begin");
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs, nullptr);
+
+    FreeInstallInfo taskInfo;
+    taskInfo.isFreeInstallFinished = true;
+    taskInfo.isInstalled = true;
+    taskInfo.isStartUIAbilityBySCBCalled = true;
+    taskInfo.want.SetElementName("", "com.test.preinstall", "MainAbility", "entry");
+    taskInfo.want.SetParam(KEY_SESSION_ID, std::string("preinstall-restore-ut"));
+    taskInfo.want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("task-preinstall-restore-ut"));
+
+    // the SCB-held pre-start copy round-trips a stale value; the task want is authoritative
+    sptr<SessionInfo> sessionInfo = new SessionInfo();
+    sessionInfo->want = taskInfo.want;
+    sessionInfo->want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("stale-window-value"));
+    abilityMs->preStartSessionMap_["preinstall-restore-ut"] = sessionInfo;
+
+    abilityMs->StartUIAbilityByPreInstall(taskInfo);
+    EXPECT_TRUE(sessionInfo->want.HasParameter(Want::PARAM_RESV_AGENT_TASK_ID));
+    EXPECT_EQ(sessionInfo->want.GetStringParam(Want::PARAM_RESV_AGENT_TASK_ID), "task-preinstall-restore-ut");
+
+    // fail-closed: a key-free original strips a key the relay may have injected
+    FreeInstallInfo cleanTask;
+    cleanTask.isFreeInstallFinished = true;
+    cleanTask.isInstalled = true;
+    cleanTask.isStartUIAbilityBySCBCalled = true;
+    cleanTask.want.SetElementName("", "com.test.preinstall", "MainAbility", "entry");
+    cleanTask.want.SetParam(KEY_SESSION_ID, std::string("preinstall-restore-ut2"));
+    sptr<SessionInfo> injectedSession = new SessionInfo();
+    injectedSession->want = cleanTask.want;
+    injectedSession->want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("injected-by-relay"));
+    abilityMs->preStartSessionMap_["preinstall-restore-ut2"] = injectedSession;
+
+    abilityMs->StartUIAbilityByPreInstall(cleanTask);
+    EXPECT_FALSE(injectedSession->want.HasParameter(Want::PARAM_RESV_AGENT_TASK_ID));
+
+    abilityMs->preStartSessionMap_.clear();
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest StartUIAbilityByPreInstall_Restore end");
+}
+
+/**
+ * @tc.name: StartUIAbilityBySCBDefault_NoStash_TaskKeyNotConsumed_0100
+ * @tc.desc: A callback with no stash never consumes the window-returned task key;
+ *           relays/replays die at this consumption-side normalization point.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, StartUIAbilityBySCBDefault_NoStash_TaskKeyNotConsumed_0100,
+    TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest StartUIAbilityBySCBDefault_NoStash begin");
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs, nullptr);
+
+    sptr<SessionInfo> sessionInfo = new SessionInfo();
+    sessionInfo->want.SetElementName("", "com.test.nostash", "MainAbility", "entry");
+    sessionInfo->want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("task-relay-replay-ut"));
+    sessionInfo->requestId = 424242; // no AbilitySessionInfo stashed for this callback
+
+    AbilityRuntime::StartParamsBySCB params;
+    bool isColdStart = false;
+    abilityMs->StartUIAbilityBySCBDefault(sessionInfo, params, isColdStart);
+    // no stash: the window-returned key is dropped before any downstream use
+    EXPECT_FALSE(sessionInfo->want.HasParameter(Want::PARAM_RESV_AGENT_TASK_ID));
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest StartUIAbilityBySCBDefault_NoStash end");
+}
+
+/*
+ * @tc.name: StartAbilityInner_SCBReplay_TaskKeyNotDeclared_0100
+ * @tc.desc: The SCB-originated StartAbility-family entry (isBySCB) replays the window-archived
+ *           want of a specified session; that channel never declares task attribution, so the
+ *           archived key is dropped at the entry (the stash armed downstream fails closed).
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, StartAbilityInner_SCBReplay_TaskKeyNotDeclared_0100,
+    TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest StartAbilityInner_SCBReplay begin");
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs, nullptr);
+
+    // the wrap param StartSpecifiedAbilityBySCB builds: the want comes from the window archive
+    // and may carry the task key of the first launch
+    StartAbilityWrapParam param;
+    param.want.SetElementName("", "com.test.scb.replay", "SpecifiedAbility", "entry");
+    param.want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("task-scb-replay-ut"));
+    param.isBySCB = true;
+
+    // the outcome is irrelevant: the entry contract under test is the key normalization
+    (void)abilityMs->StartAbilityInner(param);
+    EXPECT_FALSE(param.want.HasParameter(Want::PARAM_RESV_AGENT_TASK_ID));
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest StartAbilityInner_SCBReplay end");
+}
+
+/*
+ * @tc.name: StartAbilityInner_NonSCB_TaskKeyKept_0100
+ * @tc.desc: A normal (non-SCB) startAbility keeps the task key in the want: the creator's
+ *           attribution declaration must survive the entry normalization.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, StartAbilityInner_NonSCB_TaskKeyKept_0100,
+    TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest StartAbilityInner_NonSCB begin");
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs, nullptr);
+
+    StartAbilityWrapParam param;
+    param.want.SetElementName("", "com.test.creator", "MainAbility", "entry");
+    param.want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("task-creator-ut"));
+
+    (void)abilityMs->StartAbilityInner(param);
+    EXPECT_TRUE(param.want.HasParameter(Want::PARAM_RESV_AGENT_TASK_ID));
+    EXPECT_EQ(param.want.GetStringParam(Want::PARAM_RESV_AGENT_TASK_ID), "task-creator-ut");
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest StartAbilityInner_NonSCB end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Name: GetUIExtensionRootHostInfoById_0100
+ * Function: GetUIExtensionRootHostInfoById
+ * SubFunction: NA
+ * FunctionPoints: non-SA caller is rejected before any record lookup
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, GetUIExtensionRootHostInfoById_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest GetUIExtensionRootHostInfoById_0100 start");
+    MyStatus::GetInstance().permPermission_ = 0;
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs, nullptr);
+    abilityMs->subManagersHelper_ = std::make_shared<SubManagersHelper>(nullptr, nullptr);
+
+    UIExtensionHostInfo hostInfo;
+    EXPECT_EQ(abilityMs->GetUIExtensionRootHostInfoById(0, hostInfo), ERR_PERMISSION_DENIED);
+    EXPECT_EQ(abilityMs->GetUIExtensionRootHostInfoById(-1, hostInfo), ERR_PERMISSION_DENIED);
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest GetUIExtensionRootHostInfoById_0100 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Name: GetUIExtensionRootHostInfoById_0200
+ * Function: GetUIExtensionRootHostInfoById
+ * SubFunction: NA
+ * FunctionPoints: SA caller with a negative record id is rejected as an invalid value
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, GetUIExtensionRootHostInfoById_0200, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest GetUIExtensionRootHostInfoById_0200 start");
+    MyStatus::GetInstance().permPermission_ = 1;
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs, nullptr);
+    abilityMs->subManagersHelper_ = std::make_shared<SubManagersHelper>(nullptr, nullptr);
+
+    UIExtensionHostInfo hostInfo;
+    EXPECT_EQ(abilityMs->GetUIExtensionRootHostInfoById(-1, hostInfo), ERR_INVALID_VALUE);
+    EXPECT_EQ(abilityMs->GetUIExtensionRootHostInfoById(INT32_MIN, hostInfo), ERR_INVALID_VALUE);
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest GetUIExtensionRootHostInfoById_0200 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Name: GetUIExtensionRootHostInfoById_0300
+ * Function: GetUIExtensionRootHostInfoById
+ * SubFunction: NA
+ * FunctionPoints: SA caller with no UIExtension manager registered returns ERR_INVALID_VALUE
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, GetUIExtensionRootHostInfoById_0300, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest GetUIExtensionRootHostInfoById_0300 start");
+    MyStatus::GetInstance().permPermission_ = 1;
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs, nullptr);
+    auto helper = std::make_shared<SubManagersHelper>(nullptr, nullptr);
+    ASSERT_NE(helper, nullptr);
+    abilityMs->subManagersHelper_ = helper;
+
+    UIExtensionHostInfo hostInfo;
+    EXPECT_EQ(abilityMs->GetUIExtensionRootHostInfoById(12025, hostInfo), ERR_INVALID_VALUE);
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest GetUIExtensionRootHostInfoById_0300 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Name: GetUIExtensionRootHostInfoById_0400
+ * Function: GetUIExtensionRootHostInfoById
+ * SubFunction: NA
+ * FunctionPoints: a manager without the requested record cannot resolve a host and returns ERR_INVALID_VALUE
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, GetUIExtensionRootHostInfoById_0400, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest GetUIExtensionRootHostInfoById_0400 start");
+    MyStatus::GetInstance().permPermission_ = 1;
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs, nullptr);
+    auto helper = std::make_shared<SubManagersHelper>(nullptr, nullptr);
+    ASSERT_NE(helper, nullptr);
+    auto connectManager = std::make_shared<UIExtensionAbilityManager>(0);
+    ASSERT_NE(connectManager, nullptr);
+    helper->uiExtensionAbilityManagers_.emplace(0, connectManager);
+    abilityMs->subManagersHelper_ = helper;
+
+    UIExtensionHostInfo hostInfo;
+    EXPECT_EQ(abilityMs->GetUIExtensionRootHostInfoById(12025, hostInfo), ERR_INVALID_VALUE);
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest GetUIExtensionRootHostInfoById_0400 end");
 }
 } // namespace AAFwk
 } // namespace OHOS

@@ -30,7 +30,6 @@ const std::string WANT_PARAMS_EXTENSION_TYPE = "autoFill/password";
 const std::string WANT_PARAMS_SMART_EXTENSION_TYPE = "autoFill/smart";
 const std::string AUTO_FILL_START_POPUP_WINDOW = "persist.sys.abilityms.autofill.is_passwd_popup_window";
 const std::string IS_SUPPORT_PC_MODE = "const.window.support_window_pcmode_switch";
-const std::string IS_PC_MODE = "persist.sceneboard.ispcmode";
 constexpr static char WANT_PARAMS_VIEW_DATA_KEY[] = "ohos.ability.params.viewData";
 constexpr static char WANT_PARAMS_AUTO_FILL_CMD_KEY[] = "ohos.ability.params.autoFillCmd";
 constexpr static char WANT_PARAMS_AUTO_FILL_POPUP_WINDOW_KEY[] = "ohos.ability.params.popupWindow";
@@ -141,7 +140,7 @@ void AutoFillManager::UpdateCustomPopupUIExtension(uint32_t autoFillSessionId, c
     TAG_LOGD(AAFwkTag::AUTOFILLMGR, "called");
     auto extensionCallback = GetAutoFillExtensionCallback(autoFillSessionId);
     if (extensionCallback == nullptr) {
-        TAG_LOGE(AAFwkTag::AUTOFILLMGR, "null extensionCallback");
+        TAG_LOGE(AAFwkTag::AUTOFILLMGR, "null extcb");
         return;
     }
     extensionCallback->UpdateCustomPopupUIExtension(viewData);
@@ -152,7 +151,7 @@ void AutoFillManager::CloseUIExtension(uint32_t autoFillSessionId)
     TAG_LOGD(AAFwkTag::AUTOFILLMGR, "called");
     auto extensionCallback = GetAutoFillExtensionCallback(autoFillSessionId);
     if (extensionCallback == nullptr) {
-        TAG_LOGE(AAFwkTag::AUTOFILLMGR, "null extensionCallback");
+        TAG_LOGE(AAFwkTag::AUTOFILLMGR, "null extcb");
         return;
     }
     extensionCallback->CloseUIExtension();
@@ -272,9 +271,6 @@ bool AutoFillManager::ConvertAutoFillWindowType(const AutoFill::AutoFillRequest 
         autoFillType == AbilityBase::AutoFillType::NEW_PASSWORD) {
         if (system::GetBoolParameter(AUTO_FILL_START_POPUP_WINDOW, false)) {
             autoFillWindowType = AutoFill::AutoFillWindowType::POPUP_WINDOW;
-        } else if (system::GetParameter(IS_SUPPORT_PC_MODE, "false") == "true"
-            && system::GetParameter(IS_PC_MODE, "false") == "true") {
-            autoFillWindowType = AutoFill::AutoFillWindowType::POPUP_WINDOW;
         } else {
             autoFillWindowType = AutoFill::AutoFillWindowType::MODAL_WINDOW;
         }
@@ -301,7 +297,7 @@ void AutoFillManager::SetTimeOutEvent(uint32_t eventId)
         TAG_LOGI(AAFwkTag::AUTOFILLMGR, "execute HandleTimeout, eventId: %{public}d", eventId);
         auto extensionCallback = GetInstance().GetAutoFillExtensionCallback(eventId);
         if (extensionCallback == nullptr) {
-            TAG_LOGE(AAFwkTag::AUTOFILLMGR, "null extensionCallback");
+            TAG_LOGE(AAFwkTag::AUTOFILLMGR, "null extcb");
             return;
         }
         extensionCallback->HandleTimeOut();
@@ -352,9 +348,6 @@ bool AutoFillManager::IsNeedToCreatePopupWindow(const AbilityBase::AutoFillType 
         autoFillType == AbilityBase::AutoFillType::NEW_PASSWORD) {
         if (system::GetBoolParameter(AUTO_FILL_START_POPUP_WINDOW, false)) {
             return true;
-        } else if (system::GetParameter(IS_SUPPORT_PC_MODE, "false") == "true"
-            && system::GetParameter(IS_PC_MODE, "false") == "true") {
-            return true;
         } else {
             return false;
         }
@@ -367,7 +360,7 @@ std::shared_ptr<AutoFillExtensionCallback> AutoFillManager::GetAutoFillExtension
     std::lock_guard<std::mutex> lock(extensionCallbacksMutex_);
     auto iter = extensionCallbacks_.find(callbackId);
     if (iter == extensionCallbacks_.end()) {
-        TAG_LOGE(AAFwkTag::AUTOFILLMGR, "not find, callbackId: %{public}u", callbackId);
+        TAG_LOGE(AAFwkTag::AUTOFILLMGR, "not find cbId:%{public}u", callbackId);
         return nullptr;
     }
     return iter->second;
@@ -375,7 +368,7 @@ std::shared_ptr<AutoFillExtensionCallback> AutoFillManager::GetAutoFillExtension
 
 void AutoFillManager::RemoveAutoFillExtensionCallback(uint32_t callbackId)
 {
-    TAG_LOGI(AAFwkTag::AUTOFILLMGR, "remove callbackId: %{public}u", callbackId);
+    TAG_LOGI(AAFwkTag::AUTOFILLMGR, "rm cbId:%{public}u", callbackId);
     std::lock_guard<std::mutex> lock(extensionCallbacksMutex_);
     extensionCallbacks_.erase(callbackId);
 }

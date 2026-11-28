@@ -138,7 +138,9 @@ bool ParseFunctionType(const nlohmann::json &json, FunctionType &output)
 
 bool ParseUserId(const nlohmann::json &json, int32_t &output)
 {
-    // userId is optional for compatibility with legacy entries written without it
+    // Absent key = unset sentinel (-1): ParseToJson omits the field when unset, so the
+    // decoder must map absence back to the default to keep the round trip lossless.
+    // Explicit values are still range-checked below.
     if (!json.contains("userId")) {
         return true;
     }
@@ -154,6 +156,21 @@ bool ParseUserId(const nlohmann::json &json, int32_t &output)
         return false;
     }
     output = static_cast<int32_t>(value);
+    return true;
+}
+
+bool ParseVisible(const nlohmann::json &json, bool &output)
+{
+    if (!json.contains("visible")) {
+        output = false;
+        return true;
+    }
+    if (!json["visible"].is_boolean()) {
+        TAG_LOGE(AAFwkTag::CLI_TOOL, "Invalid visible in JSON, must be boolean");
+        output = false;
+        return true;
+    }
+    output = json["visible"].get<bool>();
     return true;
 }
 
@@ -192,6 +209,10 @@ bool FunctionInfo::Marshalling(Parcel &parcel) const
     }
     if (!parcel.WriteInt32(userId)) {
         TAG_LOGE(AAFwkTag::CLI_TOOL, "Write userId failed");
+        return false;
+    }
+    if (!parcel.WriteBool(visible)) {
+        TAG_LOGE(AAFwkTag::CLI_TOOL, "Write visible failed");
         return false;
     }
     return true;
@@ -242,6 +263,10 @@ FunctionInfo *FunctionInfo::Unmarshalling(Parcel &parcel)
         TAG_LOGE(AAFwkTag::CLI_TOOL, "Read userId failed");
         return nullptr;
     }
+    if (!parcel.ReadBool(function->visible)) {
+        TAG_LOGE(AAFwkTag::CLI_TOOL, "Read visible failed");
+        return nullptr;
+    }
     return function.release();
 }
 
@@ -254,7 +279,8 @@ bool FunctionInfo::ParseFromJson(const nlohmann::json &json, FunctionInfo &funct
            ParseInputSchema(json, function.inputSchema) &&
            ParseOutputSchema(json, function.outputSchema) &&
            ParseFunctionType(json, function.functionType) &&
-           ParseUserId(json, function.userId);
+           ParseUserId(json, function.userId) &&
+           ParseVisible(json, function.visible);
 }
 
 nlohmann::json FunctionInfo::ParseToJson() const
@@ -275,7 +301,13 @@ nlohmann::json FunctionInfo::ParseToJson() const
     }
 
     j["functionType"] = static_cast<int32_t>(functionType);
-    j["userId"] = userId;
+    // -1 is the unset sentinel; ParseUserId rejects explicit negatives, so omit the field
+    // to keep the raw-data round trip lossless for default-constructed FunctionInfo
+    if (userId >= 0) {
+        j["userId"] = userId;
+    }
+
+    j["visible"] = visible;
 
     return j;
 }

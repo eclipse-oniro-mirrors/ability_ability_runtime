@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025 Huawei Device Co., Ltd.
+ * Copyright (c) 2025-2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -14,6 +14,7 @@
  */
 
 #include <gtest/gtest.h>
+#include <map>
 #define private public
 #include "app_mgr_service_inner.h"
 #include "param.h"
@@ -28,6 +29,7 @@
 #include "ability_manager_errors.h"
 #include "overlay_manager_proxy.h"
 #include "ability_connect_callback_stub.h"
+#include "permission_constants.h"
 #include "session_manager_lite.h"
 #include "process_uid_define.h"
 
@@ -42,6 +44,109 @@ constexpr int32_t DEFAULT_INVAL_VALUE = -1;
 constexpr int32_t BASE_USER_RANGE = 200000;
 namespace OHOS {
 namespace AppExecFwk {
+namespace {
+class SafeKillMockStatusGuard {
+public:
+    SafeKillMockStatusGuard()
+    {
+        auto &status = AAFwk::MyStatus::GetInstance();
+        getBundleManagerHelper_ = status.getBundleManagerHelper_;
+        getCallingUid_ = status.getCallingUid_;
+        verifyCallingPermission_ = status.verifyCallingPermission_;
+        verifyCallingPermissionByName_ = status.verifyCallingPermissionByName_;
+        judgeCallerIsAllowed_ = status.judgeCallerIsAllowed_;
+        processExit_ = status.processExit_;
+        processExitCall_ = status.processExitCall_;
+        processExitClearPageStack_ = status.processExitClearPageStack_;
+        processExitAddKillingCaller_ = status.processExitAddKillingCaller_;
+        processExitReason_ = status.processExitReason_;
+        isApplicationDisableForbiddenRet_ = status.isApplicationDisableForbiddenRet_;
+        isApplicationDisableForbidden_ = status.isApplicationDisableForbidden_;
+        isApplicationDisableForbiddenCall_ = status.isApplicationDisableForbiddenCall_;
+        disableForbiddenBundleName_ = status.disableForbiddenBundleName_;
+        disableForbiddenUserId_ = status.disableForbiddenUserId_;
+        disableForbiddenAppIndex_ = status.disableForbiddenAppIndex_;
+        dualModeAppIndex_ = status.dualModeAppIndex_;
+        getDualModeBundleInfoCall_ = status.getDualModeBundleInfoCall_;
+        dualModeBundleName_ = status.dualModeBundleName_;
+        dualModeUserId_ = status.dualModeUserId_;
+        Reset(true);
+    }
+
+    ~SafeKillMockStatusGuard()
+    {
+        auto &status = AAFwk::MyStatus::GetInstance();
+        status.getBundleManagerHelper_ = getBundleManagerHelper_;
+        status.getCallingUid_ = getCallingUid_;
+        status.verifyCallingPermission_ = verifyCallingPermission_;
+        status.verifyCallingPermissionByName_ = verifyCallingPermissionByName_;
+        status.judgeCallerIsAllowed_ = judgeCallerIsAllowed_;
+        status.processExit_ = processExit_;
+        status.processExitCall_ = processExitCall_;
+        status.processExitClearPageStack_ = processExitClearPageStack_;
+        status.processExitAddKillingCaller_ = processExitAddKillingCaller_;
+        status.processExitReason_ = processExitReason_;
+        status.isApplicationDisableForbiddenRet_ = isApplicationDisableForbiddenRet_;
+        status.isApplicationDisableForbidden_ = isApplicationDisableForbidden_;
+        status.isApplicationDisableForbiddenCall_ = isApplicationDisableForbiddenCall_;
+        status.disableForbiddenBundleName_ = disableForbiddenBundleName_;
+        status.disableForbiddenUserId_ = disableForbiddenUserId_;
+        status.disableForbiddenAppIndex_ = disableForbiddenAppIndex_;
+        status.dualModeAppIndex_ = dualModeAppIndex_;
+        status.getDualModeBundleInfoCall_ = getDualModeBundleInfoCall_;
+        status.dualModeBundleName_ = dualModeBundleName_;
+        status.dualModeUserId_ = dualModeUserId_;
+    }
+
+private:
+    void Reset(bool permissionGranted)
+    {
+        auto &status = AAFwk::MyStatus::GetInstance();
+        status.getBundleManagerHelper_ = nullptr;
+        status.getCallingUid_ = 0;
+        status.verifyCallingPermission_ = permissionGranted;
+        status.verifyCallingPermissionByName_.clear();
+        status.judgeCallerIsAllowed_ = permissionGranted;
+        status.processExit_ = false;
+        status.processExitCall_ = 0;
+        status.processExitClearPageStack_ = false;
+        status.processExitAddKillingCaller_ = false;
+        status.processExitReason_.clear();
+        status.isApplicationDisableForbiddenRet_ = ERR_OK;
+        status.isApplicationDisableForbidden_ = false;
+        status.isApplicationDisableForbiddenCall_ = 0;
+        status.disableForbiddenBundleName_.clear();
+        status.disableForbiddenUserId_ = -1;
+        status.disableForbiddenAppIndex_ = -1;
+        status.dualModeAppIndex_ = 0;
+        status.getDualModeBundleInfoCall_ = 0;
+        status.dualModeBundleName_.clear();
+        status.dualModeUserId_ = -1;
+    }
+
+    std::shared_ptr<AppExecFwk::BundleMgrHelper> getBundleManagerHelper_;
+    pid_t getCallingUid_;
+    bool verifyCallingPermission_;
+    std::map<std::string, bool> verifyCallingPermissionByName_;
+    bool judgeCallerIsAllowed_;
+    bool processExit_;
+    int32_t processExitCall_;
+    bool processExitClearPageStack_;
+    bool processExitAddKillingCaller_;
+    std::string processExitReason_;
+    ErrCode isApplicationDisableForbiddenRet_;
+    bool isApplicationDisableForbidden_;
+    int32_t isApplicationDisableForbiddenCall_;
+    std::string disableForbiddenBundleName_;
+    int32_t disableForbiddenUserId_;
+    int32_t disableForbiddenAppIndex_;
+    int32_t dualModeAppIndex_;
+    int32_t getDualModeBundleInfoCall_;
+    std::string dualModeBundleName_;
+    int32_t dualModeUserId_;
+};
+} // namespace
+
 class AppMgrServiceInnerSeventhTest : public testing::Test {
 public:
     static void SetUpTestCase();
@@ -350,6 +455,66 @@ HWTEST_F(AppMgrServiceInnerSeventhTest, KillApplication_001, TestSize.Level1)
     int32_t ret = appMgrServiceInner->KillApplication(bundleName, clearPageStack, appIndex);
     EXPECT_EQ(ret, ERR_PERMISSION_DENIED);
     TAG_LOGI(AAFwkTag::TEST, "KillApplication_001 end");
+}
+
+/**
+ * @tc.name: KillApplication_002
+ * @tc.desc: test KillApplication_002 when VerifyKillProcessPermission fails but caller is local debug,
+ *     userId should be overridden to calling user and kill proceeds
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerSeventhTest, KillApplication_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "KillApplication_002 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    AAFwk::MyStatus::GetInstance().verifyCallingPermission_ = false;
+    AAFwk::MyStatus::GetInstance().isSACall_ = false;
+    AAFwk::MyStatus::GetInstance().isShellCall_ = false;
+    AAFwk::MyStatus::GetInstance().isCliToolToken_ = false;
+    AAFwk::MyStatus::GetInstance().isLocalDebugOtherAppsCall_ = true;
+    AAFwk::MyStatus::GetInstance().isCustomSandboxCall_ = false;
+    AAFwk::MyStatus::GetInstance().getAppRunningRecordByPid_ = nullptr;
+    AAFwk::MyStatus::GetInstance().getCallingUid_ = 200000;
+
+    std::string bundleName = "test_bundle";
+    bool clearPageStack = false;
+    int32_t appIndex = 1;
+    int32_t ret = appMgrServiceInner->KillApplication(bundleName, clearPageStack, appIndex);
+    EXPECT_EQ(ret, ERR_OK);
+
+    AAFwk::MyStatus::GetInstance().isLocalDebugOtherAppsCall_ = false;
+    AAFwk::MyStatus::GetInstance().getCallingUid_ = 0;
+    TAG_LOGI(AAFwkTag::TEST, "KillApplication_002 end");
+}
+
+/**
+ * @tc.name: KillApplication_003
+ * @tc.desc: test KillApplication_003 when VerifyKillProcessPermission fails but caller is custom sandbox,
+ *     userId should be overridden to calling user and kill proceeds
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerSeventhTest, KillApplication_003, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "KillApplication_003 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    AAFwk::MyStatus::GetInstance().verifyCallingPermission_ = false;
+    AAFwk::MyStatus::GetInstance().isSACall_ = false;
+    AAFwk::MyStatus::GetInstance().isShellCall_ = false;
+    AAFwk::MyStatus::GetInstance().isCliToolToken_ = false;
+    AAFwk::MyStatus::GetInstance().isLocalDebugOtherAppsCall_ = false;
+    AAFwk::MyStatus::GetInstance().isCustomSandboxCall_ = true;
+    AAFwk::MyStatus::GetInstance().getAppRunningRecordByPid_ = nullptr;
+    AAFwk::MyStatus::GetInstance().getCallingUid_ = 200000;
+
+    std::string bundleName = "test_bundle";
+    bool clearPageStack = false;
+    int32_t appIndex = 1;
+    int32_t ret = appMgrServiceInner->KillApplication(bundleName, clearPageStack, appIndex);
+    EXPECT_EQ(ret, ERR_OK);
+
+    AAFwk::MyStatus::GetInstance().isCustomSandboxCall_ = false;
+    AAFwk::MyStatus::GetInstance().getCallingUid_ = 0;
+    TAG_LOGI(AAFwkTag::TEST, "KillApplication_003 end");
 }
 
 /**
@@ -1422,6 +1587,63 @@ HWTEST_F(AppMgrServiceInnerSeventhTest, CreateStartMsg_004, TestSize.Level1)
 }
 
 /**
+* @tc.name: CreateStartMsg_005
+* @tc.desc: CreateStartMsg, QueryIpcGroupInfos succeeds with non-empty list,
+*           ipcGroupInfoList is assigned to startMsg (branch false-side: no early log).
+* @tc.type: FUNC
+*/
+HWTEST_F(AppMgrServiceInnerSeventhTest, CreateStartMsg_005, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CreateStartMsg_005 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    AAFwk::MyStatus::GetInstance().getBundleManagerHelper_ = std::make_shared<BundleMgrHelper>();
+    AAFwk::MyStatus::GetInstance().getBaseSharedBundleInfos_ = ERR_OK;
+    AppExecFwk::IpcGroupInfo info;
+    info.ipcGroupId = "ipcGroup1";
+    info.gid = 100;
+    info.uid = 200;
+    AAFwk::MyStatus::GetInstance().queryIpcGroupInfosRet_ = ERR_OK;
+    AAFwk::MyStatus::GetInstance().queryIpcGroupInfoData_ = {info};
+
+    CreateStartMsgParam param;
+    AppSpawnStartMsg startMsg;
+    auto ret = appMgrServiceInner->CreateStartMsg(param, startMsg);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(startMsg.ipcGroupInfoList.size(), 1U);
+    EXPECT_EQ(startMsg.ipcGroupInfoList[0].ipcGroupId, "ipcGroup1");
+    AAFwk::MyStatus::GetInstance().queryIpcGroupInfoData_.clear();
+    TAG_LOGI(AAFwkTag::TEST, "CreateStartMsg_005 end");
+}
+
+/**
+* @tc.name: CreateStartMsg_006
+* @tc.desc: CreateStartMsg, QueryIpcGroupInfos returns error (ret != ERR_OK),
+*           the log branch is taken and startMsg.ipcGroupInfoList stays empty.
+* @tc.type: FUNC
+*/
+HWTEST_F(AppMgrServiceInnerSeventhTest, CreateStartMsg_006, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CreateStartMsg_006 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    AAFwk::MyStatus::GetInstance().getBundleManagerHelper_ = std::make_shared<BundleMgrHelper>();
+    AAFwk::MyStatus::GetInstance().getBaseSharedBundleInfos_ = ERR_OK;
+    AAFwk::MyStatus::GetInstance().queryIpcGroupInfosRet_ = ERR_INVALID_VALUE;
+    AAFwk::MyStatus::GetInstance().queryIpcGroupInfoData_.clear();
+
+    CreateStartMsgParam param;
+    AppSpawnStartMsg startMsg;
+    auto ret = appMgrServiceInner->CreateStartMsg(param, startMsg);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_TRUE(startMsg.ipcGroupInfoList.empty());
+
+    AAFwk::MyStatus::GetInstance().queryIpcGroupInfosRet_ = ERR_OK;
+    ret = appMgrServiceInner->CreateStartMsg(param, startMsg);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_TRUE(startMsg.ipcGroupInfoList.empty());
+    TAG_LOGI(AAFwkTag::TEST, "CreateStartMsg_006 end");
+}
+
+/**
 * @tc.name: CheckGetRunningInfoPermission_001
 * @tc.desc: test CheckGetRunningInfoPermission_001
 * @tc.type: FUNC
@@ -1542,8 +1764,8 @@ HWTEST_F(AppMgrServiceInnerSeventhTest, StartUserTestProcess_001, TestSize.Level
     appMgrServiceInner->remoteClientManager_ = nullptr;
 
     AAFwk::Want want;
-    std::string bundle_name = "test_bundle_name";
-    want.SetParam("-b", bundle_name);
+    std::string bundleName = "test_bundle_name";
+    want.SetParam("-b", bundleName);
 
     sptr<IRemoteObject> observer = MyRemoteObject::GetInstance();
     BundleInfo info;
@@ -1565,8 +1787,8 @@ HWTEST_F(AppMgrServiceInnerSeventhTest, StartUserTestProcess_002, TestSize.Level
     AAFwk::MyStatus::GetInstance().getBundleManagerHelper_ == nullptr;
 
     AAFwk::Want want;
-    std::string bundle_name = "test_bundle_name";
-    want.SetParam("-b", bundle_name);
+    std::string bundleName = "test_bundle_name";
+    want.SetParam("-b", bundleName);
     sptr<IRemoteObject> observer = MyRemoteObject::GetInstance();
     BundleInfo info;
     std::string processName = "test_processName";
@@ -1587,8 +1809,8 @@ HWTEST_F(AppMgrServiceInnerSeventhTest, GetHapModuleInfoForTestRunner_001, TestS
     AAFwk::MyStatus::GetInstance().getBundleManagerHelper_ == nullptr;
 
     AAFwk::Want want;
-    std::string bundle_name = "test_bundle_name";
-    want.SetParam("-b", bundle_name);
+    std::string bundleName = "test_bundle_name";
+    want.SetParam("-b", bundleName);
     sptr<IRemoteObject> observer = MyRemoteObject::GetInstance();
     BundleInfo info;
     HapModuleInfo hapModuleInfo;
@@ -1609,8 +1831,8 @@ HWTEST_F(AppMgrServiceInnerSeventhTest, GetHapModuleInfoForTestRunner_002, TestS
     AAFwk::MyStatus::GetInstance().getBundleManagerHelper_ == nullptr;
 
     AAFwk::Want want;
-    std::string bundle_name = "";
-    want.SetParam("-m", bundle_name);
+    std::string bundleName = "";
+    want.SetParam("-m", bundleName);
     sptr<IRemoteObject> observer = MyRemoteObject::GetInstance();
     BundleInfo info;
     HapModuleInfo hapModuleInfo;
@@ -1634,8 +1856,8 @@ HWTEST_F(AppMgrServiceInnerSeventhTest, GetHapModuleInfoForTestRunner_003, TestS
     AAFwk::MyStatus::GetInstance().getBundleManagerHelper_ == nullptr;
 
     AAFwk::Want want;
-    std::string bundle_name = "111";
-    want.SetParam("-m", bundle_name);
+    std::string bundleName = "111";
+    want.SetParam("-m", bundleName);
     sptr<IRemoteObject> observer = MyRemoteObject::GetInstance();
     BundleInfo info;
     HapModuleInfo hapModuleInfo;
@@ -1659,8 +1881,8 @@ HWTEST_F(AppMgrServiceInnerSeventhTest, GetHapModuleInfoForTestRunner_004, TestS
     AAFwk::MyStatus::GetInstance().getBundleManagerHelper_ == nullptr;
 
     AAFwk::Want want;
-    std::string bundle_name = "111";
-    want.SetParam("-m", bundle_name);
+    std::string bundleName = "111";
+    want.SetParam("-m", bundleName);
     sptr<IRemoteObject> observer = MyRemoteObject::GetInstance();
     BundleInfo info;
     HapModuleInfo hapModuleInfo;
@@ -2426,8 +2648,8 @@ HWTEST_F(AppMgrServiceInnerSeventhTest, VerifyKillProcessPermissionCommon_007, T
 
 /**
 * @tc.name: VerifyKillProcessPermissionCommon_008
-* @tc.desc: test VerifyKillProcessPermissionCommon_008 when caller is treated as shell by
-*     LOCAL_DEBUG_OTHER_APPS permission in developer mode
+* @tc.desc: test VerifyKillProcessPermissionCommon_008 when caller has LOCAL_DEBUG_OTHER_APPS permission
+*     but no other permission and no valid app record, should be denied
 * @tc.type: FUNC
 */
 HWTEST_F(AppMgrServiceInnerSeventhTest, VerifyKillProcessPermissionCommon_008, TestSize.Level1)
@@ -2439,11 +2661,39 @@ HWTEST_F(AppMgrServiceInnerSeventhTest, VerifyKillProcessPermissionCommon_008, T
     AAFwk::MyStatus::GetInstance().isShellCall_ = false;
     AAFwk::MyStatus::GetInstance().isCliToolToken_ = false;
     AAFwk::MyStatus::GetInstance().isLocalDebugOtherAppsCall_ = true;
+    AAFwk::MyStatus::GetInstance().getAppRunningRecordByPid_ = nullptr;
+
+    auto ret = appMgrServiceInner->VerifyKillProcessPermissionCommon();
+    EXPECT_EQ(ret, ERR_PERMISSION_DENIED);
+    AAFwk::MyStatus::GetInstance().isLocalDebugOtherAppsCall_ = false;
+    TAG_LOGI(AAFwkTag::TEST, "VerifyKillProcessPermissionCommon_008 end");
+}
+
+/**
+* @tc.name: VerifyKillProcessPermissionCommon_009
+* @tc.desc: test VerifyKillProcessPermissionCommon_009 when caller has LOCAL_DEBUG_OTHER_APPS permission
+*     and also has valid APL (system_basic), should pass via VerifyAPL
+* @tc.type: FUNC
+*/
+HWTEST_F(AppMgrServiceInnerSeventhTest, VerifyKillProcessPermissionCommon_009, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "VerifyKillProcessPermissionCommon_009 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    AAFwk::MyStatus::GetInstance().verifyCallingPermission_ = false;
+    AAFwk::MyStatus::GetInstance().isSACall_ = false;
+    AAFwk::MyStatus::GetInstance().isShellCall_ = false;
+    AAFwk::MyStatus::GetInstance().isCliToolToken_ = false;
+    AAFwk::MyStatus::GetInstance().isLocalDebugOtherAppsCall_ = true;
+    std::string temp = "";
+    std::shared_ptr<ApplicationInfo> info1 = std::make_shared<ApplicationInfo>();
+    info1->appPrivilegeLevel = "system_basic";
+    AAFwk::MyStatus::GetInstance().getAppRunningRecordByPid_ = std::make_shared<AppRunningRecord>(info1, 0, temp);
 
     auto ret = appMgrServiceInner->VerifyKillProcessPermissionCommon();
     EXPECT_EQ(ret, ERR_OK);
     AAFwk::MyStatus::GetInstance().isLocalDebugOtherAppsCall_ = false;
-    TAG_LOGI(AAFwkTag::TEST, "VerifyKillProcessPermissionCommon_008 end");
+    AAFwk::MyStatus::GetInstance().getAppRunningRecordByPid_ = nullptr;
+    TAG_LOGI(AAFwkTag::TEST, "VerifyKillProcessPermissionCommon_009 end");
 }
 
 /**
@@ -2491,6 +2741,108 @@ HWTEST_F(AppMgrServiceInnerSeventhTest, NotifyProcMemoryLevel_003, TestSize.Leve
     int32_t ret = appMgrServiceInner->NotifyProcMemoryLevel(procLevelMap);
     EXPECT_EQ(ret, ERR_INVALID_VALUE);
     TAG_LOGI(AAFwkTag::TEST, "NotifyProcMemoryLevel_003 end");
+}
+
+/**
+* @tc.name: NotifyProcMemoryLevel_004
+* @tc.desc: test NotifyProcMemoryLevel_004 when caller is local debug and process belongs to same user
+* @tc.type: FUNC
+*/
+HWTEST_F(AppMgrServiceInnerSeventhTest, NotifyProcMemoryLevel_004, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "NotifyProcMemoryLevel_004 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    AAFwk::MyStatus::GetInstance().checkSpecific_ = false;
+    AAFwk::MyStatus::GetInstance().isShellCall_ = false;
+    AAFwk::MyStatus::GetInstance().getBoolParameter_ = false;
+    AAFwk::MyStatus::GetInstance().isLocalDebugOtherAppsCall_ = true;
+    AAFwk::MyStatus::GetInstance().notifyProcMemory_ = ERR_OK;
+    AAFwk::MyStatus::GetInstance().notifyProcMemoryShellCall_ = 0;
+    AAFwk::MyStatus::GetInstance().notifyProcMemoryMapSize_ = 0;
+    AAFwk::MyStatus::GetInstance().getCallingUid_ = 0;
+
+    std::string temp = "";
+    std::shared_ptr<ApplicationInfo> info = std::make_shared<ApplicationInfo>();
+    auto appRecord = std::make_shared<AppRunningRecord>(info, 0, temp);
+    appRecord->SetUid(0);
+    AAFwk::MyStatus::GetInstance().getAppRunningRecordByPid_ = appRecord;
+
+    std::map<pid_t, MemoryLevel> procLevelMap;
+    procLevelMap.emplace(1000, MemoryLevel::MEMORY_LEVEL_MODERATE);
+    int32_t ret = appMgrServiceInner->NotifyProcMemoryLevel(procLevelMap);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(AAFwk::MyStatus::GetInstance().notifyProcMemoryShellCall_, 1);
+    EXPECT_EQ(AAFwk::MyStatus::GetInstance().notifyProcMemoryMapSize_, 1);
+
+    AAFwk::MyStatus::GetInstance().isLocalDebugOtherAppsCall_ = false;
+    AAFwk::MyStatus::GetInstance().getCallingUid_ = 0;
+    AAFwk::MyStatus::GetInstance().getAppRunningRecordByPid_ = nullptr;
+    TAG_LOGI(AAFwkTag::TEST, "NotifyProcMemoryLevel_004 end");
+}
+
+/**
+* @tc.name: NotifyProcMemoryLevel_005
+* @tc.desc: test NotifyProcMemoryLevel_005 when caller is local debug and process belongs to different user
+* @tc.type: FUNC
+*/
+HWTEST_F(AppMgrServiceInnerSeventhTest, NotifyProcMemoryLevel_005, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "NotifyProcMemoryLevel_005 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    AAFwk::MyStatus::GetInstance().checkSpecific_ = false;
+    AAFwk::MyStatus::GetInstance().isShellCall_ = false;
+    AAFwk::MyStatus::GetInstance().getBoolParameter_ = false;
+    AAFwk::MyStatus::GetInstance().isLocalDebugOtherAppsCall_ = true;
+    AAFwk::MyStatus::GetInstance().notifyProcMemory_ = ERR_OK;
+    AAFwk::MyStatus::GetInstance().notifyProcMemoryShellCall_ = 0;
+    AAFwk::MyStatus::GetInstance().notifyProcMemoryMapSize_ = 0;
+    AAFwk::MyStatus::GetInstance().getCallingUid_ = 200000;
+
+    std::string temp = "";
+    std::shared_ptr<ApplicationInfo> info = std::make_shared<ApplicationInfo>();
+    auto appRecord = std::make_shared<AppRunningRecord>(info, 0, temp);
+    appRecord->SetUid(400000);
+    AAFwk::MyStatus::GetInstance().getAppRunningRecordByPid_ = appRecord;
+
+    std::map<pid_t, MemoryLevel> procLevelMap;
+    procLevelMap.emplace(1000, MemoryLevel::MEMORY_LEVEL_MODERATE);
+    int32_t ret = appMgrServiceInner->NotifyProcMemoryLevel(procLevelMap);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(AAFwk::MyStatus::GetInstance().notifyProcMemoryMapSize_, 0);
+
+    AAFwk::MyStatus::GetInstance().isLocalDebugOtherAppsCall_ = false;
+    AAFwk::MyStatus::GetInstance().getCallingUid_ = 0;
+    AAFwk::MyStatus::GetInstance().getAppRunningRecordByPid_ = nullptr;
+    TAG_LOGI(AAFwkTag::TEST, "NotifyProcMemoryLevel_005 end");
+}
+
+/**
+* @tc.name: NotifyProcMemoryLevel_006
+* @tc.desc: test NotifyProcMemoryLevel_006 when caller is local debug and appRecord is null
+* @tc.type: FUNC
+*/
+HWTEST_F(AppMgrServiceInnerSeventhTest, NotifyProcMemoryLevel_006, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "NotifyProcMemoryLevel_006 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    AAFwk::MyStatus::GetInstance().checkSpecific_ = false;
+    AAFwk::MyStatus::GetInstance().isShellCall_ = false;
+    AAFwk::MyStatus::GetInstance().getBoolParameter_ = false;
+    AAFwk::MyStatus::GetInstance().isLocalDebugOtherAppsCall_ = true;
+    AAFwk::MyStatus::GetInstance().notifyProcMemory_ = ERR_OK;
+    AAFwk::MyStatus::GetInstance().notifyProcMemoryMapSize_ = 0;
+    AAFwk::MyStatus::GetInstance().getCallingUid_ = 200000;
+    AAFwk::MyStatus::GetInstance().getAppRunningRecordByPid_ = nullptr;
+
+    std::map<pid_t, MemoryLevel> procLevelMap;
+    procLevelMap.emplace(1000, MemoryLevel::MEMORY_LEVEL_MODERATE);
+    int32_t ret = appMgrServiceInner->NotifyProcMemoryLevel(procLevelMap);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(AAFwk::MyStatus::GetInstance().notifyProcMemoryMapSize_, 0);
+
+    AAFwk::MyStatus::GetInstance().isLocalDebugOtherAppsCall_ = false;
+    AAFwk::MyStatus::GetInstance().getCallingUid_ = 0;
+    TAG_LOGI(AAFwkTag::TEST, "NotifyProcMemoryLevel_006 end");
 }
 
 /**
@@ -3504,6 +3856,283 @@ HWTEST_F(AppMgrServiceInnerSeventhTest, GetBackgroundAppInfo_012, TestSize.Level
 }
 
 /**
+* @tc.name: HandleRenderProcessAttachFailed_001
+* @tc.desc: test HandleRenderProcessAttachFailed when pending render record does not exist
+* @tc.type: FUNC
+*/
+HWTEST_F(AppMgrServiceInnerSeventhTest, HandleRenderProcessAttachFailed_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "HandleRenderProcessAttachFailed_001 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    const pid_t pid = 1;
+    appMgrServiceInner->HandleRenderProcessAttachFailed(pid);
+    EXPECT_EQ(appMgrServiceInner->pendingRenderRecordMap_.find(pid), appMgrServiceInner->pendingRenderRecordMap_.end());
+    TAG_LOGI(AAFwkTag::TEST, "HandleRenderProcessAttachFailed_001 end");
+}
+
+/**
+* @tc.name: HandleRenderProcessAttachFailed_002
+* @tc.desc: test HandleRenderProcessAttachFailed when pending render record exists
+* @tc.type: FUNC
+*/
+HWTEST_F(AppMgrServiceInnerSeventhTest, HandleRenderProcessAttachFailed_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "HandleRenderProcessAttachFailed_002 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    const pid_t pid = 1;
+    pid_t hostPid = 1;
+    std::string renderParam = "111";
+    FdGuard ipcFd(-1);
+    FdGuard sharedFd(-1);
+    FdGuard crashFd(-1);
+    std::shared_ptr<AppRunningRecord> appRecord = std::make_shared<AppRunningRecord>(nullptr, 0, "");
+    std::shared_ptr<RenderRecord> renderRecord = std::make_shared<RenderRecord>(hostPid, renderParam,
+        std::move(ipcFd), std::move(sharedFd), std::move(crashFd), appRecord);
+    
+    {
+        std::lock_guard<ffrt::mutex> lock(appMgrServiceInner->pendingRenderRecordMapLock_);
+        appMgrServiceInner->pendingRenderRecordMap_[pid] = renderRecord;
+    }
+    appMgrServiceInner->HandleRenderProcessAttachFailed(pid);
+    EXPECT_EQ(appMgrServiceInner->pendingRenderRecordMap_.find(pid), appMgrServiceInner->pendingRenderRecordMap_.end());
+    TAG_LOGI(AAFwkTag::TEST, "HandleRenderProcessAttachFailed_002 end");
+}
+
+/**
+* @tc.name: NotifyBrowserFdToRenderProcess_001
+* @tc.desc: test NotifyBrowserFdToRenderProcess with GPU process and browser host
+* @tc.type: FUNC
+*/
+HWTEST_F(AppMgrServiceInnerSeventhTest, NotifyBrowserFdToRenderProcess_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "NotifyBrowserFdToRenderProcess_001 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    AAFwk::MyStatus::GetInstance().getBrowserHostCall_ = 0;
+    
+    std::shared_ptr<AppRunningRecord> appRecord = std::make_shared<AppRunningRecord>(nullptr, 0, "");
+    appRecord->SetBrowserHost(MyRemoteObject::GetInstance());
+    
+    pid_t hostPid = 1;
+    std::string renderParam = "111";
+    FdGuard ipcFd(-1);
+    FdGuard sharedFd(-1);
+    FdGuard crashFd(-1);
+    std::shared_ptr<RenderRecord> renderRecord = std::make_shared<RenderRecord>(hostPid, renderParam,
+        std::move(ipcFd), std::move(sharedFd), std::move(crashFd), appRecord);
+    renderRecord->processType_ = ProcessType::GPU;
+    
+    sptr<IRenderScheduler> renderScheduler = new MyRenderScheduler();
+    appMgrServiceInner->NotifyBrowserFdToRenderProcess(appRecord, renderRecord, renderScheduler);
+    EXPECT_GE(AAFwk::MyStatus::GetInstance().getBrowserHostCall_, 1);
+    TAG_LOGI(AAFwkTag::TEST, "NotifyBrowserFdToRenderProcess_001 end");
+}
+
+/**
+* @tc.name: NotifyBrowserFdToRenderProcess_002
+* @tc.desc: test NotifyBrowserFdToRenderProcess without browser host
+* @tc.type: FUNC
+*/
+HWTEST_F(AppMgrServiceInnerSeventhTest, NotifyBrowserFdToRenderProcess_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "NotifyBrowserFdToRenderProcess_002 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    AAFwk::MyStatus::GetInstance().getBrowserHostCall_ = 0;
+    
+    std::shared_ptr<AppRunningRecord> appRecord = std::make_shared<AppRunningRecord>(nullptr, 0, "");
+    appRecord->SetBrowserHost(nullptr);
+    
+    pid_t hostPid = 1;
+    std::string renderParam = "111";
+    FdGuard ipcFd(-1);
+    FdGuard sharedFd(-1);
+    FdGuard crashFd(-1);
+    std::shared_ptr<RenderRecord> renderRecord = std::make_shared<RenderRecord>(hostPid, renderParam,
+        std::move(ipcFd), std::move(sharedFd), std::move(crashFd), appRecord);
+    renderRecord->processType_ = ProcessType::GPU;
+    
+    sptr<IRenderScheduler> renderScheduler = new MyRenderScheduler();
+    appMgrServiceInner->NotifyBrowserFdToRenderProcess(appRecord, renderRecord, renderScheduler);
+    EXPECT_EQ(AAFwk::MyStatus::GetInstance().getBrowserHostCall_, 1);
+    TAG_LOGI(AAFwkTag::TEST, "NotifyBrowserFdToRenderProcess_002 end");
+}
+
+/**
+* @tc.name: NotifyBrowserFdToRenderProcess_003
+* @tc.desc: test NotifyBrowserFdToRenderProcess with non-GPU process type
+* @tc.type: FUNC
+*/
+HWTEST_F(AppMgrServiceInnerSeventhTest, NotifyBrowserFdToRenderProcess_003, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "NotifyBrowserFdToRenderProcess_003 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    AAFwk::MyStatus::GetInstance().getBrowserHostCall_ = 0;
+    
+    std::shared_ptr<AppRunningRecord> appRecord = std::make_shared<AppRunningRecord>(nullptr, 0, "");
+    appRecord->SetBrowserHost(MyRemoteObject::GetInstance());
+    
+    pid_t hostPid = 1;
+    std::string renderParam = "111";
+    FdGuard ipcFd(-1);
+    FdGuard sharedFd(-1);
+    FdGuard crashFd(-1);
+    std::shared_ptr<RenderRecord> renderRecord = std::make_shared<RenderRecord>(hostPid, renderParam,
+        std::move(ipcFd), std::move(sharedFd), std::move(crashFd), appRecord);
+    renderRecord->processType_ = ProcessType::NORMAL;
+    
+    sptr<IRenderScheduler> renderScheduler = new MyRenderScheduler();
+    appMgrServiceInner->NotifyBrowserFdToRenderProcess(appRecord, renderRecord, renderScheduler);
+    EXPECT_EQ(AAFwk::MyStatus::GetInstance().getBrowserHostCall_, 1);
+    TAG_LOGI(AAFwkTag::TEST, "NotifyBrowserFdToRenderProcess_003 end");
+}
+
+/**
+* @tc.name: HandleRenderAttachTimeout_001
+* @tc.desc: test HandleRenderAttachTimeout when appRunningManager is null
+* @tc.type: FUNC
+*/
+HWTEST_F(AppMgrServiceInnerSeventhTest, HandleRenderAttachTimeout_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "HandleRenderAttachTimeout_001 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    appMgrServiceInner->appRunningManager_ = nullptr;
+    const pid_t pid = 1;
+    
+    {
+        std::lock_guard<ffrt::mutex> lock(appMgrServiceInner->pendingRenderRecordMapLock_);
+        std::shared_ptr<AppRunningRecord> appRecord = std::make_shared<AppRunningRecord>(nullptr, 0, "");
+        pid_t hostPid = 1;
+        std::string renderParam = "111";
+        FdGuard ipcFd(-1);
+        FdGuard sharedFd(-1);
+        FdGuard crashFd(-1);
+        std::shared_ptr<RenderRecord> renderRecord = std::make_shared<RenderRecord>(hostPid, renderParam,
+            std::move(ipcFd), std::move(sharedFd), std::move(crashFd), appRecord);
+        appMgrServiceInner->pendingRenderRecordMap_[pid] = renderRecord;
+    }
+    
+    appMgrServiceInner->HandleRenderAttachTimeout(pid);
+    EXPECT_EQ(appMgrServiceInner->pendingRenderRecordMap_.find(pid), appMgrServiceInner->pendingRenderRecordMap_.end());
+    TAG_LOGI(AAFwkTag::TEST, "HandleRenderAttachTimeout_001 end");
+}
+
+/**
+* @tc.name: HandleRenderAttachTimeout_002
+* @tc.desc: test HandleRenderAttachTimeout when appRecord is null
+* @tc.type: FUNC
+*/
+HWTEST_F(AppMgrServiceInnerSeventhTest, HandleRenderAttachTimeout_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "HandleRenderAttachTimeout_002 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    AAFwk::MyStatus::GetInstance().getAppRunningRecordByRenderPid_ = nullptr;
+    const pid_t pid = 1;
+    
+    {
+        std::lock_guard<ffrt::mutex> lock(appMgrServiceInner->pendingRenderRecordMapLock_);
+        std::shared_ptr<AppRunningRecord> appRecord = std::make_shared<AppRunningRecord>(nullptr, 0, "");
+        pid_t hostPid = 1;
+        std::string renderParam = "111";
+        FdGuard ipcFd(-1);
+        FdGuard sharedFd(-1);
+        FdGuard crashFd(-1);
+        std::shared_ptr<RenderRecord> renderRecord = std::make_shared<RenderRecord>(hostPid, renderParam,
+            std::move(ipcFd), std::move(sharedFd), std::move(crashFd), appRecord);
+        appMgrServiceInner->pendingRenderRecordMap_[pid] = renderRecord;
+    }
+    
+    appMgrServiceInner->HandleRenderAttachTimeout(pid);
+    EXPECT_EQ(appMgrServiceInner->pendingRenderRecordMap_.find(pid), appMgrServiceInner->pendingRenderRecordMap_.end());
+    TAG_LOGI(AAFwkTag::TEST, "HandleRenderAttachTimeout_002 end");
+}
+
+/**
+* @tc.name: HandleRenderAttachTimeout_003
+* @tc.desc: test HandleRenderAttachTimeout when renderRecord is null
+* @tc.type: FUNC
+*/
+HWTEST_F(AppMgrServiceInnerSeventhTest, HandleRenderAttachTimeout_003, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "HandleRenderAttachTimeout_003 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    AAFwk::MyStatus::GetInstance().getAppRunningRecordByRenderPid_ = std::make_shared<AppRunningRecord>(nullptr, 0, "");
+    AAFwk::MyStatus::GetInstance().getRenderRecordByPid_ = nullptr;
+    const pid_t pid = 1;
+    
+    {
+        std::lock_guard<ffrt::mutex> lock(appMgrServiceInner->pendingRenderRecordMapLock_);
+        std::shared_ptr<AppRunningRecord> appRecord = std::make_shared<AppRunningRecord>(nullptr, 0, "");
+        pid_t hostPid = 1;
+        std::string renderParam = "111";
+        FdGuard ipcFd(-1);
+        FdGuard sharedFd(-1);
+        FdGuard crashFd(-1);
+        std::shared_ptr<RenderRecord> renderRecord = std::make_shared<RenderRecord>(hostPid, renderParam,
+            std::move(ipcFd), std::move(sharedFd), std::move(crashFd), appRecord);
+        appMgrServiceInner->pendingRenderRecordMap_[pid] = renderRecord;
+    }
+    
+    appMgrServiceInner->HandleRenderAttachTimeout(pid);
+    EXPECT_EQ(appMgrServiceInner->pendingRenderRecordMap_.find(pid), appMgrServiceInner->pendingRenderRecordMap_.end());
+    TAG_LOGI(AAFwkTag::TEST, "HandleRenderAttachTimeout_003 end");
+}
+
+/**
+* @tc.name: HandleRenderAttachTimeout_004
+* @tc.desc: test HandleRenderAttachTimeout with valid renderRecord
+* @tc.type: FUNC
+*/
+HWTEST_F(AppMgrServiceInnerSeventhTest, HandleRenderAttachTimeout_004, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "HandleRenderAttachTimeout_004 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    std::shared_ptr<AppRunningRecord> appRecord = std::make_shared<AppRunningRecord>(nullptr, 0, "");
+    AAFwk::MyStatus::GetInstance().getAppRunningRecordByRenderPid_ = appRecord;
+    
+    pid_t hostPid = 1;
+    std::string renderParam = "111";
+    {
+        FdGuard ipcFd(-1);
+        FdGuard sharedFd(-1);
+        FdGuard crashFd(-1);
+        std::shared_ptr<RenderRecord> renderRecord = std::make_shared<RenderRecord>(hostPid, renderParam,
+            std::move(ipcFd), std::move(sharedFd), std::move(crashFd), appRecord);
+        AAFwk::MyStatus::GetInstance().getRenderRecordByPid_ = renderRecord;
+    }
+    const pid_t pid = 1;
+    
+    {
+        std::lock_guard<ffrt::mutex> lock(appMgrServiceInner->pendingRenderRecordMapLock_);
+        FdGuard pendingIpcFd(-1);
+        FdGuard pendingSharedFd(-1);
+        FdGuard pendingCrashFd(-1);
+        std::shared_ptr<RenderRecord> pendingRenderRecord = std::make_shared<RenderRecord>(hostPid, renderParam,
+            std::move(pendingIpcFd), std::move(pendingSharedFd), std::move(pendingCrashFd), appRecord);
+        appMgrServiceInner->pendingRenderRecordMap_[pid] = pendingRenderRecord;
+    }
+    
+    appMgrServiceInner->HandleRenderAttachTimeout(pid);
+    EXPECT_EQ(appMgrServiceInner->pendingRenderRecordMap_.find(pid), appMgrServiceInner->pendingRenderRecordMap_.end());
+    TAG_LOGI(AAFwkTag::TEST, "HandleRenderAttachTimeout_004 end");
+}
+
+/**
+* @tc.name: HandleRenderAttachTimeout_005
+* @tc.desc: test HandleRenderAttachTimeout when pendingRenderRecordMap is empty
+* @tc.type: FUNC
+*/
+HWTEST_F(AppMgrServiceInnerSeventhTest, HandleRenderAttachTimeout_005, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "HandleRenderAttachTimeout_005 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    const pid_t pid = 1;
+    appMgrServiceInner->pendingRenderRecordMap_.clear();
+    
+    appMgrServiceInner->HandleRenderAttachTimeout(pid);
+    EXPECT_EQ(appMgrServiceInner->pendingRenderRecordMap_.find(pid), appMgrServiceInner->pendingRenderRecordMap_.end());
+    TAG_LOGI(AAFwkTag::TEST, "HandleRenderAttachTimeout_005 end");
+}
+
+/**
  * @tc.name: CheckAppProvisionType_0100
  * @tc.desc: test CheckAppProvisionType
  * @tc.type: FUNC
@@ -3657,6 +4286,250 @@ HWTEST_F(AppMgrServiceInnerSeventhTest, GetProcessMemoryByPid_Overflow_004, Test
     int32_t memorySize = -1;
     int32_t ret = appMgrServiceInner->GetProcessMemoryByPid(1, memorySize);
     EXPECT_EQ(ret, AAFwk::ERR_NOT_SYSTEM_APP);
+}
+
+/**
+ * @tc.name: KillApplicationByUserIdSafely_001
+ * @tc.desc: Reject a non-system caller before querying the MDM protection policy.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerSeventhTest, KillApplicationByUserIdSafely_001, TestSize.Level1)
+{
+    SafeKillMockStatusGuard guard;
+    auto &status = AAFwk::MyStatus::GetInstance();
+    status.judgeCallerIsAllowed_ = false;
+    status.getBundleManagerHelper_ = std::make_shared<BundleMgrHelper>();
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+
+    int32_t ret = appMgrServiceInner->KillApplicationByUserIdSafely("com.example.test", 0, 0, false, "test");
+
+    EXPECT_EQ(ret, AAFwk::ERR_NOT_SYSTEM_APP);
+    EXPECT_EQ(status.isApplicationDisableForbiddenCall_, 0);
+}
+
+/**
+ * @tc.name: KillApplicationByUserIdSafely_002
+ * @tc.desc: Reject the request when neither process-kill permission is granted.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerSeventhTest, KillApplicationByUserIdSafely_002, TestSize.Level1)
+{
+    SafeKillMockStatusGuard guard;
+    auto &status = AAFwk::MyStatus::GetInstance();
+    status.verifyCallingPermission_ = false;
+    status.getBundleManagerHelper_ = std::make_shared<BundleMgrHelper>();
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+
+    int32_t ret = appMgrServiceInner->KillApplicationByUserIdSafely("com.example.test", 0, 0, false, "test");
+
+    EXPECT_EQ(ret, ERR_PERMISSION_DENIED);
+    EXPECT_EQ(status.isApplicationDisableForbiddenCall_, 0);
+}
+
+/**
+ * @tc.name: KillApplicationByUserIdSafely_003
+ * @tc.desc: Return not-initialized when the running-process manager is unavailable.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerSeventhTest, KillApplicationByUserIdSafely_003, TestSize.Level1)
+{
+    SafeKillMockStatusGuard guard;
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    appMgrServiceInner->appRunningManager_ = nullptr;
+
+    int32_t ret = appMgrServiceInner->KillApplicationByUserIdSafely("com.example.test", 0, 0, false, "test");
+
+    EXPECT_EQ(ret, ERR_NO_INIT);
+}
+
+/**
+ * @tc.name: KillApplicationByUserIdSafely_004
+ * @tc.desc: Return not-initialized when the remote client manager is unavailable.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerSeventhTest, KillApplicationByUserIdSafely_004, TestSize.Level1)
+{
+    SafeKillMockStatusGuard guard;
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    appMgrServiceInner->remoteClientManager_ = nullptr;
+
+    int32_t ret = appMgrServiceInner->KillApplicationByUserIdSafely("com.example.test", 0, 0, false, "test");
+
+    EXPECT_EQ(ret, ERR_NO_INIT);
+}
+
+/**
+ * @tc.name: KillApplicationByUserIdSafely_005
+ * @tc.desc: Return not-initialized when the bundle manager helper is unavailable.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerSeventhTest, KillApplicationByUserIdSafely_005, TestSize.Level1)
+{
+    SafeKillMockStatusGuard guard;
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+
+    int32_t ret = appMgrServiceInner->KillApplicationByUserIdSafely("com.example.test", 0, 0, false, "test");
+
+    EXPECT_EQ(ret, ERR_NO_INIT);
+}
+
+/**
+ * @tc.name: KillApplicationByUserIdSafely_006
+ * @tc.desc: Continue the legacy kill path when the bundle manager policy query fails.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerSeventhTest, KillApplicationByUserIdSafely_006, TestSize.Level1)
+{
+    SafeKillMockStatusGuard guard;
+    auto &status = AAFwk::MyStatus::GetInstance();
+    status.getBundleManagerHelper_ = std::make_shared<BundleMgrHelper>();
+    status.isApplicationDisableForbiddenRet_ = ERR_INVALID_OPERATION;
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+
+    int32_t ret = appMgrServiceInner->KillApplicationByUserIdSafely("com.example.test", 2, 100, true, "test");
+
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(status.isApplicationDisableForbiddenCall_, 1);
+    EXPECT_EQ(status.processExitCall_, 1);
+    EXPECT_TRUE(status.processExitClearPageStack_);
+    EXPECT_TRUE(status.processExitAddKillingCaller_);
+    EXPECT_EQ(status.processExitReason_, "test");
+}
+
+/**
+ * @tc.name: KillApplicationByUserIdSafely_007
+ * @tc.desc: Reject a process protected by an MDM disable-forbidden policy.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerSeventhTest, KillApplicationByUserIdSafely_007, TestSize.Level1)
+{
+    SafeKillMockStatusGuard guard;
+    auto &status = AAFwk::MyStatus::GetInstance();
+    status.getBundleManagerHelper_ = std::make_shared<BundleMgrHelper>();
+    status.isApplicationDisableForbidden_ = true;
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+
+    int32_t ret = appMgrServiceInner->KillApplicationByUserIdSafely(
+        "com.example.protected", 3, 100, true, "test");
+
+    EXPECT_EQ(ret, AAFwk::ERR_KILL_PROCESS_MDM_PROTECTED);
+    EXPECT_EQ(status.isApplicationDisableForbiddenCall_, 1);
+    EXPECT_EQ(status.disableForbiddenBundleName_, "com.example.protected");
+    EXPECT_EQ(status.disableForbiddenUserId_, 100);
+    EXPECT_EQ(status.disableForbiddenAppIndex_, 3);
+    EXPECT_EQ(status.processExitCall_, 0);
+}
+
+/**
+ * @tc.name: KillApplicationByUserIdSafely_008
+ * @tc.desc: Resolve the default app index and allow an unprotected target with clean-background permission.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerSeventhTest, KillApplicationByUserIdSafely_008, TestSize.Level1)
+{
+    SafeKillMockStatusGuard guard;
+    auto &status = AAFwk::MyStatus::GetInstance();
+    status.getBundleManagerHelper_ = std::make_shared<BundleMgrHelper>();
+    status.dualModeAppIndex_ = 2;
+    status.verifyCallingPermissionByName_[
+        AAFwk::PermissionConstants::PERMISSION_KILL_APP_PROCESSES] = false;
+    status.verifyCallingPermissionByName_[
+        AAFwk::PermissionConstants::PERMISSION_CLEAN_BACKGROUND_PROCESSES] = true;
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+
+    int32_t ret = appMgrServiceInner->KillApplicationByUserIdSafely(
+        "com.example.unprotected", 0, 0, false, "test");
+
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(status.getDualModeBundleInfoCall_, 1);
+    EXPECT_EQ(status.dualModeBundleName_, "com.example.unprotected");
+    EXPECT_EQ(status.dualModeUserId_, 0);
+    EXPECT_EQ(status.isApplicationDisableForbiddenCall_, 1);
+    EXPECT_EQ(status.disableForbiddenAppIndex_, 2);
+    EXPECT_EQ(status.processExitCall_, 1);
+    EXPECT_FALSE(status.processExitClearPageStack_);
+    EXPECT_TRUE(status.processExitAddKillingCaller_);
+    EXPECT_EQ(status.processExitReason_, "test");
+}
+
+/**
+ * @tc.name: KillApplicationByUserIdSafely_009
+ * @tc.desc: Preserve an explicit app index and enter the process-exit path with kill permission.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerSeventhTest, KillApplicationByUserIdSafely_009, TestSize.Level1)
+{
+    SafeKillMockStatusGuard guard;
+    auto &status = AAFwk::MyStatus::GetInstance();
+    status.getBundleManagerHelper_ = std::make_shared<BundleMgrHelper>();
+    status.processExit_ = true;
+    status.verifyCallingPermissionByName_[
+        AAFwk::PermissionConstants::PERMISSION_KILL_APP_PROCESSES] = true;
+    status.verifyCallingPermissionByName_[
+        AAFwk::PermissionConstants::PERMISSION_CLEAN_BACKGROUND_PROCESSES] = false;
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+
+    int32_t ret = appMgrServiceInner->KillApplicationByUserIdSafely(
+        "com.example.unprotected", 4, 0, true, "test");
+
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(status.getDualModeBundleInfoCall_, 0);
+    EXPECT_EQ(status.disableForbiddenAppIndex_, 4);
+    EXPECT_EQ(status.processExitCall_, 1);
+    EXPECT_TRUE(status.processExitClearPageStack_);
+    EXPECT_TRUE(status.processExitAddKillingCaller_);
+    EXPECT_EQ(status.processExitReason_, "test");
+}
+
+/**
+ * @tc.name: KillApplicationByUserIdSafely_010
+ * @tc.desc: Reject a cross-account request without interact-across-local-accounts permission.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerSeventhTest, KillApplicationByUserIdSafely_010, TestSize.Level1)
+{
+    SafeKillMockStatusGuard guard;
+    auto &status = AAFwk::MyStatus::GetInstance();
+    status.getCallingUid_ = BASE_USER_RANGE * 2;
+    status.getBundleManagerHelper_ = std::make_shared<BundleMgrHelper>();
+    status.verifyCallingPermissionByName_[
+        AAFwk::PermissionConstants::PERMISSION_KILL_APP_PROCESSES] = true;
+    status.verifyCallingPermissionByName_[
+        AAFwk::PermissionConstants::PERMISSION_CLEAN_BACKGROUND_PROCESSES] = true;
+    status.verifyCallingPermissionByName_[
+        AAFwk::PermissionConstants::PERMISSION_INTERACT_ACROSS_LOCAL_ACCOUNTS] = false;
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+
+    int32_t ret = appMgrServiceInner->KillApplicationByUserIdSafely(
+        "com.example.test", 2, 987654, false, "test");
+
+    EXPECT_EQ(ret, ERR_PERMISSION_DENIED);
+    EXPECT_EQ(status.isApplicationDisableForbiddenCall_, 0);
+    EXPECT_EQ(status.processExitCall_, 0);
+}
+
+/**
+ * @tc.name: KillApplicationByUserIdSafely_011
+ * @tc.desc: Continue the legacy kill path when the target bundle does not exist.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerSeventhTest, KillApplicationByUserIdSafely_011, TestSize.Level1)
+{
+    SafeKillMockStatusGuard guard;
+    auto &status = AAFwk::MyStatus::GetInstance();
+    status.getBundleManagerHelper_ = std::make_shared<BundleMgrHelper>();
+    status.isApplicationDisableForbiddenRet_ = ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+
+    int32_t ret = appMgrServiceInner->KillApplicationByUserIdSafely(
+        "com.example.missing", 2, 100, true, "test");
+
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(status.isApplicationDisableForbiddenCall_, 1);
+    EXPECT_EQ(status.processExitCall_, 1);
+    EXPECT_TRUE(status.processExitClearPageStack_);
+    EXPECT_TRUE(status.processExitAddKillingCaller_);
+    EXPECT_EQ(status.processExitReason_, "test");
 }
 } // namespace AppExecFwk
 } // namespace OHOS

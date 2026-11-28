@@ -78,6 +78,7 @@ public:
     MOCK_METHOD2(AcquireShareData, int32_t(const int32_t &missionId, const sptr<IAcquireShareDataCallback> &shareData));
     MOCK_METHOD4(ShareDataDone, int32_t(const sptr<IRemoteObject> &token,
         const int32_t &resultCode, const int32_t &uniqueId, WantParams &wantParam));
+    MOCK_METHOD2(GetPidByCallStub, int32_t(const sptr<IRemoteObject> &, int32_t &));
 
     int InvokeSendRequest(uint32_t code, MessageParcel& data, MessageParcel& reply, MessageOption& option)
     {
@@ -454,8 +455,10 @@ public:
 
     int32_t GetKioskStatus(AAFwk::KioskStatus &kioskStatus) override
     {
+        kioskStatus.kioskToken_ = kioskToken_;
         return ERR_OK;
     }
+    sptr<IRemoteObject> kioskToken_ = nullptr;
 
     int32_t SetAppServiceExtensionKeepAlive(const std::string &bundleName, bool flag) override
     {
@@ -488,6 +491,10 @@ public:
     MOCK_METHOD2(AttachAppDebug, int32_t(const std::string &bundleName, bool isDebugFromLocal));
     MOCK_METHOD2(DetachAppDebug, int32_t(const std::string &bundleName, bool isDebugFromLocal));
     MOCK_METHOD1(IsAbilityControllerStart, bool(const Want& want));
+    MOCK_METHOD2(GetInsightIntentCallerBundleName, ErrCode(int32_t intentId, std::string &callerBundleName));
+    MOCK_METHOD3(PreRegisterIntentRecord, int32_t(const std::string &bundleName,
+        const std::string &intentName, int32_t &intentId));
+    MOCK_METHOD1(RemoveIntentRecord, int32_t(int32_t intentId));
     MOCK_METHOD3(ExecuteIntent, int32_t(uint64_t key, const sptr<IRemoteObject> &callerToken,
         const InsightIntentExecuteParam &param));
     MOCK_METHOD4(ExecuteUIAbilityForegroundIntentWithSpecifyTokenId,
@@ -497,11 +504,13 @@ public:
         const InsightIntentExecuteResult &result));
     MOCK_METHOD3(GetUIExtensionRootHostInfo, int32_t(const sptr<IRemoteObject> token, UIExtensionHostInfo &hostInfo,
         int32_t userId));
+    MOCK_METHOD2(GetUIExtensionRootHostInfoById, int32_t(int32_t abilityRecordId, UIExtensionHostInfo &hostInfo));
     MOCK_METHOD1(GetAutoStartupStatusForSelf, int32_t(bool &isAutoStartEnabled));
     MOCK_METHOD4(StartAbilityByOEExt, int32_t(const Want&, sptr<IRemoteObject>, int32_t, const std::string&));
     MOCK_METHOD1(StartSelf, int(sptr<IRemoteObject> token));
     MOCK_METHOD3(StartSelfUIAbilityInChildProcess, ErrCode(const Want&, const std::string&, sptr<IRemoteObject>));
-    MOCK_METHOD3(StartAbilityForPrelaunch, int(const Want&, const int32_t, const sptr<IAbilityConnection>&));
+    MOCK_METHOD4(StartAbilityForPrelaunch, int(const Want&, const int32_t, int32_t,
+        const sptr<IAbilityConnection>&));
     MOCK_METHOD2(StartSandboxCloneAbility, int32_t(const Want&, const SandboxCloneParams&));
 
 int32_t GetUserLockedBundleList(int32_t userId, std::unordered_set<std::string> &userLockedBundleList) override
@@ -519,6 +528,7 @@ int32_t GetUserLockedBundleList(int32_t userId, std::unordered_set<std::string> 
         const std::string &));
     MOCK_METHOD4(QuerySkillType, int32_t(const std::string &, const std::string &,
         const std::string &, int32_t &));
+    MOCK_METHOD5(BackToCallerAbilityWithResult, int(const sptr<IRemoteObject> &, int, const Want &, int64_t, bool));
 
     void SanitizeWantParamsForTest(Want &want)
     {

@@ -27,6 +27,7 @@
 #include "dms_util.h"
 #include "display_util.h"
 #include "ffrt.h"
+#include "ffrt_inner.h"
 #include "foreground_app_connection_manager.h"
 #include "global_constant.h"
 #include "hidden_start_observer_manager.h"
@@ -70,9 +71,9 @@ constexpr int DEFAULT_DMS_MISSION_ID = -1;
 constexpr const char* PARAM_SPECIFIED_PROCESS_FLAG = "ohoSpecifiedProcessFlag";
 constexpr const char* DMS_PROCESS_NAME = "distributedsched";
 constexpr const char* DMS_PERSISTENT_ID = "ohos.dms.persistentId";
+constexpr const char* PARAM_DIALOG_SESSION_ID = "ohos.ability.param.sessionId";
 constexpr const char* IS_SHELL_CALL = "isShellCall";
 constexpr const char* SPECIFIED_PROCESS_CALLER_PROCESS = "ohoSpecifiedProcessCallerProcess";
-constexpr const char* PARAM_DIALOG_SESSION_ID = "ohos.ability.param.sessionId";
 constexpr const char* BACKGROUND_DELAY_TIME = "persist.sys.abilityms.backgroundDelayTime";
 constexpr int32_t DEFAULT_BACKGROUND_DELAY_TIME = 6 * 1000 * 1000;
 #ifdef SUPPORT_ASAN
@@ -97,6 +98,70 @@ auto g_deleteLifecycleEventTask = [](const sptr<Token> &token) {
     CHECK_POINTER_LOG(token, "token is nullptr.");
     FreezeUtil::GetInstance().DeleteLifecycleEvent(token->AsObject());
 };
+
+// Shared report core. Every key-carrying activation reports: a re-open inside the
+// same task flow must refresh the server-side keep-alive timer and open counts, so
+// duplicates are NOT deduped here. False reports are prevented upstream: only a
+// genuine caller startAbility carries the task key through the SCB callback (the
+// anti-replay normalization strips the key from replayed/archived wants), and stale
+// entries are cleared on task finish, so reused ids start with clean bookkeeping.
+// Known boundary (tracked as a follow-up): the server caps attributions per task
+// (TASK_MAX_ATTRIBUTIONS_PER_TASK, thousand-scale); once saturated it rejects further
+// registrations and the keep-alive stops refreshing — saturation semantics are pending
+// a product-side ruling, see RegisterManagedProcessInner.
+void ReportTaskAttributionForContext(const std::string &taskId, int32_t callerUid, int32_t callerPid,
+    const UIAbilityRecordPtr &uiAbilityRecord)
+{
+    if (taskId.empty() || uiAbilityRecord == nullptr || uiAbilityRecord->GetPid() <= 0) {
+        return;
+    }
+    int64_t attributionId = 0;
+    int32_t result = DelayedSingleton<AppScheduler>::GetInstance()->AttributeProcessForAbility(
+        taskId, callerUid, callerPid, uiAbilityRecord->GetPid(), attributionId);
+    if (result != ERR_OK) {
+        TAG_LOGI(AAFwkTag::ABILITYMGR, "task attribution dropped, taskId length: %{public}zu, "
+            "result: %{public}d", taskId.size(), result);
+        return;
+    }
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "task attribution reported, taskId: %{public}s, "
+        "attributionId: %{public}" PRId64 ", pid: %{public}d",
+        taskId.c_str(), attributionId, uiAbilityRecord->GetPid());
+    uiAbilityRecord->AddTaskAttribution(taskId, attributionId);
+}
+
+// Warm-start report: self-gated, skipped when the key is absent or the pid is not ready.
+void ReportTaskAttribution(const AbilityRequest &abilityRequest, const UIAbilityRecordPtr &uiAbilityRecord)
+{
+    std::string taskId = abilityRequest.want.GetStringParam(Want::PARAM_RESV_AGENT_TASK_ID);
+    if (taskId.empty() || uiAbilityRecord == nullptr || uiAbilityRecord->GetPid() <= 0) {
+        return;
+    }
+    int32_t callerUid = abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_UID, -1);
+    int32_t callerPid = abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_PID, -1);
+    ReportTaskAttributionForContext(taskId, callerUid, callerPid, uiAbilityRecord);
+}
+
+// Cold-start report: consumes the stashed contexts once the pid is known at attach.
+// Every stashed activation reports once — a task id may carry several stashed
+// contexts (repeated pre-attach starts), matching the warm path semantics.
+void ReportPendingTaskAttribution(const UIAbilityRecordPtr &uiAbilityRecord)
+{
+    if (uiAbilityRecord == nullptr || uiAbilityRecord->GetPid() <= 0 ||
+        uiAbilityRecord->GetPendingTaskAttributions().empty()) {
+        return;
+    }
+    size_t pendingCount = 0;
+    for (const auto &entry : uiAbilityRecord->GetPendingTaskAttributions()) {
+        for (const auto &pending : entry.second) {
+            ReportTaskAttributionForContext(entry.first, pending.callerUid, pending.callerPid,
+                uiAbilityRecord);
+            pendingCount++;
+        }
+    }
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "pending task attributions reported, tasks: %{public}zu, "
+        "activations: %{public}zu", uiAbilityRecord->GetPendingTaskAttributions().size(), pendingCount);
+    uiAbilityRecord->ClearPendingTaskAttributions();
+}
 }
 
 UIAbilityLifecycleManager::UIAbilityLifecycleManager(int32_t userId): userId_(userId) {}
@@ -271,6 +336,13 @@ int UIAbilityLifecycleManager::StartUIAbility(AbilityRequest &abilityRequest, sp
 
     auto uiAbilityRecord = GenerateAbilityRecord(abilityRequest, sessionInfo, isColdStart);
     CHECK_POINTER_AND_RETURN(uiAbilityRecord, ERR_INVALID_VALUE);
+    // Cold start: stash the context and report it at ability-thread attach (pid ready).
+    if (isColdStart && abilityRequest.want.HasParameter(Want::PARAM_RESV_AGENT_TASK_ID)) {
+        uiAbilityRecord->AddPendingTaskAttribution(
+            abilityRequest.want.GetStringParam(Want::PARAM_RESV_AGENT_TASK_ID),
+            abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_UID, -1),
+            abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_PID, -1));
+    }
     if (!isColdStart && shouldReturnPid && uiAbilityRecord->GetPid() > 0) {
         DelayedSingleton<AppScheduler>::GetInstance()->NotifyLoadAbilityFinished(
             abilityRequest.processOptions->callingPid, uiAbilityRecord->GetPid(),
@@ -293,14 +365,15 @@ int UIAbilityLifecycleManager::StartUIAbility(AbilityRequest &abilityRequest, sp
         ProcessColdStartBranch(abilityRequest, sessionInfo, uiAbilityRecord, isColdStart)) {
         return ERR_OK;
     }
-    auto scenarios = static_cast<uint32_t>(uiAbilityRecord->GetOnNewWantSkipScenarios()) &
-        static_cast<uint32_t>(sessionInfo->scenarios);
+    bool skipNewWant = sessionInfo->scenarios == ServerConstant::SCENARIO_BACK_TO_CALLER_APP_WITH_RESULT ||
+        (static_cast<uint32_t>(uiAbilityRecord->GetOnNewWantSkipScenarios()) &
+        static_cast<uint32_t>(sessionInfo->scenarios)) != 0;
     if (!uiAbilityRecord->CheckStartPendingState(sessionInfo->requestId)) {
         TAG_LOGI(AAFwkTag::ABILITYMGR, "pending state dropped START: %{public}d, %{public}d",
             static_cast<int32_t>(uiAbilityRecord->GetPendingState()), sessionInfo->requestId);
         uiAbilityRecord->SetPendingState(AbilityState::FOREGROUND);
         uiAbilityRecord->lifeCycleStateInfo_.sceneFlagBak = params.sceneFlag;
-        if (scenarios == 0 && sessionInfo->isNewWant) {
+        if (!skipNewWant && sessionInfo->isNewWant) {
             uiAbilityRecord->SetLastWant(std::make_shared<Want>(abilityRequest.want));
         }
         return ERR_OK;
@@ -308,7 +381,7 @@ int UIAbilityLifecycleManager::StartUIAbility(AbilityRequest &abilityRequest, sp
         TAG_LOGD(AAFwkTag::ABILITYMGR, "pending state is not FOREGROUND or BACKGROUND.");
         uiAbilityRecord->SetPendingState(AbilityState::FOREGROUND);
     }
-    if (!isColdStart && scenarios == 0) {
+    if (!isColdStart && !skipNewWant) {
         uiAbilityRecord->SetIsNewWant(sessionInfo->isNewWant);
         if (sessionInfo->isNewWant) {
             uiAbilityRecord->SetWant(abilityRequest.want);
@@ -410,6 +483,11 @@ UIAbilityRecordPtr UIAbilityLifecycleManager::HandleAbilityRecordReused(
         // Report game prelaunch user click event to RSS.
         ResSchedUtil::GetInstance().ReportGameClickToRSS(
             uiAbilityRecord->GetBundleName(), uiAbilityRecord->GetPid(), uiAbilityRecord->GetUid());
+        // The prelaunched game is started to the foreground display again.
+        IN_PROCESS_CALL_WITHOUT_RET(DelayedSingleton<AppScheduler>::GetInstance()->NotifyGamePrelaunchForeground(
+            uiAbilityRecord->GetToken()));
+        // Cancel the pending extend delayed task before clearing the prelaunch flag.
+        CleanupExtendTask(uiAbilityRecord->GetRecordId());
         // Clear the game SA prelaunch flag in AbilityRecord and AppRecord when reusing AbilityRecord.
         uiAbilityRecord->SetGameSAPreLaunch(false);
         int32_t ret = IN_PROCESS_CALL(DelayedSingleton<AppScheduler>::GetInstance()->SetGameSAPrelaunch(
@@ -420,6 +498,17 @@ UIAbilityRecordPtr UIAbilityLifecycleManager::HandleAbilityRecordReused(
         }
     }
     abilityRequest.want.RemoveParam(Want::PARAMS_REAL_CALLER_KEY);
+
+    // Warm reuse never reaches the appmgr load hook, so report here;
+    // pre-attach reuses stash into the pending map instead.
+    if (uiAbilityRecord->GetPid() > 0) {
+        ReportTaskAttribution(abilityRequest, uiAbilityRecord);
+    } else if (abilityRequest.want.HasParameter(Want::PARAM_RESV_AGENT_TASK_ID)) {
+        uiAbilityRecord->AddPendingTaskAttribution(
+            abilityRequest.want.GetStringParam(Want::PARAM_RESV_AGENT_TASK_ID),
+            abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_UID, -1),
+            abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_PID, -1));
+    }
 
     if (sessionInfo.requestId != 0 || sessionInfo.scbRequestId != 0) {
         if (sessionInfo.requestId != 0) {
@@ -472,6 +561,15 @@ UIAbilityRecordPtr UIAbilityLifecycleManager::GenerateAbilityRecord(AbilityReque
             uiAbilityRecord->SetInstanceKey(sessionInfo->instanceKey);
             uiAbilityRecord->SetSessionInfo(sessionInfo);
             uiAbilityRecord->SetPendingState(AbilityState::FOREGROUND);
+            // Retargeted start: report now if pid is ready, else stash for attach.
+            if (uiAbilityRecord->GetPid() > 0) {
+                ReportTaskAttribution(abilityRequest, uiAbilityRecord);
+            } else if (abilityRequest.want.HasParameter(Want::PARAM_RESV_AGENT_TASK_ID)) {
+                uiAbilityRecord->AddPendingTaskAttribution(
+                    abilityRequest.want.GetStringParam(Want::PARAM_RESV_AGENT_TASK_ID),
+                    abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_UID, -1),
+                    abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_PID, -1));
+            }
             return uiAbilityRecord;
         }
         isColdStart = true;
@@ -498,7 +596,7 @@ UIAbilityRecordPtr UIAbilityLifecycleManager::GenerateAbilityRecord(AbilityReque
 UIAbilityRecordPtr UIAbilityLifecycleManager::FindRecordFromTmpMap(
     const AbilityRequest &abilityRequest)
 {
-    int32_t appIndex = abilityRequest.abilityInfo.applicationInfo.appIndex;
+    int32_t appIndex = 0;
     if (abilityRequest.want.HasParameter(ServerConstant::DLP_INDEX)) {
         appIndex = abilityRequest.want.GetIntParam(ServerConstant::DLP_INDEX, 0);
     } else {
@@ -593,17 +691,18 @@ int UIAbilityLifecycleManager::AttachAbilityThread(const sptr<IAbilityScheduler>
     const sptr<IRemoteObject> &token)
 {
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
-    if (!IsContainsAbility(token)) {
-        TAG_LOGW(AAFwkTag::ABILITYMGR, "Not in running list");
-        return ERR_INVALID_VALUE;
-    }
+    CHECK_TRUE_RETURN_RET(!IsContainsAbility(token), ERR_INVALID_VALUE, "Not in running list");
     auto abilityRecord = std::static_pointer_cast<UIAbilityRecord>(Token::GetAbilityRecordByToken(token));
     CHECK_POINTER_AND_RETURN(abilityRecord, ERR_INVALID_VALUE);
     abilityRecord->SetPid(IPCSkeleton::GetCallingPid());
     int32_t processAttachResult = DoProcessAttachment(abilityRecord);
 
     std::lock_guard<ffrt::mutex> guard(sessionLock_);
+    // Re-check under sessionLock_ to close the TOCTOU window of IsContainsAbility.
+    CHECK_TRUE_RETURN_RET(!IsContainsAbilityInner(token), ERR_INVALID_VALUE, "Check not in running list");
     TAG_LOGI(AAFwkTag::ABILITYMGR, "lifecycle name: %{public}s", abilityRecord->GetAbilityInfo().name.c_str());
+    // Report the stashed cold-start attribution now that the pid is set.
+    ReportPendingTaskAttribution(abilityRecord);
     SyncLoadExitReasonTask(abilityRecord->GetRecordId());
     abilityRecord->EvaluateRecoveryLaunchReason();
 
@@ -673,7 +772,7 @@ void UIAbilityLifecycleManager::OnAbilityRequestDone(const sptr<IRemoteObject> &
     AppAbilityState abilityState = DelayedSingleton<AppScheduler>::GetInstance()->ConvertToAppAbilityState(state);
     if (abilityState == AppAbilityState::ABILITY_STATE_FOREGROUND) {
         std::lock_guard<ffrt::mutex> guard(sessionLock_);
-        auto abilityRecord = GetAbilityRecordByToken(token);
+        auto abilityRecord = GetAbilityRecordByTokenLocked(token);
         CHECK_POINTER(abilityRecord);
         TAG_LOGI(AAFwkTag::ABILITYMGR, "Ability is %{public}s/%{public}s, start to foreground.",
             abilityRecord->GetInfoBundleName().c_str(),
@@ -692,7 +791,7 @@ int UIAbilityLifecycleManager::AbilityTransactionDone(const sptr<IRemoteObject> 
     TAG_LOGD(AAFwkTag::ABILITYMGR, "AbilityTransactionDone, state: %{public}s.", abilityState.c_str());
 
     std::lock_guard<ffrt::mutex> guard(sessionLock_);
-    auto abilityRecord = GetAbilityRecordByToken(token);
+    auto abilityRecord = GetAbilityRecordByTokenLocked(token);
     CHECK_POINTER_AND_RETURN(abilityRecord, ERR_INVALID_VALUE);
     if (state == AbilityLifeCycleState::ABILITY_STATE_FOREGROUND_NEW &&
         abilityRecord->IsPreloadStart() && !abilityRecord->IsPreloaded()) {
@@ -717,7 +816,7 @@ int UIAbilityLifecycleManager::AbilityWindowConfigTransactionDone(const sptr<IRe
     const WindowConfig &windowConfig)
 {
     std::lock_guard<ffrt::mutex> guard(sessionLock_);
-    auto abilityRecord = GetAbilityRecordByToken(token);
+    auto abilityRecord = GetAbilityRecordByTokenLocked(token);
     CHECK_POINTER_AND_RETURN(abilityRecord, ERR_INVALID_VALUE);
     abilityRecord->SaveAbilityWindowConfig(windowConfig);
     return ERR_OK;
@@ -765,7 +864,7 @@ bool UIAbilityLifecycleManager::GetAbilitySessionInfo(int32_t requestId, Ability
     std::lock_guard<ffrt::mutex> guard(abilitySessionInfoMapLock_);
     auto it = abilitySessionInfoMap_.find(requestId);
     if (it == abilitySessionInfoMap_.end()) {
-        TAG_LOGW(AAFwkTag::ABILITYMGR, "GetAbilitySessionInfo not found requestId=%{public}d", requestId);
+        TAG_LOGW(AAFwkTag::ABILITYMGR, "sess not found,reqId=%{public}d", requestId);
         return false;
     }
     info = it->second;
@@ -796,6 +895,9 @@ void UIAbilityLifecycleManager::CacheAbilitySessionInfo(sptr<SessionInfo> &sessi
     AbilitySessionInfo info;
     info.specifyTokenId = abilityRequest.specifyTokenId;
     UpdateCallerInfoUtil::GetInstance().CacheCallerInfoFromWant(abilityRequest.want, info);
+    // Stash for the SCB callback: StartUIAbilityBySCBDefault restores the caller
+    // info and the task key from this cache (window-returned values are not consumed);
+    // a callback with no stash does not consume the task key either.
     if (abilityRequest.isWebSandBoxClone) {
         sessionInfo->want.SetParam(AbilityRuntime::ServerConstant::DLP_INDEX,
             abilityRequest.abilityInfo.applicationInfo.appIndex);
@@ -1101,7 +1203,7 @@ int32_t UIAbilityLifecycleManager::BatchNotifySCBPendingActivations(const Abilit
                 AbilityWindowConfiguration::MULTI_WINDOW_DISPLAY_UNDEFINED));
     }
 
-    auto callerAbilityRecord = GetAbilityRecordByToken(abilitiesRequest.callerToken);
+    auto callerAbilityRecord = GetAbilityRecordByTokenLocked(abilitiesRequest.callerToken);
     if (callerAbilityRecord == nullptr || callerAbilityRecord->GetRestartAppFlag()) {
         auto tmpSceneSession = iface_cast<Rosen::ISession>(GetRootSceneSession());
         if (tmpSceneSession == nullptr) {
@@ -1361,6 +1463,7 @@ int32_t UIAbilityLifecycleManager::NotifyCancelGamePreLaunch(const sptr<IRemoteO
         TAG_LOGE(AAFwkTag::ABILITYMGR, "Ability is not a game SA prelaunch");
         return ERR_NOT_GAME_PRELOAD_STATE;
     }
+    CleanupExtendTask(abilityRecord->GetRecordId());
     // Kill the process
     auto pid = abilityRecord->GetPid();
     std::vector<pid_t> pids = { pid };
@@ -1396,8 +1499,56 @@ int32_t UIAbilityLifecycleManager::NotifyCompleteGamePreLaunch(const sptr<IRemot
         return ERR_NOT_GAME_PRELOAD_STATE;
     }
 
+    CleanupExtendTask(abilityRecord->GetRecordId());
+
     // Clear the game SA prelaunch flag in AbilityRecord and AppRecord
     abilityRecord->SetGameSAPreLaunch(false);
+
+    int32_t ret = IN_PROCESS_CALL(DelayedSingleton<AppScheduler>::GetInstance()->SetGameSAPrelaunch(callerToken,
+        false));
+    if (ret != ERR_OK) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "Failed to SetGameSAPrelaunch, ret=%{public}d", ret);
+        return ret;
+    }
+    // Notification SCB goes to the background
+    int32_t notifyScbBackgroundReason = static_cast<int32_t>(NotifyScbBackgroundReason::GAME_PRELAUNCH_BACKGROUND);
+    ret = NotifySCBToMinimizeUIAbility(callerToken, true, notifyScbBackgroundReason);
+    return ret;
+}
+
+int32_t UIAbilityLifecycleManager::NotifyCompleteGamePreLaunchByPid(int32_t pid)
+{
+    HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    TAG_LOGD(AAFwkTag::ABILITYMGR, "Call NotifyCompleteGamePreLaunchByPid: %{public}d", pid);
+    UIAbilityRecordPtr prelaunchRecord = nullptr;
+    {
+        std::lock_guard<ffrt::mutex> guard(sessionLock_);
+        for (const auto &[persistentId, record] : sessionAbilityMap_) {
+            if (record == nullptr || record->GetPid() != pid) {
+                continue;
+            }
+            if (record->IsGameSAPreLaunch()) {
+                prelaunchRecord = record;
+                break;
+            }
+        }
+    }
+ 
+    if (prelaunchRecord == nullptr) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "Not found game SA prelaunch by pid: %{public}d", pid);
+        return ERR_NOT_GAME_PRELOAD_STATE;
+    }
+ 
+    auto callerToken = prelaunchRecord->GetToken();
+    if (callerToken == nullptr) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "ability record token is null");
+        return ERR_INVALID_VALUE;
+    }
+ 
+    CleanupExtendTask(prelaunchRecord->GetRecordId());
+
+    // Clear the game SA prelaunch flag in AbilityRecord and AppRecord
+    prelaunchRecord->SetGameSAPreLaunch(false);
 
     int32_t ret = IN_PROCESS_CALL(DelayedSingleton<AppScheduler>::GetInstance()->SetGameSAPrelaunch(callerToken,
         false));
@@ -1445,7 +1596,10 @@ void UIAbilityLifecycleManager::CompleteForegroundSuccess(const UIAbilityRecordP
                 selfObj->NotifyCompleteGamePreLaunch(abilityRecordObj->GetToken());
             }
         };
-        ffrt::submit(task, ffrt::task_attr().delay(gamePreLaunchCompleteTime_));
+        CleanupExtendTask(abilityRecord->GetRecordId());
+        auto handle = ffrt::submit_h(std::move(task), {}, {}, ffrt::task_attr().delay(gamePreLaunchCompleteTime_));
+        std::lock_guard<ffrt::mutex> lock(extendTaskMutex_);
+        extendTaskMap_[abilityRecord->GetRecordId()] = std::move(handle);
     }
 
     abilityRecord->SetShouldUpdateWant(true);
@@ -1516,6 +1670,14 @@ void UIAbilityLifecycleManager::HandleForegroundFailed(const UIAbilityRecordPtr 
 UIAbilityRecordPtr UIAbilityLifecycleManager::GetAbilityRecordByToken(const sptr<IRemoteObject> &token)
     const
 {
+    std::lock_guard<ffrt::mutex> guard(sessionLock_);
+    return GetAbilityRecordByTokenLocked(token);
+}
+
+// Caller must hold sessionLock_.
+UIAbilityRecordPtr UIAbilityLifecycleManager::GetAbilityRecordByTokenLocked(const sptr<IRemoteObject> &token)
+    const
+{
     if (token == nullptr) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "null");
         return nullptr;
@@ -1549,7 +1711,7 @@ void UIAbilityLifecycleManager::CompleteFirstFrameDrawing(const sptr<IRemoteObje
         TAG_LOGW(AAFwkTag::ABILITYMGR, "Not in running list");
         return;
     }
-    auto abilityRecord = GetAbilityRecordByToken(token);
+    auto abilityRecord = GetAbilityRecordByTokenLocked(token);
     CHECK_POINTER(abilityRecord);
     if (abilityRecord->IsCompleteFirstFrameDrawing()) {
         TAG_LOGD(AAFwkTag::ABILITYMGR, "First frame drawing has completed.");
@@ -1587,11 +1749,69 @@ int32_t UIAbilityLifecycleManager::SetGamePreLaunchCompleteTime(int64_t complete
     return ERR_OK;
 }
 
+int32_t UIAbilityLifecycleManager::ExtendGamePreLaunchTimeout(int32_t pid, int64_t extendTime)
+{
+    HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "ExtendGamePreLaunchTimeout called, pid: %{public}d, extendTime: %{public}" PRId64,
+        pid, extendTime);
+    std::shared_ptr<UIAbilityRecord> targetAbilityRecord;
+    {
+        std::lock_guard<ffrt::mutex> guard(sessionLock_);
+        for (auto &item : sessionAbilityMap_) {
+            if (item.second != nullptr && item.second->IsGameSAPreLaunch() && item.second->GetPid() == pid) {
+                targetAbilityRecord = item.second;
+                break;
+            }
+        }
+    }
+    if (targetAbilityRecord == nullptr) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "no game SA prelaunch ability found");
+        return ERR_NOT_GAME_PRELOAD_STATE;
+    }
+
+    auto abilityRecordId = targetAbilityRecord->GetRecordId();
+    std::weak_ptr<UIAbilityRecord> weakAbilityRecord(targetAbilityRecord);
+    auto task = [self = weak_from_this(), weakAbilityRecord]() {
+        auto selfObj = self.lock();
+        auto abilityRecordObj = weakAbilityRecord.lock();
+        if (selfObj == nullptr || abilityRecordObj == nullptr) {
+            TAG_LOGW(AAFwkTag::ABILITYMGR, "UIAbilityLifecycleManager or abilityRecord invalid");
+            return;
+        }
+        if (abilityRecordObj->IsGameSAPreLaunch()) {
+            TAG_LOGI(AAFwkTag::ABILITYMGR, "Execute NotifyCompleteGamePreLaunch for game SA prelaunch (extend)");
+            selfObj->NotifyCompleteGamePreLaunch(abilityRecordObj->GetToken());
+        }
+    };
+    CleanupExtendTask(abilityRecordId);
+    auto handle = ffrt::submit_h(std::move(task), {}, {}, ffrt::task_attr().delay(extendTime));
+    std::lock_guard<ffrt::mutex> lock(extendTaskMutex_);
+    extendTaskMap_[abilityRecordId] = std::move(handle);
+    return ERR_OK;
+}
+
+void UIAbilityLifecycleManager::CleanupExtendTask(int32_t abilityRecordId)
+{
+    std::lock_guard<ffrt::mutex> lock(extendTaskMutex_);
+    auto it = extendTaskMap_.find(abilityRecordId);
+    if (it != extendTaskMap_.end()) {
+        auto ret = ffrt::skip(it->second);
+        if (ret != 0) {
+            TAG_LOGW(AAFwkTag::ABILITYMGR, "CleanupExtendTask skip failed, ret=%{public}d, abilityRecordId=%{public}d",
+                ret, abilityRecordId);
+        }
+        extendTaskMap_.erase(it);
+    }
+}
+
 void UIAbilityLifecycleManager::EraseAbilityRecord(const UIAbilityRecordPtr &abilityRecord)
 {
     if (abilityRecord == nullptr) {
         return;
     }
+
+    // Clean up any pending extend delayed task as a safety net.
+    CleanupExtendTask(abilityRecord->GetRecordId());
 
     for (auto iter = sessionAbilityMap_.begin(); iter != sessionAbilityMap_.end(); iter++) {
         if (iter->second != nullptr && iter->second->GetToken() && abilityRecord->GetToken() &&
@@ -1696,7 +1916,7 @@ int UIAbilityLifecycleManager::MinimizeUIAbility(const UIAbilityRecordPtr &abili
         TAG_LOGE(AAFwkTag::ABILITYMGR, "null ability record");
         return ERR_INVALID_VALUE;
     }
-    TAG_LOGI(AAFwkTag::ABILITYMGR, "infoName:%{public}s, backgroundReason:%{public}d",
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "infoName:%{public}s,bgReason:%{public}d",
         abilityRecord->GetAbilityInfo().name.c_str(), backgroundReason);
     abilityRecord->SetMinimizeReason(fromUser);
     abilityRecord->SetSceneFlag(sceneFlag);
@@ -1919,6 +2139,16 @@ int UIAbilityLifecycleManager::CallAbilityLocked(const AbilityRequest &abilityRe
     uiAbilityRecord->SetLaunchReason(LaunchReason::LAUNCHREASON_CALL);
     uiAbilityRecord->SetPromotePriority(abilityRequest.promotePriority);
     (void)uiAbilityRecord->PromotePriority();
+    // ByCall: report immediately on reuse (pid ready); a cold-created record stashes
+    // the context for the attach-time report instead of dropping it.
+    if (uiAbilityRecord->GetPid() > 0) {
+        ReportTaskAttribution(abilityRequest, uiAbilityRecord);
+    } else if (abilityRequest.want.HasParameter(Want::PARAM_RESV_AGENT_TASK_ID)) {
+        uiAbilityRecord->AddPendingTaskAttribution(
+            abilityRequest.want.GetStringParam(Want::PARAM_RESV_AGENT_TASK_ID),
+            abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_UID, -1),
+            abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_PID, -1));
+    }
 
 #ifdef SUPPORT_UPMS
     if (InsightIntentExecuteParam::IsInsightIntentExecute(abilityRequest.want)) {
@@ -2170,7 +2400,7 @@ int UIAbilityLifecycleManager::NotifySCBPendingActivation(sptr<SessionInfo> &ses
         TAG_LOGD(AAFwkTag::ABILITYMGR, "isTargetPlugin:%{public}d, callerBundleName:%{public}s ",
             sessionInfo->isTargetPlugin, sessionInfo->hostBundleName.c_str());
     }
-    auto abilityRecord = GetAbilityRecordByToken(abilityRequest.callerToken);
+    auto abilityRecord = GetAbilityRecordByTokenLocked(abilityRequest.callerToken);
     if (abilityRecord != nullptr && !abilityRecord->GetRestartAppFlag()) {
         auto callerSessionInfo = abilityRecord->GetSessionInfo();
         CHECK_POINTER_AND_RETURN(callerSessionInfo, ERR_INVALID_VALUE);
@@ -2445,7 +2675,7 @@ void UIAbilityLifecycleManager::CompleteBackground(const UIAbilityRecordPtr &abi
 }
 
 int32_t UIAbilityLifecycleManager::BackToCallerAbilityWithResult(std::shared_ptr<AbilityRecord> abilityRecord,
-    int resultCode, const Want *resultWant, int64_t callerRequestCode)
+    int resultCode, const Want &resultWant, int64_t callerRequestCode, bool isBackToCallerApp)
 {
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
     std::lock_guard<ffrt::mutex> guard(sessionLock_);
@@ -2465,7 +2695,7 @@ int32_t UIAbilityLifecycleManager::BackToCallerAbilityWithResult(std::shared_ptr
         TAG_LOGE(AAFwkTag::ABILITYMGR, "caller not exist");
         return ERR_CALLER_NOT_EXISTS;
     }
-    auto abilityResult = std::make_shared<AbilityResult>(requestInfo.requestCode, resultCode, *resultWant);
+    auto abilityResult = std::make_shared<AbilityResult>(requestInfo.requestCode, resultCode, resultWant);
     callerAbilityRecord->SendResultByBackToCaller(abilityResult);
     abilityRecord->RemoveCallerRequestCode(callerAbilityRecord, requestInfo.requestCode);
     if (!requestInfo.backFlag) {
@@ -2490,6 +2720,9 @@ int32_t UIAbilityLifecycleManager::BackToCallerAbilityWithResult(std::shared_ptr
         UIExtensionWrapper::IsUIExtension(callerAbilityRecord->GetAbilityInfo().extensionAbilityType)) {
         TAG_LOGI(AAFwkTag::ABILITYMGR, "caller uiExtension");
         callerAbilityRecord = callerAbilityRecord->GetCallerRecord();
+    }
+    if (isBackToCallerApp) {
+        return BackToCallerAppWithResultLocked(abilityRecord->GetSessionInfo(), callerAbilityRecord);
     }
     return BackToCallerAbilityWithResultLocked(abilityRecord->GetSessionInfo(), callerAbilityRecord);
 }
@@ -2531,6 +2764,39 @@ int32_t UIAbilityLifecycleManager::BackToCallerAbilityWithResultLocked(sptr<Sess
             AbilityWindowConfiguration::MULTI_WINDOW_DISPLAY_UNDEFINED));
     auto ret = static_cast<int>(currentSession->PendingSessionActivation(newSessionInfo));
     return ret;
+}
+
+int32_t UIAbilityLifecycleManager::BackToCallerAppWithResultLocked(sptr<SessionInfo> currentSessionInfo,
+    std::shared_ptr<AbilityRecord> callerAbilityRecord)
+{
+    CHECK_POINTER_AND_RETURN(currentSessionInfo, ERR_INVALID_VALUE);
+    CHECK_POINTER_AND_RETURN(currentSessionInfo->sessionToken, ERR_INVALID_VALUE);
+    CHECK_POINTER_AND_RETURN(callerAbilityRecord, ERR_INVALID_VALUE);
+
+    auto callerSessionInfo = callerAbilityRecord->GetSessionInfo();
+    CHECK_POINTER_AND_RETURN(callerSessionInfo, ERR_INVALID_VALUE);
+    CHECK_POINTER_AND_RETURN(callerSessionInfo->sessionToken, ERR_INVALID_VALUE);
+    sptr<SessionInfo> newSessionInfo = sptr<SessionInfo>::MakeSptr();
+    newSessionInfo->want.SetElement(callerSessionInfo->want.GetElement());
+    auto appIndex = callerAbilityRecord->GetAppIndex();
+    if (AbilityRuntime::GlobalConstant::IsDlpIndex(appIndex)) {
+        newSessionInfo->want.SetParam(ServerConstant::DLP_INDEX, appIndex);
+    } else {
+        newSessionInfo->want.SetParam(Want::PARAM_APP_CLONE_INDEX_KEY, appIndex);
+    }
+    newSessionInfo->persistentId = callerSessionInfo->persistentId;
+    newSessionInfo->identityToken = callerSessionInfo->identityToken;
+    newSessionInfo->requestId = RequestIdUtil::GetRequestId();
+
+    auto currentSession = iface_cast<Rosen::ISession>(currentSessionInfo->sessionToken);
+    CHECK_POINTER_AND_RETURN(currentSession, ERR_INVALID_VALUE);
+    newSessionInfo->isBackTransition = true;
+    newSessionInfo->want.SetParam(ServerConstant::IS_CALL_BY_SCB, false);
+    newSessionInfo->scenarios = ServerConstant::SCENARIO_BACK_TO_CALLER_APP_WITH_RESULT;
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "scb call, backToCaller, windowMode:%{public}d",
+        newSessionInfo->want.GetIntParam(Want::PARAM_RESV_WINDOW_MODE,
+            AbilityWindowConfiguration::MULTI_WINDOW_DISPLAY_UNDEFINED));
+    return static_cast<int32_t>(currentSession->PendingSessionActivation(newSessionInfo));
 }
 
 int UIAbilityLifecycleManager::CloseUIAbility(const UIAbilityRecordPtr &abilityRecord,
@@ -2654,6 +2920,9 @@ void UIAbilityLifecycleManager::CompleteTerminate(const UIAbilityRecordPtr &abil
         return;
     }
 
+    // Clean up any pending extend delayed task as a safety net.
+    CleanupExtendTask(abilityRecord->GetRecordId());
+
     // If this is a plugin ability, remove it from host's plugin list
     abilityRecord->PluginCompleteTerminate();
 
@@ -2773,7 +3042,12 @@ bool UIAbilityLifecycleManager::CheckProperties(const UIAbilityRecordPtr &abilit
 {
     CHECK_POINTER_RETURN_BOOL(abilityRecord);
     const auto& abilityInfo = abilityRecord->GetAbilityInfo();
-    int32_t appIndex = abilityRequest.abilityInfo.applicationInfo.appIndex;
+    int32_t appIndex = 0;
+    if (abilityRequest.want.HasParameter(ServerConstant::DLP_INDEX)) {
+        appIndex = abilityRequest.want.GetIntParam(ServerConstant::DLP_INDEX, 0);
+    } else {
+        appIndex = abilityRequest.abilityInfo.applicationInfo.appIndex;
+    }
     auto instanceKey = abilityRequest.want.GetStringParam(Want::APP_INSTANCE_KEY);
     return abilityInfo.launchMode == launchMode && abilityRequest.abilityInfo.name == abilityInfo.name &&
         abilityRequest.abilityInfo.bundleName == abilityInfo.bundleName &&
@@ -2840,11 +3114,6 @@ void UIAbilityLifecycleManager::OnTimeOut(uint32_t msgId, int64_t abilityRecordI
 void UIAbilityLifecycleManager::SetRootSceneSession(const sptr<IRemoteObject> &rootSceneSession)
 {
     TAG_LOGI(AAFwkTag::ABILITYMGR, "SetRootSceneSession begin");
-    auto tmpSceneSession = iface_cast<Rosen::ISession>(rootSceneSession);
-    if (tmpSceneSession == nullptr) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "rootSceneSession invalid");
-        return;
-    }
     std::lock_guard guard(rootSceneSessionLock_);
     rootSceneSession_ = rootSceneSession;
     TAG_LOGI(AAFwkTag::ABILITYMGR, "SetRootSceneSession end");
@@ -2964,12 +3233,14 @@ void UIAbilityLifecycleManager::OnAbilityDied(UIAbilityRecordPtr abilityRecord)
 {
     TAG_LOGD(AAFwkTag::ABILITYMGR, "call OnAbilityDied");
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    NotifyStackRecoverFromDied(abilityRecord);
     CancelPrepareTerminate(abilityRecord);
     std::lock_guard<ffrt::mutex> guard(sessionLock_);
     if (abilityRecord == nullptr) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "null ability record");
         return;
     }
+    CleanupExtendTask(abilityRecord->GetRecordId());
     auto handler = DelayedSingleton<AbilityManagerService>::GetInstance()->GetEventHandler();
     CHECK_POINTER_LOG(handler, "Fail to get AbilityEventHandler.");
     if (abilityRecord->GetAbilityState() == AbilityState::INITIAL) {
@@ -3005,6 +3276,94 @@ void UIAbilityLifecycleManager::OnAbilityDied(UIAbilityRecordPtr abilityRecord)
     }
     DelayedSingleton<AppScheduler>::GetInstance()->AttachTimeOut(abilityRecord->GetToken());
     DispatchTerminate(abilityRecord);
+}
+
+void UIAbilityLifecycleManager::NotifyStackRecoverFromDied(const UIAbilityRecordPtr &abilityRecord)
+{
+    CHECK_POINTER(abilityRecord);
+    auto sessionInfo = abilityRecord->GetSessionInfo();
+    auto persistentId = sessionInfo ? sessionInfo->persistentId : -1;
+    if (persistentId <= 0) {
+        TAG_LOGW(AAFwkTag::ABILITYMGR, "invalid sessionInfo, pid:%{public}d", abilityRecord->GetPid());
+        return;
+    }
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "NotifyStackRecoverFromDied, persistentId:%{public}d ", persistentId);
+    const auto &abilityInfo = abilityRecord->GetAbilityInfo();
+    std::string abilityName = abilityInfo.name;
+    if (abilityInfo.launchMode == AppExecFwk::LaunchMode::STANDARD) {
+        abilityName += std::to_string(persistentId);
+    }
+    // Query the exit reason recorded by the kill entry before the kill. Use cleanFlag = false
+    // to avoid consuming the record, which is still needed by SetLastExitReason on next launch.
+    ExitReason exitReason;
+    bool isSetReason = false;
+    AppExecFwk::RunningProcessInfo processInfo;
+    int64_t timeStamp = 0;
+    bool withKillMsg = false;
+    auto ret = DelayedSingleton<AbilityRuntime::AppExitReasonDataManager>::GetInstance()->GetAppExitReason(
+        abilityInfo.bundleName, abilityInfo.applicationInfo.accessTokenId, abilityName, isSetReason, exitReason,
+        processInfo, timeStamp, withKillMsg, false);
+    if (ret != ERR_OK) {
+        TAG_LOGW(AAFwkTag::ABILITYMGR, "GetAppExitReason failed, ret:%{public}d", ret);
+        return;
+    }
+    if (!isSetReason || (exitReason.reason != Reason::REASON_RESOURCE_CONTROL &&
+        exitReason.reason != Reason::REASON_PERFORMANCE_CONTROL)) {
+        TAG_LOGI(AAFwkTag::ABILITYMGR, "isSetReason:%{public}d reason:%{public}d",
+            isSetReason, static_cast<int32_t>(exitReason.reason));
+        return;
+    }
+    bool hasRecoverInfo = false;
+    ret = DelayedSingleton<AbilityRuntime::AppExitReasonDataManager>::GetInstance()->GetAbilityRecoverInfo(
+        abilityInfo.applicationInfo.accessTokenId, abilityInfo.moduleName, abilityName, hasRecoverInfo);
+    if (ret != ERR_OK || !hasRecoverInfo) {
+        TAG_LOGI(AAFwkTag::ABILITYMGR, "no recover info, ret:%{public}d", ret);
+        return;
+    }
+    auto sceneSessionManager = Rosen::SessionManagerLite::GetInstance(userId_).GetSceneSessionManagerLiteProxy();
+    if (sceneSessionManager == nullptr) {
+        TAG_LOGW(AAFwkTag::ABILITYMGR, "sceneSessionManager null, userId: %{public}d", userId_);
+        return;
+    }
+    auto err = sceneSessionManager->NotifyStackRecoverFromAMS(persistentId, true);
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "persistentId: %{public}d ability: %{public}s err: %{public}d",
+        persistentId, abilityName.c_str(), static_cast<int32_t>(err));
+}
+
+void UIAbilityLifecycleManager::HandleAppDataCleared(const std::string &bundleName, uint32_t accessTokenId)
+{
+    // Read the session ids from the recover info record before removing it: the record
+    // existence itself is the notification gate, so no tracking state is needed.
+    std::vector<int32_t> sessionIds;
+    auto ret = DelayedSingleton<AbilityRuntime::AppExitReasonDataManager>::GetInstance()->
+        GetRecoverSessionIdsByTokenId(accessTokenId, sessionIds);
+    if (ret != ERR_OK || sessionIds.empty()) {
+        TAG_LOGI(AAFwkTag::ABILITYMGR, "no recover info, ret:%{public}d bundleName:%{public}s",
+            ret, bundleName.c_str());
+    } else {
+        auto sceneSessionManager = Rosen::SessionManagerLite::GetInstance(
+            userId_).GetSceneSessionManagerLiteProxy();
+        if (sceneSessionManager == nullptr) {
+            TAG_LOGW(AAFwkTag::ABILITYMGR, "sceneSessionManager is nullptr, bundleName:%{public}s",
+                bundleName.c_str());
+        } else {
+            for (auto sessionId : sessionIds) {
+                // Clear the stack recovery flag of the sessions whose snapshot was enabled,
+                // so the next launch does not show a stale snapshot while data is cleared.
+                auto err = sceneSessionManager->NotifyStackRecoverFromAMS(sessionId, false);
+                TAG_LOGI(AAFwkTag::ABILITYMGR,
+                    "notify stack recover cleared, sessionId:%{public}d err:%{public}d",
+                    sessionId, static_cast<int32_t>(err));
+            }
+        }
+    }
+    // Remove the recover info (with the session id entries) and the exit reason records,
+    // so no stale mark is left after the application data is cleared.
+    (void)DelayedSingleton<AbilityRuntime::AppExitReasonDataManager>::GetInstance()->
+        DeleteAllRecoverInfoByTokenId(accessTokenId);
+    (void)DelayedSingleton<AbilityRuntime::AppExitReasonDataManager>::GetInstance()->
+        DeleteAppExitReason(bundleName, accessTokenId);
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "handle app data cleared, bundleName:%{public}s", bundleName.c_str());
 }
 
 void UIAbilityLifecycleManager::OnAcceptWantResponse(const AAFwk::Want &want, const std::string &flag,
@@ -3059,7 +3418,7 @@ void UIAbilityLifecycleManager::HandleLegacyAcceptWantDone(SpecifiedRequest &spe
     TAG_LOGI(AAFwkTag::ABILITYMGR, "HandleLegacyAcceptWantDone, ability:%{public}s/%{public}s",
         want.GetBundleNameRef().c_str(), want.GetAbilityNameRef().c_str());
     auto &abilityRequest = specifiedRequest.abilityRequest;
-    auto callerAbility = GetAbilityRecordByToken(abilityRequest.callerToken);
+    auto callerAbility = GetAbilityRecordByTokenLocked(abilityRequest.callerToken);
     abilityRequest.specifiedFlag = flag;
     if (!flag.empty()) {
         bool reuse = false;
@@ -3421,7 +3780,7 @@ int32_t UIAbilityLifecycleManager::StartSpecifiedAbilityDirectlyWithFlag(const A
     sessionInfo->requestCode = abilityRequest.requestCode;
     sessionInfo->specifiedFlag = abilityRequest.specifiedFlag;
     sessionInfo->nativeHideWindow = NativeAbilityMetaData::HideWindowOnStartup(abilityRequest.abilityInfo);
-    auto callerAbility = GetAbilityRecordByToken(abilityRequest.callerToken);
+    auto callerAbility = GetAbilityRecordByTokenLocked(abilityRequest.callerToken);
     return SendSessionInfoToSCB(callerAbility, sessionInfo);
 }
 
@@ -3522,6 +3881,41 @@ std::vector<UIAbilityRecordPtr> UIAbilityLifecycleManager::GetAbilityRecordsByNa
 {
     std::lock_guard<ffrt::mutex> guard(sessionLock_);
     return GetAbilityRecordsByNameInner(element, appIndex);
+}
+
+size_t UIAbilityLifecycleManager::CleanTaskAttributionsByTaskId(const std::string &taskId)
+{
+    if (taskId.empty()) {
+        return 0;
+    }
+    size_t removed = 0;
+    std::lock_guard<ffrt::mutex> guard(sessionLock_);
+    auto cleanRecord = [&taskId, &removed](const UIAbilityRecordPtr &record) {
+        if (record != nullptr) {
+            removed += record->RemoveTaskAttributionByTaskId(taskId);
+        }
+    };
+    for (const auto &item : sessionAbilityMap_) {
+        cleanRecord(item.second);
+    }
+    for (const auto &item : lowMemKillAbilityMap_) {
+        cleanRecord(item.second);
+    }
+    for (const auto &item : tmpAbilityMap_) {
+        cleanRecord(item.second);
+    }
+    for (const auto &item : terminateAbilityList_) {
+        cleanRecord(item);
+    }
+    for (const auto &item : reuseWindowRecords_) {
+        cleanRecord(item);
+    }
+    if (removed > 0) {
+        TAG_LOGI(AAFwkTag::ABILITYMGR,
+            "stale UIAbility attributions cleaned by finished taskId=%{public}s, removed=%{public}zu",
+            taskId.c_str(), removed);
+    }
+    return removed;
 }
 
 std::vector<UIAbilityRecordPtr> UIAbilityLifecycleManager::GetAbilityRecordsByNameInner(
@@ -3684,6 +4078,12 @@ UIAbilityRecordPtr UIAbilityLifecycleManager::GetAbilityRecordsById(int32_t sess
 {
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
     std::lock_guard<ffrt::mutex> guard(sessionLock_);
+    return GetAbilityRecordByIdLocked(sessionId);
+}
+
+// Caller must hold sessionLock_.
+UIAbilityRecordPtr UIAbilityLifecycleManager::GetAbilityRecordByIdLocked(int32_t sessionId) const
+{
     auto search = sessionAbilityMap_.find(sessionId);
     if (search == sessionAbilityMap_.end()) {
         TAG_LOGI(AAFwkTag::ABILITYMGR, "sessionId invalid");
@@ -4012,50 +4412,64 @@ int UIAbilityLifecycleManager::MoveMissionToFront(int32_t sessionId, std::shared
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
     auto tmpSceneSession = iface_cast<Rosen::ISession>(GetRootSceneSession());
     CHECK_POINTER_AND_RETURN(tmpSceneSession, ERR_INVALID_VALUE);
-    UIAbilityRecordPtr abilityRecord = GetAbilityRecordsById(sessionId);
-    CHECK_POINTER_AND_RETURN(abilityRecord, ERR_INVALID_VALUE);
-    sptr<SessionInfo> sessionInfo = abilityRecord->GetSessionInfo();
-    CHECK_POINTER_AND_RETURN(sessionInfo, ERR_INVALID_VALUE);
-    if (startOptions != nullptr) {
-        abilityRecord->SetWindowMode(startOptions->GetWindowMode());
-        TAG_LOGI(AAFwkTag::ABILITYMGR,
-            "MoveMissionToFront, setting displayId=%{public}d, splitRatio:%{public}d, windowMode:%{public}d",
-            startOptions->GetDisplayID(), startOptions->GetSplitRatioPreference(), startOptions->GetWindowMode());
-        (sessionInfo->want).SetParam(Want::PARAM_RESV_DISPLAY_ID, startOptions->GetDisplayID());
-        (sessionInfo->want).SetParam(Want::PARAM_RESV_WINDOW_MODE, startOptions->GetWindowMode());
-        if (startOptions->GetDisplayID() == 0) {
-            (sessionInfo->want).SetParam(Want::PARAM_RESV_DISPLAY_ID, DisplayUtil::GetDefaultDisplayId());
-        }
-        WindowOptionsUtils::SetWindowPositionAndSize(sessionInfo->want, nullptr, *startOptions);
-        sessionInfo->splitRatioPreference = startOptions->GetSplitRatioPreference();
-        sessionInfo->windowCreateParams = startOptions->windowCreateParams_;
-        sessionInfo->supportWindowModes = startOptions->supportWindowModes_;
-        if (PermissionVerification::GetInstance()->IsSystemAppCall()) {
-            bool focused = (sessionInfo->want).GetBoolParam(Want::PARAM_RESV_WINDOW_FOCUSED, true);
-            if (focused) {
-                (sessionInfo->want).SetParam(Want::PARAM_RESV_WINDOW_FOCUSED,
-                    startOptions->GetWindowFocused());
+    // GetDefaultDisplayId performs synchronous IPC, resolve it before taking sessionLock_.
+    int32_t defaultDisplayId = (startOptions != nullptr && startOptions->GetDisplayID() == 0)
+        ? DisplayUtil::GetDefaultDisplayId() : 0;
+    sptr<SessionInfo> sessionInfo;
+    {
+        std::lock_guard<ffrt::mutex> guard(sessionLock_);
+        UIAbilityRecordPtr abilityRecord = GetAbilityRecordByIdLocked(sessionId);
+        CHECK_POINTER_AND_RETURN(abilityRecord, ERR_INVALID_VALUE);
+        sessionInfo = abilityRecord->GetSessionInfo();
+        CHECK_POINTER_AND_RETURN(sessionInfo, ERR_INVALID_VALUE);
+        if (startOptions != nullptr) {
+            abilityRecord->SetWindowMode(startOptions->GetWindowMode());
+            TAG_LOGI(AAFwkTag::ABILITYMGR,
+                "MoveMissionToFront, setting displayId=%{public}d, splitRatio:%{public}d, windowMode:%{public}d",
+                startOptions->GetDisplayID(), startOptions->GetSplitRatioPreference(), startOptions->GetWindowMode());
+            (sessionInfo->want).SetParam(Want::PARAM_RESV_DISPLAY_ID, startOptions->GetDisplayID());
+            (sessionInfo->want).SetParam(Want::PARAM_RESV_WINDOW_MODE, startOptions->GetWindowMode());
+            if (startOptions->GetDisplayID() == 0) {
+                (sessionInfo->want).SetParam(Want::PARAM_RESV_DISPLAY_ID, defaultDisplayId);
+            }
+            WindowOptionsUtils::SetWindowPositionAndSize(sessionInfo->want, nullptr, *startOptions);
+            sessionInfo->splitRatioPreference = startOptions->GetSplitRatioPreference();
+            sessionInfo->windowCreateParams = startOptions->windowCreateParams_;
+            sessionInfo->supportWindowModes = startOptions->supportWindowModes_;
+            if (PermissionVerification::GetInstance()->IsSystemAppCall()) {
+                bool focused = (sessionInfo->want).GetBoolParam(Want::PARAM_RESV_WINDOW_FOCUSED, true);
+                if (focused) {
+                    (sessionInfo->want).SetParam(Want::PARAM_RESV_WINDOW_FOCUSED,
+                        startOptions->GetWindowFocused());
+                }
+            } else {
+                (sessionInfo->want).RemoveParam(Want::PARAM_RESV_WINDOW_FOCUSED);
             }
         } else {
-            (sessionInfo->want).RemoveParam(Want::PARAM_RESV_WINDOW_FOCUSED);
+            (sessionInfo->want).SetParam(Want::PARAM_RESV_DISPLAY_ID, -1);
         }
-    } else {
-        (sessionInfo->want).SetParam(Want::PARAM_RESV_DISPLAY_ID, -1);
+        sessionInfo->processOptions = nullptr;
+        sessionInfo->startWindowOption = nullptr;
+        TAG_LOGI(AAFwkTag::ABILITYMGR, "call PendingSessionActivation by rootSceneSession"
+            "windowLeft=%{public}d,windowTop=%{public}d,"
+            "windowHeight=%{public}d,windowWidth=%{public}d,windowMode=%{public}d",
+            (sessionInfo->want).GetIntParam(Want::PARAM_RESV_WINDOW_LEFT, 0),
+            (sessionInfo->want).GetIntParam(Want::PARAM_RESV_WINDOW_TOP, 0),
+            (sessionInfo->want).GetIntParam(Want::PARAM_RESV_WINDOW_HEIGHT, 0),
+            (sessionInfo->want).GetIntParam(Want::PARAM_RESV_WINDOW_WIDTH, 0),
+            (sessionInfo->want).GetIntParam(Want::PARAM_RESV_WINDOW_MODE,
+                AbilityWindowConfiguration::MULTI_WINDOW_DISPLAY_UNDEFINED));
+        sessionInfo->canStartAbilityFromBackground = true;
+        sessionInfo->scenarios = ServerConstant::SCENARIO_MOVE_MISSION_TO_FRONT;
+        SetSandboxCloneParamsForSession(sessionInfo, abilityRecord);
+        // The sessionInfo owned by the record is shared with other threads; clone it under
+        // the lock and marshal only the clone outside, so that in-lock writers can never
+        // race with the PendingSessionActivation IPC below (same pattern as
+        // ChangeAbilityVisibility; the historical deadlock of 5cc782e5a1 was caused by
+        // holding sessionLock_ across synchronous IPC, so the lock must end here).
+        sessionInfo = sessionInfo->Clone();
     }
-    sessionInfo->processOptions = nullptr;
-    sessionInfo->startWindowOption = nullptr;
-    TAG_LOGI(AAFwkTag::ABILITYMGR, "call PendingSessionActivation by rootSceneSession"
-        "windowLeft=%{public}d,windowTop=%{public}d,"
-        "windowHeight=%{public}d,windowWidth=%{public}d,windowMode=%{public}d",
-        (sessionInfo->want).GetIntParam(Want::PARAM_RESV_WINDOW_LEFT, 0),
-        (sessionInfo->want).GetIntParam(Want::PARAM_RESV_WINDOW_TOP, 0),
-        (sessionInfo->want).GetIntParam(Want::PARAM_RESV_WINDOW_HEIGHT, 0),
-        (sessionInfo->want).GetIntParam(Want::PARAM_RESV_WINDOW_WIDTH, 0),
-        (sessionInfo->want).GetIntParam(Want::PARAM_RESV_WINDOW_MODE,
-            AbilityWindowConfiguration::MULTI_WINDOW_DISPLAY_UNDEFINED));
-    sessionInfo->canStartAbilityFromBackground = true;
-    sessionInfo->scenarios = ServerConstant::SCENARIO_MOVE_MISSION_TO_FRONT;
-    SetSandboxCloneParamsForSession(sessionInfo, abilityRecord);
+    CHECK_POINTER_AND_RETURN(sessionInfo, ERR_NO_MEMORY);
     auto ret = static_cast<int>(tmpSceneSession->PendingSessionActivation(sessionInfo));
     if (ret != ERR_OK) {
         RemoveAbilitySessionInfo(sessionInfo->requestId);
@@ -4270,6 +4684,7 @@ void UIAbilityLifecycleManager::SetProcessPrepareExit(int32_t pid, size_t remain
     TAG_LOGI(AAFwkTag::ABILITYMGR, "SetProcessPrepareExit:%{public}d-%{public}zu-%{public}zu-%{public}d",
         pid, remainingTokensSize, abilitysToTerminateSize, static_cast<int32_t>(clear));
     if (remainingTokensSize != 0 && remainingTokensSize == abilitysToTerminateSize && clear) {
+        TAG_LOGI(AAFwkTag::ABILITYMGR, "SetProcessPrepareExit begin, pid:%{public}d", pid);
         auto appMgr = AppMgrUtil::GetAppMgr();
         CHECK_POINTER(appMgr);
         IN_PROCESS_CALL_WITHOUT_RET(appMgr->SetProcessPrepareExit(pid));
@@ -4364,21 +4779,35 @@ void UIAbilityLifecycleManager::TerminateSession(std::shared_ptr<AbilityRecord> 
     session->TerminateSession(sessionInfo);
 }
 
-int UIAbilityLifecycleManager::ChangeAbilityVisibility(sptr<IRemoteObject> token, bool isShow)
+int UIAbilityLifecycleManager::ChangeAbilityVisibility(
+    sptr<IRemoteObject> token, bool isShow, const std::shared_ptr<Rosen::WindowShowParams> &params)
 {
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
     UIAbilityRecordPtr abilityRecord;
+    // The sessionInfo owned by abilityRecord is shared: other threads mutate it (e.g. want in
+    // StartUIAbility) under sessionLock_. Clone it under sessionLock_ and touch only the private
+    // clone afterwards, otherwise marshalling want in ChangeSessionVisibilityWithStatusBar
+    // races with in-lock writers and corrupts the want params. Do not hold sessionLock_ for the
+    // rest of the flow: the delegate/session IPC calls below are synchronous and SCB may re-enter
+    // AbilityManagerService while handling them (historical deadlock, fixed by shrinking the
+    // lock scope).
+    sptr<SessionInfo> sessionInfo;
     {
         std::lock_guard<ffrt::mutex> guard(sessionLock_);
-        abilityRecord = GetAbilityRecordByToken(token);
+        abilityRecord = GetAbilityRecordByTokenLocked(token);
+        CHECK_POINTER_AND_RETURN(abilityRecord, ERR_INVALID_VALUE);
+        // Keep the historical error precedence: the not-self check only touches abilityRecord
+        // (no sessionInfo), so a mismatched caller is rejected before the sessionInfo check,
+        // exactly as before this fix.
+        if (IPCSkeleton::GetCallingTokenID() != abilityRecord->GetApplicationInfo().accessTokenId) {
+            TAG_LOGE(AAFwkTag::ABILITYMGR, "not self");
+            return ERR_NATIVE_NOT_SELF_APPLICATION;
+        }
+        auto originSessionInfo = abilityRecord->GetSessionInfo();
+        CHECK_POINTER_AND_RETURN(originSessionInfo, ERR_INVALID_VALUE);
+        sessionInfo = originSessionInfo->Clone();
+        CHECK_POINTER_AND_RETURN(sessionInfo, ERR_INVALID_VALUE);
     }
-    CHECK_POINTER_AND_RETURN(abilityRecord, ERR_INVALID_VALUE);
-    if (IPCSkeleton::GetCallingTokenID() != abilityRecord->GetApplicationInfo().accessTokenId) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "not self");
-        return ERR_NATIVE_NOT_SELF_APPLICATION;
-    }
-    auto sessionInfo = abilityRecord->GetSessionInfo();
-    CHECK_POINTER_AND_RETURN(sessionInfo, ERR_INVALID_VALUE);
 
     do {
         if (HiddenStartObserverManager::GetInstance().IsHiddenStart(abilityRecord->GetPid())) {
@@ -4412,13 +4841,17 @@ int UIAbilityLifecycleManager::ChangeAbilityVisibility(sptr<IRemoteObject> token
         }
     } while (false);
 
-    auto callerSessionInfo = abilityRecord->GetSessionInfo();
-    CHECK_POINTER_AND_RETURN(callerSessionInfo, ERR_INVALID_VALUE);
-    CHECK_POINTER_AND_RETURN(callerSessionInfo->sessionToken, ERR_INVALID_VALUE);
-    auto callerSession = iface_cast<Rosen::ISession>(callerSessionInfo->sessionToken);
+    CHECK_POINTER_AND_RETURN(sessionInfo->sessionToken, ERR_INVALID_VALUE);
+    if (params != nullptr) {
+        TAG_LOGD(AAFwkTag::ABILITYMGR,
+            "showAbility delivers showParams to window, windowFocused:%{public}d, raiseTop:%{public}d",
+            params->windowFocused, params->raiseTop);
+        sessionInfo->showParams = params;
+    }
+    auto callerSession = iface_cast<Rosen::ISession>(sessionInfo->sessionToken);
     TAG_LOGI(AAFwkTag::ABILITYMGR, "callerSession ChangeSessionVisibilityWithStatusBar, isShow:%{public}d", isShow);
     CHECK_POINTER_AND_RETURN(callerSession, ERR_INVALID_VALUE);
-    return static_cast<int>(callerSession->ChangeSessionVisibilityWithStatusBar(callerSessionInfo, isShow));
+    return static_cast<int>(callerSession->ChangeSessionVisibilityWithStatusBar(sessionInfo, isShow));
 }
 
 int UIAbilityLifecycleManager::ChangeUIAbilityVisibilityBySCB(sptr<SessionInfo> sessionInfo, bool isShow)
@@ -4617,7 +5050,12 @@ void UIAbilityLifecycleManager::EnableListForSCBRecovery()
 UIAbilityRecordPtr UIAbilityLifecycleManager::FindRecordFromSessionMap(
     const AbilityRequest &abilityRequest)
 {
-    int32_t appIndex = abilityRequest.abilityInfo.applicationInfo.appIndex;
+    int32_t appIndex = 0;
+    if (abilityRequest.want.HasParameter(ServerConstant::DLP_INDEX)) {
+        appIndex = abilityRequest.want.GetIntParam(ServerConstant::DLP_INDEX, 0);
+    } else {
+        appIndex = abilityRequest.abilityInfo.appIndex;
+    }
     auto instanceKey = abilityRequest.want.GetStringParam(Want::APP_INSTANCE_KEY);
     for (const auto &[sessionId, abilityRecord] : sessionAbilityMap_) {
         if (abilityRecord) {

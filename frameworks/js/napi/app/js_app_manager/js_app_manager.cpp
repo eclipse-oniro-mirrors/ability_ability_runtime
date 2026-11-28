@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2022-2025 Huawei Device Co., Ltd.
+ * Copyright (c) 2022-2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -15,11 +15,14 @@
 
 #include "js_app_manager.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 #include "ability_business_error.h"
 #include "ability_manager_client.h"
@@ -40,6 +43,9 @@
 #ifdef SUPPORT_SCREEN
 #include "tokenid_kit.h"
 #endif
+#endif
+#ifdef SUPPORT_SCREEN
+#include "js_focused_application_observer.h"
 #endif
 #include "js_error_utils.h"
 #include "js_runtime.h"
@@ -66,6 +72,39 @@ constexpr const char* ON_OFF_TYPE = "applicationState";
 constexpr const char* ON_OFF_TYPE_APP_FOREGROUND_STATE = "appForegroundState";
 constexpr const char* ON_OFF_TYPE_ABILITY_FIRST_FRAME_STATE = "abilityFirstFrameState";
 
+struct ObserverFilterKey {
+    std::vector<std::string> bundleNameList;
+    uint32_t callbacks = 0;
+    uint32_t bundleTypes = 0;
+    uint32_t appStateTypes = 0;
+    uint32_t processStateTypes = 0;
+    uint32_t abilityStateTypes = 0;
+    bool isUsingFilter = false;
+
+    bool operator<(const ObserverFilterKey& other) const
+    {
+        if (isUsingFilter != other.isUsingFilter) {
+            return isUsingFilter < other.isUsingFilter;
+        }
+        if (callbacks != other.callbacks) {
+            return callbacks < other.callbacks;
+        }
+        if (bundleTypes != other.bundleTypes) {
+            return bundleTypes < other.bundleTypes;
+        }
+        if (appStateTypes != other.appStateTypes) {
+            return appStateTypes < other.appStateTypes;
+        }
+        if (processStateTypes != other.processStateTypes) {
+            return processStateTypes < other.processStateTypes;
+        }
+        if (abilityStateTypes != other.abilityStateTypes) {
+            return abilityStateTypes < other.abilityStateTypes;
+        }
+        return bundleNameList < other.bundleNameList;
+    }
+};
+
 class JsAppManager final {
 public:
     JsAppManager(sptr<OHOS::AppExecFwk::IAppMgr> appManager,
@@ -73,13 +112,20 @@ public:
         abilityManager_(abilityManager) {}
     ~JsAppManager()
     {
-        if (observer_ != nullptr) {
-            TAG_LOGI(AAFwkTag::APPMGR, "set valid false");
-            observer_->SetValid(false);
+        TAG_LOGI(AAFwkTag::APPMGR, "set valid false");
+        for (auto &item : observersByKey_) {
+            if (item.second != nullptr) {
+                item.second->SetValid(false);
+            }
         }
         if (observerForeground_ != nullptr) {
             observerForeground_->SetValid(false);
         }
+#ifdef SUPPORT_SCREEN
+        if (observerFocusedApp_ != nullptr) {
+            observerFocusedApp_->SetValid(false);
+        }
+#endif
     }
 
     static void Finalizer(napi_env env, void* data, void* hint)
@@ -126,6 +172,11 @@ public:
     static napi_value KillProcessWithAccount(napi_env env, napi_callback_info info)
     {
         GET_CB_INFO_AND_CALL(env, info, JsAppManager, OnKillProcessWithAccount);
+    }
+
+    static napi_value KillProcessWithAccountSafely(napi_env env, napi_callback_info info)
+    {
+        GET_CB_INFO_AND_CALL(env, info, JsAppManager, OnKillProcessWithAccountSafely);
     }
 
     static napi_value KillProcessesInBatch(napi_env env, napi_callback_info info)
@@ -261,14 +312,40 @@ public:
         GET_CB_INFO_AND_CALL(env, info, JsAppManager, OnPreloadApplication);
     }
 
+    static napi_value OnFocusedApplicationChanged(napi_env env, napi_callback_info info)
+    {
+#ifdef SUPPORT_SCREEN
+        GET_CB_INFO_AND_CALL(env, info, JsAppManager, HandleOnFocusedApplicationChanged);
+#else
+        TAG_LOGE(AAFwkTag::APPMGR, "not support");
+        ThrowError(env, static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER), "Screen is not supported.");
+        return CreateJsUndefined(env);
+#endif
+    }
+
+    static napi_value OffFocusedApplicationChanged(napi_env env, napi_callback_info info)
+    {
+#ifdef SUPPORT_SCREEN
+        GET_CB_INFO_AND_CALL(env, info, JsAppManager, HandleOffFocusedApplicationChanged);
+#else
+        TAG_LOGE(AAFwkTag::APPMGR, "not support");
+        ThrowError(env, static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER), "Screen is not supported.");
+        return CreateJsUndefined(env);
+#endif
+    }
+
 private:
     sptr<OHOS::AppExecFwk::IAppMgr> appManager_ = nullptr;
     sptr<OHOS::AAFwk::IAbilityManager> abilityManager_ = nullptr;
-    sptr<JSAppStateObserver> observer_ = nullptr;
+    std::map<ObserverFilterKey, sptr<JSAppStateObserver>> observersByKey_;
+    std::map<int32_t, ObserverFilterKey> observerIdToKey_;
     sptr<JSAppStateObserver> observerSync_ = nullptr;
     sptr<JSAppForegroundStateObserver> observerForeground_ = nullptr;
+#ifdef SUPPORT_SCREEN
+    sptr<JSFocusedApplicationObserver> observerFocusedApp_ = nullptr;
+#endif
     std::atomic<uint32_t> serialNumber_ = 0;
-    std::shared_ptr<std::mutex> observerMtx_ = std::make_shared<std::mutex>();
+    std::mutex observerMtx_;
 
     napi_value OnOn(napi_env env, size_t argc, napi_value* argv)
     {
@@ -310,16 +387,6 @@ private:
             return CreateJsUndefined(env);
         }
         std::vector<std::string> bundleNameList;
-        // unwarp observer
-        if (observer_ == nullptr) {
-            observer_ = new (std::nothrow) JSAppStateObserver(env);
-        }
-        if (observer_ == nullptr) {
-            TAG_LOGE(AAFwkTag::APPMGR, "null observer_");
-            ThrowError(env, static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER),
-                GetInnerErrorMsg(AbilityInnerErrorMsg::MEMORY_ALLOC_FAILED));
-            return CreateJsUndefined(env);
-        }
         OHOS::AppExecFwk::AppStateFilter appStateFilter = OHOS::AppExecFwk::AppStateFilter();
         bool isUsingFilter = false;
         if (argc > ARGC_TWO) {
@@ -345,22 +412,54 @@ private:
                 isUsingFilter = true;
             }
         }
+        std::sort(bundleNameList.begin(), bundleNameList.end());
+        bundleNameList.erase(std::unique(bundleNameList.begin(), bundleNameList.end()), bundleNameList.end());
+
+        ObserverFilterKey key;
+        key.bundleNameList = bundleNameList;
+        key.callbacks = static_cast<uint32_t>(appStateFilter.callbacks);
+        key.bundleTypes = static_cast<uint32_t>(appStateFilter.bundleTypes);
+        key.appStateTypes = static_cast<uint32_t>(appStateFilter.appStateTypes);
+        key.processStateTypes = static_cast<uint32_t>(appStateFilter.processStateTypes);
+        key.abilityStateTypes = static_cast<uint32_t>(appStateFilter.abilityStateTypes);
+        key.isUsingFilter = isUsingFilter;
+
         int64_t observerId = serialNumber_.fetch_add(1, std::memory_order_relaxed);
+        int32_t ret = 0;
+        bool memoryAllocFailed = false;
         {
-            std::lock_guard<std::mutex> lock(*observerMtx_);
-            if (observer_->GetJsObserverMapSize() == 0) {
-                int32_t ret = appManager_->RegisterApplicationStateObserverWithFilter(observer_,
-                    bundleNameList, appStateFilter, isUsingFilter);
-                if (ret == 0) {
-                    TAG_LOGD(AAFwkTag::APPMGR, "success");
+            std::lock_guard<std::mutex> lock(observerMtx_);
+            auto it = observersByKey_.find(key);
+            if (it == observersByKey_.end()) {
+                sptr<JSAppStateObserver> observer = new (std::nothrow) JSAppStateObserver(env);
+                if (observer == nullptr) {
+                    memoryAllocFailed = true;
                 } else {
-                    TAG_LOGE(AAFwkTag::APPMGR, "err:%{public}d", ret);
-                    napi_throw(env, CreateJsErrorByNativeErr(env, ret, "",
-                        GetInnerErrorMsg(AbilityInnerErrorMsg::REGISTER_OBSERVER_FAILED)));
-                    return CreateJsUndefined(env);
+                    ret = appManager_->RegisterApplicationStateObserverWithFilter(observer,
+                        bundleNameList, appStateFilter, isUsingFilter);
+                    if (ret == 0) {
+                        observer->AddJsObserverObject(observerId, argv[INDEX_ONE]);
+                        observersByKey_[key] = observer;
+                    }
                 }
+            } else {
+                it->second->AddJsObserverObject(observerId, argv[INDEX_ONE]);
             }
-            observer_->AddJsObserverObject(observerId, argv[INDEX_ONE]);
+            if (ret == 0 && !memoryAllocFailed) {
+                observerIdToKey_[observerId] = key;
+            }
+        }
+        if (memoryAllocFailed) {
+            TAG_LOGE(AAFwkTag::APPMGR, "null observer");
+            ThrowError(env, static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER),
+                GetInnerErrorMsg(AbilityInnerErrorMsg::MEMORY_ALLOC_FAILED));
+            return CreateJsUndefined(env);
+        }
+        if (ret != 0) {
+            TAG_LOGE(AAFwkTag::APPMGR, "err:%{public}d", ret);
+            napi_throw(env, CreateJsErrorByNativeErr(env, ret, "",
+            GetInnerErrorMsg(AbilityInnerErrorMsg::REGISTER_OBSERVER_FAILED)));
+            return CreateJsUndefined(env);
         }
         return CreateJsValue(env, observerId);
     }
@@ -401,6 +500,97 @@ private:
         observerForeground_->AddJsObserverObject(argv[INDEX_ONE]);
         return CreateJsUndefined(env);
     }
+
+#ifdef SUPPORT_SCREEN
+    napi_value HandleOnFocusedApplicationChanged(napi_env env, size_t argc, napi_value *argv)
+    {
+        TAG_LOGD(AAFwkTag::APPMGR, "called");
+        if (argc < ARGC_ONE) {
+            TAG_LOGE(AAFwkTag::APPMGR, "invalid argc");
+            ThrowTooFewParametersError(env);
+            return CreateJsUndefined(env);
+        }
+        if (!AppExecFwk::IsTypeForNapiValue(env, argv[INDEX_ZERO], napi_object)) {
+            TAG_LOGE(AAFwkTag::APPMGR, "invalid param");
+            ThrowInvalidParamError(env, "Parse param observer failed, must be a AppFocusedApplicationObserver.");
+            return CreateJsUndefined(env);
+        }
+        if (observerFocusedApp_ == nullptr) {
+            observerFocusedApp_ = new (std::nothrow) JSFocusedApplicationObserver(env);
+        }
+        if (appManager_ == nullptr || observerFocusedApp_ == nullptr) {
+            TAG_LOGE(AAFwkTag::APPMGR, "null appMgr or observer");
+            ThrowError(env, static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER),
+                GetInnerErrorMsg(AbilityInnerErrorMsg::SERVICE_UNAVAILABLE));
+            return CreateJsUndefined(env);
+        }
+        if (observerFocusedApp_->IsEmpty()) {
+            int32_t ret = appManager_->RegisterFocusedApplicationObserver(observerFocusedApp_);
+            if (ret != NO_ERROR) {
+                TAG_LOGE(AAFwkTag::APPMGR, "err: %{public}d", ret);
+                napi_throw(env, CreateJsErrorByNativeErr(env, ret, "",
+                    GetInnerErrorMsg(AbilityInnerErrorMsg::REGISTER_OBSERVER_FAILED)));
+                return CreateJsUndefined(env);
+            }
+        }
+        int32_t observerId = static_cast<int32_t>(serialNumber_++);
+        observerFocusedApp_->AddJsObserverObjectWithId(observerId, argv[INDEX_ZERO]);
+        TAG_LOGI(AAFwkTag::APPMGR, "observerId: %{public}d", observerId);
+        return CreateJsValue(env, observerId);
+    }
+
+    napi_value HandleOffFocusedApplicationChanged(napi_env env, size_t argc, napi_value *argv)
+    {
+        TAG_LOGD(AAFwkTag::APPMGR, "called");
+        if (argc < ARGC_ONE) {
+            TAG_LOGE(AAFwkTag::APPMGR, "invalid argc");
+            ThrowTooFewParametersError(env);
+            return CreateJsUndefined(env);
+        }
+        if (!AppExecFwk::IsTypeForNapiValue(env, argv[INDEX_ZERO], napi_number)) {
+            TAG_LOGE(AAFwkTag::APPMGR, "invalid param");
+            ThrowInvalidParamError(env, "Parse param observerId failed, must be a number.");
+            return CreateJsUndefined(env);
+        }
+        if (appManager_ == nullptr) {
+            TAG_LOGE(AAFwkTag::APPMGR, "null appMgr");
+            ThrowError(env, static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER),
+                GetInnerErrorMsg(AbilityInnerErrorMsg::OPERATION_FAILED));
+            return CreateJsUndefined(env);
+        }
+        if (observerFocusedApp_ == nullptr) {
+            TAG_LOGE(AAFwkTag::APPMGR, "observer does not exist, no observer registered");
+            napi_throw(env, CreateJsErrorByNativeErr(env,
+                static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_OBSERVER_NOT_FOUND), "",
+                GetInnerErrorMsg(AbilityInnerErrorMsg::UNREGISTER_OBSERVER_FAILED)));
+            return CreateJsUndefined(env);
+        }
+        int32_t observerId = 0;
+        if (napi_get_value_int32(env, argv[INDEX_ZERO], &observerId) != napi_ok) {
+            TAG_LOGE(AAFwkTag::APPMGR, "parse observerId failed");
+            ThrowInvalidParamError(env, "Parse param observerId failed, must be a number.");
+            return CreateJsUndefined(env);
+        }
+        bool isExist = observerFocusedApp_->RemoveJsObserverObjectById(observerId);
+        if (!isExist) {
+            TAG_LOGE(AAFwkTag::APPMGR, "observer does not exist: %{public}d", observerId);
+            napi_throw(env, CreateJsErrorByNativeErr(env,
+                static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_OBSERVER_NOT_FOUND), "",
+                GetInnerErrorMsg(AbilityInnerErrorMsg::UNREGISTER_OBSERVER_FAILED)));
+            return CreateJsUndefined(env);
+        }
+        if (observerFocusedApp_->IsEmpty()) {
+            int32_t ret = appManager_->UnregisterFocusedApplicationObserver(observerFocusedApp_);
+            if (ret != NO_ERROR) {
+                TAG_LOGE(AAFwkTag::APPMGR, "err: %{public}d.", ret);
+                napi_throw(env, CreateJsErrorByNativeErr(env, ret, "",
+                    GetInnerErrorMsg(AbilityInnerErrorMsg::UNREGISTER_OBSERVER_FAILED)));
+                return CreateJsUndefined(env);
+            }
+        }
+        return CreateJsUndefined(env);
+    }
+#endif
 
     napi_value OnOff(napi_env env, size_t argc, napi_value *argv)
     {
@@ -509,30 +699,37 @@ private:
         return CreateJsUndefined(env);
     }
 #endif
-    static void OnOffOldInner(sptr<OHOS::AppExecFwk::IAppMgr> appManager, sptr<JSAppStateObserver> observer,
-        int32_t observerId, napi_env env, NapiAsyncTask *task, std::shared_ptr<std::mutex> mtx)
+
+    // Detach a registered observerId from the observer maps under observerMtx_.
+    // Returns true when the observerId was found and detached; false otherwise.
+    // On success 'observer' receives the owning observer and 'needUnregister' tells
+    // whether that observer has no remaining JS callbacks and must be unregistered
+    // from AppMgr. The critical section performs no error-reporting NAPI calls;
+    // callers must do NAPI error reporting outside the lock.
+    bool DetachObserver(int32_t observerId, sptr<JSAppStateObserver>& observer, bool& needUnregister)
     {
-        HandleScope handleScope(env);
-        if (observer == nullptr || appManager == nullptr) {
-            TAG_LOGE(AAFwkTag::APPMGR, "null observer or appMgr");
-            task->Reject(env, CreateJsErrorByNativeErr(env,
-                static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER), "",
-                GetInnerErrorMsg(AbilityInnerErrorMsg::OPERATION_FAILED)));
-            return;
+        needUnregister = false;
+        std::lock_guard<std::mutex> lock(observerMtx_);
+        auto keyIt = observerIdToKey_.find(observerId);
+        if (keyIt == observerIdToKey_.end()) {
+            return false;
         }
-        std::lock_guard<std::mutex> lock(*mtx);
+        ObserverFilterKey key = keyIt->second;
+        auto obsIt = observersByKey_.find(key);
+        if (obsIt == observersByKey_.end() || obsIt->second == nullptr) {
+            return false;
+        }
+        observer = obsIt->second;
+        if (!observer->FindObserverByObserverId(observerId)) {
+            return false;
+        }
         observer->RemoveJsObserverObject(observerId);
+        observerIdToKey_.erase(observerId);
         if (observer->GetJsObserverMapSize() == 0) {
-            int32_t ret = appManager->UnregisterApplicationStateObserver(observer);
-            if (ret != 0) {
-                TAG_LOGE(AAFwkTag::APPMGR, "err:%{public}d", ret);
-                task->Reject(env, CreateJsErrorByNativeErr(env, ret, "",
-                    GetInnerErrorMsg(AbilityInnerErrorMsg::UNREGISTER_OBSERVER_FAILED)));
-                return;
-            }
+            observersByKey_.erase(key);
+            needUnregister = true;
         }
-        TAG_LOGI(AAFwkTag::APPMGR, "unregister success size:%{public}zu", observer->GetJsObserverMapSize());
-        task->ResolveWithNoError(env, CreateJsUndefined(env));
+        return true;
     }
 
     napi_value OnOffOld(napi_env env, size_t argc, napi_value* argv)
@@ -551,26 +748,45 @@ private:
 
         int32_t observerId = -1;
         napi_get_value_int32(env, argv[INDEX_ONE], &observerId);
-        if (observer_ == nullptr) {
-            TAG_LOGE(AAFwkTag::APPMGR, "null observer_");
-            ThrowInvalidParamError(env, "observer is nullptr, please register first.");
+        sptr<JSAppStateObserver> observer = nullptr;
+        bool needUnregister = false;
+        if (!DetachObserver(observerId, observer, needUnregister)) {
+            TAG_LOGE(AAFwkTag::APPMGR, "not find observer:%{public}d", observerId);
+            ThrowInvalidParamError(env, "not find observerId.");
             return CreateJsUndefined(env);
         }
-        {
-            std::lock_guard<std::mutex> lock(*observerMtx_);
-            if (!observer_->FindObserverByObserverId(observerId)) {
-                TAG_LOGE(AAFwkTag::APPMGR, "not find observer:%{public}d", observerId);
-                ThrowInvalidParamError(env, "not find observerId.");
-                return CreateJsUndefined(env);
-            }
-            TAG_LOGD(AAFwkTag::APPMGR, "find observer exist:%{public}d", observerId);
-        }
+        TAG_LOGD(AAFwkTag::APPMGR, "find observer exist:%{public}d", observerId);
         napi_value lastParam = (argc > ARGC_TWO) ? argv[INDEX_TWO] : nullptr;
         napi_value result = nullptr;
         std::unique_ptr<NapiAsyncTask> napiAsyncTask = CreateEmptyAsyncTask(env, lastParam, &result);
-        auto asyncTask = [appManager = appManager_, observer = observer_, observerId,
-            env, task = napiAsyncTask.get(), mtx = observerMtx_]() {
-            OnOffOldInner(appManager, observer, observerId, env, task, mtx);
+        auto asyncTask = [appManager = appManager_, observer, needUnregister,
+            env, task = napiAsyncTask.get()]() {
+            HandleScope handleScope(env);
+            if (task == nullptr) {
+                TAG_LOGE(AAFwkTag::APPMGR, "null task");
+                return;
+            }
+            if (appManager == nullptr) {
+                TAG_LOGE(AAFwkTag::APPMGR, "null appMgr");
+                task->Reject(env, CreateJsErrorByNativeErr(env,
+                    static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER), "",
+                    GetInnerErrorMsg(AbilityInnerErrorMsg::OPERATION_FAILED)));
+                delete task;
+                return;
+            }
+            int32_t ret = 0;
+            if (needUnregister) {
+                ret = appManager->UnregisterApplicationStateObserver(observer);
+            }
+            if (ret != 0) {
+                TAG_LOGE(AAFwkTag::APPMGR, "err:%{public}d", ret);
+                task->Reject(env, CreateJsErrorByNativeErr(env, ret, "",
+                    GetInnerErrorMsg(AbilityInnerErrorMsg::UNREGISTER_OBSERVER_FAILED)));
+                delete task;
+                return;
+            }
+            TAG_LOGI(AAFwkTag::APPMGR, "unregister success");
+            task->ResolveWithNoError(env, CreateJsUndefined(env));
             delete task;
         };
         if (napi_status::napi_ok != napi_send_event(env, asyncTask, napi_eprio_high)) {
@@ -855,7 +1071,7 @@ private:
         if (argc > ARGC_ONE && ConvertFromJsValue(env, argv[INDEX_ONE], clearPageStack)) {
             hasClearPageStack = true;
         }
-        int32_t appIndex = -1;
+        int32_t appIndex = 0;
         if (hasClearPageStack && argc == ARGC_THREE && !ConvertFromJsValue(env, argv[INDEX_TWO], appIndex)) {
             TAG_LOGE(AAFwkTag::APPMGR, "get appIndex failed");
             ThrowInvalidParamError(env, "Parse param appIndex failed, must be a number.");
@@ -1098,7 +1314,7 @@ private:
         if (argc > ARGC_TWO && ConvertFromJsValue(env, argv[INDEX_TWO], clearPageStack)) {
             hasClearPageStack = true;
         }
-        int32_t appIndex = -1;
+        int32_t appIndex = 0;
         if (hasClearPageStack && argc == ARGC_FOUR && !ConvertFromJsValue(env, argv[INDEX_THREE], appIndex)) {
             ThrowInvalidParamError(env, "Parse param appIndex failed, must be a number.");
             return CreateJsUndefined(env);
@@ -1134,6 +1350,73 @@ private:
             napiAsyncTask.release();
         }
         return result;
+    }
+
+    napi_value CreateKillProcessWithAccountSafelyTask(napi_env env, const std::string &bundleName,
+        int32_t accountId, bool clearPageStack, int32_t appIndex)
+    {
+        napi_value result = nullptr;
+        std::unique_ptr<NapiAsyncTask> napiAsyncTask = CreateEmptyAsyncTask(env, nullptr, &result);
+        auto asyncTask = [appManager = appManager_, bundleName, accountId, clearPageStack, appIndex,
+            env, task = napiAsyncTask.get()]() {
+            HandleScope handleScope(env);
+            if (appManager == nullptr || appManager->GetAmsMgr() == nullptr) {
+                TAG_LOGW(AAFwkTag::APPMGR, "null appMgr or amsMgr");
+                task->Reject(env, CreateJsError(env, static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER),
+                    GetInnerErrorMsg(AbilityInnerErrorMsg::SERVICE_UNAVAILABLE)));
+                delete task;
+                return;
+            }
+            auto ret = appManager->GetAmsMgr()->KillProcessWithAccountSafely(
+                bundleName, accountId, clearPageStack, appIndex);
+            if (ret == 0) {
+                task->ResolveWithNoError(env, CreateJsUndefined(env));
+            } else {
+                task->Reject(env, CreateJsErrorByNativeErr(env, ret, "Kill processes safely failed."));
+            }
+            delete task;
+        };
+        if (napi_status::napi_ok != napi_send_event(env, asyncTask, napi_eprio_immediate)) {
+            napiAsyncTask->Reject(env, CreateJsErrorByNativeErr(env,
+                static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER), "send event failed!"));
+        } else {
+            napiAsyncTask.release();
+        }
+        return result;
+    }
+
+    napi_value OnKillProcessWithAccountSafely(napi_env env, size_t argc, napi_value* argv)
+    {
+        TAG_LOGD(AAFwkTag::APPMGR, "called");
+        if (argc < ARGC_THREE) {
+            TAG_LOGE(AAFwkTag::APPMGR, "Params mismatch");
+            ThrowTooFewParametersError(env);
+            return CreateJsUndefined(env);
+        }
+        std::string bundleName;
+        if (!ConvertFromJsValue(env, argv[INDEX_ZERO], bundleName)) {
+            TAG_LOGE(AAFwkTag::APPMGR, "Parse bundleName failed");
+            ThrowInvalidParamError(env, "Parse param bundleName failed, must be a string.");
+            return CreateJsUndefined(env);
+        }
+        int32_t accountId = -1;
+        if (!ConvertFromJsValue(env, argv[INDEX_ONE], accountId)) {
+            TAG_LOGE(AAFwkTag::APPMGR, "Parse userId failed");
+            ThrowInvalidParamError(env, "Parse param accountId failed, must be a number.");
+            return CreateJsUndefined(env);
+        }
+        bool clearPageStack = false;
+        if (!ConvertFromJsValue(env, argv[INDEX_TWO], clearPageStack)) {
+            ThrowInvalidParamError(env, "Parse param clearPageStack failed, must be a boolean.");
+            return CreateJsUndefined(env);
+        }
+        int32_t appIndex = 0;
+        if (argc > ARGC_THREE && !ConvertFromJsValue(env, argv[INDEX_THREE], appIndex)) {
+            ThrowInvalidParamError(env, "Parse param appIndex failed, must be a number.");
+            return CreateJsUndefined(env);
+        }
+        return CreateKillProcessWithAccountSafelyTask(
+            env, bundleName, accountId, clearPageStack, appIndex);
     }
 
     napi_value OnKillProcessesInBatch(napi_env env, size_t argc, napi_value* argv)
@@ -1846,9 +2129,20 @@ napi_value JsAppManagerInit(napi_env env, napi_value exportObj)
         GetAppManagerInstance(), GetAbilityManagerInstance());
     napi_wrap(env, exportObj, jsAppManager.release(), JsAppManager::Finalizer, nullptr, nullptr);
     JsAppManagerInitProperty(env, exportObj);
+    JsAppManagerInitFunctions(env, exportObj);
+    TAG_LOGD(AAFwkTag::APPMGR, "end");
+    return CreateJsUndefined(env);
+}
+
+void JsAppManagerInitFunctions(napi_env env, napi_value exportObj)
+{
     const char *moduleName = "AppManager";
     BindNativeFunction(env, exportObj, "on", moduleName, JsAppManager::On);
     BindNativeFunction(env, exportObj, "off", moduleName, JsAppManager::Off);
+    BindNativeFunction(env, exportObj, "onFocusedApplicationChanged", moduleName,
+        JsAppManager::OnFocusedApplicationChanged);
+    BindNativeFunction(env, exportObj, "offFocusedApplicationChanged", moduleName,
+        JsAppManager::OffFocusedApplicationChanged);
     BindNativeFunction(env, exportObj, "getForegroundApplications", moduleName,
         JsAppManager::GetForegroundApplications);
     BindNativeFunction(env, exportObj, "getProcessRunningInfos", moduleName,
@@ -1857,6 +2151,8 @@ napi_value JsAppManagerInit(napi_env env, napi_value exportObj)
         JsAppManager::GetRunningProcessInformation);
     BindNativeFunction(env, exportObj, "isRunningInStabilityTest", moduleName, JsAppManager::IsRunningInStabilityTest);
     BindNativeFunction(env, exportObj, "killProcessWithAccount", moduleName, JsAppManager::KillProcessWithAccount);
+    BindNativeFunction(env, exportObj, "killProcessWithAccountSafely", moduleName,
+        JsAppManager::KillProcessWithAccountSafely);
     BindNativeFunction(env, exportObj, "killProcessesInBatch", moduleName, JsAppManager::KillProcessesInBatch);
     BindNativeFunction(env, exportObj, "killProcessesByBundleName", moduleName,
         JsAppManager::KillProcessesByBundleName);
@@ -1883,8 +2179,6 @@ napi_value JsAppManagerInit(napi_env env, napi_value exportObj)
         JsAppManager::SetKeepAliveForAppServiceExtension);
     BindNativeFunction(env, exportObj, "getKeepAliveAppServiceExtensions", moduleName,
         JsAppManager::GetKeepAliveAppServiceExtensions);
-    TAG_LOGD(AAFwkTag::APPMGR, "end");
-    return CreateJsUndefined(env);
 }
 
 void JsAppManagerInitProperty(napi_env env, napi_value exportObj)

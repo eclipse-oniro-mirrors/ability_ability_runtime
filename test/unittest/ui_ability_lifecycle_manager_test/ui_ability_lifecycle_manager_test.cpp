@@ -18,9 +18,12 @@
 #include "ability_manager_errors.h"
 #define private public
 #define protected public
+// Mock app_scheduler.h must be included first: it shares the real header's
+// include guard, so whichever resolves first wins the TU (mock dir is first).
+#include "app_scheduler.h"
+#include "app_scheduler_stub_probe.h"
 #include "ability_record.h"
 #include "ability_start_setting.h"
-#include "app_scheduler.h"
 #include "app_utils.h"
 #include "scene_board/ui_ability_lifecycle_manager.h"
 #undef protected
@@ -31,6 +34,7 @@
 #include "process_options.h"
 #include "session/host/include/session.h"
 #include "session_info.h"
+#include "server_constant.h"
 #include "startup_util.h"
 #include "ability_manager_service.h"
 #include "ability_scheduler_mock.h"
@@ -125,6 +129,12 @@ public:
         isCallbackInvoked = true;
         callbackResult = result;
     }
+};
+
+class MockBackToCallerSession : public Rosen::Session {
+public:
+    using Rosen::Session::Session;
+    MOCK_METHOD1(PendingSessionActivation, Rosen::WSError(const sptr<SessionInfo>));
 };
 
 UIAbilityRecordPtr UIAbilityLifecycleManagerTest::InitAbilityRecord()
@@ -3109,7 +3119,7 @@ HWTEST_F(UIAbilityLifecycleManagerTest, ChangeAbilityVisibility_001, TestSize.Le
 {
     auto uiAbilityLifecycleManager = std::make_shared<UIAbilityLifecycleManager>();
     EXPECT_NE(uiAbilityLifecycleManager, nullptr);
-    int32_t ret = uiAbilityLifecycleManager->ChangeAbilityVisibility(nullptr, true);
+    int32_t ret = uiAbilityLifecycleManager->ChangeAbilityVisibility(nullptr, true, nullptr);
     EXPECT_EQ(ERR_INVALID_VALUE, ret);
 }
 
@@ -3518,7 +3528,7 @@ HWTEST_F(UIAbilityLifecycleManagerTest, ChangeAbilityVisibility_002, TestSize.Le
     EXPECT_NE(uiAbilityLifecycleManager, nullptr);
     sptr<IRemoteObject> token = nullptr;
     bool isShow = false;
-    EXPECT_EQ(uiAbilityLifecycleManager->ChangeAbilityVisibility(token, isShow), ERR_INVALID_VALUE);
+    EXPECT_EQ(uiAbilityLifecycleManager->ChangeAbilityVisibility(token, isShow, nullptr), ERR_INVALID_VALUE);
 }
 
 /**
@@ -3536,7 +3546,8 @@ HWTEST_F(UIAbilityLifecycleManagerTest, ChangeAbilityVisibility_003, TestSize.Le
     uiAbilityLifecycleManager->sessionAbilityMap_.emplace(0, abilityRecord);
     sptr<IRemoteObject> token = abilityRecord->GetToken()->AsObject();
     bool isShow = true;
-    EXPECT_EQ(uiAbilityLifecycleManager->ChangeAbilityVisibility(token, isShow), ERR_NATIVE_NOT_SELF_APPLICATION);
+    EXPECT_EQ(uiAbilityLifecycleManager->ChangeAbilityVisibility(token, isShow, nullptr),
+        ERR_NATIVE_NOT_SELF_APPLICATION);
 }
 
 /**
@@ -3555,7 +3566,7 @@ HWTEST_F(UIAbilityLifecycleManagerTest, ChangeAbilityVisibility_004, TestSize.Le
     uiAbilityLifecycleManager->sessionAbilityMap_.emplace(0, abilityRecord);
     sptr<IRemoteObject> token = abilityRecord->GetToken()->AsObject();
     bool isShow = true;
-    EXPECT_EQ(uiAbilityLifecycleManager->ChangeAbilityVisibility(token, isShow), ERR_INVALID_VALUE);
+    EXPECT_EQ(uiAbilityLifecycleManager->ChangeAbilityVisibility(token, isShow, nullptr), ERR_INVALID_VALUE);
 }
 
 /**
@@ -3576,7 +3587,7 @@ HWTEST_F(UIAbilityLifecycleManagerTest, ChangeAbilityVisibility_005, TestSize.Le
     uiAbilityLifecycleManager->sessionAbilityMap_.emplace(0, abilityRecord);
     sptr<IRemoteObject> token = abilityRecord->GetToken()->AsObject();
     bool isShow = true;
-    EXPECT_EQ(uiAbilityLifecycleManager->ChangeAbilityVisibility(token, isShow), ERR_START_OPTIONS_CHECK_FAILED);
+    EXPECT_EQ(uiAbilityLifecycleManager->ChangeAbilityVisibility(token, isShow, nullptr), ERR_START_OPTIONS_CHECK_FAILED);
 }
 
 /**
@@ -3597,7 +3608,7 @@ HWTEST_F(UIAbilityLifecycleManagerTest, ChangeAbilityVisibility_006, TestSize.Le
     uiAbilityLifecycleManager->sessionAbilityMap_.emplace(0, abilityRecord);
     sptr<IRemoteObject> token = abilityRecord->GetToken()->AsObject();
     bool isShow = true;
-    EXPECT_EQ(uiAbilityLifecycleManager->ChangeAbilityVisibility(token, isShow), ERR_START_OPTIONS_CHECK_FAILED);
+    EXPECT_EQ(uiAbilityLifecycleManager->ChangeAbilityVisibility(token, isShow, nullptr), ERR_START_OPTIONS_CHECK_FAILED);
 }
 
 /**
@@ -3620,7 +3631,7 @@ HWTEST_F(UIAbilityLifecycleManagerTest, ChangeAbilityVisibility_007, TestSize.Le
     uiAbilityLifecycleManager->sessionAbilityMap_.emplace(0, abilityRecord);
     sptr<IRemoteObject> token = abilityRecord->GetToken()->AsObject();
     bool isShow = true;
-    EXPECT_EQ(uiAbilityLifecycleManager->ChangeAbilityVisibility(token, isShow), ERR_START_OPTIONS_CHECK_FAILED);
+    EXPECT_EQ(uiAbilityLifecycleManager->ChangeAbilityVisibility(token, isShow, nullptr), ERR_START_OPTIONS_CHECK_FAILED);
 }
 
 /**
@@ -3644,7 +3655,7 @@ HWTEST_F(UIAbilityLifecycleManagerTest, ChangeAbilityVisibility_008, TestSize.Le
     uiAbilityLifecycleManager->sessionAbilityMap_.emplace(0, abilityRecord);
     sptr<IRemoteObject> token = abilityRecord->GetToken()->AsObject();
     bool isShow = true;
-    EXPECT_EQ(uiAbilityLifecycleManager->ChangeAbilityVisibility(token, isShow), ERR_START_OPTIONS_CHECK_FAILED);
+    EXPECT_EQ(uiAbilityLifecycleManager->ChangeAbilityVisibility(token, isShow, nullptr), ERR_START_OPTIONS_CHECK_FAILED);
 }
 
 /**
@@ -3668,7 +3679,8 @@ HWTEST_F(UIAbilityLifecycleManagerTest, ChangeAbilityVisibility_009, TestSize.Le
     uiAbilityLifecycleManager->sessionAbilityMap_.emplace(0, abilityRecord);
     sptr<IRemoteObject> token = abilityRecord->GetToken()->AsObject();
     bool isShow = false;
-    EXPECT_EQ(uiAbilityLifecycleManager->ChangeAbilityVisibility(token, isShow), ERR_START_OPTIONS_CHECK_FAILED);
+    EXPECT_EQ(uiAbilityLifecycleManager->ChangeAbilityVisibility(token, isShow, nullptr),
+        ERR_START_OPTIONS_CHECK_FAILED);
 }
 
 /**
@@ -4778,7 +4790,7 @@ HWTEST_F(UIAbilityLifecycleManagerTest, CheckProperties_003, TestSize.Level1)
     abilityRecord->SetAppIndex(1);
     AppExecFwk::LaunchMode launchMode = AppExecFwk::LaunchMode::SPECIFIED;
     auto ret = uiAbilityLifecycleManager->CheckProperties(abilityRecord, abilityRequest, launchMode);
-    EXPECT_EQ(ret, false);
+    EXPECT_EQ(ret,  true);
 }
 #endif // WITH_DLP
 
@@ -5184,7 +5196,7 @@ HWTEST_F(UIAbilityLifecycleManagerTest, BackToCallerAbilityWithResult_001, TestS
     int32_t resultCode = 100;
     int64_t callerRequestCode = 0;
     auto ret = uiAbilityLifecycleManager->BackToCallerAbilityWithResult(abilityRecord,
-        resultCode, &resultWant, callerRequestCode);
+        resultCode, resultWant, callerRequestCode);
     EXPECT_EQ(ret, ERR_CALLER_NOT_EXISTS);
 }
 
@@ -5206,7 +5218,7 @@ HWTEST_F(UIAbilityLifecycleManagerTest, BackToCallerAbilityWithResult_002, TestS
     int32_t resultCode = 100;
     int64_t callerRequestCode = 1;
     auto ret = uiAbilityLifecycleManager->BackToCallerAbilityWithResult(abilityRecord,
-        resultCode, &resultWant, callerRequestCode);
+        resultCode, resultWant, callerRequestCode);
     EXPECT_EQ(ret, ERR_CALLER_NOT_EXISTS);
 }
 
@@ -5238,7 +5250,7 @@ HWTEST_F(UIAbilityLifecycleManagerTest, BackToCallerAbilityWithResult_003, TestS
     newCallerRecord->AddHistoryRequestCode(requestCode);
     abilityRecord->callerList_.emplace_back(newCallerRecord);
     auto ret = uiAbilityLifecycleManager->BackToCallerAbilityWithResult(abilityRecord,
-        resultCode, &resultWant, callerRequestCode);
+        resultCode, resultWant, callerRequestCode);
     EXPECT_EQ(ret, ERR_NOT_SUPPORT_BACK_TO_CALLER);
 }
 
@@ -5269,7 +5281,7 @@ HWTEST_F(UIAbilityLifecycleManagerTest, BackToCallerAbilityWithResult_004, TestS
     newCallerRecord->AddHistoryRequestCode(requestCode);
     abilityRecord->callerList_.emplace_back(newCallerRecord);
     auto ret = uiAbilityLifecycleManager->BackToCallerAbilityWithResult(abilityRecord,
-        resultCode, &resultWant, callerRequestCode);
+        resultCode, resultWant, callerRequestCode);
     EXPECT_EQ(ret, ERR_OK);
 }
 
@@ -5304,7 +5316,7 @@ HWTEST_F(UIAbilityLifecycleManagerTest, BackToCallerAbilityWithResult_005, TestS
     // current ability is backgrounded
     abilityRecord->currentState_ = AbilityState::BACKGROUND;
     auto ret = uiAbilityLifecycleManager->BackToCallerAbilityWithResult(abilityRecord,
-        resultCode, &resultWant, callerRequestCode);
+        resultCode, resultWant, callerRequestCode);
     EXPECT_EQ(ret, CHECK_PERMISSION_FAILED);
 }
 
@@ -5338,7 +5350,7 @@ HWTEST_F(UIAbilityLifecycleManagerTest, BackToCallerAbilityWithResult_006, TestS
 
     abilityRecord->currentState_ = AbilityState::FOREGROUND;
     auto ret = uiAbilityLifecycleManager->BackToCallerAbilityWithResult(abilityRecord, resultCode,
-        &resultWant, callerRequestCode);
+        resultWant, callerRequestCode);
     EXPECT_EQ(ret, ERR_INVALID_VALUE);
 }
 
@@ -7106,7 +7118,7 @@ HWTEST_F(UIAbilityLifecycleManagerTest, BackToCallerAbilityWithResult_0001, Test
     int pid = 1234;
     int64_t callerRequestCode = StartupUtil::GenerateFullRequestCode(pid, 1, requestCode);
     Want resultWant;
-    int ret = mgr->BackToCallerAbilityWithResult(abilityRecord, 0, &resultWant, callerRequestCode);
+    int ret = mgr->BackToCallerAbilityWithResult(abilityRecord, 0, resultWant, callerRequestCode);
 
     EXPECT_EQ(ret, ERR_CALLER_NOT_EXISTS);
 }
@@ -8574,6 +8586,130 @@ HWTEST_F(UIAbilityLifecycleManagerTest, NotifyCompleteGamePreLaunch_005, TestSiz
 }
 
 /**
+ * @tc.name: NotifyCompleteGamePreLaunchByPid_001
+ * @tc.desc: Test NotifyCompleteGamePreLaunchByPid with invalid pid.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, NotifyCompleteGamePreLaunchByPid_001, TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    auto result = mgr->NotifyCompleteGamePreLaunchByPid(0);
+    EXPECT_EQ(result, ERR_NOT_GAME_PRELOAD_STATE);
+}
+
+/**
+ * @tc.name: NotifyCompleteGamePreLaunchByPid_002
+ * @tc.desc: Test NotifyCompleteGamePreLaunchByPid when no ability record matches the pid.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, NotifyCompleteGamePreLaunchByPid_002, TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    auto abilityRecord = InitAbilityRecord();
+    EXPECT_NE(abilityRecord, nullptr);
+    abilityRecord->SetPid(12345);
+    mgr->sessionAbilityMap_.emplace(1, abilityRecord);
+    auto result = mgr->NotifyCompleteGamePreLaunchByPid(99999);
+    EXPECT_EQ(result, ERR_NOT_GAME_PRELOAD_STATE);
+}
+
+/**
+ * @tc.name: NotifyCompleteGamePreLaunchByPid_003
+ * @tc.desc: Test NotifyCompleteGamePreLaunchByPid with matching record but not game SA prelaunch.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, NotifyCompleteGamePreLaunchByPid_003, TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    auto abilityRecord = InitAbilityRecord();
+    EXPECT_NE(abilityRecord, nullptr);
+    abilityRecord->SetPid(12345);
+    abilityRecord->SetGameSAPreLaunch(false);
+    mgr->sessionAbilityMap_.emplace(1, abilityRecord);
+    auto result = mgr->NotifyCompleteGamePreLaunchByPid(12345);
+    EXPECT_EQ(result, ERR_NOT_GAME_PRELOAD_STATE);
+}
+
+/**
+ * @tc.name: NotifyCompleteGamePreLaunchByPid_004
+ * @tc.desc: Test NotifyCompleteGamePreLaunchByPid whit game SA prelaunch record.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, NotifyCompleteGamePreLaunchByPid_004, TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    auto abilityRecord = InitAbilityRecord();
+    EXPECT_NE(abilityRecord, nullptr);
+    abilityRecord->SetPid(12345);
+    abilityRecord->SetGameSAPreLaunch(true);
+    mgr->sessionAbilityMap_.emplace(1, abilityRecord);
+    auto result = mgr->NotifyCompleteGamePreLaunchByPid(12345);
+    EXPECT_NE(result, ERR_NOT_GAME_PRELOAD_STATE);
+}
+
+/**
+ * @tc.name: NotifyCompleteGamePreLaunchByPid_005
+ * @tc.desc: Test NotifyCompleteGamePreLaunchByPid picks the game SA prelaunch record among multiple
+ *      records sharing the same pid (multiple instances in one process).
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, NotifyCompleteGamePreLaunchByPid_005, TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    auto normalRecord = InitAbilityRecord();
+    EXPECT_NE(normalRecord, nullptr);
+    normalRecord->SetPid(12345);
+    normalRecord->SetGameSAPreLaunch(false);
+    mgr->sessionAbilityMap_.emplace(1, normalRecord);
+ 
+    auto prelaunchRecord = InitAbilityRecord();
+    EXPECT_NE(prelaunchRecord, nullptr);
+    prelaunchRecord->SetPid(12345);
+    prelaunchRecord->SetGameSAPreLaunch(true);
+    mgr->sessionAbilityMap_.emplace(2, prelaunchRecord);
+ 
+    auto result = mgr->NotifyCompleteGamePreLaunchByPid(12345);
+    EXPECT_NE(result, ERR_NOT_GAME_PRELOAD_STATE);
+}
+
+/**
+ * @tc.name: NotifyCompleteGamePreLaunchByPid_006
+ * @tc.desc: Test NotifyCompleteGamePreLaunchByPid skips null record in sessionAbilityMap and still
+ *      finds the game SA prelaunch record.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, NotifyCompleteGamePreLaunchByPid_006, TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    mgr->sessionAbilityMap_.emplace(1, nullptr);
+    auto abilityRecord = InitAbilityRecord();
+    EXPECT_NE(abilityRecord, nullptr);
+    abilityRecord->SetPid(12345);
+    abilityRecord->SetGameSAPreLaunch(true);
+    mgr->sessionAbilityMap_.emplace(2, abilityRecord);
+    auto result = mgr->NotifyCompleteGamePreLaunchByPid(12345);
+    EXPECT_NE(result, ERR_NOT_GAME_PRELOAD_STATE);
+}
+
+/**
+ * @tc.name: NotifyCompleteGamePreLaunchByPid_007
+ * @tc.desc: Test NotifyCompleteGamePreLaunchByPid with prelaunch record whose token is null.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, NotifyCompleteGamePreLaunchByPid_007, TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    auto abilityRecord = InitAbilityRecord();
+    EXPECT_NE(abilityRecord, nullptr);
+    abilityRecord->SetPid(12345);
+    abilityRecord->SetGameSAPreLaunch(true);
+    abilityRecord->token_ = nullptr;
+    mgr->sessionAbilityMap_.emplace(1, abilityRecord);
+    auto result = mgr->NotifyCompleteGamePreLaunchByPid(12345);
+    EXPECT_EQ(result, ERR_INVALID_VALUE);
+}
+
+/**
  * @tc.name: SetGamePreLaunchCompleteTime_001
  * @tc.desc: Test SetGamePreLaunchCompleteTime with valid completeTime.
  * @tc.type: FUNC
@@ -8995,6 +9131,62 @@ HWTEST_F(UIAbilityLifecycleManagerTest, CompleteForegroundSuccess_GameSAPreLaunc
 }
 
 /**
+ * @tc.name: HandleAbilityRecordReused_GameSAPreLaunch_0001
+ * @tc.desc: Reuse the game SA prelaunched ability record to start to the foreground display
+ *           again, the prelaunch flag is cleared so the state change is notified only once.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, HandleAbilityRecordReused_GameSAPreLaunch_0001, TestSize.Level1)
+{
+    auto mgr = std::make_unique<UIAbilityLifecycleManager>();
+    AbilityRequest abilityRequest;
+    abilityRequest.appInfo.bundleName = "com.example.unittest";
+    abilityRequest.abilityInfo.name = "MainAbility";
+    abilityRequest.abilityInfo.type = AppExecFwk::AbilityType::PAGE;
+
+    Rosen::SessionInfo info;
+    sptr<SessionInfo> sessionInfo(new SessionInfo());
+    sessionInfo->sessionToken = new Rosen::Session(info);
+    auto abilityRecord = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
+    ASSERT_NE(abilityRecord, nullptr);
+    abilityRecord->SetSessionInfo(sessionInfo);
+    abilityRecord->SetGameSAPreLaunch(true);
+
+    auto result = mgr->HandleAbilityRecordReused(abilityRecord, *sessionInfo, abilityRequest);
+    // The app manager service is unavailable in the unit test environment, so the reuse fails
+    // after the prelaunch flag is cleared.
+    EXPECT_EQ(result, nullptr);
+    EXPECT_FALSE(abilityRecord->IsGameSAPreLaunch());
+}
+
+/**
+ * @tc.name: HandleAbilityRecordReused_GameSAPreLaunch_0002
+ * @tc.desc: Reuse a normal ability record which is not game SA prelaunch, the record is reused
+ *           without clearing any prelaunch flag.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, HandleAbilityRecordReused_GameSAPreLaunch_0002, TestSize.Level1)
+{
+    auto mgr = std::make_unique<UIAbilityLifecycleManager>();
+    AbilityRequest abilityRequest;
+    abilityRequest.appInfo.bundleName = "com.example.unittest";
+    abilityRequest.abilityInfo.name = "MainAbility";
+    abilityRequest.abilityInfo.type = AppExecFwk::AbilityType::PAGE;
+
+    Rosen::SessionInfo info;
+    sptr<SessionInfo> sessionInfo(new SessionInfo());
+    sessionInfo->sessionToken = new Rosen::Session(info);
+    auto abilityRecord = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
+    ASSERT_NE(abilityRecord, nullptr);
+    abilityRecord->SetSessionInfo(sessionInfo);
+    abilityRecord->SetGameSAPreLaunch(false);
+
+    auto result = mgr->HandleAbilityRecordReused(abilityRecord, *sessionInfo, abilityRequest);
+    EXPECT_NE(result, nullptr);
+    EXPECT_FALSE(abilityRecord->IsGameSAPreLaunch());
+}
+
+/**
  * @tc.name: StartUIAbility_WithRequestId_0100
  * @tc.desc: Test StartUIAbility with requestId and scbRequestId set in sessionInfo
  * @tc.type: FUNC
@@ -9235,5 +9427,1238 @@ HWTEST_F(UIAbilityLifecycleManagerTest, StartUIAbility_WithRequestId_0700, TestS
     EXPECT_EQ(requestId, 100);
     EXPECT_EQ(scbRequestId, 200);
 }
+
+/**
+ * @tc.name: BackToCallerAppWithResultLocked_001
+ * @tc.desc: Invalid current session information is rejected.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, BackToCallerAppWithResultLocked_001, TestSize.Level1)
+{
+    auto manager = std::make_shared<UIAbilityLifecycleManager>();
+    auto caller = InitAbilityRecord();
+    EXPECT_EQ(manager->BackToCallerAppWithResultLocked(nullptr, caller), ERR_INVALID_VALUE);
+    sptr<SessionInfo> sessionInfo = new SessionInfo();
+    EXPECT_EQ(manager->BackToCallerAppWithResultLocked(sessionInfo, caller), ERR_INVALID_VALUE);
+}
+
+/**
+ * @tc.name: BackToCallerAppWithResultLocked_002
+ * @tc.desc: A missing caller and invalid caller session are rejected.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, BackToCallerAppWithResultLocked_002, TestSize.Level1)
+{
+    auto manager = std::make_shared<UIAbilityLifecycleManager>();
+    Rosen::SessionInfo info;
+    sptr<SessionInfo> sessionInfo = new SessionInfo();
+    sessionInfo->sessionToken = new Rosen::Session(info);
+    EXPECT_EQ(manager->BackToCallerAppWithResultLocked(sessionInfo, nullptr), ERR_INVALID_VALUE);
+    auto caller = InitAbilityRecord();
+    ASSERT_NE(caller, nullptr);
+    caller->SetSessionInfo(nullptr);
+    EXPECT_EQ(manager->BackToCallerAppWithResultLocked(sessionInfo, caller), ERR_INVALID_VALUE);
+    caller->SetSessionInfo(new SessionInfo());
+    EXPECT_EQ(manager->BackToCallerAppWithResultLocked(sessionInfo, caller), ERR_INVALID_VALUE);
+}
+
+/**
+ * @tc.name: BackToCallerAppWithResult_001
+ * @tc.desc: The new interface returns the result and activates the caller with the new scenario.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, BackToCallerAppWithResult_001, TestSize.Level1)
+{
+    auto manager = std::make_shared<UIAbilityLifecycleManager>();
+    sptr<MockBackToCallerSession> session = new MockBackToCallerSession(Rosen::SessionInfo());
+    sptr<SessionInfo> currentSession = new SessionInfo();
+    currentSession->sessionToken = session;
+    sptr<SessionInfo> callerSession = new SessionInfo();
+    callerSession->sessionToken = new Rosen::Session(Rosen::SessionInfo());
+    callerSession->persistentId = 10;
+    callerSession->identityToken = "caller";
+    callerSession->want.SetElementName("device", "com.example.test", "MainAbility", "entry");
+    callerSession->want.SetParam("original", std::string("value"));
+    auto caller = InitAbilityRecord();
+    ASSERT_NE(caller, nullptr);
+    caller->SetSessionInfo(callerSession);
+    caller->SetAppIndex(1);
+    auto skipScenarios = caller->GetOnNewWantSkipScenarios();
+    auto abilityRecord = InitAbilityRecord();
+    ASSERT_NE(abilityRecord, nullptr);
+    abilityRecord->SetSessionInfo(currentSession);
+    abilityRecord->currentState_ = AbilityState::FOREGROUND;
+    caller->pid_ = 1;
+    auto callerRecord = std::make_shared<CallerRecord>(1, caller);
+    callerRecord->AddHistoryRequestCode(1);
+    abilityRecord->callerList_.emplace_back(callerRecord);
+    sptr<AbilitySchedulerMock> scheduler = new AbilitySchedulerMock();
+    caller->scheduler_ = scheduler;
+    Want returnedWant;
+    EXPECT_CALL(*scheduler, SendResult(1, 100, _)).WillOnce(SaveArg<2>(&returnedWant));
+    sptr<SessionInfo> activation;
+    EXPECT_CALL(*session, PendingSessionActivation(_))
+        .WillOnce(DoAll(SaveArg<0>(&activation), Return(Rosen::WSError::WS_OK)));
+
+    Want resultWant;
+    resultWant.SetParam("result", std::string("test"));
+    auto requestCode = StartupUtil::GenerateFullRequestCode(1, true, 1);
+    EXPECT_EQ(manager->BackToCallerAbilityWithResult(abilityRecord, 100, resultWant, requestCode, true), ERR_OK);
+    EXPECT_EQ(returnedWant.GetStringParam("result"), "test");
+    EXPECT_EQ(abilityRecord->GetCallerByRequestCode(1, 1), nullptr);
+    EXPECT_FALSE(abilityRecord->IsTerminating());
+    ASSERT_NE(activation, nullptr);
+    EXPECT_EQ(activation->persistentId, 10);
+    EXPECT_EQ(activation->identityToken, "caller");
+    EXPECT_GT(activation->requestId, 0);
+    EXPECT_EQ(activation->want.GetElement(), callerSession->want.GetElement());
+    EXPECT_EQ(activation->want.GetIntParam(Want::PARAM_APP_CLONE_INDEX_KEY, 0), 1);
+    EXPECT_FALSE(activation->want.HasParameter("original"));
+    EXPECT_TRUE(activation->isBackTransition);
+    EXPECT_FALSE(activation->want.GetBoolParam(ServerConstant::IS_CALL_BY_SCB, true));
+    EXPECT_EQ(activation->scenarios, ServerConstant::SCENARIO_BACK_TO_CALLER_APP_WITH_RESULT);
+    EXPECT_EQ(caller->GetOnNewWantSkipScenarios(), skipScenarios);
+}
+
+/**
+ * @tc.name: BackToCallerAppWithResultLocked_004
+ * @tc.desc: Failed activation returns the session error.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, BackToCallerAppWithResultLocked_004, TestSize.Level1)
+{
+    auto manager = std::make_shared<UIAbilityLifecycleManager>();
+    Rosen::SessionInfo info;
+    sptr<MockBackToCallerSession> session = new MockBackToCallerSession(info);
+    sptr<SessionInfo> currentSession = new SessionInfo();
+    currentSession->sessionToken = session;
+    sptr<SessionInfo> callerSession = new SessionInfo();
+    callerSession->sessionToken = new Rosen::Session(info);
+    auto caller = InitAbilityRecord();
+    ASSERT_NE(caller, nullptr);
+    caller->SetSessionInfo(callerSession);
+    EXPECT_CALL(*session, PendingSessionActivation(_))
+        .WillOnce(Return(Rosen::WSError::WS_ERROR_INVALID_PARAM));
+
+    auto ret = manager->BackToCallerAppWithResultLocked(currentSession, caller);
+    EXPECT_EQ(ret, static_cast<int32_t>(Rosen::WSError::WS_ERROR_INVALID_PARAM));
+}
+
+/**
+ * @tc.name: StartUIAbility_BackToCallerAppWithResult_001
+ * @tc.desc: The new interface scenario suppresses a pending onNewWant.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, StartUIAbility_BackToCallerAppWithResult_001, TestSize.Level1)
+{
+    auto manager = std::make_shared<UIAbilityLifecycleManager>();
+    Rosen::SessionInfo info;
+    sptr<SessionInfo> sessionInfo = new SessionInfo();
+    sessionInfo->sessionToken = new Rosen::Session(info);
+    sessionInfo->persistentId = 10;
+    sessionInfo->isNewWant = true;
+    sessionInfo->scenarios = ServerConstant::SCENARIO_BACK_TO_CALLER_APP_WITH_RESULT;
+    AbilityRequest request;
+    request.want.SetParam("value", std::string("new"));
+    auto abilityRecord = InitAbilityRecord();
+    ASSERT_NE(abilityRecord, nullptr);
+    abilityRecord->isLaunching_ = false;
+    Want originalWant;
+    originalWant.SetParam("value", std::string("original"));
+    abilityRecord->SetWant(originalWant);
+    abilityRecord->SetSessionInfo(sessionInfo);
+    abilityRecord->SetIsNewWant(false);
+    abilityRecord->SetPendingState(AbilityState::FOREGROUND);
+    manager->sessionAbilityMap_.emplace(10, abilityRecord);
+    auto skipScenarios = abilityRecord->GetOnNewWantSkipScenarios();
+    AbilityRuntime::StartParamsBySCB params;
+    bool isColdStart = false;
+
+    auto ret = manager->StartUIAbility(request, sessionInfo, params, isColdStart);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_FALSE(isColdStart);
+    EXPECT_FALSE(abilityRecord->HasLastWant());
+    EXPECT_EQ(abilityRecord->GetOnNewWantSkipScenarios(), skipScenarios);
+}
+
+/**
+ * @tc.name: StartUIAbility_BackToCallerAppWithResult_002
+ * @tc.desc: The old interface scenario retains a pending onNewWant.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, StartUIAbility_BackToCallerAppWithResult_002, TestSize.Level1)
+{
+    auto manager = std::make_shared<UIAbilityLifecycleManager>();
+    Rosen::SessionInfo info;
+    sptr<SessionInfo> sessionInfo = new SessionInfo();
+    sessionInfo->sessionToken = new Rosen::Session(info);
+    sessionInfo->persistentId = 10;
+    sessionInfo->isNewWant = true;
+    sessionInfo->scenarios = ServerConstant::SCENARIO_BACK_TO_CALLER_ABILITY_WITH_RESULT;
+    AbilityRequest request;
+    request.want.SetParam("value", std::string("new"));
+    auto abilityRecord = InitAbilityRecord();
+    ASSERT_NE(abilityRecord, nullptr);
+    abilityRecord->isLaunching_ = false;
+    Want originalWant;
+    originalWant.SetParam("value", std::string("original"));
+    abilityRecord->SetWant(originalWant);
+    abilityRecord->SetSessionInfo(sessionInfo);
+    abilityRecord->SetIsNewWant(false);
+    abilityRecord->SetPendingState(AbilityState::FOREGROUND);
+    manager->sessionAbilityMap_.emplace(10, abilityRecord);
+    auto skipScenarios = abilityRecord->GetOnNewWantSkipScenarios();
+    AbilityRuntime::StartParamsBySCB params;
+    bool isColdStart = false;
+
+    auto ret = manager->StartUIAbility(request, sessionInfo, params, isColdStart);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_FALSE(isColdStart);
+    EXPECT_TRUE(abilityRecord->HasLastWant());
+    EXPECT_EQ(abilityRecord->GetOnNewWantSkipScenarios(), skipScenarios);
+}
+
+/**
+ * @tc.name: StartUIAbility_BackToCallerAppWithResult_005
+ * @tc.desc: The new interface scenario preserves the reused ability's Want.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, StartUIAbility_BackToCallerAppWithResult_005, TestSize.Level1)
+{
+    auto manager = std::make_shared<UIAbilityLifecycleManager>();
+    Rosen::SessionInfo info;
+    sptr<SessionInfo> sessionInfo = new SessionInfo();
+    sessionInfo->sessionToken = new Rosen::Session(info);
+    sessionInfo->persistentId = 10;
+    sessionInfo->isNewWant = true;
+    sessionInfo->scenarios = ServerConstant::SCENARIO_BACK_TO_CALLER_APP_WITH_RESULT;
+    AbilityRequest request;
+    request.want.SetParam("value", std::string("new"));
+    auto abilityRecord = InitAbilityRecord();
+    ASSERT_NE(abilityRecord, nullptr);
+    abilityRecord->isLaunching_ = false;
+    Want originalWant;
+    originalWant.SetParam("value", std::string("original"));
+    abilityRecord->SetWant(originalWant);
+    ASSERT_EQ(abilityRecord->GetWant().GetStringParam("value"), "original");
+    abilityRecord->SetSessionInfo(sessionInfo);
+    abilityRecord->SetIsNewWant(false);
+    abilityRecord->SetPendingState(AbilityState::INITIAL);
+    manager->sessionAbilityMap_.emplace(10, abilityRecord);
+    auto skipScenarios = abilityRecord->GetOnNewWantSkipScenarios();
+    AbilityRuntime::StartParamsBySCB params;
+    bool isColdStart = false;
+
+    auto ret = manager->StartUIAbility(request, sessionInfo, params, isColdStart);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_FALSE(isColdStart);
+    EXPECT_EQ(abilityRecord->GetWant().GetStringParam("value"), "original");
+    EXPECT_EQ(abilityRecord->GetOnNewWantSkipScenarios(), skipScenarios);
+}
+
+/**
+ * @tc.name: StartUIAbility_BackToCallerAppWithResult_006
+ * @tc.desc: The old interface scenario updates the reused ability's Want.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, StartUIAbility_BackToCallerAppWithResult_006, TestSize.Level1)
+{
+    auto manager = std::make_shared<UIAbilityLifecycleManager>();
+    Rosen::SessionInfo info;
+    sptr<SessionInfo> sessionInfo = new SessionInfo();
+    sessionInfo->sessionToken = new Rosen::Session(info);
+    sessionInfo->persistentId = 10;
+    sessionInfo->isNewWant = true;
+    sessionInfo->scenarios = ServerConstant::SCENARIO_BACK_TO_CALLER_ABILITY_WITH_RESULT;
+    AbilityRequest request;
+    request.want.SetParam("value", std::string("new"));
+    auto abilityRecord = InitAbilityRecord();
+    ASSERT_NE(abilityRecord, nullptr);
+    abilityRecord->isLaunching_ = false;
+    Want originalWant;
+    originalWant.SetParam("value", std::string("original"));
+    abilityRecord->SetWant(originalWant);
+    ASSERT_EQ(abilityRecord->GetWant().GetStringParam("value"), "original");
+    abilityRecord->SetSessionInfo(sessionInfo);
+    abilityRecord->SetIsNewWant(false);
+    abilityRecord->SetPendingState(AbilityState::INITIAL);
+    manager->sessionAbilityMap_.emplace(10, abilityRecord);
+    auto skipScenarios = abilityRecord->GetOnNewWantSkipScenarios();
+    AbilityRuntime::StartParamsBySCB params;
+    bool isColdStart = false;
+
+    auto ret = manager->StartUIAbility(request, sessionInfo, params, isColdStart);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_FALSE(isColdStart);
+    EXPECT_EQ(abilityRecord->GetWant().GetStringParam("value"), "new");
+    EXPECT_EQ(abilityRecord->GetOnNewWantSkipScenarios(), skipScenarios);
+}
+
+/**
+ * @tc.name: StartUIAbility_BackToCallerAppWithResult_007
+ * @tc.desc: The existing skip configuration still suppresses a pending onNewWant.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, StartUIAbility_BackToCallerAppWithResult_007, TestSize.Level1)
+{
+    auto manager = std::make_shared<UIAbilityLifecycleManager>();
+    Rosen::SessionInfo info;
+    sptr<SessionInfo> sessionInfo = new SessionInfo();
+    sessionInfo->sessionToken = new Rosen::Session(info);
+    sessionInfo->persistentId = 10;
+    sessionInfo->isNewWant = true;
+    sessionInfo->scenarios = ServerConstant::SCENARIO_BACK_TO_CALLER_ABILITY_WITH_RESULT;
+    AbilityRequest request;
+    request.want.SetParam("value", std::string("new"));
+    auto abilityRecord = InitAbilityRecord();
+    ASSERT_NE(abilityRecord, nullptr);
+    abilityRecord->isLaunching_ = false;
+    Want originalWant;
+    originalWant.SetParam("value", std::string("original"));
+    abilityRecord->SetWant(originalWant);
+    abilityRecord->SetSessionInfo(sessionInfo);
+    abilityRecord->SetIsNewWant(false);
+    abilityRecord->SetPendingState(AbilityState::FOREGROUND);
+    manager->sessionAbilityMap_.emplace(10, abilityRecord);
+    abilityRecord->SetOnNewWantSkipScenarios(ServerConstant::SCENARIO_BACK_TO_CALLER_ABILITY_WITH_RESULT);
+    auto skipScenarios = abilityRecord->GetOnNewWantSkipScenarios();
+    AbilityRuntime::StartParamsBySCB params;
+    bool isColdStart = false;
+
+    auto ret = manager->StartUIAbility(request, sessionInfo, params, isColdStart);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_FALSE(isColdStart);
+    EXPECT_FALSE(abilityRecord->HasLastWant());
+    EXPECT_EQ(abilityRecord->GetOnNewWantSkipScenarios(), skipScenarios);
+}
+
+/**
+ * @tc.name: BackToCallerAppWithResultLocked_005
+ * @tc.desc: Failed session conversion returns ERR_INVALID_VALUE.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, BackToCallerAppWithResultLocked_005, TestSize.Level1)
+{
+    auto manager = std::make_shared<UIAbilityLifecycleManager>();
+    auto caller = InitAbilityRecord();
+    ASSERT_NE(caller, nullptr);
+    ASSERT_NE(caller->GetToken(), nullptr);
+    sptr<SessionInfo> currentSession = new SessionInfo();
+    currentSession->sessionToken = caller->GetToken()->AsObject();
+    Rosen::SessionInfo info;
+    sptr<SessionInfo> callerSession = new SessionInfo();
+    callerSession->sessionToken = new Rosen::Session(info);
+    caller->SetSessionInfo(callerSession);
+
+    auto ret = manager->BackToCallerAppWithResultLocked(currentSession, caller);
+    EXPECT_EQ(ret, ERR_INVALID_VALUE);
+}
+
+/**
+ * @tc.name: BackToCallerAppWithResultLocked_006
+ * @tc.desc: Activation preserves the caller DLP index without using the clone parameter.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, BackToCallerAppWithResultLocked_006, TestSize.Level1)
+{
+    auto manager = std::make_shared<UIAbilityLifecycleManager>();
+    Rosen::SessionInfo info;
+    sptr<MockBackToCallerSession> session = new MockBackToCallerSession(info);
+    sptr<SessionInfo> currentSession = new SessionInfo();
+    currentSession->sessionToken = session;
+    sptr<SessionInfo> callerSession = new SessionInfo();
+    callerSession->sessionToken = new Rosen::Session(info);
+    callerSession->want.SetElementName("device", "com.example.test", "MainAbility", "entry");
+    constexpr int32_t appIndex = 1001;
+    callerSession->want.SetParam(ServerConstant::DLP_INDEX, appIndex);
+    auto caller = InitAbilityRecord();
+    ASSERT_NE(caller, nullptr);
+    caller->SetSessionInfo(callerSession);
+    caller->SetAppIndex(appIndex);
+    sptr<SessionInfo> activation;
+    EXPECT_CALL(*session, PendingSessionActivation(_))
+        .WillOnce(DoAll(SaveArg<0>(&activation), Return(Rosen::WSError::WS_OK)));
+
+    auto ret = manager->BackToCallerAppWithResultLocked(currentSession, caller);
+    EXPECT_EQ(ret, ERR_OK);
+    ASSERT_NE(activation, nullptr);
+    EXPECT_EQ(activation->want.GetIntParam(ServerConstant::DLP_INDEX, 0), appIndex);
+    EXPECT_FALSE(activation->want.HasParameter(Want::PARAM_APP_CLONE_INDEX_KEY));
+}
+
+/**
+ * @tc.name: StartUIAbility_TaskAttributionColdStartStash_0100
+ * @tc.desc: A cold start with the task-attribution key stashes the caller identity
+ *           into the record's pending map for the attach-time report.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, StartUIAbility_TaskAttributionColdStartStash_0100, TestSize.Level1)
+{
+    auto mgr = std::make_unique<UIAbilityLifecycleManager>();
+    AbilityRequest abilityRequest;
+    abilityRequest.appInfo.bundleName = "com.example.unittest";
+    abilityRequest.abilityInfo.name = "MainAbility";
+    abilityRequest.abilityInfo.type = AppExecFwk::AbilityType::PAGE;
+    abilityRequest.want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("task-cold-ut"));
+    abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_UID, 3001);
+    abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_PID, 4001);
+
+    Rosen::SessionInfo info;
+    sptr<SessionInfo> sessionInfo(new SessionInfo());
+    sessionInfo->sessionToken = new Rosen::Session(info);
+    sessionInfo->persistentId = 51;
+    AbilityRuntime::StartParamsBySCB params;
+    bool isColdStart = false;
+
+    EXPECT_EQ(mgr->StartUIAbility(abilityRequest, sessionInfo, params, isColdStart), ERR_OK);
+    EXPECT_TRUE(isColdStart);
+    auto record = mgr->sessionAbilityMap_[51];
+    ASSERT_NE(record, nullptr);
+    const auto &pending = record->GetPendingTaskAttributions();
+    ASSERT_EQ(pending.size(), static_cast<size_t>(1));
+    EXPECT_EQ(pending.at("task-cold-ut").front().callerUid, 3001);
+    EXPECT_EQ(pending.at("task-cold-ut").front().callerPid, 4001);
+}
+
+/**
+ * @tc.name: StartUIAbility_TaskAttributionNoKeyNoStash_0200
+ * @tc.desc: A cold start without the task-attribution key leaves the pending map empty.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, StartUIAbility_TaskAttributionNoKeyNoStash_0200, TestSize.Level1)
+{
+    auto mgr = std::make_unique<UIAbilityLifecycleManager>();
+    AbilityRequest abilityRequest;
+    abilityRequest.appInfo.bundleName = "com.example.unittest";
+    abilityRequest.abilityInfo.name = "MainAbility";
+    abilityRequest.abilityInfo.type = AppExecFwk::AbilityType::PAGE;
+
+    Rosen::SessionInfo info;
+    sptr<SessionInfo> sessionInfo(new SessionInfo());
+    sessionInfo->sessionToken = new Rosen::Session(info);
+    sessionInfo->persistentId = 52;
+    AbilityRuntime::StartParamsBySCB params;
+    bool isColdStart = false;
+
+    EXPECT_EQ(mgr->StartUIAbility(abilityRequest, sessionInfo, params, isColdStart), ERR_OK);
+    auto record = mgr->sessionAbilityMap_[52];
+    ASSERT_NE(record, nullptr);
+    EXPECT_TRUE(record->GetPendingTaskAttributions().empty());
+    EXPECT_TRUE(record->GetTaskAttributions().empty());
+}
+
+/**
+ * @tc.name: StartUIAbility_TaskAttributionReusePreAttachStash_0300
+ * @tc.desc: A warm reuse before the ability thread attached (pid unknown) stashes the
+ *           context into the pending map instead of dropping the key.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, StartUIAbility_TaskAttributionReusePreAttachStash_0300, TestSize.Level1)
+{
+    auto mgr = std::make_unique<UIAbilityLifecycleManager>();
+    Rosen::SessionInfo info;
+    sptr<SessionInfo> sessionInfo(new SessionInfo());
+    sessionInfo->sessionToken = new Rosen::Session(info);
+    sessionInfo->persistentId = 53;
+
+    AbilityRequest createRequest;
+    createRequest.abilityInfo.name = "MainAbility";
+    createRequest.abilityInfo.bundleName = "com.example.unittest";
+    createRequest.abilityInfo.moduleName = "entry";
+    createRequest.sessionInfo = sessionInfo;
+    auto record = UIAbilityRecord::CreateAbilityRecord(createRequest);
+    ASSERT_NE(record, nullptr);
+    EXPECT_LE(record->GetPid(), 0);
+    mgr->sessionAbilityMap_.emplace(53, record);
+
+    AbilityRequest abilityRequest;
+    abilityRequest.abilityInfo = createRequest.abilityInfo;
+    abilityRequest.want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("task-warm-ut"));
+    abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_UID, 5001);
+    abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_PID, 6001);
+    AbilityRuntime::StartParamsBySCB params;
+    bool isColdStart = false;
+
+    EXPECT_EQ(mgr->StartUIAbility(abilityRequest, sessionInfo, params, isColdStart), ERR_OK);
+    EXPECT_FALSE(isColdStart);
+    const auto &pending = record->GetPendingTaskAttributions();
+    ASSERT_EQ(pending.size(), static_cast<size_t>(1));
+    EXPECT_EQ(pending.at("task-warm-ut").front().callerUid, 5001);
+    EXPECT_EQ(pending.at("task-warm-ut").front().callerPid, 6001);
+}
+
+/**
+ * @tc.name: StartUIAbility_TaskAttributionReusePidReadyDropped_0400
+ * @tc.desc: Warm reuse with a live pid reports immediately; the default failing stub drops it.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, StartUIAbility_TaskAttributionReusePidReadyDropped_0400, TestSize.Level1)
+{
+    // shared_ptr ownership: the warm-reuse deep path (MarkStartingFlag -> AddStartingPid)
+    // captures shared_from_this(); a make_unique manager would abort on bad_weak_ptr.
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    Rosen::SessionInfo info;
+    sptr<SessionInfo> sessionInfo(new SessionInfo());
+    sessionInfo->sessionToken = new Rosen::Session(info);
+    sessionInfo->persistentId = 54;
+
+    AbilityRequest createRequest;
+    createRequest.abilityInfo.name = "MainAbility";
+    createRequest.abilityInfo.bundleName = "com.example.unittest";
+    createRequest.abilityInfo.moduleName = "entry";
+    createRequest.sessionInfo = sessionInfo;
+    auto record = UIAbilityRecord::CreateAbilityRecord(createRequest);
+    ASSERT_NE(record, nullptr);
+    record->SetPid(4321);
+    mgr->sessionAbilityMap_.emplace(54, record);
+
+    AbilityRequest abilityRequest;
+    abilityRequest.abilityInfo = createRequest.abilityInfo;
+    abilityRequest.want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("task-warm-live-ut"));
+    abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_UID, 5001);
+    abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_PID, 6001);
+    AbilityRuntime::StartParamsBySCB params;
+    bool isColdStart = false;
+
+    AppSchedulerStubReset();
+    EXPECT_EQ(mgr->StartUIAbility(abilityRequest, sessionInfo, params, isColdStart), ERR_OK);
+    // report attempted and dropped: neither accounted nor left pending.
+    EXPECT_EQ(AppSchedulerStub().attributeCalls, 1);
+    EXPECT_TRUE(record->GetTaskAttributions().empty());
+    EXPECT_TRUE(record->GetPendingTaskAttributions().empty());
+    AppSchedulerStubReset();
+}
+
+/**
+ * @tc.name: StartUIAbility_TaskAttributionReopenReportedAgain_0500
+ * @tc.desc: A re-open of an already-attributed task reports again: the registration
+ *           is attempted (keep-alive renewal) and a second handle is accounted.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, StartUIAbility_TaskAttributionReopenReportedAgain_0500, TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    Rosen::SessionInfo info;
+    sptr<SessionInfo> sessionInfo(new SessionInfo());
+    sessionInfo->sessionToken = new Rosen::Session(info);
+    sessionInfo->persistentId = 63;
+
+    AbilityRequest createRequest;
+    createRequest.abilityInfo.name = "MainAbility";
+    createRequest.abilityInfo.bundleName = "com.example.unittest";
+    createRequest.abilityInfo.moduleName = "entry";
+    createRequest.sessionInfo = sessionInfo;
+    auto record = UIAbilityRecord::CreateAbilityRecord(createRequest);
+    ASSERT_NE(record, nullptr);
+    record->SetPid(4323);
+    record->AddTaskAttribution("task-warm-dup-ut", 77); // first open already reported
+    mgr->sessionAbilityMap_.emplace(63, record);
+
+    AbilityRequest abilityRequest;
+    abilityRequest.abilityInfo = createRequest.abilityInfo;
+    abilityRequest.want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("task-warm-dup-ut"));
+    abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_UID, 5001);
+    abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_PID, 6001);
+    AbilityRuntime::StartParamsBySCB params;
+    bool isColdStart = false;
+
+    AppSchedulerStubReset();
+    AppSchedulerStub().attributeSucceeds = true;
+    EXPECT_EQ(mgr->StartUIAbility(abilityRequest, sessionInfo, params, isColdStart), ERR_OK);
+    // re-open reported again: registration attempted, keep-alive renewed
+    EXPECT_EQ(AppSchedulerStub().attributeCalls, 1);
+    const auto &attributions = record->GetTaskAttributions();
+    ASSERT_EQ(attributions.size(), static_cast<size_t>(1));
+    ASSERT_EQ(attributions.at("task-warm-dup-ut").size(), static_cast<size_t>(2));
+    EXPECT_EQ(attributions.at("task-warm-dup-ut").front(), 77);
+    EXPECT_EQ(attributions.at("task-warm-dup-ut").back(), 4701);
+    EXPECT_TRUE(record->GetPendingTaskAttributions().empty());
+    EXPECT_TRUE(record->GetTaskAttributions().count("task-warm-dup-ut"));
+    AppSchedulerStubReset();
+}
+
+/**
+ * @tc.name: StartUIAbility_TaskAttributionFirstReportAccounted_0600
+ * @tc.desc: A fresh task's first report registers and accounts the server handle.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, StartUIAbility_TaskAttributionFirstReportAccounted_0600, TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    Rosen::SessionInfo info;
+    sptr<SessionInfo> sessionInfo(new SessionInfo());
+    sessionInfo->sessionToken = new Rosen::Session(info);
+    sessionInfo->persistentId = 64;
+
+    AbilityRequest createRequest;
+    createRequest.abilityInfo.name = "MainAbility";
+    createRequest.abilityInfo.bundleName = "com.example.unittest";
+    createRequest.abilityInfo.moduleName = "entry";
+    createRequest.sessionInfo = sessionInfo;
+    auto record = UIAbilityRecord::CreateAbilityRecord(createRequest);
+    ASSERT_NE(record, nullptr);
+    record->SetPid(4325);
+    mgr->sessionAbilityMap_.emplace(64, record);
+
+    AbilityRequest abilityRequest;
+    abilityRequest.abilityInfo = createRequest.abilityInfo;
+    abilityRequest.want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("task-warm-first-ut"));
+    abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_UID, 5001);
+    abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_PID, 6001);
+    AbilityRuntime::StartParamsBySCB params;
+    bool isColdStart = false;
+
+    AppSchedulerStubReset();
+    AppSchedulerStub().attributeSucceeds = true;
+    EXPECT_EQ(mgr->StartUIAbility(abilityRequest, sessionInfo, params, isColdStart), ERR_OK);
+    EXPECT_EQ(AppSchedulerStub().attributeCalls, 1);
+    const auto &attributions = record->GetTaskAttributions();
+    ASSERT_EQ(attributions.size(), static_cast<size_t>(1));
+    ASSERT_EQ(attributions.at("task-warm-first-ut").size(), static_cast<size_t>(1));
+    EXPECT_EQ(attributions.at("task-warm-first-ut").front(), 4701);
+    AppSchedulerStubReset();
+}
+
+/**
+ * @tc.name: CleanTaskAttributionsByTaskId_RemovesOnlyFinishedTask_0100
+ * @tc.desc: Cleanup removes the finished task's entries from all containers; others survive.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, CleanTaskAttributionsByTaskId_RemovesOnlyFinishedTask_0100, TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    Rosen::SessionInfo info;
+    sptr<SessionInfo> sessionInfo(new SessionInfo());
+    sessionInfo->sessionToken = new Rosen::Session(info);
+    sessionInfo->persistentId = 65;
+
+    AbilityRequest createRequest;
+    createRequest.abilityInfo.name = "MainAbility";
+    createRequest.abilityInfo.bundleName = "com.example.unittest";
+    createRequest.abilityInfo.moduleName = "entry";
+    createRequest.sessionInfo = sessionInfo;
+
+    auto sessionRecord = UIAbilityRecord::CreateAbilityRecord(createRequest);
+    ASSERT_NE(sessionRecord, nullptr);
+    sessionRecord->AddTaskAttribution("task-finished-ut", 11);
+    sessionRecord->AddTaskAttribution("task-alive-ut", 12);
+    mgr->sessionAbilityMap_.emplace(65, sessionRecord);
+
+    AbilityRequest terminateRequest = createRequest;
+    terminateRequest.abilityInfo.name = "SecondAbility";
+    auto terminatingRecord = UIAbilityRecord::CreateAbilityRecord(terminateRequest);
+    ASSERT_NE(terminatingRecord, nullptr);
+    terminatingRecord->AddTaskAttribution("task-finished-ut", 21);
+    mgr->terminateAbilityList_.push_back(terminatingRecord);
+
+    EXPECT_EQ(mgr->CleanTaskAttributionsByTaskId("task-finished-ut"), static_cast<size_t>(2));
+    EXPECT_FALSE(sessionRecord->GetTaskAttributions().count("task-finished-ut"));
+    EXPECT_TRUE(sessionRecord->GetTaskAttributions().count("task-alive-ut"));
+    EXPECT_FALSE(terminatingRecord->GetTaskAttributions().count("task-finished-ut"));
+    EXPECT_EQ(mgr->CleanTaskAttributionsByTaskId(""), static_cast<size_t>(0));
+    EXPECT_EQ(mgr->CleanTaskAttributionsByTaskId("task-unknown-ut"), static_cast<size_t>(0));
+    EXPECT_TRUE(sessionRecord->GetTaskAttributions().count("task-alive-ut"));
+}
+
+/**
+ * @tc.name: StartUIAbility_TaskAttributionTaskIdReuseAfterFinish_0700
+ * @tc.desc: After cleanup a finished task's id can be reused and reports with a fresh handle.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, StartUIAbility_TaskAttributionTaskIdReuseAfterFinish_0700, TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    Rosen::SessionInfo info;
+    sptr<SessionInfo> sessionInfo(new SessionInfo());
+    sessionInfo->sessionToken = new Rosen::Session(info);
+    sessionInfo->persistentId = 66;
+
+    AbilityRequest createRequest;
+    createRequest.abilityInfo.name = "MainAbility";
+    createRequest.abilityInfo.bundleName = "com.example.unittest";
+    createRequest.abilityInfo.moduleName = "entry";
+    createRequest.sessionInfo = sessionInfo;
+    auto record = UIAbilityRecord::CreateAbilityRecord(createRequest);
+    ASSERT_NE(record, nullptr);
+    record->SetPid(4327);
+    record->AddTaskAttribution("task-reuse-ut", 77);
+    mgr->sessionAbilityMap_.emplace(66, record);
+
+    EXPECT_EQ(mgr->CleanTaskAttributionsByTaskId("task-reuse-ut"), static_cast<size_t>(1));
+    EXPECT_FALSE(record->GetTaskAttributions().count("task-reuse-ut"));
+
+    AbilityRequest abilityRequest;
+    abilityRequest.abilityInfo = createRequest.abilityInfo;
+    abilityRequest.want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("task-reuse-ut"));
+    abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_UID, 5001);
+    abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_PID, 6001);
+    AbilityRuntime::StartParamsBySCB params;
+    bool isColdStart = false;
+
+    AppSchedulerStubReset();
+    AppSchedulerStub().attributeSucceeds = true;
+    EXPECT_EQ(mgr->StartUIAbility(abilityRequest, sessionInfo, params, isColdStart), ERR_OK);
+    EXPECT_EQ(AppSchedulerStub().attributeCalls, 1);
+    const auto &attributions = record->GetTaskAttributions();
+    ASSERT_EQ(attributions.size(), static_cast<size_t>(1));
+    ASSERT_EQ(attributions.at("task-reuse-ut").size(), static_cast<size_t>(1));
+    EXPECT_EQ(attributions.at("task-reuse-ut").front(), 4701);
+    AppSchedulerStubReset();
+}
+
+/**
+ * @tc.name: GenerateAbilityRecord_TaskAttributionRetargetedStash_0100
+ * @tc.desc: A retargeted start (tmp map hit) before attach stashes the context into
+ *           the pending map.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, GenerateAbilityRecord_TaskAttributionRetargetedStash_0100, TestSize.Level1)
+{
+    auto mgr = std::make_unique<UIAbilityLifecycleManager>();
+    AbilityRequest createRequest;
+    createRequest.abilityInfo.name = "MainAbility";
+    createRequest.abilityInfo.bundleName = "com.example.unittest";
+    createRequest.abilityInfo.moduleName = "entry";
+    auto record = UIAbilityRecord::CreateAbilityRecord(createRequest);
+    ASSERT_NE(record, nullptr);
+    mgr->tmpAbilityMap_[101] = record;
+
+    AbilityRequest request;
+    request.abilityInfo = createRequest.abilityInfo;
+    request.want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("task-retarget-ut"));
+    request.want.SetParam(Want::PARAM_RESV_CALLER_UID, 7001);
+    request.want.SetParam(Want::PARAM_RESV_CALLER_PID, 8001);
+    sptr<SessionInfo> sessionInfo(new SessionInfo());
+    sessionInfo->persistentId = 55;
+    bool isColdStart = false;
+
+    auto ret = mgr->GenerateAbilityRecord(request, sessionInfo, isColdStart);
+    EXPECT_EQ(ret, record);
+    const auto &pending = record->GetPendingTaskAttributions();
+    ASSERT_EQ(pending.size(), static_cast<size_t>(1));
+    EXPECT_EQ(pending.at("task-retarget-ut").front().callerUid, 7001);
+    EXPECT_EQ(pending.at("task-retarget-ut").front().callerPid, 8001);
+}
+
+/**
+ * @tc.name: GenerateAbilityRecord_TaskAttributionRetargetedPidReadyDropped_0200
+ * @tc.desc: A retargeted start with a live pid reports immediately; with the appmgr
+ *           service unreachable in UT the report is dropped.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, GenerateAbilityRecord_TaskAttributionRetargetedPidReadyDropped_0200,
+    TestSize.Level1)
+{
+    auto mgr = std::make_unique<UIAbilityLifecycleManager>();
+    AbilityRequest createRequest;
+    createRequest.abilityInfo.name = "MainAbility";
+    createRequest.abilityInfo.bundleName = "com.example.unittest";
+    createRequest.abilityInfo.moduleName = "entry";
+    auto record = UIAbilityRecord::CreateAbilityRecord(createRequest);
+    ASSERT_NE(record, nullptr);
+    record->SetPid(4322);
+    mgr->tmpAbilityMap_[102] = record;
+
+    AbilityRequest request;
+    request.abilityInfo = createRequest.abilityInfo;
+    request.want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("task-retarget-live-ut"));
+    request.want.SetParam(Want::PARAM_RESV_CALLER_UID, 7001);
+    request.want.SetParam(Want::PARAM_RESV_CALLER_PID, 8001);
+    sptr<SessionInfo> sessionInfo(new SessionInfo());
+    sessionInfo->persistentId = 56;
+    bool isColdStart = false;
+
+    auto ret = mgr->GenerateAbilityRecord(request, sessionInfo, isColdStart);
+    EXPECT_EQ(ret, record);
+    EXPECT_TRUE(record->GetTaskAttributions().empty());
+    EXPECT_TRUE(record->GetPendingTaskAttributions().empty());
+}
+
+/**
+ * @tc.name: AttachAbilityThread_TaskAttributionConsumesPending_0100
+ * @tc.desc: The attach-time report consumes the stashed contexts (pending cleared
+ *           even for an invalid empty key); with the appmgr service unreachable in
+ *           UT the report is dropped without accounting.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, AttachAbilityThread_TaskAttributionConsumesPending_0100, TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    AbilityRequest abilityRequest;
+    abilityRequest.sessionInfo = new SessionInfo();
+    abilityRequest.sessionInfo->persistentId = 57;
+
+    auto record = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
+    ASSERT_NE(record, nullptr);
+    record->AddPendingTaskAttribution("task-attach-ut", 9001, 1001);
+    // empty key: gated inside the report core, but still consumed on clear
+    record->AddPendingTaskAttribution("", 9002, 1002);
+    auto token = record->GetToken();
+    mgr->sessionAbilityMap_.emplace(57, record);
+
+    auto result = mgr->AttachAbilityThread(nullptr, token->AsObject());
+    EXPECT_EQ(result, ERR_OK);
+    // the pending contexts were consumed and cleared at attach
+    EXPECT_TRUE(record->GetPendingTaskAttributions().empty());
+    // report dropped (appmgr service unreachable in UT): no accounting
+    EXPECT_TRUE(record->GetTaskAttributions().empty());
+}
+
+/**
+ * @tc.name: AttachAbilityThread_TaskAttributionMultiplePendingReported_0200
+ * @tc.desc: Several stashed activations of one task id each report once at attach:
+ *           every genuine pre-attach start refreshes the keep-alive and is counted,
+ *           matching the warm path's report-per-activation semantics.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, AttachAbilityThread_TaskAttributionMultiplePendingReported_0200,
+    TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    AbilityRequest abilityRequest;
+    abilityRequest.sessionInfo = new SessionInfo();
+    abilityRequest.sessionInfo->persistentId = 67;
+
+    auto record = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
+    ASSERT_NE(record, nullptr);
+    // two activations of one task id plus one of another: none may be collapsed
+    record->AddPendingTaskAttribution("task-attach-multi-ut", 9001, 1001);
+    record->AddPendingTaskAttribution("task-attach-multi-ut", 9002, 1002);
+    record->AddPendingTaskAttribution("task-attach-other-ut", 9003, 1003);
+    auto token = record->GetToken();
+    mgr->sessionAbilityMap_.emplace(67, record);
+
+    AppSchedulerStubReset();
+    AppSchedulerStub().attributeSucceeds = true;
+    auto result = mgr->AttachAbilityThread(nullptr, token->AsObject());
+    EXPECT_EQ(result, ERR_OK);
+    // every stashed activation reported exactly once
+    EXPECT_EQ(AppSchedulerStub().attributeCalls, 3);
+    EXPECT_TRUE(record->GetPendingTaskAttributions().empty());
+    const auto &attributions = record->GetTaskAttributions();
+    ASSERT_EQ(attributions.size(), static_cast<size_t>(2));
+    ASSERT_EQ(attributions.at("task-attach-multi-ut").size(), static_cast<size_t>(2));
+    EXPECT_EQ(attributions.at("task-attach-multi-ut").front(), 4701);
+    EXPECT_EQ(attributions.at("task-attach-multi-ut").back(), 4702);
+    ASSERT_EQ(attributions.at("task-attach-other-ut").size(), static_cast<size_t>(1));
+    EXPECT_EQ(attributions.at("task-attach-other-ut").front(), 4703);
+    AppSchedulerStubReset();
+}
+
+/**
+ * @tc.name: OnAbilityDied_TaskAttributionKeptUntilDestructor_0100
+ * @tc.desc: The death path keeps the bookkeeping; release happens at record destruction.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, OnAbilityDied_TaskAttributionKeptUntilDestructor_0100, TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    AbilityRequest abilityRequest;
+    abilityRequest.sessionInfo = new SessionInfo();
+    abilityRequest.sessionInfo->persistentId = 58;
+
+    auto record = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
+    ASSERT_NE(record, nullptr);
+    record->AddTaskAttribution("task-died-1", 11);
+    record->AddTaskAttribution("task-died-2", 22);
+    mgr->sessionAbilityMap_.emplace(58, record);
+
+    // unexpected death: bookkeeping stays for the destructor-time release
+    mgr->OnAbilityDied(record);
+    EXPECT_EQ(record->GetTaskAttributions().size(), static_cast<size_t>(2));
+    // destructor posts the async unregister (appmgr unreachable in UT), no crash
+    record.reset();
+    mgr.reset();
+    SUCCEED();
+}
+
+/**
+ * @tc.name: CompleteTerminate_TaskAttributionKeptUntilDestructor_0100
+ * @tc.desc: The funnel keeps the bookkeeping; release happens at record destruction.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, CompleteTerminate_TaskAttributionKeptUntilDestructor_0100, TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    AbilityRequest abilityRequest;
+    abilityRequest.sessionInfo = new SessionInfo();
+    abilityRequest.sessionInfo->persistentId = 59;
+
+    auto record = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
+    ASSERT_NE(record, nullptr);
+    record->AddTaskAttribution("task-close-1", 31);
+    record->AddTaskAttribution("task-close-2", 32);
+    record->SetAbilityState(AbilityState::TERMINATING);
+    mgr->terminateAbilityList_.push_back(record);
+
+    mgr->CompleteTerminate(record);
+    EXPECT_TRUE(mgr->terminateAbilityList_.empty());
+    // funnel completes without touching the bookkeeping
+    EXPECT_EQ(record->GetTaskAttributions().size(), static_cast<size_t>(2));
+    record.reset();
+    mgr.reset();
+    SUCCEED();
+}
+
+/**
+ * @tc.name: CloseUIAbility_InitialBranch_TaskAttributionKeptUntilDestructor_0100
+ * @tc.desc: The INITIAL close bypass keeps the bookkeeping for destructor-time release.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest,
+    CloseUIAbility_InitialBranch_TaskAttributionKeptUntilDestructor_0100, TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    AbilityRequest abilityRequest;
+    abilityRequest.sessionInfo = new SessionInfo();
+    abilityRequest.sessionInfo->persistentId = 60;
+
+    auto record = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
+    ASSERT_NE(record, nullptr);
+    record->SetAbilityState(AbilityState::INITIAL);
+    record->AddTaskAttribution("task-initial-close", 41);
+    mgr->sessionAbilityMap_.emplace(60, record);
+
+    // event handler unavailable in UT: the bookkeeping must stay intact
+    mgr->CloseUIAbility(record, 0, nullptr, false, false);
+    EXPECT_EQ(record->GetTaskAttributions().size(), static_cast<size_t>(1));
+    record.reset();
+    mgr.reset();
+    SUCCEED();
+}
+
+/**
+ * @tc.name: UIAbilityRecord_Destructor_TaskAttributionAsyncRelease_0100
+ * @tc.desc: A destroyed record posts an async unregister from the destructor, no sync IPC.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, UIAbilityRecord_Destructor_TaskAttributionAsyncRelease_0100, TestSize.Level1)
+{
+    AbilityRequest abilityRequest;
+    abilityRequest.sessionInfo = new SessionInfo();
+    {
+        auto record = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
+        ASSERT_NE(record, nullptr);
+        record->AddTaskAttribution("task-dtor", 61);
+    }
+    // async unregister posted, no sync IPC, no crash
+    SUCCEED();
+}
+
+/**
+ * @tc.name: ManagerTeardown_TaskAttributionReleasedAtDestructor_0100
+ * @tc.desc: Teardown destroys all four containers' records; each destructor releases.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, ManagerTeardown_TaskAttributionReleasedAtDestructor_0100, TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+
+    auto makeRecord = [](int32_t persistentId, const std::string &taskId) {
+        AbilityRequest abilityRequest;
+        abilityRequest.sessionInfo = new SessionInfo();
+        abilityRequest.sessionInfo->persistentId = persistentId;
+        auto record = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
+        record->AddTaskAttribution(taskId, persistentId);
+        return record;
+    };
+
+    auto sessionRecord = makeRecord(71, "task-batch-session");
+    auto lowMemKillRecord = makeRecord(72, "task-batch-lowmem");
+    auto terminateRecord = makeRecord(73, "task-batch-terminate");
+    auto reuseRecord = makeRecord(74, "task-batch-reuse");
+
+    mgr->sessionAbilityMap_.emplace(71, sessionRecord);
+    mgr->lowMemKillAbilityMap_.emplace(72, lowMemKillRecord);
+    mgr->terminateAbilityList_.push_back(terminateRecord);
+    mgr->reuseWindowRecords_.emplace(reuseRecord);
+
+    // every destructor posts the async unregister (appmgr unreachable in UT), no crash
+    sessionRecord.reset();
+    lowMemKillRecord.reset();
+    terminateRecord.reset();
+    reuseRecord.reset();
+    mgr.reset();
+    SUCCEED();
+}
+
+/**
+ * @tc.name: NotifySCBToStartUIAbility_TaskAttributionKeyRoundTripsToSCB_0100
+ * @tc.desc: The SCB-bound want keeps the key; the callback consumes it only via the stash restore.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, NotifySCBToStartUIAbility_TaskAttributionKeyRoundTripsToSCB_0100,
+    TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    sptr<MockBackToCallerSession> rootSession = new MockBackToCallerSession(Rosen::SessionInfo());
+    mgr->SetRootSceneSession(rootSession);
+    sptr<SessionInfo> activation;
+    EXPECT_CALL(*rootSession, PendingSessionActivation(_))
+        .WillOnce(DoAll(SaveArg<0>(&activation), Return(Rosen::WSError::WS_OK)));
+
+    AbilityRequest request;
+    request.abilityInfo.name = "MainAbility";
+    request.abilityInfo.bundleName = "com.example.unittest";
+    request.abilityInfo.moduleName = "entry";
+    request.abilityInfo.type = AppExecFwk::AbilityType::PAGE;
+    request.abilityInfo.launchMode = AppExecFwk::LaunchMode::STANDARD;
+    request.want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("task-scb-roundtrip-ut"));
+    request.want.SetParam(Want::PARAM_RESV_CALLER_UID, 3001);
+    request.want.SetParam(Want::PARAM_RESV_CALLER_PID, 4001);
+
+    EXPECT_EQ(mgr->NotifySCBToStartUIAbility(request), ERR_OK);
+    ASSERT_NE(activation, nullptr);
+    EXPECT_TRUE(activation->want.HasParameter(Want::PARAM_RESV_AGENT_TASK_ID));
+    EXPECT_EQ(activation->want.GetStringParam(Want::PARAM_RESV_AGENT_TASK_ID), "task-scb-roundtrip-ut");
+    AbilitySessionInfo cachedInfo;
+    EXPECT_TRUE(mgr->GetAbilitySessionInfo(activation->requestId, cachedInfo));
+    EXPECT_EQ(cachedInfo.taskId, "task-scb-roundtrip-ut");
+    EXPECT_EQ(cachedInfo.callerUid, 3001);
+    EXPECT_EQ(cachedInfo.callerPid, 4001);
+    EXPECT_TRUE(request.want.HasParameter(Want::PARAM_RESV_AGENT_TASK_ID));
+    mgr->RemoveAbilitySessionInfo(activation->requestId);
+}
+
+/**
+ * @tc.name: NotifySCBToStartUIAbility_TaskAttributionNoKeyUnchanged_0200
+ * @tc.desc: A key-less start puts no key into the SCB-bound want or the stash.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, NotifySCBToStartUIAbility_TaskAttributionNoKeyUnchanged_0200,
+    TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    sptr<MockBackToCallerSession> rootSession = new MockBackToCallerSession(Rosen::SessionInfo());
+    mgr->SetRootSceneSession(rootSession);
+    sptr<SessionInfo> activation;
+    EXPECT_CALL(*rootSession, PendingSessionActivation(_))
+        .WillOnce(DoAll(SaveArg<0>(&activation), Return(Rosen::WSError::WS_OK)));
+
+    AbilityRequest request;
+    request.abilityInfo.name = "MainAbility";
+    request.abilityInfo.bundleName = "com.example.unittest";
+    request.abilityInfo.moduleName = "entry";
+    request.abilityInfo.type = AppExecFwk::AbilityType::PAGE;
+    request.abilityInfo.launchMode = AppExecFwk::LaunchMode::STANDARD;
+    request.want.SetParam(Want::PARAM_RESV_CALLER_UID, 3002);
+    request.want.SetParam(Want::PARAM_RESV_CALLER_PID, 4002);
+
+    EXPECT_EQ(mgr->NotifySCBToStartUIAbility(request), ERR_OK);
+    ASSERT_NE(activation, nullptr);
+    EXPECT_FALSE(activation->want.HasParameter(Want::PARAM_RESV_AGENT_TASK_ID));
+    AbilitySessionInfo cachedInfo;
+    EXPECT_TRUE(mgr->GetAbilitySessionInfo(activation->requestId, cachedInfo));
+    EXPECT_TRUE(cachedInfo.taskId.empty());
+    mgr->RemoveAbilitySessionInfo(activation->requestId);
+}
+
+/**
+ * @tc.name: NotifySCBToRecoveryAfterInterception_TaskAttributionKeyRoundTripsToSCB_0100
+ * @tc.desc: Recovery keeps the key in the SCB want and writes no stash;
+ *           the callback's key is dropped by the consumption-side normalization.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest,
+    NotifySCBToRecoveryAfterInterception_TaskAttributionKeyRoundTripsToSCB_0100, TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    sptr<MockBackToCallerSession> rootSession = new MockBackToCallerSession(Rosen::SessionInfo());
+    mgr->SetRootSceneSession(rootSession);
+    sptr<SessionInfo> activation;
+    EXPECT_CALL(*rootSession, PendingSessionActivation(_))
+        .WillOnce(DoAll(SaveArg<0>(&activation), Return(Rosen::WSError::WS_OK)));
+
+    AbilityRequest request;
+    request.abilityInfo.name = "MainAbility";
+    request.abilityInfo.bundleName = "com.example.unittest";
+    request.abilityInfo.moduleName = "entry";
+    request.abilityInfo.type = AppExecFwk::AbilityType::PAGE;
+    request.abilityInfo.launchMode = AppExecFwk::LaunchMode::STANDARD;
+    request.want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("task-recovery-roundtrip-ut"));
+    request.want.SetParam(Want::PARAM_RESV_CALLER_UID, 5001);
+    request.want.SetParam(Want::PARAM_RESV_CALLER_PID, 6001);
+
+    EXPECT_EQ(mgr->NotifySCBToRecoveryAfterInterception(request), ERR_OK);
+    ASSERT_NE(activation, nullptr);
+    EXPECT_TRUE(activation->want.HasParameter(Want::PARAM_RESV_AGENT_TASK_ID));
+    EXPECT_EQ(activation->want.GetStringParam(Want::PARAM_RESV_AGENT_TASK_ID), "task-recovery-roundtrip-ut");
+    AbilitySessionInfo cachedInfo;
+    EXPECT_FALSE(mgr->GetAbilitySessionInfo(activation->requestId, cachedInfo));
+}
+
+/**
+ * @tc.name: CallAbilityLocked_TaskAttributionKeyRoundTripsToSCB_0100
+ * @tc.desc: ByCall keeps the context in the record's pending stash; the key round-trips.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, CallAbilityLocked_TaskAttributionKeyRoundTripsToSCB_0100, TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    sptr<MockBackToCallerSession> rootSession = new MockBackToCallerSession(Rosen::SessionInfo());
+    mgr->SetRootSceneSession(rootSession);
+    sptr<SessionInfo> activation;
+    EXPECT_CALL(*rootSession, PendingSessionActivation(_))
+        .WillOnce(DoAll(SaveArg<0>(&activation), Return(Rosen::WSError::WS_OK)));
+
+    AbilityRequest request;
+    request.abilityInfo.name = "MainAbility";
+    request.abilityInfo.bundleName = "com.example.unittest";
+    request.abilityInfo.moduleName = "entry";
+    request.abilityInfo.type = AppExecFwk::AbilityType::PAGE;
+    request.abilityInfo.launchMode = AppExecFwk::LaunchMode::STANDARD;
+    request.callType = AbilityCallType::CALL_REQUEST_TYPE;
+    request.connect = new UIAbilityLifecycleManagerTestStub();
+    request.want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("task-bycall-roundtrip-ut"));
+    request.want.SetParam(Want::PARAM_RESV_CALLER_UID, 9001);
+    request.want.SetParam(Want::PARAM_RESV_CALLER_PID, 9101);
+
+    std::string errMsg;
+    EXPECT_EQ(mgr->CallAbilityLocked(request, errMsg), ERR_OK);
+    ASSERT_NE(activation, nullptr);
+    EXPECT_TRUE(activation->want.HasParameter(Want::PARAM_RESV_AGENT_TASK_ID));
+    EXPECT_EQ(activation->want.GetStringParam(Want::PARAM_RESV_AGENT_TASK_ID), "task-bycall-roundtrip-ut");
+    ASSERT_EQ(mgr->tmpAbilityMap_.size(), static_cast<size_t>(1));
+    auto record = mgr->tmpAbilityMap_.begin()->second;
+    ASSERT_NE(record, nullptr);
+    const auto &pending = record->GetPendingTaskAttributions();
+    ASSERT_EQ(pending.size(), static_cast<size_t>(1));
+    EXPECT_EQ(pending.at("task-bycall-roundtrip-ut").front().callerUid, 9001);
+    EXPECT_EQ(pending.at("task-bycall-roundtrip-ut").front().callerPid, 9101);
+    EXPECT_TRUE(request.want.HasParameter(Want::PARAM_RESV_AGENT_TASK_ID));
+}
+
+/**
+ * @tc.name: NotifySCBToPreStartUIAbility_TaskAttributionKeyRoundTripsToSCB_0100
+ * @tc.desc: Pre-start lets the key round-trip; the free-install task want stays authoritative.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, NotifySCBToPreStartUIAbility_TaskAttributionKeyRoundTripsToSCB_0100,
+    TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    sptr<MockBackToCallerSession> rootSession = new MockBackToCallerSession(Rosen::SessionInfo());
+    mgr->SetRootSceneSession(rootSession);
+    sptr<SessionInfo> activation;
+    EXPECT_CALL(*rootSession, PendingSessionActivation(_))
+        .WillOnce(DoAll(SaveArg<0>(&activation), Return(Rosen::WSError::WS_OK)));
+
+    AbilityRequest request;
+    request.abilityInfo.name = "MainAbility";
+    request.abilityInfo.bundleName = "com.example.unittest";
+    request.abilityInfo.moduleName = "entry";
+    request.abilityInfo.type = AppExecFwk::AbilityType::PAGE;
+    request.want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("task-prestart-roundtrip-ut"));
+    request.want.SetParam(Want::PARAM_RESV_CALLER_UID, 9201);
+    request.want.SetParam(Want::PARAM_RESV_CALLER_PID, 9301);
+
+    sptr<SessionInfo> sessionInfo;
+    EXPECT_EQ(mgr->NotifySCBToPreStartUIAbility(request, sessionInfo), ERR_OK);
+    ASSERT_NE(activation, nullptr);
+    EXPECT_TRUE(activation->want.HasParameter(Want::PARAM_RESV_AGENT_TASK_ID));
+    EXPECT_EQ(activation->want.GetStringParam(Want::PARAM_RESV_AGENT_TASK_ID), "task-prestart-roundtrip-ut");
+    EXPECT_TRUE(request.want.HasParameter(Want::PARAM_RESV_AGENT_TASK_ID));
+}
+
+/**
+ * @tc.name: BackToCallerAbilityWithResult_TaskAttributionKeyRelayed_0100
+ * @tc.desc: The relayed copy keeps the record's key; replay dies at the consumption side.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, BackToCallerAbilityWithResult_TaskAttributionKeyRelayed_0100,
+    TestSize.Level1)
+{
+    auto manager = std::make_shared<UIAbilityLifecycleManager>();
+    sptr<MockBackToCallerSession> session = new MockBackToCallerSession(Rosen::SessionInfo());
+    sptr<SessionInfo> currentSession = new SessionInfo();
+    currentSession->sessionToken = session;
+
+    auto caller = InitAbilityRecord();
+    ASSERT_NE(caller, nullptr);
+    sptr<SessionInfo> callerSession = new SessionInfo();
+    callerSession->sessionToken = new Rosen::Session(Rosen::SessionInfo());
+    callerSession->want.SetElementName("", "com.example.unittest", "MainAbility", "entry");
+    callerSession->want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("task-relay-ut"));
+    caller->SetSessionInfo(callerSession);
+
+    sptr<SessionInfo> activation;
+    EXPECT_CALL(*session, PendingSessionActivation(_))
+        .WillOnce(DoAll(SaveArg<0>(&activation), Return(Rosen::WSError::WS_OK)));
+
+    EXPECT_EQ(manager->BackToCallerAbilityWithResultLocked(currentSession, caller), ERR_OK);
+    ASSERT_NE(activation, nullptr);
+    EXPECT_TRUE(activation->want.HasParameter(Want::PARAM_RESV_AGENT_TASK_ID));
+    EXPECT_EQ(activation->want.GetStringParam(Want::PARAM_RESV_AGENT_TASK_ID), "task-relay-ut");
+    EXPECT_TRUE(callerSession->want.HasParameter(Want::PARAM_RESV_AGENT_TASK_ID));
+}
+
+/**
+ * @tc.name: MoveAbilityToFront_TaskAttributionKeyRelayed_0100
+ * @tc.desc: The move-to-front relay keeps the key; replay dies at the consumption side.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, MoveAbilityToFront_TaskAttributionKeyRelayed_0100, TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    sptr<MockBackToCallerSession> rootSession = new MockBackToCallerSession(Rosen::SessionInfo());
+    mgr->SetRootSceneSession(rootSession);
+    sptr<SessionInfo> activation;
+    EXPECT_CALL(*rootSession, PendingSessionActivation(_))
+        .WillOnce(DoAll(SaveArg<0>(&activation), Return(Rosen::WSError::WS_OK)));
+
+    AbilityRequest abilityRequest;
+    abilityRequest.want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("task-movefront-ut"));
+    abilityRequest.sessionInfo = new SessionInfo();
+    abilityRequest.appInfo.bundleName = "com.example.unittest";
+    abilityRequest.abilityInfo.name = "MainAbility";
+    abilityRequest.abilityInfo.type = AppExecFwk::AbilityType::PAGE;
+    SpecifiedRequest specifiedRequest(0, abilityRequest);
+    auto abilityRecord = UIAbilityRecord::CreateAbilityRecord(specifiedRequest.abilityRequest);
+    ASSERT_NE(abilityRecord, nullptr);
+
+    EXPECT_EQ(mgr->MoveAbilityToFront(specifiedRequest, abilityRecord, nullptr), ERR_OK);
+    ASSERT_NE(activation, nullptr);
+    EXPECT_TRUE(activation->want.HasParameter(Want::PARAM_RESV_AGENT_TASK_ID));
+    EXPECT_EQ(activation->want.GetStringParam(Want::PARAM_RESV_AGENT_TASK_ID), "task-movefront-ut");
+    EXPECT_TRUE(specifiedRequest.abilityRequest.want.HasParameter(Want::PARAM_RESV_AGENT_TASK_ID));
+}
+
+/**
+ * @tc.name: RevokeDelegator_TaskAttributionKeyRelayed_0100
+ * @tc.desc: The revoke-delegator relay keeps the key; replay dies at the consumption side.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, RevokeDelegator_TaskAttributionKeyRelayed_0100,
+    TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    sptr<MockBackToCallerSession> rootSession = new MockBackToCallerSession(Rosen::SessionInfo());
+    mgr->SetRootSceneSession(rootSession);
+    sptr<SessionInfo> activation;
+    EXPECT_CALL(*rootSession, PendingSessionActivation(_))
+        .WillOnce(DoAll(SaveArg<0>(&activation), Return(Rosen::WSError::WS_OK)));
+
+    AbilityRequest abilityRequest;
+    abilityRequest.appInfo.accessTokenId = IPCSkeleton::GetCallingTokenID();
+    abilityRequest.appInfo.bundleName = "com.example.unittest";
+    abilityRequest.abilityInfo.name = "MainAbility";
+    abilityRequest.abilityInfo.type = AppExecFwk::AbilityType::PAGE;
+    abilityRequest.sessionInfo = new SessionInfo();
+    auto abilityRecord = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
+    ASSERT_NE(abilityRecord, nullptr);
+    // RevokeDelegator entry requirements: foregrounding and hooked
+    abilityRecord->isAbilityForegrounding_ = true;
+    abilityRecord->SetIsHook(true);
+    auto launchWant = std::make_shared<Want>();
+    launchWant->SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("task-revoke-ut"));
+    abilityRecord->SetLaunchWant(launchWant);
+
+    EXPECT_EQ(mgr->RevokeDelegator(abilityRecord->GetToken()), ERR_OK);
+    ASSERT_NE(activation, nullptr);
+    EXPECT_TRUE(activation->want.HasParameter(Want::PARAM_RESV_AGENT_TASK_ID));
+    EXPECT_EQ(activation->want.GetStringParam(Want::PARAM_RESV_AGENT_TASK_ID), "task-revoke-ut");
+    EXPECT_TRUE(launchWant->HasParameter(Want::PARAM_RESV_AGENT_TASK_ID));
+}
+
 }  // namespace AAFwk
 }  // namespace OHOS

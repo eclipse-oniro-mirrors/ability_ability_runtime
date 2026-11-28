@@ -873,7 +873,8 @@ HWTEST_F(AppMgrClientTest, AppMgrClient_GetBundleNameByPid_001, TestSize.Level1)
     std::string name = "test";
     int32_t uid = 0;
     auto ret = appMgrClient->GetBundleNameByPid(pid, name, uid);
-    EXPECT_EQ(ret, NO_ERROR);
+    //pid不存在
+    EXPECT_EQ(ret, ERR_INVALID_OPERATION);
 }
 
 /**
@@ -1220,6 +1221,25 @@ HWTEST_F(AppMgrClientTest, AppMgrClient_IsFinalAppProcess_001, TestSize.Level2)
     auto ret = appMgrClient->IsFinalAppProcess();
     EXPECT_EQ(ret, false);
     TAG_LOGI(AAFwkTag::TEST, "AppMgrClient_IsFinalAppProcess_001 end");
+}
+
+/**
+ * @tc.name: AppMgrClient_IsHyperSnapInitializing_001
+ * @tc.desc: IsHyperSnapInitializing.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrClientTest, AppMgrClient_IsHyperSnapInitializing_001, TestSize.Level2)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AppMgrClient_IsHyperSnapInitializing_001 start");
+    auto appMgrClient = std::make_unique<AppMgrClient>();
+    EXPECT_NE(appMgrClient, nullptr);
+
+    auto result = appMgrClient->ConnectAppMgrService();
+    EXPECT_EQ(result, AppMgrResultCode::RESULT_OK);
+
+    auto ret = appMgrClient->IsHyperSnapInitializing();
+    EXPECT_EQ(ret, false);
+    TAG_LOGI(AAFwkTag::TEST, "AppMgrClient_IsHyperSnapInitializing_001 end");
 }
 
 /**
@@ -1805,6 +1825,55 @@ HWTEST_F(AppMgrClientTest, AppMgrClient_UnregisterImageProcessStateObserver_001,
     sptr<IImageProcessStateObserver> observer = nullptr;
     auto result = appMgrClient->UnregisterImageProcessStateObserver(observer);
     EXPECT_EQ(result, ERR_INVALID_VALUE);
+}
+
+/**
+ * @tc.name: AppMgrClient_NotifyGamePrelaunchForeground_001
+ * @tc.desc: NotifyGamePrelaunchForeground with null service.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrClientTest, AppMgrClient_NotifyGamePrelaunchForeground_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AppMgrClient_NotifyGamePrelaunchForeground_001 start");
+    AAFwk::IsMockSaCall::IsMockSpecificSystemAbilityAccessPermission();
+    auto appMgrClient = std::make_unique<AppMgrClient>();
+    ASSERT_NE(appMgrClient, nullptr);
+    appMgrClient->SetServiceManager(nullptr);
+
+    sptr<IRemoteObject> token = nullptr;
+    auto result = appMgrClient->NotifyGamePrelaunchForeground(token);
+    EXPECT_EQ(result, AppMgrResultCode::ERROR_SERVICE_NOT_CONNECTED);
+    TAG_LOGI(AAFwkTag::TEST, "AppMgrClient_NotifyGamePrelaunchForeground_001 end");
+}
+
+/**
+ * @tc.name: AppMgrClient_NotifyGamePrelaunchForeground_002
+ * @tc.desc: NotifyGamePrelaunchForeground with valid service and amsService.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrClientTest, AppMgrClient_NotifyGamePrelaunchForeground_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AppMgrClient_NotifyGamePrelaunchForeground_002 start");
+    auto appMgrClient = std::make_unique<AppMgrClient>();
+    EXPECT_NE(appMgrClient, nullptr);
+
+    auto result = appMgrClient->ConnectAppMgrService();
+    if (result != AppMgrResultCode::RESULT_OK) {
+        GTEST_LOG_(INFO) << "Service not available, skipping test";
+        return;
+    }
+
+    std::string deviceName = "device";
+    std::string abilityName = "TestAbility";
+    std::string appName = "TestApp";
+    std::string bundleName = "com.test.app";
+    auto abilityReq = GenerateAbilityRequest(deviceName, abilityName, appName, bundleName);
+    auto record = AbilityRecord::CreateAbilityRecord(abilityReq);
+    auto token = record->GetToken();
+
+    result = appMgrClient->NotifyGamePrelaunchForeground(token);
+    EXPECT_EQ(result, AppMgrResultCode::RESULT_OK);
+    TAG_LOGI(AAFwkTag::TEST, "AppMgrClient_NotifyGamePrelaunchForeground_002 end");
 }
 
 /**

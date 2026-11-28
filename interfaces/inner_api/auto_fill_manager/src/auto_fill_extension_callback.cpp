@@ -25,8 +25,8 @@
 namespace OHOS {
 namespace AbilityRuntime {
 namespace {
-#ifdef SUPPORT_GRAPHICS
 constexpr const char* WANT_PARAMS_VIEW_DATA_KEY = "ohos.ability.params.viewData";
+#ifdef SUPPORT_GRAPHICS
 constexpr const char* WANT_PARAMS_AUTO_FILL_CMD_KEY = "ohos.ability.params.autoFillCmd";
 constexpr const char* WANT_PARAMS_FILL_CONTENT = "ohos.ability.params.fillContent";
 constexpr const char* WANT_PARAMS_CUSTOM_DATA_KEY = "ohos.ability.params.customData";
@@ -357,7 +357,7 @@ void AutoFillExtensionCallback::SendAutoFillSuccess(const AAFwk::Want &want)
 
 void AutoFillExtensionCallback::SendAutoFillFailed(int32_t errCode, const AAFwk::Want &want)
 {
-    TAG_LOGI(AAFwkTag::AUTOFILLMGR, "SendAutoFillFailed");
+    TAG_LOGI(AAFwkTag::AUTOFILLMGR, "SendAFFailed");
     std::lock_guard<std::mutex> lock(requestCallbackMutex_);
     if (fillCallback_ != nullptr) {
         std::string fillContent = want.GetStringParam(WANT_PARAMS_FILL_CONTENT);
@@ -375,7 +375,7 @@ void AutoFillExtensionCallback::SendAutoFillFailed(int32_t errCode, const AAFwk:
 
 void AutoFillExtensionCallback::CloseUIExtension()
 {
-    TAG_LOGI(AAFwkTag::AUTOFILLMGR, "CloseUIExtension");
+    TAG_LOGI(AAFwkTag::AUTOFILLMGR, "CloseUIExt");
     Ace::UIContent* uiContent = nullptr;
     {
         std::lock_guard<std::mutex> lock(closeMutex_);

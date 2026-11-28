@@ -138,6 +138,11 @@ public:
     {
         GET_CB_INFO_AND_CALL(env, info, JsHyperSnapManager, OnGetLastError);
     }
+
+    static napi_value IsHyperSnapInitializing(napi_env env, napi_callback_info info)
+    {
+        GET_CB_INFO_AND_CALL(env, info, JsHyperSnapManager, OnIsHyperSnapInitializing);
+    }
 private:
 
     napi_value OnSetHyperSnapEnabled(napi_env env, const size_t argc, napi_value* argv)
@@ -229,6 +234,19 @@ private:
             CreateAsyncTaskWithLastParam(env, nullptr, std::move(execute), std::move(complete), &result));
         return result;
     }
+
+    napi_value OnIsHyperSnapInitializing(napi_env env, const size_t argc, napi_value* argv)
+    {
+        TAG_LOGD(AAFwkTag::APPKIT, "OnIsHyperSnapInitializing");
+        auto appMgrClient = DelayedSingleton<AppExecFwk::AppMgrClient>::GetInstance();
+        if (appMgrClient == nullptr) {
+            TAG_LOGE(AAFwkTag::APPKIT, "appMgrClient is null");
+            ThrowError(env, AbilityErrorCode::ERROR_CODE_INNER);
+            return CreateJsValue(env, false);
+        }
+        bool result = appMgrClient->IsHyperSnapInitializing();
+        return CreateJsValue(env, result);
+    }
 };
 } // namespace
 
@@ -242,8 +260,13 @@ napi_value JsHyperSnapManagerInit(napi_env env, napi_value exportObj)
 
     std::unique_ptr<JsHyperSnapManager> jsHyperSnapManager =
         std::make_unique<JsHyperSnapManager>();
-    napi_wrap(env, exportObj, jsHyperSnapManager.release(),
+    napi_status wrapStatus = napi_wrap(env, exportObj, jsHyperSnapManager.get(),
         JsHyperSnapManager::Finalizer, nullptr, nullptr);
+    if (wrapStatus != napi_ok) {
+        TAG_LOGE(AAFwkTag::APPKIT, "napi_wrap failed: %{public}d", wrapStatus);
+        return nullptr;
+    }
+    jsHyperSnapManager.release();
 
     napi_value hyperSnapErrorType = InitHyperSnapErrorTypeEnum(env);
     if (hyperSnapErrorType == nullptr || napi_set_named_property(env, exportObj,
@@ -266,6 +289,8 @@ napi_value JsHyperSnapManagerInit(napi_env env, napi_value exportObj)
         JsHyperSnapManager::RequestRebuildHyperSnap);
     BindNativeFunction(env, exportObj, "getLastError", moduleName,
         JsHyperSnapManager::GetLastError);
+    BindNativeFunction(env, exportObj, "isHyperSnapInitializing", moduleName,
+        JsHyperSnapManager::IsHyperSnapInitializing);
     TAG_LOGD(AAFwkTag::APPKIT, "JsHyperSnapManager end");
     return CreateJsUndefined(env);
 }

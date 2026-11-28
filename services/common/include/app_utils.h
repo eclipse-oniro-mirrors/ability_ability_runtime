@@ -326,6 +326,13 @@ public:
     bool IsSupportAppServiceExtension();
 
     /**
+     * IsAppServiceFullCapability, check if full app service extension capability is enabled.
+     *
+     * @return Whether full app service extension capability is enabled. Defaults to false.
+     */
+    bool IsAppServiceFullCapability();
+
+    /**
      * IsPrepareTerminateEnabled, check if it supports prepare terminate.
      *
      * @return Whether it supports prepare terminate.
@@ -394,6 +401,7 @@ public:
      * @return Whether system is in bopd or rescue mode.
      */
     bool IsBopdOrRescueMode();
+
 private:
     /**
      * LoadResidentProcessInExtremeMemory, load resident process in extreme low memory.
@@ -491,6 +499,8 @@ private:
     std::mutex isConnectSupportCrossUserMutex_;
     volatile DeviceConfiguration<bool> isConnectSupportCrossUser_ = {false, false};
     volatile DeviceConfiguration<bool> isSupportAppServiceExtension_ = {false, false};
+    std::mutex appServiceFullCapabilityMutex_;
+    DeviceConfiguration<bool> appServiceFullCapability_ = {false, false};
     volatile DeviceConfiguration<bool> isGrantTempUriPermission_ = {false, true};
     volatile DeviceConfiguration<bool> isSupportStartAbilities_ = {false, false};
     volatile DeviceConfiguration<bool> isPreloadApplicationEnabled_ = {false, false};

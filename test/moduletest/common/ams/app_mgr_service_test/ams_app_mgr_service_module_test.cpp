@@ -25,6 +25,12 @@
 #include "app_scheduler_proxy.h"
 #include "mock_app_mgr_service_inner.h"
 #include "mock_native_token.h"
+#include "mock_ipc_skeleton.h"
+#include "ability_manager_errors.h"
+#include "task_mgr/task_manager_service.h"
+#include "app_running_manager.h"
+#include "application_info.h"
+#include "bundle_info.h"
 #include "semaphore_ex.h"
 
 using namespace testing::ext;
@@ -105,7 +111,7 @@ public:
         return 0;
     }
 
-    int32_t ScheduleChangeAppGcState(int32_t state, uint64_t tid) override
+    int32_t ScheduleChangeAppGcState(int32_t state, uint64_t tid, bool ipcPrio) override
     {
         return 0;
     }
@@ -378,6 +384,9 @@ HWTEST_F(AppMgrServiceModuleTest, ApplicationTerminated_001, TestSize.Level1)
  */
 HWTEST_F(AppMgrServiceModuleTest, ClearUpApplicationData_001, TestSize.Level1)
 {
+#ifdef __x86_64__
+    GTEST_SKIP() << "not supported on x86_64";
+#else
     auto appMgrService = std::make_shared<AppMgrService>();
     std::shared_ptr<OHOS::AAFwk::TaskHandlerWrap> taskHandler_ =
         OHOS::AAFwk::TaskHandlerWrap::CreateQueueHandler(Constants::APP_MGR_SERVICE_NAME);
@@ -386,6 +395,7 @@ HWTEST_F(AppMgrServiceModuleTest, ClearUpApplicationData_001, TestSize.Level1)
     appMgrService->eventHandler_ = std::make_shared<AMSEventHandler>(taskHandler_, appMgrService->appMgrServiceInner_);
     int32_t res = appMgrService->ClearUpApplicationData(bundleName, 0);
     EXPECT_EQ(res, ERR_INVALID_OPERATION);
+#endif
 }
 
 /*
@@ -538,6 +548,43 @@ HWTEST_F(AppMgrServiceModuleTest, QueryServiceState_001, TestSize.Level1)
 
         EXPECT_EQ(serviceState.connectionState, testSpawnConnectionState);
     }
+}
+
+/**
+ * @tc.name: AppMgrService_RegisterManagedProcess_0100
+ * @tc.desc: The wrapper only admits the climgr process: any non-climgr uid is rejected
+ *           at the uid gate.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceModuleTest, AppMgrService_RegisterManagedProcess_0100, TestSize.Level1)
+{
+    IPCSkeleton::SetCallingUid(3093); // any uid other than climgr (aimgr, 3092)
+    int64_t attributionId = 1;
+    auto ret = appMgrService_->RegisterManagedProcess("appmgr_register_managed_0100", 4321, 2, 3099,
+        attributionId);
+    EXPECT_EQ(ret, AAFwk::ERR_NOT_SYSTEM_APP);
+    EXPECT_EQ(attributionId, 0);
+    IPCSkeleton::SetCallingUid(-1); // restore the real process identity
+}
+
+/**
+ * @tc.name: AppMgrService_RegisterManagedProcess_0200
+ * @tc.desc: With the climgr calling uid the gate passes and the call is delegated to the
+ *           task manager (an unknown task surfaces as ERR_TASK_NOT_FOUND, not as a
+ *           permission rejection).
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceModuleTest, AppMgrService_RegisterManagedProcess_0200, TestSize.Level1)
+{
+    IPCSkeleton::SetCallingUid(3092); // climgr runs in the aimgr process (uid 3092)
+    int64_t attributionId = 1;
+    auto ret = appMgrService_->RegisterManagedProcess("appmgr_register_managed_0200", 4321, 2, 3099,
+        attributionId);
+    EXPECT_EQ(ret, AAFwk::ERR_TASK_NOT_FOUND);
+    EXPECT_EQ(attributionId, 0);
+    ret = appMgrService_->UnregisterManagedProcess("appmgr_register_managed_0200", 1, 3099);
+    EXPECT_EQ(ret, AAFwk::ERR_TASK_NOT_FOUND);
+    IPCSkeleton::SetCallingUid(-1);
 }
 }  // namespace AppExecFwk
 }  // namespace OHOS

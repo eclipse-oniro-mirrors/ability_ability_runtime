@@ -53,6 +53,13 @@ constexpr const char* UIEXTENSION_TYPE_KEY = "ability.want.params.uiExtensionTyp
 const std::string HIDE_SENSITIVE_TYPE = "ohos.media.params.hideSensitiveType";
 constexpr int32_t DEFAULT_HIDE_SENSITIVE_TYPE = 4;
 constexpr int32_t BROKER_UID = 5557;
+
+// Intent and skill param namespaces. These keys are stamped by AMS (never the app) and
+// must round-trip through SCB from the AMS snapshot rather than the SCB-returned copy.
+bool IsIntentOrSkillParam(const std::string &key)
+{
+    return key.rfind("ohos.insightIntent.", 0) == 0 || key.rfind("ohos.skill.executeParam.", 0) == 0;
+}
 }
 
 UpdateCallerInfoUtil &UpdateCallerInfoUtil::GetInstance()
@@ -129,6 +136,8 @@ void UpdateCallerInfoUtil::UpdateCallerInfoByHapTokenId(Want& want, uint32_t cal
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
     if (callerTokenId == 0) {
         TAG_LOGW(AAFwkTag::ABILITYMGR, "UpdateCallerInfoByHapTokenId: invalid tokenId 0");
+        // fail-closed: no proven identity, so no identity at all
+        ClearCallerIdentityParam(want);
         return;
     }
     Security::AccessToken::HapTokenInfo hapInfo;
@@ -136,6 +145,8 @@ void UpdateCallerInfoUtil::UpdateCallerInfoByHapTokenId(Want& want, uint32_t cal
     if (ret != ERR_OK) {
         TAG_LOGE(AAFwkTag::ABILITYMGR,
             "UpdateCallerInfoByHapTokenId: GetHapTokenInfo failed, tokenId=%{public}u", callerTokenId);
+        // fail-closed: no proven identity, so no identity at all
+        ClearCallerIdentityParam(want);
         return;
     }
 
@@ -306,6 +317,8 @@ void UpdateCallerInfoUtil::UpdateCallerInfoFromToken(Want& want, const sptr<IRem
     auto abilityRecord = Token::GetAbilityRecordByToken(token);
     if (!abilityRecord) {
         TAG_LOGW(AAFwkTag::ABILITYMGR, "caller abilityRecord null");
+        // fail-closed: drop any caller-supplied identity instead of trusting it downstream
+        ClearCallerIdentityParam(want);
         return;
     }
     ClearProtectedWantParam(want);
@@ -363,6 +376,11 @@ void UpdateCallerInfoUtil::UpdateDmsCallerInfo(Want& want, const sptr<IRemoteObj
     int32_t tokenId = static_cast<int32_t>(IPCSkeleton::GetCallingTokenID());
     int32_t callerUid = IPCSkeleton::GetCallingUid();
     ClearProtectedWantParam(want);
+    // Client-supplied caller identity params are forgeable; DMS carries the caller identity
+    // via DMS_CALLER_* params written below, so strip them before the Want crosses devices.
+    // Unified cleanup point: covers StartRemoteAbility / StartRemoteAbilityByCall /
+    // ConnectRemoteAbility and any future UpdateDmsCallerInfo caller.
+    ClearCallerIdentityParam(want);
 
     auto abilityRecord = Token::GetAbilityRecordByToken(callerToken);
     if (!abilityRecord) {
@@ -424,6 +442,8 @@ void UpdateCallerInfoUtil::CacheCallerInfoFromWant(const Want &want, AbilitySess
     info.callerAppId = want.GetStringParam(Want::PARAM_RESV_CALLER_APP_ID);
     info.callerAppIdentifier = want.GetStringParam(Want::PARAM_RESV_CALLER_APP_IDENTIFIER);
     info.callerAppCloneIndex = want.GetIntParam(Want::PARAM_RESV_CALLER_APP_CLONE_INDEX, 0);
+    info.taskId = want.GetStringParam(Want::PARAM_RESV_AGENT_TASK_ID);
+    CacheIntentAndSkillParams(want, info);
 }
 
 void UpdateCallerInfoUtil::RestoreCallerInfoToWant(Want &want, const AbilitySessionInfo &info)
@@ -441,6 +461,68 @@ void UpdateCallerInfoUtil::RestoreCallerInfoToWant(Want &want, const AbilitySess
     want.SetParam(Want::PARAM_RESV_CALLER_APP_ID, info.callerAppId);
     want.SetParam(Want::PARAM_RESV_CALLER_APP_IDENTIFIER, info.callerAppIdentifier);
     want.SetParam(Want::PARAM_RESV_CALLER_APP_CLONE_INDEX, info.callerAppCloneIndex);
+    // No key in the original want: strip whatever the SCB round trip returned.
+    if (info.taskId.empty()) {
+        want.RemoveParam(Want::PARAM_RESV_AGENT_TASK_ID);
+    } else {
+        want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, info.taskId);
+    }
+    RestoreIntentAndSkillParams(want, info);
+}
+
+void UpdateCallerInfoUtil::RestoreAgentTaskIdParam(const Want &srcWant, Want &dstWant)
+{
+    // Authoritative want decides: present key restores, absent key strips.
+    auto taskId = srcWant.GetStringParam(Want::PARAM_RESV_AGENT_TASK_ID);
+    if (taskId.empty()) {
+        dstWant.RemoveParam(Want::PARAM_RESV_AGENT_TASK_ID);
+    } else {
+        dstWant.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, taskId);
+    }
+}
+
+void UpdateCallerInfoUtil::ClearCallerIdentityParam(Want &want)
+{
+    // Fail-closed cleanup for stamping failure paths: identity params are system-stamped
+    // only, so they are dropped when stamping is not possible. Anco params are DFX-only
+    // and keep their pre-existing passthrough semantics.
+    want.RemoveParam(Want::PARAM_RESV_CALLER_UID);
+    want.RemoveParam(Want::PARAM_RESV_CALLER_PID);
+    want.RemoveParam(Want::PARAM_RESV_CALLER_TOKEN);
+}
+
+void UpdateCallerInfoUtil::CacheIntentAndSkillParams(const Want &want, AbilitySessionInfo &info)
+{
+    // Snapshot every intent and skill param before handing the want to SCB, so the
+    // returned copy can be discarded and the AMS-authored values restored verbatim.
+    const auto &params = want.GetParams().GetParams();
+    for (const auto &[key, value] : params) {
+        if (IsIntentOrSkillParam(key)) {
+            info.intentAndSkillParams.SetParam(key, value);
+        }
+    }
+}
+
+void UpdateCallerInfoUtil::RemoveIntentAndSkillParams(Want &want)
+{
+    auto keys = want.GetParams().KeySet();
+    for (const auto &key : keys) {
+        if (IsIntentOrSkillParam(key)) {
+            TAG_LOGD(AAFwkTag::ABILITYMGR, "remove intent/skill param: %{public}s", key.c_str());
+            want.RemoveParam(key);
+        }
+    }
+}
+
+void UpdateCallerInfoUtil::RestoreIntentAndSkillParams(Want &want, const AbilitySessionInfo &info)
+{
+    // The SCB-returned copy is already stripped by SanitizeWantParams in the stub, so only
+    // the AMS snapshot is written back here.
+    WantParams params = want.GetParams();
+    for (const auto &[key, value] : info.intentAndSkillParams.GetParams()) {
+        params.SetParam(key, value);
+    }
+    want.SetParams(params);
 }
 
 void UpdateCallerInfoUtil::ClearProtectedWantParam(Want &want)

@@ -28,19 +28,61 @@
 #include "hilog_tag_wrapper.h"
 #include "hitrace_meter.h"
 #include "in_process_call_wrapper.h"
+#include "ability_state_data.h"
+#include "app_state_observer_manager.h"
+#include "application_state_filter.h"
+#include "application_state_observer_stub.h"
 #include "ipc_skeleton.h"
 #include "parameters.h"
+#include "task_mgr/process_schedule.h"
+#include "task_mgr/task_priority_judge.h"
 
 namespace OHOS {
 namespace AppExecFwk {
 using namespace OHOS::AAFwk;
 
 namespace {
+/**
+ * Internal in-process observer that funnels ability foreground/background transitions
+ * into the task priority judge. Registered with AppStateObserverManager when the task
+ * manager assembles; the callbacks arrive on the observer handler thread, so the
+ * business lock is taken inside TaskManagerService, not here.
+ */
+class TaskScheduleAbilityObserver : public ApplicationStateObserverStub {
+public:
+    TaskScheduleAbilityObserver() = default;
+    ~TaskScheduleAbilityObserver() override = default;
+
+    void OnAbilityStateChanged(const AbilityStateData &abilityStateData) override
+    {
+        bool foreground =
+            (abilityStateData.abilityState == static_cast<int32_t>(AbilityState::ABILITY_STATE_FOREGROUND));
+        bool background =
+            (abilityStateData.abilityState == static_cast<int32_t>(AbilityState::ABILITY_STATE_BACKGROUND));
+        bool terminated =
+            (abilityStateData.abilityState == static_cast<int32_t>(AbilityState::ABILITY_STATE_TERMINATED) ||
+            abilityStateData.abilityState == static_cast<int32_t>(AbilityState::ABILITY_STATE_END));
+        if (!foreground && !background && !terminated) {
+            return;
+        }
+        // use the ability's IRObject token address as the dedup key; a nullptr token
+        // encodes the seeder sentinel. Foreground inserts, the rest erases.
+        uintptr_t token = reinterpret_cast<uintptr_t>(abilityStateData.token.GetRefPtr());
+        bool enteringForeground = foreground;
+        TAG_LOGD(AAFwkTag::APPMGR,
+            "ability state changed, pid: %{public}d state: %{public}d fg: %{public}d",
+            abilityStateData.pid, abilityStateData.abilityState, enteringForeground);
+        TaskManagerService::GetInstance().OnAbilityForegroundChanged(
+            abilityStateData.pid, static_cast<unsigned long>(token), enteringForeground);
+    }
+};
+
 constexpr int64_t MILLIS_PER_SECOND = 1000;
 constexpr int32_t BASE_USER_RANGE = 200000;
-// Sentinel caller uid for the system-initiated finish paths (timeout / creator death):
-// a negative value skips the creator-ownership check in FinishTaskInner.
+// Sentinel caller identity for the system-initiated finish paths (timeout / creator death):
+// a negative uid skips the creator-ownership check in FinishTaskInner.
 constexpr int32_t SYSTEM_INITIATED_UID = -1;
+constexpr pid_t SYSTEM_INITIATED_PID = -1;
 // Sentinel expected deadline for the finish paths that must not match a specific deadline.
 constexpr int64_t SKIP_DEADLINE_CHECK = 0;
 constexpr int64_t MIN_TIMER_DELAY_MILLIS = 1;
@@ -57,14 +99,15 @@ std::string FormatCreateTime(int64_t millis)
     return std::string(buffer) + "." + std::to_string(millis % MILLIS_PER_SECOND);
 }
 
-std::string AttributionsToString(const std::map<pid_t, AttributionRecord> &attributions)
+std::string AttributionsToString(const std::map<AttributionId, AttributionRecord> &attributions)
 {
     std::string result;
     for (auto it = attributions.begin(); it != attributions.end(); ++it) {
         if (it != attributions.begin()) {
             result += ";";
         }
-        result += std::to_string(it->first) + "(" + AttributionToolToString(it->second.tool) + ")";
+        result += std::to_string(it->first) + ":" + std::to_string(it->second.pid) +
+            "(" + AttributionToolToString(it->second.tool) + ")";
     }
     return result;
 }
@@ -80,6 +123,17 @@ bool ParsePidText(const std::string &pidText, pid_t &pid)
     return true;
 }
 
+bool ParseAttributionIdText(const std::string &idText, AttributionId &attributionId)
+{
+    AttributionId value = 0;
+    auto res = std::from_chars(idText.data(), idText.data() + idText.size(), value);
+    if (res.ec != std::errc() || res.ptr != idText.data() + idText.size()) {
+        return false;
+    }
+    attributionId = value;
+    return true;
+}
+
 void TimerCallback(void *data)
 {
     TimeoutContext *ctx = static_cast<TimeoutContext *>(data);
@@ -91,6 +145,8 @@ void TimerCallback(void *data)
     TaskManagerService::GetInstance().OnTaskTimeout(taskId, deadline);
 }
 }  // namespace
+
+std::atomic<AttributionId> TaskManagerService::attributionRecordId_ = 1;
 
 TaskManagerService::TaskManagerService()
 {
@@ -108,16 +164,21 @@ TaskManagerService &TaskManagerService::GetInstance()
     return instance;
 }
 
-int32_t TaskManagerService::StartTask(const std::string &taskId, int32_t priority)
+int32_t TaskManagerService::StartTask(const std::string &taskId)
 {
     HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
     TAG_LOGD(AAFwkTag::APPMGR, "called");
-    if (!CheckParam(taskId, priority)) {
-        TAG_LOGW(AAFwkTag::APPMGR, "invalid param, taskId size: %{public}zu, priority: %{public}d",
-            taskId.size(), priority);
+    if (!CheckParam(taskId)) {
+        TAG_LOGW(AAFwkTag::APPMGR, "invalid param, taskId size: %{public}zu", taskId.size());
         return INVALID_PARAMETERS_ERR;
     }
     TaskCallerInfo caller = GetCallerInfo();
+    RegisterScheduleListeners();
+    auto &judge = TaskPriorityJudge::GetInstance();
+    judge.TrackForeground(caller.pid);
+    int32_t priority = judge.JudgeLevel(caller.pid);
+    TAG_LOGI(AAFwkTag::APPMGR, "judged priority: %{public}d for caller uid: %{public}d",
+        priority, caller.uid);
     return StartTaskInner(caller, taskId, priority);
 }
 
@@ -130,7 +191,7 @@ int32_t TaskManagerService::FinishTask(const std::string &taskId)
         return INVALID_PARAMETERS_ERR;
     }
     return FinishTaskInner(taskId, TaskFinishReason::FINISHED_BY_CALLER, IPCSkeleton::GetCallingUid(),
-        SKIP_DEADLINE_CHECK);
+        IPCSkeleton::GetCallingPid(), SKIP_DEADLINE_CHECK);
 }
 
 int32_t TaskManagerService::StartTaskInner(const TaskCallerInfo &caller, const std::string &taskId,
@@ -170,9 +231,12 @@ int32_t TaskManagerService::StartTaskInner(const TaskCallerInfo &caller, const s
 }
 
 int32_t TaskManagerService::FinishTaskInner(const std::string &taskId, TaskFinishReason reason,
-    int32_t callerUid, int64_t expectedDeadline)
+    int32_t callerUid, pid_t callerPid, int64_t expectedDeadline)
 {
+    int32_t taskUserId = -1;
     std::unique_ptr<TimeoutContext> timerCtx;
+    std::vector<pid_t> managedPids;
+    sptr<ITaskStateCallback> callback;
     {
         std::lock_guard<ffrt::mutex> lock(tasksMutex_);
         auto it = tasks_.find(taskId);
@@ -184,24 +248,55 @@ int32_t TaskManagerService::FinishTaskInner(const std::string &taskId, TaskFinis
             TAG_LOGW(AAFwkTag::APPMGR, "deadline mismatch, skip, taskId: %{public}s", taskId.c_str());
             return ERR_TASK_NOT_FOUND;
         }
-        if (callerUid >= 0 && it->second.creatorUid != callerUid) {
-            TAG_LOGW(AAFwkTag::APPMGR, "caller is not the creator, rejected, taskId: %{public}s, "
-                "creator uid: %{public}d, caller uid: %{public}d", taskId.c_str(), it->second.creatorUid,
-                callerUid);
+        // One app uid hosts several processes; only the creating process itself may finish.
+        if (callerUid >= 0 && (it->second.creatorUid != callerUid || it->second.creatorPid != callerPid)) {
+            TAG_LOGW(AAFwkTag::APPMGR, "caller is not the creator process, rejected, taskId: %{public}s, "
+                "creator uid: %{public}d, pid: %{public}d, caller uid: %{public}d, pid: %{public}d",
+                taskId.c_str(), it->second.creatorUid, it->second.creatorPid, callerUid, callerPid);
             return ERR_TASK_NOT_FOUND;
         }
         int64_t aliveMillis = NowMillis() - it->second.createTimeMillis;
+        taskUserId = it->second.userId;
+        for (const auto &attr : it->second.attributions) {
+            managedPids.push_back(attr.second.pid);
+        }
+        // cache the creator pid BEFORE erasing: the iterator is invalidated by erase,
+        // and the untrack check below still needs the identity
+        const pid_t creatorPid = it->second.creatorPid;
         timerCtx = std::move(it->second.timeoutCtx);
         tasks_.erase(it);
         TAG_LOGI(AAFwkTag::APPMGR, "task finished, taskId: %{public}s, reason: %{public}s, "
             "alive(ms): %{public}" PRId64, taskId.c_str(), TaskFinishReasonToString(reason), aliveMillis);
+        // Release every schedule attribution of the ended task under the same mutex, so the
+        // index cannot observe a finished task: remaining tasks of each pid
+        // keep it at their merged level; a pid with no task left naturally restores.
+        for (pid_t pid : managedPids) {
+            ProcessSchedule::GetInstance().OnAttributionRemoved(taskId, pid);
+        }
+        // stop foreground tracking when no live task belongs to the creator any more
+        bool creatorHasTask = false;
+        for (const auto &item : tasks_) {
+            if (item.second.creatorPid == creatorPid) {
+                creatorHasTask = true;
+                break;
+            }
+        }
+        if (!creatorHasTask) {
+            TaskPriorityJudge::GetInstance().UntrackForeground(creatorPid);
+        }
+        // Snapshot the callback under the mutex so the notification cannot be lost
+        // to a concurrent SetTaskStateCallback, and the IPC runs lock-free below.
+        callback = taskStateCallback_;
     }
     if (reason == TaskFinishReason::FINISHED_BY_TIMEOUT) {
         timerCtx.reset();
     } else {
         ReleaseTimeoutContext(std::move(timerCtx));
     }
-    NotifyTaskFinished(taskId, reason);
+    if (callback) {
+        callback->OnTaskFinished(taskId, taskUserId);
+    }
+    NotifyTaskFinished(taskId, taskUserId, reason);
     return ERR_OK;
 }
 
@@ -209,13 +304,109 @@ void TaskManagerService::OnTaskTimeout(const std::string &taskId, int64_t expect
 {
     TAG_LOGD(AAFwkTag::APPMGR, "called, taskId: %{public}s", taskId.c_str());
     FinishTaskInner(taskId, TaskFinishReason::FINISHED_BY_TIMEOUT, SYSTEM_INITIATED_UID,
-        expectedDeadline);
+        SYSTEM_INITIATED_PID, expectedDeadline);
 }
 
 void TaskManagerService::OnProcessDied(pid_t pid, int32_t uid)
 {
     FinishTasksByCreatorInner(pid, uid);
+    // RemoveManagedProcessFromAllTasksInner also cleans the schedule index of the dead pid
+    // under the task mutex; the task records themselves survive and only lose the
+    // attribution, so the task is not finished.
     RemoveManagedProcessFromAllTasksInner(pid);
+    // clear the dead process's foreground set so its count cannot leak into future tasks
+    TaskPriorityJudge::GetInstance().OnProcessDied(pid);
+}
+
+void TaskManagerService::OnAbilityForegroundChanged(pid_t pid, uintptr_t token, bool foreground)
+{
+    TaskPriorityJudge::GetInstance().OnForegroundAbilityChanged(pid, token, foreground);
+    RejudgeTasks(pid);
+}
+
+void TaskManagerService::OnSystemLoadLevelChanged(int32_t /* loadLevel: judge cache already updated by the hook */)
+{
+    RejudgeTasks(SYSTEM_INITIATED_UID);
+}
+
+void TaskManagerService::RejudgeTasks(pid_t pid)
+{
+    std::lock_guard<ffrt::mutex> lock(tasksMutex_);
+    for (auto &item : tasks_) {
+        TaskRecord &record = item.second;
+        if (pid > 0 && record.creatorPid != pid) {
+            continue;
+        }
+        int32_t newLevel = TaskPriorityJudge::GetInstance().JudgeLevel(record.creatorPid);
+        if (newLevel == record.priority) {
+            continue;  // first-line anti-jitter: unchanged level is not propagated
+        }
+        TAG_LOGI(AAFwkTag::APPMGR, "task level re-judged, taskId: %{public}s %{public}d -> %{public}d",
+            record.taskId.c_str(), record.priority, newLevel);
+        record.priority = newLevel;
+        // same-mutex delivery keeps the schedule index consistent with the records
+        ProcessSchedule::GetInstance().OnTaskLevelChanged(record.taskId, newLevel);
+    }
+}
+
+void TaskManagerService::RegisterScheduleListeners()
+{
+    auto &judge = TaskPriorityJudge::GetInstance();
+    // One-shot wiring: the hook is stateless, repeated assignment would only add
+    // judgeMutex_ contention on every startTask for zero effect.
+    static std::mutex hookMutex;
+    static bool hookWired = false;
+    if (!hookWired) {
+        std::lock_guard<std::mutex> lock(hookMutex);
+        if (!hookWired) {
+            judge.SetLevelChangedHook([](int32_t level) {
+                TaskManagerService::GetInstance().OnSystemLoadLevelChanged(level);
+            });
+            hookWired = true;
+        }
+    }
+    // Deliberately retried on every call: the judge early-returns once registered, and
+    // a failed registration is retried on the next task start until the ressched service
+    // accepts it (covers the ressched late-start window).
+    if (!judge.RegisterSystemLoadListener()) {
+        TAG_LOGW(AAFwkTag::APPMGR, "system load listener unavailable, judge falls back to MEDIUM");
+    }
+    static std::mutex observerMutex;
+    static bool observerRegistered = false;
+    if (observerRegistered) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(observerMutex);
+    if (observerRegistered) {
+        return;
+    }
+    static sptr<TaskScheduleAbilityObserver> abilityObserver = sptr(new (std::nothrow) TaskScheduleAbilityObserver());
+    if (abilityObserver == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "create ability observer failed");
+        return;
+    }
+    // Register under the service's own identity: this entry runs inside a startTask IPC
+    // call, and the observer permission check evaluates the CALLING token; without the
+    // identity reset the registration result would depend on whichever app calls first.
+    // The filter narrows the dispatch to the four ability states the judge consumes, so
+    // process/app/page/extension events never reach the observer queue.
+    AppStateFilter abilityStateFilter;
+    abilityStateFilter.callbacks = FilterCallback::ON_ABILITY_STATE_CHANGED;
+    abilityStateFilter.appStateTypes = FilterAppStateType::NONE;
+    abilityStateFilter.processStateTypes = FilterProcessStateType::NONE;
+    abilityStateFilter.abilityStateTypes = static_cast<FilterAbilityStateType>(
+        static_cast<uint32_t>(FilterAbilityStateType::FOREGROUND) |
+        static_cast<uint32_t>(FilterAbilityStateType::BACKGROUND) |
+        static_cast<uint32_t>(FilterAbilityStateType::DESTROY) |
+        static_cast<uint32_t>(FilterAbilityStateType::END));
+    int32_t ret = IN_PROCESS_CALL(DelayedSingleton<AppStateObserverManager>::GetInstance()
+        ->RegisterApplicationStateObserver(abilityObserver, {}, abilityStateFilter));
+    if (ret == ERR_OK) {
+        observerRegistered = true;
+    } else {
+        // retried on the next task start
+        TAG_LOGW(AAFwkTag::APPMGR, "register ability state observer failed: %{public}d", ret);
+    }
 }
 
 void TaskManagerService::FinishTasksByCreatorInner(pid_t pid, int32_t uid)
@@ -232,7 +423,7 @@ void TaskManagerService::FinishTasksByCreatorInner(pid_t pid, int32_t uid)
     size_t finishedCount = 0;
     for (const auto &taskId : creatorTaskIds) {
         if (FinishTaskInner(taskId, TaskFinishReason::FINISHED_BY_CREATOR_DIED, SYSTEM_INITIATED_UID,
-            SKIP_DEADLINE_CHECK) == ERR_OK) {
+            SYSTEM_INITIATED_PID, SKIP_DEADLINE_CHECK) == ERR_OK) {
             finishedCount++;
         }
     }
@@ -244,44 +435,63 @@ void TaskManagerService::RemoveManagedProcessFromAllTasksInner(pid_t pid)
 {
     std::lock_guard<ffrt::mutex> lock(tasksMutex_);
     for (auto &item : tasks_) {
-        if (item.second.attributions.erase(pid) > 0) {
-            TAG_LOGI(AAFwkTag::APPMGR, "managed process died, taskId: %{public}s, pid: %{public}d",
-                item.first.c_str(), pid);
+        auto &attributions = item.second.attributions;
+        for (auto it = attributions.begin(); it != attributions.end();) {
+            if (it->second.pid == pid) {
+                TAG_LOGI(AAFwkTag::APPMGR, "managed process died, taskId: %{public}s, pid: %{public}d, "
+                    "attributionId: %{public}" PRId64, item.first.c_str(), pid, it->first);
+                it = attributions.erase(it);
+            } else {
+                ++it;
+            }
         }
     }
+    // Clean the dead pid's schedule entries under the same mutex: no late add can resurrect
+    // them afterwards, and no concurrent finish can miss them.
+    ProcessSchedule::GetInstance().OnProcessDied(pid);
 }
 
-int32_t TaskManagerService::RegisterManagedProcess(const std::string &taskId, const AttributionRecord &attribution)
+int32_t TaskManagerService::RegisterManagedProcess(const std::string &taskId,
+    const AttributionRecord &attribution, AttributionId &attributionId)
 {
     HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
     TAG_LOGD(AAFwkTag::APPMGR, "called");
     int32_t toolType = static_cast<int32_t>(attribution.tool);
-    if (attribution.pid <= 0 || taskId.size() < TASK_ID_MIN_LEN || taskId.size() > TASK_ID_MAX_LEN ||
+    if (attribution.pid <= 0 ||
+        taskId.size() < TASK_ID_MIN_LEN || taskId.size() > TASK_ID_MAX_LEN ||
         toolType < static_cast<int32_t>(AttributionTool::INSIGHT) ||
         toolType > static_cast<int32_t>(AttributionTool::ABILITY)) {
         TAG_LOGW(AAFwkTag::APPMGR, "invalid param, taskId size: %{public}zu, pid: %{public}d, "
             "toolType: %{public}d", taskId.size(), attribution.pid, toolType);
         return INVALID_PARAMETERS_ERR;
     }
-    return RegisterManagedProcessInner(taskId, attribution);
+    if (!IsLiveManagedProcess(attribution.pid)) {
+        TAG_LOGW(AAFwkTag::APPMGR, "pid is not a live managed process, rejected, "
+            "taskId: %{public}s, pid: %{public}d", taskId.c_str(), attribution.pid);
+        return AAFwk::ERR_INVALID_PID;
+    }
+    return RegisterManagedProcessInner(taskId, attribution, attributionId);
 }
 
-int32_t TaskManagerService::UnregisterManagedProcess(const std::string &taskId, int32_t pid)
+int32_t TaskManagerService::RegisterManagedProcessForCaller(const std::string &taskId,
+    const AttributionRecord &attribution, int32_t callerUid, AttributionId &attributionId)
 {
+    // Trusted channel: no pid-liveness check; ownership gate then the shared kernel.
+    // The two-lock gap can only misplace one attribution (dump/quota pollution); revisit
+    // creatorUid if attribution ever gains authority semantics.
     HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
     TAG_LOGD(AAFwkTag::APPMGR, "called");
-    if (pid <= 0 || taskId.size() < TASK_ID_MIN_LEN || taskId.size() > TASK_ID_MAX_LEN) {
-        TAG_LOGW(AAFwkTag::APPMGR, "invalid param, taskId size: %{public}zu, pid: %{public}d",
-            taskId.size(), pid);
+    int32_t toolType = static_cast<int32_t>(attribution.tool);
+    // Shared IsTaskIdValidForAttribution check, aligned with AttributeProcessForAbility.
+    // A non-positive callerUid has no creator anchor and is rejected — attributions always
+    // carry their anchor (uid 0 is never a legitimate app uid).
+    if (attribution.pid <= 0 || callerUid <= 0 || !IsTaskIdValidForAttribution(taskId) ||
+        toolType < static_cast<int32_t>(AttributionTool::INSIGHT) ||
+        toolType > static_cast<int32_t>(AttributionTool::ABILITY)) {
+        TAG_LOGW(AAFwkTag::APPMGR, "invalid param, taskId size: %{public}zu, pid: %{public}d, "
+            "toolType: %{public}d", taskId.size(), attribution.pid, toolType);
         return INVALID_PARAMETERS_ERR;
     }
-    return UnregisterManagedProcessInner(taskId, pid);
-}
-
-int32_t TaskManagerService::RegisterManagedProcessInner(const std::string &taskId,
-    const AttributionRecord &attribution)
-{
-    std::unique_ptr<TimeoutContext> replacedCtx;
     {
         std::lock_guard<ffrt::mutex> lock(tasksMutex_);
         auto it = tasks_.find(taskId);
@@ -289,29 +499,242 @@ int32_t TaskManagerService::RegisterManagedProcessInner(const std::string &taskI
             TAG_LOGW(AAFwkTag::APPMGR, "task not found, taskId: %{public}s", taskId.c_str());
             return ERR_TASK_NOT_FOUND;
         }
+        if (it->second.creatorUid != callerUid) {
+            TAG_LOGW(AAFwkTag::APPMGR, "caller is not the creator, rejected, taskId: %{public}s, "
+                "creator uid: %{public}d, caller uid: %{public}d", taskId.c_str(), it->second.creatorUid,
+                callerUid);
+            return ERR_TASK_NOT_FOUND;
+        }
+    }
+    return RegisterManagedProcessInner(taskId, attribution, attributionId);
+}
+
+void TaskManagerService::SetPidValidator(std::function<bool(pid_t)> validator)
+{
+    std::lock_guard<ffrt::mutex> lock(tasksMutex_);
+    pidValidator_ = validator;
+    TAG_LOGI(AAFwkTag::APPMGR, "pid validator %{public}s", validator ? "wired" : "unwired");
+}
+
+void TaskManagerService::SetTaskStateCallback(const sptr<ITaskStateCallback> &callback)
+{
+    std::lock_guard<ffrt::mutex> lock(tasksMutex_);
+    taskStateCallback_ = callback;
+    TAG_LOGI(AAFwkTag::APPMGR, "task state callback %{public}s", taskStateCallback_ ? "wired" : "unwired");
+}
+
+bool TaskManagerService::IsLiveManagedProcess(pid_t pid)
+{
+    std::function<bool(pid_t)> validator;
+    {
+        std::lock_guard<ffrt::mutex> lock(tasksMutex_);
+        validator = pidValidator_;
+    }
+    return !validator || validator(pid);
+}
+
+int32_t TaskManagerService::UnregisterManagedProcess(const std::string &taskId,
+    AttributionId attributionId)
+{
+    HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
+    TAG_LOGD(AAFwkTag::APPMGR, "called");
+    if (attributionId <= 0 || taskId.size() < TASK_ID_MIN_LEN || taskId.size() > TASK_ID_MAX_LEN) {
+        TAG_LOGW(AAFwkTag::APPMGR, "invalid param, taskId size: %{public}zu, "
+            "attributionId: %{public}" PRId64, taskId.size(), attributionId);
+        return INVALID_PARAMETERS_ERR;
+    }
+    return UnregisterManagedProcessInner(taskId, attributionId);
+}
+
+bool TaskManagerService::PrecheckTaskForA2A(const std::string &taskId, uint32_t callerTokenId)
+{
+    HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
+    if (!IsTaskIdValidForAttribution(taskId)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "A2A precheck invalid taskId: %{public}zu", taskId.size());
+        return false;
+    }
+    std::lock_guard<ffrt::mutex> lock(tasksMutex_);
+    auto it = tasks_.find(taskId);
+    if (it == tasks_.end()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "A2A precheck task not found, taskId: %{public}s", taskId.c_str());
+        return false;
+    }
+    const TaskRecord &record = it->second;
+    if (record.creatorTokenId != callerTokenId) {
+        TAG_LOGE(AAFwkTag::APPMGR,
+            "A2A precheck ownership mismatch, taskId: %{public}s, "
+            "creator tokenId: %{public}u, caller tokenId: %{public}u",
+            taskId.c_str(), record.creatorTokenId, callerTokenId);
+        return false;
+    }
+    return true;
+}
+
+int32_t TaskManagerService::AttributeTaskForA2A(const std::string &taskId, uint32_t callerTokenId,
+    pid_t targetPid, AttributionId &attributionId)
+{
+    HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
+    attributionId = 0;
+    TAG_LOGD(AAFwkTag::APPMGR, "called, taskId: %{public}s, targetPid: %{public}d",
+        taskId.c_str(), targetPid);
+    if (targetPid <= 0) {
+        TAG_LOGE(AAFwkTag::APPMGR, "A2A attribute invalid targetPid: %{public}d", targetPid);
+        return ERR_INVALID_VALUE;
+    }
+    if (!PrecheckTaskForA2A(taskId, callerTokenId)) {
+        return ERR_INVALID_VALUE;
+    }
+    if (!IsLiveManagedProcess(targetPid)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "A2A attribute target pid not live managed process, "
+            "taskId: %{public}s, targetPid: %{public}d", taskId.c_str(), targetPid);
+        return ERR_INVALID_VALUE;
+    }
+    AttributionRecord attribution;
+    attribution.pid = targetPid;
+    attribution.tool = AttributionTool::A2A;
+    int32_t ret = RegisterManagedProcessInner(taskId, attribution, attributionId);
+    if (ret != ERR_OK) {
+        TAG_LOGE(AAFwkTag::APPMGR, "A2A attribute register failed, taskId: %{public}s, ret: %{public}d",
+            taskId.c_str(), ret);
+    }
+    return ret;
+}
+
+int32_t TaskManagerService::UnregisterManagedProcessForCaller(const std::string &taskId,
+    AttributionId attributionId, int32_t callerUid)
+{
+    // Ownership gate then delegation; see RegisterManagedProcessForCaller for the gap
+    // note. A non-positive callerUid has no anchor and is rejected.
+    HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
+    TAG_LOGD(AAFwkTag::APPMGR, "called");
+    if (attributionId <= 0 || callerUid <= 0 || !IsTaskIdValidForAttribution(taskId)) {
+        TAG_LOGW(AAFwkTag::APPMGR, "invalid param, taskId size: %{public}zu, "
+            "attributionId: %{public}" PRId64, taskId.size(), attributionId);
+        return INVALID_PARAMETERS_ERR;
+    }
+    {
+        std::lock_guard<ffrt::mutex> lock(tasksMutex_);
+        auto it = tasks_.find(taskId);
+        if (it == tasks_.end()) {
+            TAG_LOGW(AAFwkTag::APPMGR, "task not found, taskId: %{public}s", taskId.c_str());
+            return ERR_TASK_NOT_FOUND;
+        }
+        if (it->second.creatorUid != callerUid) {
+            TAG_LOGW(AAFwkTag::APPMGR, "caller is not the creator, rejected, taskId: %{public}s, "
+                "creator uid: %{public}d, caller uid: %{public}d", taskId.c_str(), it->second.creatorUid,
+                callerUid);
+            return ERR_TASK_NOT_FOUND;
+        }
+    }
+    return UnregisterManagedProcess(taskId, attributionId);
+}
+
+int32_t TaskManagerService::RegisterManagedProcessInner(const std::string &taskId,
+    const AttributionRecord &attribution, AttributionId &attributionId)
+{
+    std::unique_ptr<TimeoutContext> replacedCtx;
+    int32_t taskLevel = 0;
+    {
+        std::lock_guard<ffrt::mutex> lock(tasksMutex_);
+        auto it = tasks_.find(taskId);
+        if (it == tasks_.end()) {
+            TAG_LOGW(AAFwkTag::APPMGR, "task not found, taskId: %{public}s", taskId.c_str());
+            return ERR_TASK_NOT_FOUND;
+        }
+        if (it->second.attributions.size() >= TASK_MAX_ATTRIBUTIONS_PER_TASK) {
+            TAG_LOGW(AAFwkTag::APPMGR, "too many attributions, taskId: %{public}s, count: %{public}zu",
+                taskId.c_str(), it->second.attributions.size());
+            return ERR_INVALID_OPERATION;
+        }
+        AttributionId newId = attributionRecordId_++;
         AttributionRecord stored = attribution;
         stored.attributedTimeMillis = NowMillis();
-        it->second.attributions[stored.pid] = stored;
-        TAG_LOGI(AAFwkTag::APPMGR, "process registered, taskId: %{public}s, pid: %{public}d, tool: %{public}s",
-            taskId.c_str(), stored.pid, AttributionToolToString(stored.tool));
+        it->second.attributions[newId] = stored;
+        taskLevel = it->second.priority;
+        attributionId = newId;
+        TAG_LOGI(AAFwkTag::APPMGR, "attribution registered, taskId: %{public}s, "
+            "attributionId: %{public}" PRId64 ", pid: %{public}d, tool: %{public}s",
+            taskId.c_str(), newId, stored.pid, AttributionToolToString(stored.tool));
         replacedCtx = RestartTimeoutWindow(taskId, it->second);
+        // Feed the schedule index under the same mutex as the record change: the delivery
+        // is atomic w.r.t. concurrent finish/death/rejudge, so no orphan entries can
+        // survive their task (lock order tasksMutex_ -> scheduleMutex_, scheduleMutex_ is
+        // a leaf lock that never calls back).
+        ProcessSchedule::GetInstance().OnAttributionAdded(taskId, taskLevel, stored.pid, stored.tool);
     }
     ReleaseTimeoutContext(std::move(replacedCtx));
     return ERR_OK;
 }
 
-int32_t TaskManagerService::UnregisterManagedProcessInner(const std::string &taskId, pid_t pid)
+int32_t TaskManagerService::UnregisterManagedProcessInner(const std::string &taskId,
+    AttributionId attributionId)
 {
-    std::lock_guard<ffrt::mutex> lock(tasksMutex_);
-    auto it = tasks_.find(taskId);
-    if (it == tasks_.end()) {
-        TAG_LOGW(AAFwkTag::APPMGR, "task not found, taskId: %{public}s", taskId.c_str());
-        return ERR_TASK_NOT_FOUND;
+    pid_t removedPid = -1;
+    {
+        std::lock_guard<ffrt::mutex> lock(tasksMutex_);
+        auto it = tasks_.find(taskId);
+        if (it == tasks_.end()) {
+            TAG_LOGW(AAFwkTag::APPMGR, "task not found, taskId: %{public}s", taskId.c_str());
+            return ERR_TASK_NOT_FOUND;
+        }
+        auto attrIt = it->second.attributions.find(attributionId);
+        if (attrIt == it->second.attributions.end()) {
+            TAG_LOGW(AAFwkTag::APPMGR, "attribution not found, taskId: %{public}s, "
+                "attributionId: %{public}" PRId64, taskId.c_str(), attributionId);
+            return ERR_ATTRIBUTION_NOT_FOUND;
+        }
+        removedPid = attrIt->second.pid;
+        it->second.attributions.erase(attrIt);
+        TAG_LOGI(AAFwkTag::APPMGR, "attribution unregistered, taskId: %{public}s, "
+            "attributionId: %{public}" PRId64, taskId.c_str(), attributionId);
+        // same-mutex delivery, see RegisterManagedProcessInner
+        ProcessSchedule::GetInstance().OnAttributionRemoved(taskId, removedPid);
     }
-    it->second.attributions.erase(pid);
-    TAG_LOGI(AAFwkTag::APPMGR, "process unregistered, taskId: %{public}s, pid: %{public}d",
-        taskId.c_str(), pid);
     return ERR_OK;
+}
+
+int32_t TaskManagerService::AttributeProcessForAbility(const std::string &taskId, int32_t callerUid,
+    pid_t callerPid, pid_t targetPid, AttributionId &attributionId)
+{
+    HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
+    attributionId = 0;
+    if (!IsTaskIdValidForAttribution(taskId) || targetPid <= 0) {
+        TAG_LOGW(AAFwkTag::APPMGR, "invalid param, taskId size: %{public}zu, targetPid: %{public}d",
+            taskId.size(), targetPid);
+        return INVALID_PARAMETERS_ERR;
+    }
+    {
+        std::lock_guard<ffrt::mutex> lock(tasksMutex_);
+        auto it = tasks_.find(taskId);
+        if (it == tasks_.end()) {
+            TAG_LOGW(AAFwkTag::APPMGR, "security: task not alive, ability attribution dropped, taskId: "
+                "%{public}s, caller uid: %{public}d, pid: %{public}d, target pid: %{public}d",
+                taskId.c_str(), callerUid, callerPid, targetPid);
+            return ERR_TASK_NOT_FOUND;
+        }
+        TaskRecord &record = it->second;
+        // Creator-only authorization (Owner ruling): the startAbility channel trusts the
+        // task creator alone; a member process carrying the key is not a reporter.
+        if (!(callerUid >= 0 && record.creatorUid == callerUid)) {
+            TAG_LOGW(AAFwkTag::APPMGR, "security: caller is not the task creator, ability "
+                "attribution dropped, taskId: %{public}s, creator uid: %{public}d, caller uid: %{public}d, "
+                "pid: %{public}d, target pid: %{public}d", taskId.c_str(), record.creatorUid, callerUid,
+                callerPid, targetPid);
+            return ERR_TASK_NOT_FOUND;
+        }
+    }
+    // Delegate to the shared registration path: param check, task liveness, quota, insertion
+    // and timeout-window restart all live in RegisterManagedProcess.
+    AttributionRecord attribution;
+    attribution.pid = targetPid;
+    attribution.tool = AttributionTool::ABILITY;
+    int32_t result = RegisterManagedProcess(taskId, attribution, attributionId);
+    if (result != ERR_OK) {
+        TAG_LOGW(AAFwkTag::APPMGR, "ability attribution register failed, taskId: %{public}s, caller uid: "
+            "%{public}d, pid: %{public}d, target pid: %{public}d, result: %{public}d",
+            taskId.c_str(), callerUid, callerPid, targetPid, result);
+    }
+    return result;
 }
 
 std::unique_ptr<TimeoutContext> TaskManagerService::RestartTimeoutWindow(const std::string &taskId,
@@ -357,35 +780,47 @@ void TaskManagerService::ReleaseTimeoutContext(std::unique_ptr<TimeoutContext> c
     }
 }
 
-void TaskManagerService::NotifyTaskFinished(const std::string &taskId, TaskFinishReason reason)
+void TaskManagerService::NotifyTaskFinished(const std::string &taskId, int32_t userId,
+    TaskFinishReason reason)
 {
-    // Hook point reserved for resource-schedule control: downgrade/release the control
-    // applied to the managed processes when the task ends. Log only for now.
-    TAG_LOGI(AAFwkTag::APPMGR, "task end notified, taskId: %{public}s, reason: %{public}s",
-        taskId.c_str(), TaskFinishReasonToString(reason));
+    TAG_LOGD(AAFwkTag::APPMGR, "task end notified, taskId: %{public}s, userId: %{public}d, reason: %{public}s",
+        taskId.c_str(), userId, TaskFinishReasonToString(reason));
 }
 
-std::string TaskManagerService::DumpActiveTasks()
+// Shared by the all-tasks and single-task dump paths; the field layout is fixed so
+// scripts can rely on it.
+static std::string FormatTaskRecord(const TaskRecord &record, int64_t now)
+{
+    int64_t remainSeconds = std::max((record.deadlineMillis - now) / MILLIS_PER_SECOND,
+        static_cast<int64_t>(0));
+    std::string result = "      task ID #" + record.taskId + "\n";
+    result += std::string("        priority [") + TaskPriorityToString(record.priority) + "]\n";
+    result += "        creator uid [" + std::to_string(record.creatorUid) + "] pid [" +
+        std::to_string(record.creatorPid) + "] bundle [" + record.creatorBundleName + "]\n";
+    result += "        managed processes [" + AttributionsToString(record.attributions) + "]\n";
+    result += std::string("        sched level [task:") + TaskPriorityToString(record.priority) + "]\n";
+    result += "        remain timeout [" + std::to_string(remainSeconds) + "s]\n";
+    result += "        create time [" + FormatCreateTime(record.createTimeMillis) + "]\n";
+    return result;
+}
+
+std::string TaskManagerService::DumpActiveTasks(const std::string &taskId)
 {
     std::lock_guard<ffrt::mutex> lock(tasksMutex_);
-    std::string result = "TaskManager active tasks: total=" + std::to_string(tasks_.size()) + "\n";
     int64_t now = NowMillis();
-    for (const auto &item : tasks_) {
-        const TaskRecord &record = item.second;
-        int64_t remainSeconds = std::max((record.deadlineMillis - now) / MILLIS_PER_SECOND,
-            static_cast<int64_t>(0));
-        result += "      task ID #" + record.taskId + "\n";
-        result += std::string("        priority [") + TaskPriorityToString(record.priority) + "]\n";
-        result += "        creator uid [" + std::to_string(record.creatorUid) + "] pid [" +
-            std::to_string(record.creatorPid) + "] bundle [" + record.creatorBundleName + "]\n";
-        result += "        managed processes [" + AttributionsToString(record.attributions) + "]\n";
-        result += "        sched level [-]\n";
-        result += "        remain timeout [" + std::to_string(remainSeconds) + "s]\n";
-        result += "        create time [" + FormatCreateTime(record.createTimeMillis) + "]\n";
+    if (!taskId.empty()) {
+        // Exact-id filter: only the task whose id equals the text is dumped.
+        auto it = tasks_.find(taskId);
+        if (it == tasks_.end()) {
+            TAG_LOGW(AAFwkTag::APPMGR, "task not found, taskId: %{public}s", taskId.c_str());
+            return "TaskManager task not found, taskId: " + taskId + "\n";
+        }
+        return "TaskManager matched tasks: total=1\n" + FormatTaskRecord(it->second, now);
     }
-    // SchedLevel and the exemption summary stay placeholder until the resource-schedule
-    // control module lands; the field layout is fixed here so scripts can rely on it.
-    result += "Exemption summary: total=0\n";
+    std::string result = "TaskManager active tasks: total=" + std::to_string(tasks_.size()) + "\n";
+    for (const auto &item : tasks_) {
+        result += FormatTaskRecord(item.second, now);
+    }
     return result;
 }
 
@@ -394,24 +829,30 @@ int32_t TaskManagerService::DumpRegisterManagedProcess(const std::string &taskId
 {
     AttributionRecord attribution;
     attribution.tool = AttributionToolFromString(toolText);
-    if (!ParsePidText(pidText, attribution.pid) || attribution.tool == AttributionTool::UNKNOWN) {
+    if (!ParsePidText(pidText, attribution.pid) || attribution.pid <= 0 ||
+        attribution.tool == AttributionTool::UNKNOWN) {
         result = "error: invalid pid or tool, expected <pid> <insight|cli|a2a|ability>.\n";
         return INVALID_PARAMETERS_ERR;
     }
-    int32_t ret = RegisterManagedProcess(taskId, attribution);
-    result = ret == ERR_OK ? "register ok\n" : "register failed: " + std::to_string(ret) + "\n";
+    AttributionId attributionId = 0;
+    int32_t ret = RegisterManagedProcess(taskId, attribution, attributionId);
+    if (ret == ERR_OK) {
+        result = "register ok, attributionId=" + std::to_string(attributionId) + "\n";
+    } else {
+        result = "register failed: " + std::to_string(ret) + "\n";
+    }
     return ret;
 }
 
 int32_t TaskManagerService::DumpUnregisterManagedProcess(const std::string &taskId,
-    const std::string &pidText, std::string &result)
+    const std::string &idText, std::string &result)
 {
-    pid_t pid = -1;
-    if (!ParsePidText(pidText, pid)) {
-        result = "error: invalid pid.\n";
+    AttributionId attributionId = 0;
+    if (!ParseAttributionIdText(idText, attributionId) || attributionId <= 0) {
+        result = "error: invalid attribution id.\n";
         return INVALID_PARAMETERS_ERR;
     }
-    int32_t ret = UnregisterManagedProcess(taskId, pid);
+    int32_t ret = UnregisterManagedProcess(taskId, attributionId);
     result = ret == ERR_OK ? "unregister ok\n" : "unregister failed: " + std::to_string(ret) + "\n";
     return ret;
 }
@@ -433,12 +874,9 @@ TaskManagerService::TaskCallerInfo TaskManagerService::GetCallerInfo()
     return caller;
 }
 
-bool TaskManagerService::CheckParam(const std::string &taskId, int32_t priority)
+bool TaskManagerService::CheckParam(const std::string &taskId)
 {
-    if (taskId.size() < TASK_ID_MIN_LEN || taskId.size() > TASK_ID_MAX_LEN) {
-        return false;
-    }
-    return priority == TASK_PRIORITY_LOW || priority == TASK_PRIORITY_MEDIUM || priority == TASK_PRIORITY_HIGH;
+    return taskId.size() >= TASK_ID_MIN_LEN && taskId.size() <= TASK_ID_MAX_LEN;
 }
 
 int64_t TaskManagerService::NowMillis()

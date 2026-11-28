@@ -22,6 +22,7 @@
 #include "mock_permission_verification.h"
 #include "mock_my_flag.h"
 #include "mock_parameters.h"
+#include "mock_session_manager_service.h"
 #include "ability_manager_service.h"
 #include "insight_intent_execute_manager.h"
 #include "modal_system_dialog/modal_system_dialog_ui_extension.h"
@@ -38,6 +39,7 @@
 #include "start_ability_utils.h"
 #include "start_params_by_SCB.h"
 #include "system_ability_definition.h"
+#include "wm_animation_common.h"
 #include "ability_util.h"
 #include "global_constant.h"
 
@@ -485,6 +487,221 @@ HWTEST_F(AbilityManagerServiceFourthTest, StartAbilityForOptionInner_001, TestSi
     result = abilityMs->StartAbilityForOptionInner(want, startOptions, callerToken, false, userId, requestCode,
        isStartAsCaller, specifyTokenId, isImplicit);
     EXPECT_NE(result, ERR_INVALID_VALUE);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartUIAbilityWithDisplayIdPassthrough
+ * FunctionPoints: AbilityManagerService StartUIAbilityWithDisplayIdPassthrough
+ * CaseDescription: Exercise the softbus passthrough entry with displayId=0; the method body
+ *                 (forbidStart/RemoveShowModeKey/CheckProcessOptions/dispatch to StartAbilityForOptionInner
+ *                 with passthroughDisplayId=true) is covered. Without a BMS mock the start cannot resolve
+ *                 an ability, so a non-OK result is expected.
+ */
+HWTEST_F(AbilityManagerServiceFourthTest, StartUIAbilityWithDisplayIdPassthrough_001, TestSize.Level1)
+{
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    Want want;
+    want.SetElementName("test.bundleName", "test.abilityName");
+    StartOptions startOptions;
+    startOptions.SetDisplayID(0);
+    const sptr<IRemoteObject> callerToken;
+    int32_t userId = 0;
+    int requestCode = 0;
+    auto result = abilityMs->StartUIAbilityWithDisplayIdPassthrough(want, startOptions, callerToken,
+        userId, requestCode);
+    EXPECT_NE(result, ERR_OK);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartUIAbilityWithDisplayIdPassthrough
+ * FunctionPoints: AbilityManagerService StartUIAbilityWithDisplayIdPassthrough
+ * CaseDescription: Exercise the softbus passthrough entry with a non-zero displayId; verifies the path does
+ *                 not substitute or crash on explicit displayId values.
+ */
+HWTEST_F(AbilityManagerServiceFourthTest, StartUIAbilityWithDisplayIdPassthrough_002, TestSize.Level1)
+{
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    Want want;
+    want.SetElementName("test.bundleName", "test.abilityName");
+    StartOptions startOptions;
+    startOptions.SetDisplayID(5);
+    const sptr<IRemoteObject> callerToken;
+    int32_t userId = 0;
+    int requestCode = 0;
+    auto result = abilityMs->StartUIAbilityWithDisplayIdPassthrough(want, startOptions, callerToken,
+        userId, requestCode);
+    EXPECT_NE(result, ERR_OK);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForOptionInner
+ * FunctionPoints: passthroughDisplayId parameter threading
+ * CaseDescription: Call StartAbilityForOptionInner with passthroughDisplayId=true so the new parameter
+ *                 is exercised on the explicit-start path. Without a BMS mock the call returns early,
+ *                 but the parameter binding and dispatch are covered.
+ */
+HWTEST_F(AbilityManagerServiceFourthTest, StartAbilityForOptionInner_PassthroughDisplayId_001, TestSize.Level1)
+{
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    Want want;
+    want.SetElementName("test.bundleName", "test.abilityName");
+    StartOptions startOptions;
+    startOptions.SetDisplayID(0);
+    const sptr<IRemoteObject> callerToken;
+    int32_t userId = 0;
+    int requestCode = 0;
+    bool isStartAsCaller = false;
+    uint32_t specifyTokenId = 0;
+    bool isImplicit = false;
+    auto result = abilityMs->StartAbilityForOptionInner(want, startOptions, callerToken, false, userId, requestCode,
+        isStartAsCaller, specifyTokenId, isImplicit, false, false, true);
+    EXPECT_NE(result, ERR_OK);
+}
+
+/*
+ * Feature: AbilityManagerStub
+ * Function: StartUIAbilityWithDisplayIdPassthroughInner
+ * FunctionPoints: AbilityManagerStub StartUIAbilityWithDisplayIdPassthroughInner
+ * CaseDescription: With the caller uid mocked to SOFTBUS_SERVICE_UID, the uid gate passes and the
+ *                 handler reads the parcel and dispatches to StartUIAbilityWithDisplayIdPassthrough. This
+ *                 covers the code path after the uid check (parcel parsing + virtual dispatch). Without a
+ *                 BMS mock the downstream start cannot resolve an ability, but the result is NOT a
+ *                 permission-denied error.
+ */
+HWTEST_F(AbilityManagerServiceFourthTest, StartUIAbilityWithDisplayIdPassthroughInner_SoftbusUid_001, TestSize.Level1)
+{
+    IPCSkeleton::SetCallingUid(1024); // SOFTBUS_SERVICE_UID
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    MessageParcel data;
+    MessageParcel reply;
+    Want want;
+    want.SetElementName("test.bundleName", "test.abilityName");
+    data.WriteParcelable(&want);
+    StartOptions startOptions;
+    startOptions.SetDisplayID(0);
+    data.WriteParcelable(&startOptions);
+    data.WriteBool(false); // no callerToken
+    data.WriteInt32(0);    // userId
+    data.WriteInt32(0);    // requestCode
+    auto res = abilityMs->StartUIAbilityWithDisplayIdPassthroughInner(data, reply);
+    EXPECT_EQ(res, NO_ERROR);
+    EXPECT_NE(reply.ReadInt32(), ERR_PERMISSION_DENIED);
+    IPCSkeleton::SetCallingUid(0); // reset for other tests
+}
+
+/*
+ * Feature: AbilityManagerStub
+ * Function: StartUIAbilityWithDisplayIdPassthroughInner
+ * FunctionPoints: want null branch
+ * CaseDescription: With uid mocked to SOFTBUS_SERVICE_UID the uid gate passes; an empty parcel makes
+ *                 ReadParcelable<Want> return nullptr, covering the `if (want == nullptr)` branch.
+ */
+HWTEST_F(AbilityManagerServiceFourthTest, StartUIAbilityWithDisplayIdPassthroughInner_WantNull_001, TestSize.Level1)
+{
+    IPCSkeleton::SetCallingUid(1024);
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    MessageParcel data;
+    MessageParcel reply;
+    auto res = abilityMs->StartUIAbilityWithDisplayIdPassthroughInner(data, reply);
+    EXPECT_EQ(res, ERR_INVALID_VALUE);
+    IPCSkeleton::SetCallingUid(0);
+}
+
+/*
+ * Feature: AbilityManagerStub
+ * Function: StartUIAbilityWithDisplayIdPassthroughInner
+ * FunctionPoints: startOptions null branch
+ * CaseDescription: With uid mocked to SOFTBUS_SERVICE_UID and a valid Want written, the parcel has no StartOptions,
+ *                 so ReadParcelable<StartOptions> returns nullptr, covering the
+ *                 `if (startOptions == nullptr)` branch.
+ */
+HWTEST_F(AbilityManagerServiceFourthTest, StartUIAbilityPassthroughInner_StartOptionsNull_001, TestSize.Level1)
+{
+    IPCSkeleton::SetCallingUid(1024);
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    MessageParcel data;
+    MessageParcel reply;
+    Want want;
+    want.SetElementName("test.bundleName", "test.abilityName");
+    data.WriteParcelable(&want);
+    auto res = abilityMs->StartUIAbilityWithDisplayIdPassthroughInner(data, reply);
+    EXPECT_EQ(res, ERR_INVALID_VALUE);
+    IPCSkeleton::SetCallingUid(0);
+}
+
+/*
+ * Feature: AbilityManagerStub
+ * Function: StartUIAbilityWithDisplayIdPassthroughInner
+ * FunctionPoints: callerToken present branch (data.ReadBool() == true)
+ * CaseDescription: With uid mocked to SOFTBUS_SERVICE_UID, a valid Want, StartOptions, and WriteBool(true) followed
+ *                  by a callerToken, the `if (data.ReadBool())` true branch is covered (ReadRemoteObject executed).
+ */
+HWTEST_F(AbilityManagerServiceFourthTest, StartUIAbilityPassthroughInner_WithCallerToken_001, TestSize.Level1)
+{
+    IPCSkeleton::SetCallingUid(1024);
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    MessageParcel data;
+    MessageParcel reply;
+    Want want;
+    want.SetElementName("test.bundleName", "test.abilityName");
+    data.WriteParcelable(&want);
+    StartOptions startOptions;
+    startOptions.SetDisplayID(0);
+    data.WriteParcelable(&startOptions);
+    data.WriteBool(true); // callerToken present
+    auto callerToken = MockToken(AbilityType::PAGE);
+    data.WriteRemoteObject(callerToken);
+    data.WriteInt32(0); // userId
+    data.WriteInt32(0); // requestCode
+    auto res = abilityMs->StartUIAbilityWithDisplayIdPassthroughInner(data, reply);
+    EXPECT_EQ(res, NO_ERROR);
+    EXPECT_NE(reply.ReadInt32(), ERR_PERMISSION_DENIED);
+    IPCSkeleton::SetCallingUid(0);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForOptionInner
+ * FunctionPoints: VerifyParamsForStartAbilityToBottom ERR_OK path
+ * CaseDescription: With windowCreateParams_ set and mock returning ERR_OK, the start flow continues.
+ *                 Without a BMS mock the downstream resolution fails, covering the
+ *                 `windowCreateParams_ != nullptr` + `verifyRet == ERR_OK` branches.
+ */
+HWTEST_F(AbilityManagerServiceFourthTest, StartAbilityForOptionInner_VerifyParamsOk_001, TestSize.Level1)
+{
+    Rosen::MockSessionManagerService::verifyParamsResult_ = ERR_OK;
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    Want want;
+    want.SetElementName("test.bundleName", "test.abilityName");
+    StartOptions startOptions;
+    startOptions.windowCreateParams_ = std::make_shared<Rosen::WindowCreateParams>();
+    const sptr<IRemoteObject> callerToken;
+    auto result = abilityMs->StartAbilityForOptionInner(want, startOptions, callerToken, false, 0, 0);
+    EXPECT_NE(result, ERR_OK);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForOptionInner
+ * FunctionPoints: VerifyParamsForStartAbilityToBottom error path
+ * CaseDescription: With windowCreateParams_ set and mock returning 201, the
+ *                 `verifyRet != ERR_OK` branch is entered and 201 is returned.
+ */
+HWTEST_F(AbilityManagerServiceFourthTest, StartAbilityForOptionInner_VerifyParamsFailed_001, TestSize.Level1)
+{
+    Rosen::MockSessionManagerService::verifyParamsResult_ = 201;
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    Want want;
+    want.SetElementName("test.bundleName", "test.abilityName");
+    StartOptions startOptions;
+    startOptions.windowCreateParams_ = std::make_shared<Rosen::WindowCreateParams>();
+    const sptr<IRemoteObject> callerToken;
+    auto result = abilityMs->StartAbilityForOptionInner(want, startOptions, callerToken, false, 0, 0);
+    EXPECT_EQ(result, 201);
+    Rosen::MockSessionManagerService::verifyParamsResult_ = ERR_OK;
 }
 
 
@@ -1290,8 +1507,9 @@ HWTEST_F(AbilityManagerServiceFourthTest, HandleSandboxCloneLaunch_001, TestSize
     ASSERT_NE(sandboxCloneParams, nullptr);
     auto eventInfo = std::make_shared<EventInfo>();
     // sandBoxCloneIndex defaults to 0 (not in [2000,3000]) → ProcessSandboxCloneLaunch returns error.
-    auto ret = abilityMs->HandleSandboxCloneLaunch(sessionInfo, sandboxCloneParams, TEST_VALID_USER_ID, eventInfo,
-        abilitySessionInfo);
+    StartAbilityContext ctx;
+    auto ret = abilityMs->HandleSandboxCloneLaunch(ctx, sessionInfo, sandboxCloneParams, TEST_VALID_USER_ID,
+        eventInfo, abilitySessionInfo);
     EXPECT_EQ(ret, ERR_SANDBOX_CLONE_INDEX_INVALID);
     // callerBundleName and callerTokenId are set before ProcessSandboxCloneLaunch is called.
     EXPECT_EQ(sandboxCloneParams->callerBundleName, "com.test.caller");
@@ -1318,8 +1536,9 @@ HWTEST_F(AbilityManagerServiceFourthTest, HandleSandboxCloneLaunch_002, TestSize
     auto sandboxCloneParams = std::make_shared<SandboxCloneParams>();
     ASSERT_NE(sandboxCloneParams, nullptr);
     auto eventInfo = std::make_shared<EventInfo>();
-    auto ret = abilityMs->HandleSandboxCloneLaunch(sessionInfo, sandboxCloneParams, TEST_VALID_USER_ID, eventInfo,
-        abilitySessionInfo);
+    StartAbilityContext ctx;
+    auto ret = abilityMs->HandleSandboxCloneLaunch(ctx, sessionInfo, sandboxCloneParams, TEST_VALID_USER_ID,
+        eventInfo, abilitySessionInfo);
     EXPECT_EQ(ret, ERR_SANDBOX_CLONE_INDEX_INVALID);
     EXPECT_EQ(sandboxCloneParams->callerBundleName, "com.test.caller");
     EXPECT_EQ(sandboxCloneParams->callerTokenId, 0u);
@@ -1343,8 +1562,9 @@ HWTEST_F(AbilityManagerServiceFourthTest, HandleSandboxCloneLaunch_003, TestSize
     auto sandboxCloneParams = std::make_shared<SandboxCloneParams>();
     ASSERT_NE(sandboxCloneParams, nullptr);
     auto eventInfo = std::make_shared<EventInfo>();
-    auto ret = abilityMs->HandleSandboxCloneLaunch(sessionInfo, sandboxCloneParams, TEST_VALID_USER_ID, eventInfo,
-        abilitySessionInfo);
+    StartAbilityContext ctx;
+    auto ret = abilityMs->HandleSandboxCloneLaunch(ctx, sessionInfo, sandboxCloneParams, TEST_VALID_USER_ID,
+        eventInfo, abilitySessionInfo);
     EXPECT_EQ(ret, ERR_SANDBOX_CLONE_INDEX_INVALID);
     EXPECT_EQ(sandboxCloneParams->callerTokenId, 0u);
     TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourthTest HandleSandboxCloneLaunch_003 end");
@@ -1368,8 +1588,9 @@ HWTEST_F(AbilityManagerServiceFourthTest, HandleSandboxCloneLaunch_004, TestSize
     auto sandboxCloneParams = std::make_shared<SandboxCloneParams>();
     ASSERT_NE(sandboxCloneParams, nullptr);
     auto eventInfo = std::make_shared<EventInfo>();
-    auto ret = abilityMs->HandleSandboxCloneLaunch(sessionInfo, sandboxCloneParams, TEST_VALID_USER_ID, eventInfo,
-        abilitySessionInfo);
+    StartAbilityContext ctx;
+    auto ret = abilityMs->HandleSandboxCloneLaunch(ctx, sessionInfo, sandboxCloneParams, TEST_VALID_USER_ID,
+        eventInfo, abilitySessionInfo);
     EXPECT_EQ(ret, ERR_SANDBOX_CLONE_INDEX_INVALID);
     TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourthTest HandleSandboxCloneLaunch_004 end");
 }
@@ -1490,6 +1711,7 @@ HWTEST_F(AbilityManagerServiceFourthTest, UnSubscribeBackgroundTask_001, TestSiz
     auto abilityMs_ = std::make_shared<AbilityManagerService>();
     abilityMs_->SubscribeBackgroundTask();
     abilityMs_->UnSubscribeBackgroundTask();
+    EXPECT_FALSE(abilityMs_->IsBackgroundTaskUid(-1));
     EXPECT_TRUE(abilityMs_ != nullptr);
     TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourthTest UnSubscribeBackgroundTask_001 end");
 }
@@ -1582,7 +1804,7 @@ HWTEST_F(AbilityManagerServiceFourthTest, ChangeAbilityVisibility_001, TestSize.
     auto callerToken = MockToken(AbilityType::PAGE);
     bool isShow{true};
     auto abilityMs_ = std::make_shared<AbilityManagerService>();
-    abilityMs_->ChangeAbilityVisibility(callerToken, isShow);
+    abilityMs_->ChangeAbilityVisibility(callerToken, isShow, nullptr);
     EXPECT_TRUE(abilityMs_ != nullptr);
     TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourthTest ChangeAbilityVisibility_001 end");
 }

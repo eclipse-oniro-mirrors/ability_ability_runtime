@@ -70,7 +70,7 @@
 #endif
 #include "xcollie/process_kill_reason.h"
 #include "parameters.h"
-
+#include "server_constant.h"
 namespace OHOS {
 using AbilityRuntime::FreezeUtil;
 namespace AAFwk {
@@ -139,7 +139,6 @@ constexpr int32_t CALL_TO_BACKGROUND = 1;
 constexpr int32_t CALL_TO_FOREGROUND = 2;
 const bool BETA_VERSION = OHOS::system::GetParameter("const.logsystem.versiontype", "unknown") == "beta";
 
-
 auto g_addLifecycleEventTask = [](sptr<Token> token, std::string &methodName) {
     CHECK_POINTER_LOG(token, "token is nullptr");
     std::string entry = std::string("AbilityRecord::") + methodName + "; the " + methodName + " lifecycle starts.";
@@ -195,13 +194,14 @@ std::shared_ptr<AbilityRecord> AbilityRecord::CreateAbilityRecord(const AbilityR
 void AbilityRecord::Init(const AbilityRequest &abilityRequest)
 {
     SetUid(abilityRequest.uid);
-    int32_t appIndex = abilityRequest.abilityInfo.applicationInfo.appIndex;
-    if (abilityRequest.isWebSandBoxClone) {
-        appIndex = abilityRequest.abilityInfo.applicationInfo.appIndex;
-        InitSandboxCloneParams(abilityRequest);
-        TAG_LOGD(AAFwkTag::ABILITYMGR, "Web sandbox clone, using appIndex from abilityInfo: %{public}d", appIndex);
+    int32_t appIndex = 0;
+    if (abilityRequest.want.HasParameter(ServerConstant::DLP_INDEX)) {
+        appIndex = abilityRequest.want.GetIntParam(ServerConstant::DLP_INDEX, 0);
     } else {
-        (void)AbilityRuntime::StartupUtil::GetAppIndex(abilityRequest.want, appIndex);
+        appIndex = abilityRequest.abilityInfo.applicationInfo.appIndex;
+    }
+    if (abilityRequest.isWebSandBoxClone) {
+        InitSandboxCloneParams(abilityRequest);
     }
     SetAppIndex(appIndex);
     SetSecurityFlag(abilityRequest.want.GetBoolParam(DLP_PARAMS_SECURITY_FLAG, false));
@@ -222,6 +222,7 @@ void AbilityRecord::Init(const AbilityRequest &abilityRequest)
 
     lifecycleDeal_ = std::make_unique<LifecycleDeal>();
     token_ = sptr<Token>::MakeSptr(weak_from_this());
+
     if (abilityInfo_.applicationInfo.isLauncherApp) {
         isLauncherAbility_ = true;
     }
@@ -342,6 +343,8 @@ int AbilityRecord::LoadAbility(bool isShellCall, bool isStartupHide, pid_t calli
     if (caller) {
         callerToken = caller->GetToken();
     }
+    // Call before wantLock_ to avoid recursive-lock deadlock
+    int32_t byCallStatus = GetByCallStatus();
     std::lock_guard guard(wantLock_);
     want_.SetParam(ABILITY_OWNER_USERID, ownerMissionUserId_);
     want_.SetParam(IS_HOOK, isHook_);
@@ -360,7 +363,7 @@ int AbilityRecord::LoadAbility(bool isShellCall, bool isStartupHide, pid_t calli
     loadParam.isPrelaunch = isPrelaunch_;
     loadParam.isPreloadStart = isPreloadStart_;
     loadParam.selfPid = selfPid;
-    loadParam.byCallStatus = GetByCallStatus();
+    loadParam.byCallStatus = byCallStatus;
     loadParam.isGamePrelaunch = IsGameSAPreLaunch();
     FillProcessInfoFromSession(loadParam);
     auto userId = abilityInfo_.uid / BASE_USER_RANGE;
@@ -386,7 +389,7 @@ int AbilityRecord::LoadAbility(bool isShellCall, bool isStartupHide, pid_t calli
         auto userId = abilityInfo_.uid / BASE_USER_RANGE;
         std::string callerBundleName = firstCallerBundleName_.empty() ? "_system" : firstCallerBundleName_;
         ffrt::submit([this, appInfo = abilityInfo_.applicationInfo, userId, callerBundleName]() {
-                AbilityEventUtil::HandleBundleFirstLaunch(appInfo, userId, callerBundleName);
+            AbilityEventUtil::HandleBundleFirstLaunch(appInfo, userId, callerBundleName);
             }, ffrt::task_attr().name("HandleBundleFirstLaunch"));
     }
 
@@ -1057,7 +1060,7 @@ void AbilityRecord::SetAbilityStateInner(AbilityState state)
         if (Rosen::SceneBoardJudgement::IsSceneBoardEnabled()) {
             auto sessionInfo = GetSessionInfo();
             if (sessionInfo == nullptr) {
-                TAG_LOGE(AAFwkTag::ABILITYMGR, "null sessionInfo");
+                TAG_LOGE(AAFwkTag::ABILITYMGR, "nullSess");
                 return;
             }
             int32_t persistentId = sessionInfo->persistentId;
@@ -1403,7 +1406,11 @@ void AbilityRecord::SendResult(bool isSandboxApp, uint32_t tokeId, bool schedule
         abilityInfo_.name.c_str(), tokeId, static_cast<int32_t>(schedulerdied), result->requestCode_);
 #ifdef SUPPORT_UPMS
     if (!schedulerdied) {
-        GrantUriPermission(result->resultWant_, abilityInfo_.applicationInfo.bundleName, isSandboxApp, tokeId, false);
+        Want grantWant = result->resultWant_;
+        grantWant.RemoveParam(Want::PARAM_RESV_CALLER_BUNDLE_NAME);
+        grantWant.RemoveParam(Want::PARAM_RESV_CALLER_TOKEN);
+        grantWant.RemoveParam(Want::PARAM_RESV_CALLER_UID);
+        GrantUriPermission(grantWant, abilityInfo_.applicationInfo.bundleName, isSandboxApp, tokeId, false);
     }
 #endif // SUPPORT_UPMS
     if (result->requestCode_ != -1) {
@@ -1687,7 +1694,7 @@ void AbilityRecord::AddCallerRecord(const sptr<IRemoteObject> &callerToken, int 
     }
 
     if (!abilityRecord) {
-        TAG_LOGW(AAFwkTag::ABILITYMGR, "nullptr");
+        TAG_LOGD(AAFwkTag::ABILITYMGR, "abilityRecord null");
         return;
     }
 
@@ -2557,7 +2564,7 @@ void AbilityRecord::UpdateSessionInfo(sptr<IRemoteObject> sessionToken)
     {
         std::lock_guard guard(sessionLock_);
         if (sessionInfo_ == nullptr) {
-            TAG_LOGW(AAFwkTag::ABILITYMGR, "null sessionInfo_");
+            TAG_LOGW(AAFwkTag::ABILITYMGR, "nullSess_");
             return;
         }
         sessionInfo_->sessionToken = sessionToken;
@@ -2671,6 +2678,7 @@ void AbilityRecord::SetStartedByCall(const bool isFlag)
 
 int32_t AbilityRecord::GetByCallStatus() const
 {
+    std::lock_guard guard(wantLock_);
     if (!isStartedByCall_) {
         return NON_BY_CALL;
     }
@@ -3207,7 +3215,7 @@ bool AbilityRecord::IsAbilityWindowReady()
 void AbilityRecord::SetAbilityWindowState(const sptr<SessionInfo> &sessionInfo, WindowCommand winCmd, bool isFinished)
 {
     if (sessionInfo == nullptr) {
-        TAG_LOGW(AAFwkTag::ABILITYMGR, "null sessionInfo");
+        TAG_LOGW(AAFwkTag::ABILITYMGR, "nullSess");
         return;
     }
     if (isFinished) {
@@ -3516,7 +3524,7 @@ void AbilityRecord::SendAppStartupTypeEvent(const AppExecFwk::AppStartType start
 void AbilityRecord::AddUIExtensionLaunchTimestamp()
 {
     if (sessionInfo_ == nullptr) {
-        TAG_LOGW(AAFwkTag::UI_EXT, "null sessionInfo_");
+        TAG_LOGW(AAFwkTag::UI_EXT, "nullSess_");
         return;
     }
     if (sessionInfo_->uiExtensionUsage != AAFwk::UIExtensionUsage::MODAL) {

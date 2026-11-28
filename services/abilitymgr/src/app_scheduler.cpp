@@ -18,8 +18,10 @@
 #include "ability_manager_service.h"
 #include "ability_util.h"
 #include "app_utils.h"
+#include "hilog_tag_wrapper.h"
 #include "hitrace_meter.h"
 #include "param.h"
+#include "singleton.h"
 #include "utils/state_utils.h"
 
 namespace OHOS {
@@ -62,6 +64,13 @@ bool AppScheduler::Init(const std::weak_ptr<AppStateCallback> &callback)
     }
     appMgrClient_->RegisterStartSpecifiedAbilityResponse(startSpecifiedAbilityResponse_);
 
+    taskStateCallback_ = sptr<TaskStateCallbackImpl>(new TaskStateCallbackImpl());
+    if (taskStateCallback_ != nullptr) {
+        appMgrClient_->RegisterTaskStateCallback(taskStateCallback_);
+    } else {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "null taskStateCallback");
+        return false;
+    }
     TAG_LOGI(AAFwkTag::ABILITYMGR, "success to ConnectAppMgrService");
     isInit_ = true;
     return true;
@@ -154,6 +163,14 @@ void AppScheduler::UpdateAbilityState(const sptr<IRemoteObject> &token, const Ap
     IN_PROCESS_CALL_WITHOUT_RET(appMgrClient_->UpdateAbilityState(token, state));
 }
 
+void AppScheduler::NotifyGamePrelaunchForeground(const sptr<IRemoteObject> &token)
+{
+    HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    TAG_LOGD(AAFwkTag::ABILITYMGR, "NotifyGamePrelaunchForeground.");
+    CHECK_POINTER(appMgrClient_);
+    IN_PROCESS_CALL_WITHOUT_RET(appMgrClient_->NotifyGamePrelaunchForeground(token));
+}
+
 void AppScheduler::UpdateExtensionState(const sptr<IRemoteObject> &token, const AppExecFwk::ExtensionState state)
 {
     if (AppUtils::GetInstance().IsForbidStart()) {
@@ -179,6 +196,46 @@ int32_t AppScheduler::SetGameSAPrelaunch(const sptr<IRemoteObject> &token, bool 
     return appMgrClient_->SetGameSAPrelaunch(token, isGameSAPrelaunch);
 }
 
+int32_t AppScheduler::AttributeProcessForAbility(const std::string &taskId, int32_t callerUid, int32_t callerPid,
+    int32_t targetPid, int64_t &attributionId)
+{
+    TAG_LOGD(AAFwkTag::ABILITYMGR, "AttributeProcessForAbility");
+    CHECK_POINTER_AND_RETURN(appMgrClient_, INNER_ERR);
+    // Reset the binder identity to this process so the appmgr side foundation check
+    // passes regardless of the outer caller; also skips parcel roundtrip in-process.
+    return IN_PROCESS_CALL(
+        appMgrClient_->AttributeProcessForAbility(taskId, callerUid, callerPid, targetPid, attributionId));
+}
+
+int32_t AppScheduler::UnregisterTaskAttribution(const std::string &taskId, int64_t attributionId)
+{
+    TAG_LOGD(AAFwkTag::ABILITYMGR, "UnregisterTaskAttribution");
+    CHECK_POINTER_AND_RETURN(appMgrClient_, INNER_ERR);
+    // Reset the binder identity to this process so the appmgr side foundation check
+    // passes regardless of the outer caller; also skips parcel roundtrip in-process.
+    return IN_PROCESS_CALL(appMgrClient_->UnregisterTaskAttribution(taskId, attributionId));
+}
+
+int32_t AppScheduler::RegisterManagedProcess(const std::string &taskId, int32_t pid, int32_t tool,
+    int32_t callerUid, int64_t &attributionId)
+{
+    TAG_LOGD(AAFwkTag::ABILITYMGR, "RegisterManagedProcess");
+    CHECK_POINTER_AND_RETURN(appMgrClient_, INNER_ERR);
+    // IN_PROCESS_CALL resets the binder identity to this process, satisfying the appmgr caller check.
+    return IN_PROCESS_CALL(
+        appMgrClient_->RegisterManagedProcess(taskId, pid, tool, callerUid, attributionId));
+}
+
+int32_t AppScheduler::UnregisterManagedProcess(const std::string &taskId, int64_t attributionId,
+    int32_t callerUid)
+{
+    TAG_LOGD(AAFwkTag::ABILITYMGR, "UnregisterManagedProcess");
+    CHECK_POINTER_AND_RETURN(appMgrClient_, INNER_ERR);
+    // IN_PROCESS_CALL resets the binder identity to this process, satisfying the appmgr caller check.
+    return IN_PROCESS_CALL(
+        appMgrClient_->UnregisterManagedProcess(taskId, attributionId, callerUid));
+}
+
 void AppScheduler::KillProcessesByUserId(int32_t userId, bool isNeedSendAppSpawnMsg,
     sptr<AAFwk::IUserCallback> callback)
 {
@@ -199,6 +256,13 @@ int32_t AppScheduler::KillProcessesByPids(const std::vector<int32_t> &pids, cons
         return ret;
     }
     return ERR_OK;
+}
+
+bool AppScheduler::CheckProcessAvailable(int32_t pid)
+{
+    TAG_LOGD(AAFwkTag::ABILITYMGR, "pid:%{public}d", pid);
+    CHECK_POINTER_AND_RETURN(appMgrClient_, true);
+    return IN_PROCESS_CALL(appMgrClient_->CheckProcessAvailable(pid));
 }
 
 void AppScheduler::AttachPidToParent(const sptr<IRemoteObject> &token, const sptr<IRemoteObject> &callerToken)
@@ -302,6 +366,13 @@ void AppScheduler::RecordAppExitSignalReason(int32_t pid, int32_t uid, int32_t s
     auto callback = callback_.lock();
     CHECK_POINTER(callback);
     callback->RecordAppExitSignalReason(pid, uid, signal, bundleName);
+}
+
+void AppScheduler::NotifyAppDataCleared(int32_t userId, const std::string &bundleName, uint32_t accessTokenId)
+{
+    auto callback = callback_.lock();
+    CHECK_POINTER(callback);
+    callback->NotifyAppDataCleared(userId, bundleName, accessTokenId);
 }
 
 int AppScheduler::KillApplication(const std::string &bundleName, bool clearPageStack, int32_t appIndex,
@@ -499,6 +570,13 @@ void StartSpecifiedAbilityResponse::OnNewProcessRequestTimeoutResponse(int32_t r
 void StartSpecifiedAbilityResponse::OnStartSpecifiedFailed(int32_t requestId, int32_t userId)
 {
     DelayedSingleton<AbilityManagerService>::GetInstance()->OnStartSpecifiedFailed(requestId, userId);
+}
+
+void TaskStateCallbackImpl::OnTaskFinished(const std::string &taskId, int32_t userId)
+{
+    TAG_LOGI(AAFwkTag::ABILITYMGR,
+        "task finished callback, taskId=%{public}s, userId=%{public}d", taskId.c_str(), userId);
+    DelayedSingleton<AbilityManagerService>::GetInstance()->OnTaskFinished(taskId, userId);
 }
 
 int AppScheduler::GetProcessRunningInfos(std::vector<AppExecFwk::RunningProcessInfo> &info)
@@ -711,13 +789,8 @@ int32_t AppScheduler::RegisterAbilityDebugResponse(const sptr<AppExecFwk::IAbili
 
 bool AppScheduler::IsAttachDebug(const std::string &bundleName)
 {
-    CHECK_POINTER_AND_RETURN(appMgrClient_, INNER_ERR);
-    auto ret = static_cast<int32_t>(appMgrClient_->IsAttachDebug(bundleName));
-    if (ret != ERR_OK) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "call attach debug failed");
-        return INNER_ERR;
-    }
-    return ERR_OK;
+    CHECK_POINTER_AND_RETURN(appMgrClient_, false);
+    return appMgrClient_->IsAttachDebug(bundleName);
 }
 
 bool AppScheduler::IsMainProcessDebug(int32_t uid)

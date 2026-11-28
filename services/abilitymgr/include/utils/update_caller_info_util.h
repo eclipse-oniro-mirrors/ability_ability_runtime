@@ -40,6 +40,8 @@ public:
     void UpdateDmsCallerInfo(Want& want, const sptr<IRemoteObject> &callerToken);
     void CacheCallerInfoFromWant(const Want &want, AbilitySessionInfo &info);
     void RestoreCallerInfoToWant(Want &want, const AbilitySessionInfo &info);
+    // Key from an authoritative want restores; absent key strips (anti-replay).
+    void RestoreAgentTaskIdParam(const Want &srcWant, Want &dstWant);
 
 private:
     UpdateCallerInfoUtil() = default;
@@ -51,6 +53,10 @@ private:
     void UpdateCallerAbilityName(Want& want, const std::string &abilityName);
     void UpdateCallerAppCloneIndex(Want& want, int32_t appIndex);
     void ClearProtectedWantParam(Want &want);
+    void ClearCallerIdentityParam(Want &want);
+    void CacheIntentAndSkillParams(const Want &want, AbilitySessionInfo &info);
+    void RemoveIntentAndSkillParams(Want &want);
+    void RestoreIntentAndSkillParams(Want &want, const AbilitySessionInfo &info);
 
     DISALLOW_COPY_AND_MOVE(UpdateCallerInfoUtil);
 };

@@ -17,11 +17,16 @@
 
 #define private public
 #include "app_mgr_service_inner.h"
+#include "appfreeze_manager.h"
+#include "app_preloader.h"
 #include "app_running_record.h"
 #include "remote_client_manager.h"
 #undef private
 #include "ability_manager_errors.h"
 #include "accesstoken_kit.h"
+#ifdef SUPPORT_CHILD_PROCESS
+#include "child_process_record.h"
+#endif // SUPPORT_CHILD_PROCESS
 #include "app_scheduler.h"
 #include "appspawn_util.h"
 #include "app_spawn_client.h"
@@ -72,6 +77,8 @@ constexpr int32_t APP_DEBUG_INFO_PID = 0;
 constexpr int32_t APP_DEBUG_INFO_UID = 0;
 constexpr const char* PERMISSION_PROTECT_SCREEN_LOCK_DATA_TEST = "ohos.permission.PROTECT_SCREEN_LOCK_DATA";
 constexpr int32_t FUN_TEST_PID = 0;
+constexpr int32_t TEST_CHILD_PROCESS_PID = 100;
+constexpr int32_t TEST_CHILD_PROCESS_STATE = 1;
 }
 static int recordId_ = 0;
 class AppMgrServiceInnerTest : public testing::Test {
@@ -1352,6 +1359,133 @@ HWTEST_F(AppMgrServiceInnerTest, KillApplicationByUserId_001, TestSize.Level1)
     EXPECT_NE(result, 0);
 
     TAG_LOGI(AAFwkTag::TEST, "KillApplicationByUserId_001 end");
+}
+
+/**
+ * @tc.name: KillApplicationByUserId_Collaborator_001
+ * @tc.desc: Test permission check before null check returns ERR_PERMISSION_DENIED.
+ * @tc.type: FUNC
+ * @tc.require: REQ-killprocess-account-collaborator
+ */
+HWTEST_F(AppMgrServiceInnerTest, KillApplicationByUserId_Collaborator_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "KillApplicationByUserId_Collaborator_001 start");
+    AAFwk::IsMockSaCall::IsMockSpecificSystemAbilityAccessPermission();
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    EXPECT_NE(appMgrServiceInner, nullptr);
+
+    std::string bundleName = "test_collaborator_bundle";
+    appMgrServiceInner->remoteClientManager_ = nullptr;
+    int result = appMgrServiceInner->KillApplicationByUserId(bundleName, 0, 0);
+    EXPECT_EQ(result, ERR_PERMISSION_DENIED);
+
+    TAG_LOGI(AAFwkTag::TEST, "KillApplicationByUserId_Collaborator_001 end");
+}
+
+/**
+ * @tc.name: KillApplicationByUserId_Collaborator_002
+ * @tc.desc: Test SetBundleManagerHelper(nullptr) still reconnects, falls through to permission check.
+ * @tc.type: FUNC
+ * @tc.require: REQ-killprocess-account-collaborator
+ */
+HWTEST_F(AppMgrServiceInnerTest, KillApplicationByUserId_Collaborator_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "KillApplicationByUserId_Collaborator_002 start");
+    AAFwk::IsMockSaCall::IsMockSpecificSystemAbilityAccessPermission();
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    EXPECT_NE(appMgrServiceInner, nullptr);
+
+    std::string bundleName = "test_collaborator_bundle";
+    appMgrServiceInner->remoteClientManager_->SetBundleManagerHelper(nullptr);
+    int result = appMgrServiceInner->KillApplicationByUserId(bundleName, 0, 0);
+    EXPECT_EQ(result, ERR_PERMISSION_DENIED);
+
+    TAG_LOGI(AAFwkTag::TEST, "KillApplicationByUserId_Collaborator_002 end");
+}
+
+/**
+ * @tc.name: KillApplicationByUserId_Collaborator_003
+ * @tc.desc: Test GetCollaboratorTypeForKill failure falls through to original path.
+ * @tc.type: FUNC
+ * @tc.require: REQ-killprocess-account-collaborator
+ */
+HWTEST_F(AppMgrServiceInnerTest, KillApplicationByUserId_Collaborator_003, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "KillApplicationByUserId_Collaborator_003 start");
+    AAFwk::IsMockSaCall::IsMockSpecificSystemAbilityAccessPermission();
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    EXPECT_NE(appMgrServiceInner, nullptr);
+
+    std::string bundleName = "test_collaborator_bundle";
+    int result = appMgrServiceInner->KillApplicationByUserId(bundleName, 0, 0);
+    EXPECT_NE(result, 0);
+
+    TAG_LOGI(AAFwkTag::TEST, "KillApplicationByUserId_Collaborator_003 end");
+}
+
+/**
+ * @tc.name: GetCollaboratorTypeForKill_001
+ * @tc.desc: Test null remoteClientManager returns ERR_NO_INIT.
+ * @tc.type: FUNC
+ * @tc.require: REQ-killprocess-account-collaborator
+ */
+HWTEST_F(AppMgrServiceInnerTest, GetCollaboratorTypeForKill_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "GetCollaboratorTypeForKill_001 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    EXPECT_NE(appMgrServiceInner, nullptr);
+
+    appMgrServiceInner->remoteClientManager_ = nullptr;
+    int32_t appCloneIndex = 0;
+    int32_t collaboratorType = 0;
+    int32_t result = appMgrServiceInner->GetCollaboratorTypeForKill("test_bundle", appCloneIndex, 0, collaboratorType);
+    EXPECT_EQ(result, ERR_NO_INIT);
+    EXPECT_EQ(collaboratorType, 0);
+
+    TAG_LOGI(AAFwkTag::TEST, "GetCollaboratorTypeForKill_001 end");
+}
+
+/**
+ * @tc.name: GetCollaboratorTypeForKill_002
+ * @tc.desc: Test SetBundleManagerHelper(nullptr) still reconnects, GetCloneBundleInfoExt fails.
+ * @tc.type: FUNC
+ * @tc.require: REQ-killprocess-account-collaborator
+ */
+HWTEST_F(AppMgrServiceInnerTest, GetCollaboratorTypeForKill_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "GetCollaboratorTypeForKill_002 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    EXPECT_NE(appMgrServiceInner, nullptr);
+
+    appMgrServiceInner->remoteClientManager_->SetBundleManagerHelper(nullptr);
+    int32_t appCloneIndex = 0;
+    int32_t collaboratorType = 0;
+    int32_t result = appMgrServiceInner->GetCollaboratorTypeForKill("test_bundle", appCloneIndex, 0, collaboratorType);
+    EXPECT_EQ(result, AAFwk::GET_BUNDLE_INFO_FAILED);
+    EXPECT_EQ(collaboratorType, 0);
+
+    TAG_LOGI(AAFwkTag::TEST, "GetCollaboratorTypeForKill_002 end");
+}
+
+/**
+ * @tc.name: GetCollaboratorTypeForKill_003
+ * @tc.desc: Test GetCloneBundleInfoExt failure returns GET_BUNDLE_INFO_FAILED in test env.
+ * @tc.type: FUNC
+ * @tc.require: REQ-killprocess-account-collaborator
+ */
+HWTEST_F(AppMgrServiceInnerTest, GetCollaboratorTypeForKill_003, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "GetCollaboratorTypeForKill_003 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    EXPECT_NE(appMgrServiceInner, nullptr);
+
+    int32_t appCloneIndex = 0;
+    int32_t collaboratorType = 0;
+    int32_t result = appMgrServiceInner->GetCollaboratorTypeForKill("test_bundle", appCloneIndex, 0, collaboratorType);
+    EXPECT_EQ(result, GET_BUNDLE_INFO_FAILED);
+    EXPECT_EQ(collaboratorType, 0);
+
+    TAG_LOGI(AAFwkTag::TEST, "GetCollaboratorTypeForKill_003 end");
 }
 
 /**
@@ -4934,6 +5068,7 @@ HWTEST_F(AppMgrServiceInnerTest, NotifyAppFault_002, TestSize.Level1)
     EXPECT_NE(appRecord, nullptr);
     int32_t pid = IPCSkeleton::GetCallingPid();
     appRecord->priorityObject_->pid_ = pid;
+    appRecord->SetUid(IPCSkeleton::GetCallingUid());
     appMgrServiceInner->appRunningManager_->appRunningRecordMap_.emplace(recordId, appRecord);
     FaultData faultData;
     faultData.errorObject.name = AppFreezeType::THREAD_BLOCK_6S;
@@ -4966,11 +5101,13 @@ HWTEST_F(AppMgrServiceInnerTest, TransformedNotifyAppFault_002, TestSize.Level1)
     EXPECT_NE(appRecord, nullptr);
     int32_t pid = 12346;
     appRecord->priorityObject_->pid_ = pid;
+    appRecord->SetUid(1);
     appMgrServiceInner->appRunningManager_->appRunningRecordMap_.emplace(recordId, appRecord);
     AppFaultDataBySA faultData;
     faultData.pid = pid;
     faultData.errorObject.name = AppFreezeType::THREAD_BLOCK_6S;
     faultData.faultType = FaultDataType::APP_FREEZE;
+    appRecord->SetUid(5523);
     int32_t ret = appMgrServiceInner->TransformedNotifyAppFault(faultData);
     EXPECT_EQ(ret, ERR_OK);
     appMgrServiceInner->appRunningManager_->appRunningRecordMap_.erase(recordId);
@@ -5009,14 +5146,11 @@ HWTEST_F(AppMgrServiceInnerTest, TimeoutNotifyApp_001, TestSize.Level1)
     std::shared_ptr<MockTaskHandlerWrap> taskHandler = MockTaskHandlerWrap::CreateQueueHandler("app_mgr_task_queue");
     appMgrServiceInner->SetTaskHandler(taskHandler);
 
-    int32_t pid = 0;
-    int32_t uid = 0;
-    std::string bundleName = "test_processName";
-    std::string processName = "test_processName";
     FaultData faultData;
     faultData.errorObject.name = "1234";
     faultData.faultType = FaultDataType::APP_FREEZE;
-    appMgrServiceInner->TimeoutNotifyApp(pid, uid, bundleName, processName, faultData, -1);
+    AppfreezeManager::GetInstance()->TimeoutNotifyApp(faultData, appMgrServiceInner->GetAppfreezeAppInfo(nullptr),
+        appMgrServiceInner->dfxTaskHandler_);
     EXPECT_NE(taskHandler, nullptr);
     TAG_LOGI(AAFwkTag::TEST, "TimeoutNotifyApp_001 end");
 }
@@ -5074,6 +5208,192 @@ HWTEST_F(AppMgrServiceInnerTest, KillFaultApp_002, TestSize.Level1)
     int32_t result = appMgrServiceInner->KillFaultApp(pid, bundleName, faultData, isNeedExit);
     EXPECT_EQ(result, ERR_OK);
     TAG_LOGI(AAFwkTag::TEST, "KillFaultApp_002 end");
+}
+
+/**
+ * @tc.name: ValidateFreezeTargetSnapshot_001
+ * @tc.desc: Test ValidateFreezeTargetSnapshot with invalid pid, should return false.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerTest, ValidateFreezeTargetSnapshot_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "ValidateFreezeTargetSnapshot_001 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    EXPECT_NE(appMgrServiceInner, nullptr);
+    bool ret = appMgrServiceInner->ValidateFreezeTargetSnapshot(0, 1, "bundle");
+    EXPECT_EQ(ret, false);
+    TAG_LOGI(AAFwkTag::TEST, "ValidateFreezeTargetSnapshot_001 end");
+}
+
+/**
+ * @tc.name: ValidateFreezeTargetSnapshot_002
+ * @tc.desc: Test ValidateFreezeTargetSnapshot with invalid uid, should return false.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerTest, ValidateFreezeTargetSnapshot_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "ValidateFreezeTargetSnapshot_002 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    EXPECT_NE(appMgrServiceInner, nullptr);
+    bool ret = appMgrServiceInner->ValidateFreezeTargetSnapshot(1, 0, "bundle");
+    EXPECT_EQ(ret, false);
+    TAG_LOGI(AAFwkTag::TEST, "ValidateFreezeTargetSnapshot_002 end");
+}
+
+/**
+ * @tc.name: ValidateFreezeTargetSnapshot_003
+ * @tc.desc: Test ValidateFreezeTargetSnapshot with empty bundleName, should return false.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerTest, ValidateFreezeTargetSnapshot_003, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "ValidateFreezeTargetSnapshot_003 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    EXPECT_NE(appMgrServiceInner, nullptr);
+    bool ret = appMgrServiceInner->ValidateFreezeTargetSnapshot(1, 1, "");
+    EXPECT_EQ(ret, false);
+    TAG_LOGI(AAFwkTag::TEST, "ValidateFreezeTargetSnapshot_003 end");
+}
+
+/**
+ * @tc.name: ValidateFreezeTargetSnapshot_004
+ * @tc.desc: Test ValidateFreezeTargetSnapshot when remoteClientManager_ is nullptr, should return true.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerTest, ValidateFreezeTargetSnapshot_004, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "ValidateFreezeTargetSnapshot_004 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    EXPECT_NE(appMgrServiceInner, nullptr);
+    appMgrServiceInner->remoteClientManager_ = nullptr;
+    bool ret = appMgrServiceInner->ValidateFreezeTargetSnapshot(1, 1, "bundle");
+    EXPECT_EQ(ret, true);
+    TAG_LOGI(AAFwkTag::TEST, "ValidateFreezeTargetSnapshot_004 end");
+}
+
+/**
+ * @tc.name: ValidateFreezeTargetSnapshot_005
+ * @tc.desc: Test ValidateFreezeTargetSnapshot with BMS lookup unavailable, should return true.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerTest, ValidateFreezeTargetSnapshot_005, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "ValidateFreezeTargetSnapshot_005 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    EXPECT_NE(appMgrServiceInner, nullptr);
+    appMgrServiceInner->remoteClientManager_->SetBundleManagerHelper(nullptr);
+    bool ret = appMgrServiceInner->ValidateFreezeTargetSnapshot(1, 1, "bundle");
+    EXPECT_EQ(ret, true);
+    TAG_LOGI(AAFwkTag::TEST, "ValidateFreezeTargetSnapshot_005 end");
+}
+
+/**
+ * @tc.name: NotifyAppFault_003
+ * @tc.desc: Test NotifyAppFault with APP_INPUT_BLOCK and empty timeoutMarkers, should return ERR_INVALID_VALUE.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerTest, NotifyAppFault_003, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "NotifyAppFault_003 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    EXPECT_NE(appMgrServiceInner, nullptr);
+    std::shared_ptr<ApplicationInfo> appInfo = std::make_shared<ApplicationInfo>();
+    EXPECT_NE(appInfo, nullptr);
+    appInfo->bundleName = "input_block_bundle";
+    int32_t recordId = 3;
+    std::string processName = "input_block_process";
+    std::shared_ptr<AppRunningRecord> appRecord = std::make_shared<AppRunningRecord>(appInfo, recordId, processName);
+    EXPECT_NE(appRecord, nullptr);
+    int32_t pid = IPCSkeleton::GetCallingPid();
+    appRecord->priorityObject_->pid_ = pid;
+    appRecord->SetUid(IPCSkeleton::GetCallingUid());
+    appMgrServiceInner->appRunningManager_->appRunningRecordMap_.emplace(recordId, appRecord);
+    FaultData faultData;
+    faultData.errorObject.name = AppFreezeType::APP_INPUT_BLOCK;
+    faultData.faultType = FaultDataType::APP_FREEZE;
+    int32_t ret = appMgrServiceInner->NotifyAppFault(faultData);
+    EXPECT_EQ(ret, ERR_INVALID_VALUE);
+    appMgrServiceInner->appRunningManager_->appRunningRecordMap_.erase(recordId);
+    TAG_LOGI(AAFwkTag::TEST, "NotifyAppFault_003 end");
+}
+
+/**
+ * @tc.name: NotifyAppFault_004
+ * @tc.desc: Test NotifyAppFault when calling uid does not own the record, should return ERR_INVALID_VALUE.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerTest, NotifyAppFault_004, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "NotifyAppFault_004 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    EXPECT_NE(appMgrServiceInner, nullptr);
+    std::shared_ptr<ApplicationInfo> appInfo = std::make_shared<ApplicationInfo>();
+    EXPECT_NE(appInfo, nullptr);
+    appInfo->bundleName = "uid_mismatch_bundle";
+    int32_t recordId = 4;
+    std::string processName = "uid_mismatch_process";
+    std::shared_ptr<AppRunningRecord> appRecord = std::make_shared<AppRunningRecord>(appInfo, recordId, processName);
+    EXPECT_NE(appRecord, nullptr);
+    int32_t pid = IPCSkeleton::GetCallingPid();
+    appRecord->priorityObject_->pid_ = pid;
+    appRecord->SetUid(IPCSkeleton::GetCallingUid() + 1);
+    appMgrServiceInner->appRunningManager_->appRunningRecordMap_.emplace(recordId, appRecord);
+    FaultData faultData;
+    faultData.errorObject.name = AppFreezeType::THREAD_BLOCK_6S;
+    faultData.faultType = FaultDataType::APP_FREEZE;
+    int32_t ret = appMgrServiceInner->NotifyAppFault(faultData);
+    EXPECT_EQ(ret, ERR_INVALID_VALUE);
+    appMgrServiceInner->appRunningManager_->appRunningRecordMap_.erase(recordId);
+    TAG_LOGI(AAFwkTag::TEST, "NotifyAppFault_004 end");
+}
+
+/**
+ * @tc.name: TransformedNotifyAppFault_003
+ * @tc.desc: Test TransformedNotifyAppFault with invalid pid, should return ERR_INVALID_VALUE.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerTest, TransformedNotifyAppFault_003, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "TransformedNotifyAppFault_003 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    EXPECT_NE(appMgrServiceInner, nullptr);
+    AppFaultDataBySA faultData;
+    faultData.pid = 0;
+    faultData.errorObject.name = AppFreezeType::THREAD_BLOCK_6S;
+    faultData.faultType = FaultDataType::APP_FREEZE;
+    int32_t ret = appMgrServiceInner->TransformedNotifyAppFault(faultData);
+    EXPECT_EQ(ret, ERR_INVALID_VALUE);
+    TAG_LOGI(AAFwkTag::TEST, "TransformedNotifyAppFault_003 end");
+}
+
+/**
+ * @tc.name: TransformedNotifyAppFault_004
+ * @tc.desc: Test TransformedNotifyAppFault when record uid is not ready, should return ERR_INVALID_VALUE.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerTest, TransformedNotifyAppFault_004, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "TransformedNotifyAppFault_004 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    EXPECT_NE(appMgrServiceInner, nullptr);
+    std::shared_ptr<ApplicationInfo> appInfo = std::make_shared<ApplicationInfo>();
+    EXPECT_NE(appInfo, nullptr);
+    appInfo->bundleName = "uid_not_ready_bundle";
+    int32_t recordId = 4;
+    std::string processName = "uid_not_ready_process";
+    std::shared_ptr<AppRunningRecord> appRecord = std::make_shared<AppRunningRecord>(appInfo, recordId, processName);
+    EXPECT_NE(appRecord, nullptr);
+    int32_t pid = 12347;
+    appRecord->priorityObject_->pid_ = pid;
+    appMgrServiceInner->appRunningManager_->appRunningRecordMap_.emplace(recordId, appRecord);
+    AppFaultDataBySA faultData;
+    faultData.pid = pid;
+    faultData.errorObject.name = AppFreezeType::THREAD_BLOCK_6S;
+    faultData.faultType = FaultDataType::APP_FREEZE;
+    int32_t ret = appMgrServiceInner->TransformedNotifyAppFault(faultData);
+    EXPECT_EQ(ret, ERR_INVALID_VALUE);
+    appMgrServiceInner->appRunningManager_->appRunningRecordMap_.erase(recordId);
+    TAG_LOGI(AAFwkTag::TEST, "TransformedNotifyAppFault_004 end");
 }
 
 /**
@@ -5819,6 +6139,52 @@ HWTEST_F(AppMgrServiceInnerTest, UnregisterRenderStateObserver_0200, TestSize.Le
     auto res = appMgrServiceInner->RegisterRenderStateObserver(observer);
     EXPECT_EQ(ERR_OK, res);
 }
+
+#ifdef SUPPORT_CHILD_PROCESS
+/**
+ * @tc.name: NotifyChildProcessState_0100
+ * @tc.desc: Test NotifyChildProcessState when the child process does not exist.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerTest, NotifyChildProcessState_0100, TestSize.Level1)
+{
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    ASSERT_NE(appMgrServiceInner, nullptr);
+
+    auto res = appMgrServiceInner->NotifyChildProcessState(TEST_CHILD_PROCESS_PID, TEST_CHILD_PROCESS_STATE);
+    EXPECT_EQ(res, AAFwk::ERR_CHECK_CHILD_PROCESS_FAILED);
+}
+
+/**
+ * @tc.name: NotifyChildProcessState_0200
+ * @tc.desc: Test NotifyChildProcessState when the child process belongs to the caller.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerTest, NotifyChildProcessState_0200, TestSize.Level1)
+{
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    ASSERT_NE(appMgrServiceInner, nullptr);
+    ASSERT_NE(appMgrServiceInner->appRunningManager_, nullptr);
+    appMgrServiceInner->Init();
+
+    auto callerApplicationInfo = std::make_shared<ApplicationInfo>(*applicationInfo_);
+    callerApplicationInfo->accessTokenId = IPCSkeleton::GetCallingTokenID();
+    BundleInfo bundleInfo;
+    auto appRecord = appMgrServiceInner->appRunningManager_->CreateAppRunningRecord(callerApplicationInfo,
+        "test_processName", bundleInfo, "");
+    ASSERT_NE(appRecord, nullptr);
+    appRecord->GetPriorityObject()->SetPid(static_cast<int32_t>(getpid()));
+
+    ChildProcessRequest request;
+    request.srcEntry = "test_entry:Main";
+    auto childProcessRecord = ChildProcessRecord::CreateChildProcessRecord(TEST_CHILD_PROCESS_PID, request, appRecord);
+    ASSERT_NE(childProcessRecord, nullptr);
+    appRecord->AddChildProcessRecord(TEST_CHILD_PROCESS_PID, childProcessRecord);
+
+    auto res = appMgrServiceInner->NotifyChildProcessState(TEST_CHILD_PROCESS_PID, TEST_CHILD_PROCESS_STATE);
+    EXPECT_EQ(res, ERR_OK);
+}
+#endif // SUPPORT_CHILD_PROCESS
 
 /**
  * @tc.name: GetAllUIExtensionRootHostPid_0100
@@ -6887,6 +7253,94 @@ HWTEST_F(AppMgrServiceInnerTest, SetGameSAPrelaunch_004, TestSize.Level1)
 }
 
 /**
+ * @tc.name: NotifyGamePrelaunchForeground_001
+ * @tc.desc: Notify through the dedicated game prelaunch foreground channel when the game
+ *           prelaunched app is started to the foreground display again, the state change
+ *           is notified only once.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerTest, NotifyGamePrelaunchForeground_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "NotifyGamePrelaunchForeground_001 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    EXPECT_NE(appMgrServiceInner, nullptr);
+
+    std::string processName = "testProcess";
+    BundleInfo info;
+    info.name = "com.test.bundle";
+    HapModuleInfo hapModuleInfo;
+    std::shared_ptr<AAFwk::Want> want;
+    auto loadParam = std::make_shared<AbilityRuntime::LoadParam>();
+    sptr<IRemoteObject> token = sptr<IRemoteObject>(new (std::nothrow) MockAbilityToken());
+    EXPECT_NE(token, nullptr);
+    loadParam->token = token;
+
+    std::shared_ptr<AppRunningRecord> appRecord = appMgrServiceInner->CreateAppRunningRecord(loadParam,
+        applicationInfo_, abilityInfo_, processName, info, hapModuleInfo, want);
+    EXPECT_NE(appRecord, nullptr);
+    appMgrServiceInner->UpdateAbilityState(token, AbilityState::ABILITY_STATE_CREATE);
+
+    // Simulate the game prelaunch: the ability walks the foreground lifecycle and the
+    // preload mode is GAME_PRELAUNCH.
+    appRecord->SetPreloadMode(PreloadMode::GAME_PRELAUNCH);
+    auto abilityRecord = appRecord->GetAbilityRunningRecordByToken(token);
+    ASSERT_NE(abilityRecord, nullptr);
+    abilityRecord->SetState(AbilityState::ABILITY_STATE_FOREGROUND);
+
+    // The prelaunched game is started to the foreground display again through the dedicated
+    // channel. The state change is notified and the preload mode is cleared to guarantee
+    // notifying only once.
+    appMgrServiceInner->NotifyGamePrelaunchForeground(token);
+    EXPECT_EQ(abilityRecord->GetState(), AbilityState::ABILITY_STATE_FOREGROUND);
+    EXPECT_EQ(appRecord->GetPreloadMode(), PreloadMode::PRELOAD_NONE);
+
+    // Subsequent notifications of the same ability are not sent again.
+    appMgrServiceInner->NotifyGamePrelaunchForeground(token);
+    EXPECT_EQ(appRecord->GetPreloadMode(), PreloadMode::PRELOAD_NONE);
+
+    // Notify with a null token or an unknown token is safe.
+    appMgrServiceInner->NotifyGamePrelaunchForeground(nullptr);
+    sptr<IRemoteObject> unknownToken = sptr<IRemoteObject>(new (std::nothrow) MockAbilityToken());
+    appMgrServiceInner->NotifyGamePrelaunchForeground(unknownToken);
+    EXPECT_TRUE(true);
+    TAG_LOGI(AAFwkTag::TEST, "NotifyGamePrelaunchForeground_001 end");
+}
+
+/**
+ * @tc.name: NotifyGamePrelaunchForeground_002
+ * @tc.desc: Notify through the dedicated game prelaunch foreground channel when the app is
+ *           not game prelaunch, no game prelaunch foreground state is notified.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerTest, NotifyGamePrelaunchForeground_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "NotifyGamePrelaunchForeground_002 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    EXPECT_NE(appMgrServiceInner, nullptr);
+
+    std::string processName = "testProcess";
+    BundleInfo info;
+    info.name = "com.test.bundle";
+    HapModuleInfo hapModuleInfo;
+    std::shared_ptr<AAFwk::Want> want;
+    auto loadParam = std::make_shared<AbilityRuntime::LoadParam>();
+    sptr<IRemoteObject> token = sptr<IRemoteObject>(new (std::nothrow) MockAbilityToken());
+    EXPECT_NE(token, nullptr);
+    loadParam->token = token;
+
+    std::shared_ptr<AppRunningRecord> appRecord = appMgrServiceInner->CreateAppRunningRecord(loadParam,
+        applicationInfo_, abilityInfo_, processName, info, hapModuleInfo, want);
+    EXPECT_NE(appRecord, nullptr);
+    appMgrServiceInner->UpdateAbilityState(token, AbilityState::ABILITY_STATE_CREATE);
+
+    // The app is not prelaunched as a game, keep a non-game prelaunch mode.
+    appRecord->SetPreloadMode(PreloadMode::PRE_MAKE);
+    appMgrServiceInner->NotifyGamePrelaunchForeground(token);
+    EXPECT_EQ(appRecord->GetPreloadMode(), PreloadMode::PRE_MAKE);
+    TAG_LOGI(AAFwkTag::TEST, "NotifyGamePrelaunchForeground_002 end");
+}
+
+/**
  * @tc.name: UpdateConfigurationByUserIds_0001
  * @tc.desc: UpdateConfigurationByUserIds
  * @tc.type: FUNC
@@ -7633,6 +8087,157 @@ HWTEST_F(AppMgrServiceInnerTest, ChangeAppGcState_004, TestSize.Level1)
     EXPECT_EQ(ret, ERR_INVALID_VALUE);
     MyFlag::flag_ = 0;
     TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
+}
+
+/**
+ * @tc.name: PreloadApplication_AppIndexOutOfRange_1001
+ * @tc.desc: Test appIndex=1001 exceeds MAX_APP_CLONE_INDEX, should return ERR_INVALID_VALUE.
+ * @tc.type: FUNC
+ * @tc.Function: PreloadApplication
+ */
+HWTEST_F(AppMgrServiceInnerTest, PreloadApplication_AppIndexOutOfRange_1001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "PreloadApplication_AppIndexOutOfRange_1001 start");
+    AAFwk::IsMockSaCall::IsMockSaCallWithPermission();
+    MyFlag::flag_ = 1;
+    auto appMgrServiceInner = std::make_shared<AppExecFwk::AppMgrServiceInner>();
+    ASSERT_NE(appMgrServiceInner, nullptr);
+
+    std::string bundleName = "com.acts.preloadtest";
+    int32_t userId = 100;
+    AppExecFwk::PreloadMode preloadMode = AppExecFwk::PreloadMode::PRE_MAKE;
+    int32_t appIndex = 1001;
+    int32_t ret = appMgrServiceInner->PreloadApplication(bundleName, userId, preloadMode, appIndex);
+    EXPECT_EQ(ret, ERR_INVALID_VALUE);
+    AAFwk::MyFlag::flag_ = 0;
+    TAG_LOGI(AAFwkTag::TEST, "PreloadApplication_AppIndexOutOfRange_1001 end");
+}
+
+/**
+ * @tc.name: PreloadApplication_AppIndexOutOfRange_5000
+ * @tc.desc: Test appIndex=5000 exceeds MAX_APP_CLONE_INDEX and is not PC_TABLET_INDEX.
+ * @tc.type: FUNC
+ * @tc.Function: PreloadApplication
+ */
+HWTEST_F(AppMgrServiceInnerTest, PreloadApplication_AppIndexOutOfRange_5000, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "PreloadApplication_AppIndexOutOfRange_5000 start");
+    AAFwk::IsMockSaCall::IsMockSaCallWithPermission();
+    MyFlag::flag_ = 1;
+    auto appMgrServiceInner = std::make_shared<AppExecFwk::AppMgrServiceInner>();
+    ASSERT_NE(appMgrServiceInner, nullptr);
+
+    std::string bundleName = "com.acts.preloadtest";
+    int32_t userId = 100;
+    AppExecFwk::PreloadMode preloadMode = AppExecFwk::PreloadMode::PRE_MAKE;
+    int32_t appIndex = 5000;
+    int32_t ret = appMgrServiceInner->PreloadApplication(bundleName, userId, preloadMode, appIndex);
+    EXPECT_EQ(ret, ERR_INVALID_VALUE);
+    AAFwk::MyFlag::flag_ = 0;
+    TAG_LOGI(AAFwkTag::TEST, "PreloadApplication_AppIndexOutOfRange_5000 end");
+}
+
+/**
+ * @tc.name: PreloadApplication_AppIndexOutOfRange_NegativeTwo
+ * @tc.desc: Test appIndex=-2 (not -1 dual mode) should return ERR_INVALID_VALUE.
+ * @tc.type: FUNC
+ * @tc.Function: PreloadApplication
+ */
+HWTEST_F(AppMgrServiceInnerTest, PreloadApplication_AppIndexOutOfRange_NegativeTwo, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "PreloadApplication_AppIndexOutOfRange_NegativeTwo start");
+    AAFwk::IsMockSaCall::IsMockSaCallWithPermission();
+    MyFlag::flag_ = 1;
+    auto appMgrServiceInner = std::make_shared<AppExecFwk::AppMgrServiceInner>();
+    ASSERT_NE(appMgrServiceInner, nullptr);
+
+    std::string bundleName = "com.acts.preloadtest";
+    int32_t userId = 100;
+    AppExecFwk::PreloadMode preloadMode = AppExecFwk::PreloadMode::PRE_MAKE;
+    int32_t appIndex = -2;
+    int32_t ret = appMgrServiceInner->PreloadApplication(bundleName, userId, preloadMode, appIndex);
+    EXPECT_EQ(ret, ERR_INVALID_VALUE);
+    AAFwk::MyFlag::flag_ = 0;
+    TAG_LOGI(AAFwkTag::TEST, "PreloadApplication_AppIndexOutOfRange_NegativeTwo end");
+}
+
+/**
+ * @tc.name: PreloadApplication_CloneAppIndex_PassesRangeCheck
+ * @tc.desc: Test appIndex=1 passes range check (not ERR_INVALID_VALUE from range check),
+ *           reaches preload flow (returns bundle not exist due to null BMS mock).
+ * @tc.type: FUNC
+ * @tc.Function: PreloadApplication
+ */
+HWTEST_F(AppMgrServiceInnerTest, PreloadApplication_CloneAppIndex_PassesRangeCheck, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "PreloadApplication_CloneAppIndex_PassesRangeCheck start");
+    AAFwk::IsMockSaCall::IsMockSaCallWithPermission();
+    MyFlag::flag_ = 1;
+    auto appMgrServiceInner = std::make_shared<AppExecFwk::AppMgrServiceInner>();
+    ASSERT_NE(appMgrServiceInner, nullptr);
+    appMgrServiceInner->appPreloader_ = std::make_shared<AppExecFwk::AppPreloader>(nullptr);
+
+    std::string bundleName = "com.acts.preloadtest";
+    int32_t userId = 100;
+    AppExecFwk::PreloadMode preloadMode = AppExecFwk::PreloadMode::PRE_MAKE;
+    int32_t appIndex = 1;
+    int32_t ret = appMgrServiceInner->PreloadApplication(bundleName, userId, preloadMode, appIndex);
+    EXPECT_NE(ret, ERR_PERMISSION_DENIED);
+    EXPECT_NE(ret, ERR_INVALID_VALUE);
+    AAFwk::MyFlag::flag_ = 0;
+    TAG_LOGI(AAFwkTag::TEST, "PreloadApplication_CloneAppIndex_PassesRangeCheck end");
+}
+
+/**
+ * @tc.name: PreloadApplication_AppIndex0_PassesRangeCheck
+ * @tc.desc: Test appIndex=0 passes range check (regression — behavior unchanged).
+ * @tc.type: FUNC
+ * @tc.Function: PreloadApplication
+ */
+HWTEST_F(AppMgrServiceInnerTest, PreloadApplication_AppIndex0_PassesRangeCheck, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "PreloadApplication_AppIndex0_PassesRangeCheck start");
+    AAFwk::IsMockSaCall::IsMockSaCallWithPermission();
+    MyFlag::flag_ = 1;
+    auto appMgrServiceInner = std::make_shared<AppExecFwk::AppMgrServiceInner>();
+    ASSERT_NE(appMgrServiceInner, nullptr);
+    appMgrServiceInner->appPreloader_ = std::make_shared<AppExecFwk::AppPreloader>(nullptr);
+
+    std::string bundleName = "com.acts.preloadtest";
+    int32_t userId = 100;
+    AppExecFwk::PreloadMode preloadMode = AppExecFwk::PreloadMode::PRE_MAKE;
+    int32_t appIndex = 0;
+    int32_t ret = appMgrServiceInner->PreloadApplication(bundleName, userId, preloadMode, appIndex);
+    EXPECT_NE(ret, ERR_PERMISSION_DENIED);
+    EXPECT_NE(ret, ERR_INVALID_VALUE);
+    AAFwk::MyFlag::flag_ = 0;
+    TAG_LOGI(AAFwkTag::TEST, "PreloadApplication_AppIndex0_PassesRangeCheck end");
+}
+
+/**
+ * @tc.name: PreloadApplication_PCTabletIndex_PassesRangeCheck
+ * @tc.desc: Test appIndex=PC_TABLET_INDEX(10000) passes range check.
+ * @tc.type: FUNC
+ * @tc.Function: PreloadApplication
+ */
+HWTEST_F(AppMgrServiceInnerTest, PreloadApplication_PCTabletIndex_PassesRangeCheck, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "PreloadApplication_PCTabletIndex_PassesRangeCheck start");
+    AAFwk::IsMockSaCall::IsMockSaCallWithPermission();
+    MyFlag::flag_ = 1;
+    auto appMgrServiceInner = std::make_shared<AppExecFwk::AppMgrServiceInner>();
+    ASSERT_NE(appMgrServiceInner, nullptr);
+    appMgrServiceInner->appPreloader_ = std::make_shared<AppExecFwk::AppPreloader>(nullptr);
+
+    std::string bundleName = "com.acts.preloadtest";
+    int32_t userId = 100;
+    AppExecFwk::PreloadMode preloadMode = AppExecFwk::PreloadMode::PRE_MAKE;
+    int32_t appIndex = 10000;
+    int32_t ret = appMgrServiceInner->PreloadApplication(bundleName, userId, preloadMode, appIndex);
+    EXPECT_NE(ret, ERR_PERMISSION_DENIED);
+    EXPECT_NE(ret, ERR_INVALID_VALUE);
+    AAFwk::MyFlag::flag_ = 0;
+    TAG_LOGI(AAFwkTag::TEST, "PreloadApplication_PCTabletIndex_PassesRangeCheck end");
 }
 
 } // namespace AppExecFwk

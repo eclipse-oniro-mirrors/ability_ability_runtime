@@ -84,6 +84,8 @@ public:
         ani_int accountId, ani_object callbackobj);
     static void BackToCallerAbilityWithResult(ani_env *env, ani_object aniObj,
         ani_object abilityResultObj, ani_string requestCodeObj, ani_object callBackObj);
+    static void BackToCallerAppWithResult(ani_env *env, ani_object aniObj,
+        ani_object abilityResultObj, ani_string requestCodeObj, ani_object callBackObj);
     static void SetMissionLabel(ani_env *env, ani_object aniObj, ani_string labelObj,
         ani_object callbackObj);
     static ani_long ConnectServiceExtensionAbility(ani_env *env, ani_object aniObj, ani_object wantObj,
@@ -151,6 +153,8 @@ public:
     static void NativeOnSetRestoreEnabled(ani_env *env, ani_object aniObj, ani_boolean aniEnabled);
     static void NativeChangeAbilityVisibility(ani_env *env, ani_object aniObj, ani_boolean isShow,
         ani_object callbackObj);
+    static void NativeChangeAbilityVisibilityWithParams(ani_env *env, ani_object aniObj, ani_boolean isShow,
+        ani_object paramsObj, ani_object callbackObj);
     static void StartAbilityAsCaller(ani_env *env, ani_object aniObj, ani_object wantObj,
         ani_object callbackObj, ani_object startOptionsObj);
     static void StartRecentAbility(ani_env *env, ani_object aniObj, ani_object wantObj,
@@ -210,6 +214,8 @@ private:
     void OnRequestModalUIExtensionWithAccount(ani_env *env, ani_object aniObj, ani_object pickerWantObj,
         ani_int accountId, ani_object callbackObj);
     void OnBackToCallerAbilityWithResult(ani_env *env, ani_object aniObj,
+        ani_object abilityResultObj, ani_string requestCodeObj, ani_object callBackObj);
+    void OnBackToCallerAppWithResult(ani_env *env, ani_object aniObj,
         ani_object abilityResultObj, ani_string requestCodeObj, ani_object callBackObj);
     void OnSetMissionLabel(ani_env *env, ani_object aniObj, ani_string labelObj, ani_object callbackObj);
     ani_long OnConnectServiceExtensionAbility(ani_env *env, ani_object aniObj, ani_object wantObj,

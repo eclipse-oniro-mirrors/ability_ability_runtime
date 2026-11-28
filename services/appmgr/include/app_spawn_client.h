@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021-2025 Huawei Device Co., Ltd.
+ * Copyright (c) 2021-2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -19,6 +19,7 @@
 #include <array>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <string>
 #include <unistd.h>
@@ -30,6 +31,7 @@
 #include "child_process_info.h"
 #endif  // SUPPORT_CHILD_PROCESS
 #include "data_group_info.h"
+#include "ipc_group_info.h"
 #include "nocopyable.h"
 #include "shared/base_shared_bundle_info.h"
 
@@ -38,11 +40,13 @@ namespace AppExecFwk {
 enum class SpawnConnectionState { STATE_NOT_CONNECT, STATE_CONNECTED, STATE_CONNECT_FAILED };
 using HspList = std::vector<BaseSharedBundleInfo>;
 using DataGroupInfoList = std::vector<DataGroupInfo>;
+using IpcGroupInfoList = std::vector<IpcGroupInfo>;
 using JITPermissionsMap = std::map<std::string, std::string>;
 const int32_t MAX_FLAG_INDEX = 32;
 const int32_t MAX_PROC_NAME_LEN = 256;
 const int64_t START_FLAG_BASE = 1;
 const int32_t MAX_COST_TIME = 500;
+
 struct AppSpawnStartMsg {
     uint64_t accessTokenIdEx;
     uint64_t flags = 0;
@@ -56,11 +60,13 @@ struct AppSpawnStartMsg {
     std::string renderParam; // only nweb spawn need this param.
     std::string overlayInfo; // overlay hap resource path list
     std::string ownerId;
+    std::string agentId;
     std::string provisionType;
     std::string appDistributionType;
     std::string atomicAccount = "";
     std::string extensionSandboxPath;
     std::string processType = "";
+    std::string daemonBinPath = "";
     std::string extensionTypeName;
     std::string appSignType;
     std::string imageName;
@@ -69,13 +75,15 @@ struct AppSpawnStartMsg {
     std::map<std::string, std::string> appEnv; // environment variable to be set to the process
     std::map<std::string, int32_t> fds;
     DataGroupInfoList dataGroupInfoList; // list of harmony shared package
+    IpcGroupInfoList ipcGroupInfoList;
     JITPermissionsMap jitPermissionsMap; // map of JIT permissions
     uint32_t mountPermissionFlags;
     uint32_t apiTargetVersion = 0;
     int32_t uid;
     int32_t gid;
+    int32_t appUid;
     int32_t pid;
-    int32_t code = 0; // 0: default, MSG_APP_SPAWN; 1: MSG_SPAWN_NATIVE_PROCESS; 2: MSG_GET_RENDER_TERMINATION_STATUS
+    int32_t code = 0; // 0: MSG_APP_SPAWN; 1: MSG_SPAWN_NATIVE_PROCESS; 2: MSG_GET_RENDER_TERMINATION_STATUS; 19: MSG_SUBSPAWN_CREATE
     int32_t bundleIndex;   // when dlp launch another app used, default is 0
     int32_t maxChildProcess = 0;
 #ifdef SUPPORT_CHILD_PROCESS
@@ -93,6 +101,8 @@ struct AppSpawnStartMsg {
     bool isolatedNetworkFlag = false;
     bool isolatedSELinuxFlag = false;
     bool isScreenLockDataProtect = false;
+    std::vector<std::string> preloadSoList; // full sandbox paths of so to preload in subspawn
+    std::string appLibPath; // default namespace so search path for subspawn
 };
 
 constexpr auto LEN_PID = sizeof(pid_t);
@@ -288,8 +298,14 @@ private:
     std::string serviceName_ = APPSPAWN_SERVER_NAME;
     AppSpawnClientHandle handle_ = nullptr;
     SpawnConnectionState state_ = SpawnConnectionState::STATE_NOT_CONNECT;
+    mutable std::mutex connectionLock_;
 
 #ifdef SUPPORT_CHILD_PROCESS
+    int32_t SetDefaultMsgIdentity(const AppSpawnStartMsg &startMsg, AppSpawnReqMsgHandle reqHandle);
+    int32_t SetDaemonMsgOptions(const AppSpawnStartMsg &startMsg, AppSpawnReqMsgHandle reqHandle);
+    int32_t SetDefaultMsgOptions(const AppSpawnStartMsg &startMsg, AppSpawnReqMsgHandle reqHandle);
+    bool VerifyStartMsgGroups(const AppSpawnStartMsg &startMsg);
+    bool VerifyProcessStartMsg(const AppSpawnStartMsg &startMsg);
     int32_t SetChildProcessTypeStartFlag(const AppSpawnReqMsgHandle &reqHandle, int32_t childProcessType);
 #endif  // SUPPORT_CHILD_PROCESS
 

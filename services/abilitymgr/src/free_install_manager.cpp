@@ -47,6 +47,7 @@ constexpr uint32_t IDMS_CALLBACK_ON_FREE_INSTALL_DONE = 0;
 constexpr uint32_t UPDATE_ATOMOIC_SERVICE_TASK_TIMER = 24 * 60 * 60 * 1000; /* 24h */
 constexpr const char* KEY_IS_APP_RUNNING = "com.ohos.param.isAppRunning";
 constexpr const char* FOUNDATION_PROCESS_NAME = "foundation";
+constexpr const char* SUBFOUNDATION_PROCESS_NAME = "subfoundation";
 
 void HandleDMSCallback(int32_t resultCode, const FreeInstallInfo &info)
 {
@@ -138,13 +139,23 @@ int FreeInstallManager::StartFreeInstall(const Want &want, int32_t userId, int r
     int32_t recordId = GetRecordIdByToken(callerToken);
     sptr<AtomicServiceStatusCallback> callback = new AtomicServiceStatusCallback(weak_from_this(), isAsync, recordId);
     auto bundleMgrHelper = AbilityUtil::GetBundleManagerHelper();
-    CHECK_POINTER_AND_RETURN(bundleMgrHelper, GET_ABILITY_SERVICE_FAILED);
-    if (!PermissionVerification::GetInstance()->CheckSpecificSystemAbilityAccessPermission(FOUNDATION_PROCESS_NAME)) {
+    if (bundleMgrHelper == nullptr) {
+        TAG_LOGE(AAFwkTag::FREE_INSTALL, "bundleMgrHelper is null");
+        RemoveFreeInstallInfo(info.want.GetBundleNameRef(), info.want.GetAbilityNameRef(),
+            info.want.GetStringParam(Want::PARAM_RESV_START_TIME));
+        return GET_ABILITY_SERVICE_FAILED;
+    }
+    bool isTrustedProcess =
+        PermissionVerification::GetInstance()->CheckSpecificSystemAbilityAccessPermission(FOUNDATION_PROCESS_NAME) ||
+        PermissionVerification::GetInstance()->CheckSpecificSystemAbilityAccessPermission(SUBFOUNDATION_PROCESS_NAME);
+    if (!isTrustedProcess) {
         info.want.SetParam(PARAM_FREEINSTALL_UID, IPCSkeleton::GetCallingUid());
     }
     int result = SetAppRunningState(info.want);
     if (result != ERR_OK) {
         TAG_LOGE(AAFwkTag::FREE_INSTALL, "setAppRunningState failed");
+        RemoveFreeInstallInfo(info.want.GetBundleNameRef(), info.want.GetAbilityNameRef(),
+            info.want.GetStringParam(Want::PARAM_RESV_START_TIME));
         return result;
     }
 
@@ -156,7 +167,7 @@ int FreeInstallManager::StartFreeInstall(const Want &want, int32_t userId, int r
     std::string callingAppId = info.want.GetStringParam(PARAM_FREEINSTALL_APPID);
     std::vector<std::string> callingBundleNames = info.want.GetStringArrayParam(PARAM_FREEINSTALL_BUNDLENAMES);
     if (callingAppId.empty() && callingBundleNames.empty()) {
-        TAG_LOGI(AAFwkTag::FREE_INSTALL, "callingAppId and callingBundleNames empty");
+        TAG_LOGI(AAFwkTag::FREE_INSTALL, "calling empty");
     }
     info.want.RemoveParam(PARAM_FREEINSTALL_APPID);
     info.want.RemoveParam(PARAM_FREEINSTALL_BUNDLENAMES);
@@ -198,12 +209,16 @@ int FreeInstallManager::RemoteFreeInstall(const Want &want, int32_t userId, int 
     DistributedClient dmsClient;
     auto result = dmsClient.StartRemoteFreeInstall(info.want, callerUid, info.requestCode, accessToken, callback);
     if (result != ERR_NONE) {
+        RemoveFreeInstallInfo(info.want.GetBundleNameRef(), info.want.GetAbilityNameRef(),
+            info.want.GetStringParam(Want::PARAM_RESV_START_TIME));
         return result;
     }
     auto remoteFuture = info.promise->get_future();
     std::future_status remoteStatus = remoteFuture.wait_for(std::chrono::milliseconds(
         DELAY_REMOTE_FREE_INSTALL_TIMEOUT));
     if (remoteStatus == std::future_status::timeout) {
+        RemoveFreeInstallInfo(info.want.GetBundleNameRef(), info.want.GetAbilityNameRef(),
+            info.want.GetStringParam(Want::PARAM_RESV_START_TIME));
         return FREE_INSTALL_TIMEOUT;
     }
     return remoteFuture.get();
@@ -266,7 +281,7 @@ void FreeInstallManager::NotifyDmsCallback(const Want &want, int resultCode)
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
     std::lock_guard<ffrt::mutex> autoLock(distributedFreeInstallLock_);
     if (dmsFreeInstallCbs_.empty()) {
-        TAG_LOGE(AAFwkTag::FREE_INSTALL, "null dms callback");
+        TAG_LOGE(AAFwkTag::FREE_INSTALL, "null dms cb");
         return;
     }
 
@@ -330,7 +345,7 @@ void FreeInstallManager::NotifyFreeInstallResult(int32_t recordId, const Want &w
 
 void FreeInstallManager::HandleOnFreeInstallSuccess(int32_t recordId, FreeInstallInfo &freeInstallInfo, bool isAsync)
 {
-    TAG_LOGI(AAFwkTag::FREE_INSTALL, "install success");
+    TAG_LOGI(AAFwkTag::FREE_INSTALL, "install ok");
     freeInstallInfo.isInstalled = true;
 
     if (isAsync) {
@@ -658,7 +673,7 @@ void FreeInstallManager::OnInstallFinished(int32_t recordId, int resultCode, con
     int32_t userId, bool isAsync)
 {
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
-    TAG_LOGI(AAFwkTag::FREE_INSTALL, "resultCode: %{public}d", resultCode);
+    TAG_LOGI(AAFwkTag::FREE_INSTALL, "rc: %{public}d", resultCode);
 
     if (!InsightIntentExecuteParam::IsInsightIntentExecute(want)) {
         NotifyDmsCallback(want, resultCode);
@@ -779,7 +794,7 @@ int FreeInstallManager::SetAppRunningState(Want &want)
     }
 
     bool isAppRunning = appMgr->GetAppRunningStateByBundleName(want.GetBundleNameRef());
-    TAG_LOGI(AAFwkTag::FREE_INSTALL, "isAppRunning:%{public}d", static_cast<int>(isAppRunning));
+    TAG_LOGI(AAFwkTag::FREE_INSTALL, "isAppRun:%{public}d", static_cast<int>(isAppRunning));
     want.SetParam(KEY_IS_APP_RUNNING, isAppRunning);
     return ERR_OK;
 }

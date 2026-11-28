@@ -49,6 +49,7 @@ const std::string JSON_KEY_SETTER_USERID = "setterUserId";
 const std::string JSON_KEY_USERID = "userId";
 const std::string JSON_KEY_SETTER_TYPE = "setterType";
 const std::string JSON_KEY_IS_HIDDEN_START = "isHiddenStart";
+const std::string JSON_KEY_IS_DIRECT_BOOT = "isDirectBoot";
 } // namespace
 const DistributedKv::AppId AbilityAutoStartupDataManager::APP_ID = { "auto_startup_storage" };
 const DistributedKv::StoreId AbilityAutoStartupDataManager::STORE_ID = { "auto_startup_infos" };
@@ -219,7 +220,7 @@ void AbilityAutoStartupDataManager::RestoreIfStoreEmpty()
         TAG_LOGW(AAFwkTag::AUTO_STARTUP, "GetEntries failed: %{public}d, try restore from backup", entriesStatus);
     }
     DistributedKv::Status restoreStatus = RestoreFromBackupWithRetry();
-    TAG_LOGI(AAFwkTag::AUTO_STARTUP, "restore from backup result:%{public}d", restoreStatus);
+    TAG_LOGI(AAFwkTag::AUTO_STARTUP, "restore from bk res:%{public}d", restoreStatus);
 }
 
 DistributedKv::Status AbilityAutoStartupDataManager::GetKvStore()
@@ -542,6 +543,55 @@ int32_t AbilityAutoStartupDataManager::GetCurrentAppAutoStartupData(
     return ERR_OK;
 }
 
+int32_t AbilityAutoStartupDataManager::ResetAutoStartupDirectBoot(const AutoStartupInfo &info)
+{
+    if (info.bundleName.empty() || info.abilityName.empty() || info.accessTokenId.empty() || info.userId < 0) {
+        TAG_LOGE(AAFwkTag::AUTO_STARTUP, "invalid direct boot target, bundle:%{public}s module:%{public}s "
+            "ability:%{public}s user:%{public}d appIndex:%{public}d tokenEmpty:%{public}d",
+            info.bundleName.c_str(), info.moduleName.c_str(), info.abilityName.c_str(), info.userId,
+            info.appCloneIndex, info.accessTokenId.empty());
+        return ERR_INVALID_VALUE;
+    }
+    auto key = ConvertAutoStartupDataToKey(info);
+    {
+        std::lock_guard<std::mutex> lock(kvStorePtrMutex_);
+        if (!CheckKvStore()) {
+            return ERR_NO_INIT;
+        }
+        DistributedKv::Value value;
+        auto status = kvStorePtr_->Get(key, value);
+        if (status == DistributedKv::Status::KEY_NOT_FOUND) {
+            TAG_LOGI(AAFwkTag::AUTO_STARTUP, "direct boot record not found, bundle:%{public}s module:%{public}s "
+                "ability:%{public}s user:%{public}d appIndex:%{public}d", info.bundleName.c_str(),
+                info.moduleName.c_str(), info.abilityName.c_str(), info.userId, info.appCloneIndex);
+            return ERR_OK;
+        }
+        if (status != DistributedKv::Status::SUCCESS) {
+            TAG_LOGE(AAFwkTag::AUTO_STARTUP, "get direct boot data error: %{public}d", status);
+            RestoreKvStore(status);
+            return ERR_INVALID_OPERATION;
+        }
+        auto jsonObject = nlohmann::json::parse(value.ToString(), nullptr, false);
+        if (jsonObject.is_discarded() || !jsonObject.is_object()) {
+            return ERR_INVALID_VALUE;
+        }
+        if (!jsonObject.contains(JSON_KEY_IS_DIRECT_BOOT) || !jsonObject[JSON_KEY_IS_DIRECT_BOOT].is_boolean() ||
+            !jsonObject[JSON_KEY_IS_DIRECT_BOOT].get<bool>()) {
+            return ERR_OK;
+        }
+        jsonObject[JSON_KEY_IS_DIRECT_BOOT] = false;
+        status = kvStorePtr_->Put(key, DistributedKv::Value(jsonObject.dump()));
+        if (status != DistributedKv::Status::SUCCESS) {
+            TAG_LOGE(AAFwkTag::AUTO_STARTUP, "reset direct boot data error: %{public}d", status);
+            RestoreKvStore(status);
+            return ERR_INVALID_OPERATION;
+        }
+    }
+    dbWriteCounter_.UpdateWriteCount(AUTO_STARTUP_STORAGE_DIR);
+    BackupKvStore();
+    return ERR_OK;
+}
+
 int32_t AbilityAutoStartupDataManager::GetAutoStartupStatusForSelf(uint32_t callerTokenId, bool &isAutoStartEnabled)
 {
     auto callerTokenIdStr = std::to_string(callerTokenId);
@@ -585,6 +635,7 @@ DistributedKv::Value AbilityAutoStartupDataManager::ConvertAutoStartupStatusToVa
         { JSON_KEY_SETTER_USERID, info.setterUserId },
         { JSON_KEY_SETTER_TYPE, info.setterType },
         { JSON_KEY_IS_HIDDEN_START, info.isHiddenStart },
+        { JSON_KEY_IS_DIRECT_BOOT, info.isDirectBoot },
     };
     DistributedKv::Value value(jsonObject.dump());
     TAG_LOGD(AAFwkTag::AUTO_STARTUP, "value: %{public}s", value.ToString().c_str());
@@ -620,6 +671,9 @@ void AbilityAutoStartupDataManager::ConvertAutoStartupStatusFromValue(
     }
     if (jsonObject.contains(JSON_KEY_IS_HIDDEN_START) && jsonObject[JSON_KEY_IS_HIDDEN_START].is_boolean()) {
         startupStatus.isHiddenStart = jsonObject.at(JSON_KEY_IS_HIDDEN_START).get<bool>();
+    }
+    if (jsonObject.contains(JSON_KEY_IS_DIRECT_BOOT) && jsonObject[JSON_KEY_IS_DIRECT_BOOT].is_boolean()) {
+        startupStatus.isDirectBoot = jsonObject.at(JSON_KEY_IS_DIRECT_BOOT).get<bool>();
     }
 }
 
@@ -704,6 +758,9 @@ void AbilityAutoStartupDataManager::ConvertAutoStartupInfoFromValue(
 
     if (jsonValueObject.contains(JSON_KEY_IS_HIDDEN_START) && jsonValueObject[JSON_KEY_IS_HIDDEN_START].is_boolean()) {
         info.isHiddenStart = jsonValueObject.at(JSON_KEY_IS_HIDDEN_START).get<bool>();
+    }
+    if (jsonValueObject.contains(JSON_KEY_IS_DIRECT_BOOT) && jsonValueObject[JSON_KEY_IS_DIRECT_BOOT].is_boolean()) {
+        info.isDirectBoot = jsonValueObject.at(JSON_KEY_IS_DIRECT_BOOT).get<bool>();
     }
 }
 

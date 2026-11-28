@@ -14,7 +14,9 @@
  */
 
 #include <gtest/gtest.h>
+#include <atomic>
 #include <string>
+#include <thread>
 
 #include "session_record.h"
 
@@ -86,6 +88,70 @@ HWTEST_F(SessionRecordTest, SessionRecord_OutputAndTerminal_0100, TestSize.Level
     EXPECT_EQ(session.result->signalNumber, TEST_SIGNAL);
     EXPECT_EQ(session.result->outputText, "stdout");
     EXPECT_EQ(session.result->errorText, "stderr");
+}
+
+/**
+ * @tc.name: SessionRecord_ProcessId_Atomic_0100
+ * @tc.desc: processId must be a lock-free atomic: the reaper invalidates it to -1
+ *           (under sessionsMutex_) while timeout/IPC paths read it outside the lock
+ *           (HandleProcessTimeout/ClearSession before Killpg). A concurrent reader must
+ *           always observe either the live pid or -1, never a torn/UB value.
+ * @tc.type: FUNC
+ */
+HWTEST_F(SessionRecordTest, SessionRecord_ProcessId_Atomic_0100, TestSize.Level1)
+{
+    constexpr pid_t LIVE_PID = 4242;
+    SessionRecord record;
+    record.processId = LIVE_PID;
+    EXPECT_EQ(record.processId.load(), LIVE_PID);
+    EXPECT_TRUE(std::atomic<pid_t>::is_always_lock_free);
+
+    std::atomic<bool> stop {false};
+    std::thread reaper([&record, &stop, LIVE_PID]() {
+        while (!stop.load(std::memory_order_acquire)) {
+            record.processId = -1; // reaper-style invalidation after waitpid
+            record.processId = LIVE_PID;
+        }
+    });
+    for (int32_t i = 0; i < 10000; ++i) {
+        pid_t observed = record.processId.load();
+        EXPECT_TRUE(observed == -1 || observed == LIVE_PID);
+    }
+    stop.store(true, std::memory_order_release);
+    reaper.join();
+
+    record.processId = -1;
+    EXPECT_EQ(record.processId.load(), -1);
+}
+
+/**
+ * @tc.name: SessionRecord_TaskAttribution_0100
+ * @tc.desc: the task-attribution mapping rides the session
+ *           record lifetime — defaults are "not carried / not attributed",
+ *           the setup path writes both members, and the one-shot consume
+ *           (teardown) resets attributionId to 0 so later teardown paths
+ *           (finalize/timeout) stay no-ops.
+ * @tc.type: FUNC
+ */
+HWTEST_F(SessionRecordTest, SessionRecord_TaskAttribution_0100, TestSize.Level1)
+{
+    SessionRecord record;
+    EXPECT_TRUE(record.taskId.empty());
+    EXPECT_EQ(record.attributionId, 0);
+
+    record.taskId = "task_record_0100";
+    record.processId = 4242;
+    record.attributionId = 7;
+    EXPECT_EQ(record.taskId, "task_record_0100");
+    EXPECT_EQ(record.processId, 4242);
+    EXPECT_EQ(record.attributionId, 7);
+
+    record.attributionId = 0;
+    EXPECT_EQ(record.attributionId, 0);
+
+    record.taskId = "task_record_0100";
+    record.taskId.clear();
+    EXPECT_TRUE(record.taskId.empty());
 }
 
 /**
@@ -208,6 +274,75 @@ HWTEST_F(SessionRecordTest, SessionRecord_TrimBufferedOutput_0100, TestSize.Leve
     EXPECT_EQ(session.result->errorText.size(), MAX_BUFFERED_OUTPUT_BYTES);
     EXPECT_EQ(session.result->outputText, tail);
     EXPECT_EQ(session.result->errorText, tail);
+}
+
+/**
+ * @tc.name: SessionRecord_Subcommand_0100
+ * @tc.desc: Test subcommand defaults to empty (execCmd/shell sessions never populate it, the
+ *           ExecCmd path never writes it) and keeps the value assigned at session creation
+ * @tc.type: FUNC
+ */
+HWTEST_F(SessionRecordTest, SessionRecord_Subcommand_0100, TestSize.Level1)
+{
+    SessionRecord record;
+    EXPECT_TRUE(record.subcommand.empty());
+
+    record.subcommand = "build";
+    EXPECT_EQ(record.subcommand, "build");
+}
+
+/**
+ * @tc.name: SessionRecord_Cancelable_0100
+ * @tc.desc: Test cancelable defaults to false (unregistered tools and undeclared
+ *           subcommands snapshot false; SKILL sessions stay false as rejected before the
+ *           snapshot) and keeps the creation-time snapshot value: written once by
+ *           CreateSessionRecord, never mutated afterwards (dev-spec 6.2)
+ * @tc.type: FUNC
+ */
+HWTEST_F(SessionRecordTest, SessionRecord_Cancelable_0100, TestSize.Level1)
+{
+    SessionRecord record;
+    EXPECT_FALSE(record.cancelable);
+
+    record.cancelable = true;
+    EXPECT_TRUE(record.cancelable);
+
+    record.cancelable = false;
+    EXPECT_FALSE(record.cancelable);
+}
+
+/**
+ * @tc.name: SessionRecord_IsCancelable_0100
+ * @tc.desc: Test IsCancelable: SKILL sessions never support cancel regardless of the
+ *           snapshot; other session kinds (CLI, CLI_CMD) follow the creation-time
+ *           cancelable snapshot
+ * @tc.type: FUNC
+ */
+HWTEST_F(SessionRecordTest, SessionRecord_IsCancelable_0100, TestSize.Level1)
+{
+    SessionRecord record;
+    // Default: CLI session with the false snapshot.
+    EXPECT_FALSE(record.IsCancelable());
+
+    // CLI sessions follow the snapshot.
+    record.cancelable = true;
+    EXPECT_TRUE(record.IsCancelable());
+    record.cancelable = false;
+    EXPECT_FALSE(record.IsCancelable());
+
+    // SKILL sessions never support cancel, even with a true snapshot.
+    record.sessionType = SessionType::SKILL;
+    record.cancelable = true;
+    EXPECT_FALSE(record.IsCancelable());
+    record.cancelable = false;
+    EXPECT_FALSE(record.IsCancelable());
+
+    // CLI_CMD (execCmd/shell) sessions follow the snapshot like CLI ones.
+    record.sessionType = SessionType::CLI_CMD;
+    record.cancelable = true;
+    EXPECT_TRUE(record.IsCancelable());
+    record.cancelable = false;
+    EXPECT_FALSE(record.IsCancelable());
 }
 } // namespace CliTool
 } // namespace OHOS

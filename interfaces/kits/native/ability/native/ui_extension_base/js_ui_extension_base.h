@@ -16,6 +16,9 @@
 #ifndef OHOS_ABILITY_RUNTIME_JS_UI_EXTENSION_BASE_H
 #define OHOS_ABILITY_RUNTIME_JS_UI_EXTENSION_BASE_H
 
+#include <memory>
+#include <optional>
+
 #include "ability_handler.h"
 #include "ability_local_record.h"
 #include "configuration.h"
@@ -190,6 +193,7 @@ protected:
     bool ForegroundWindowWithInsightIntent(const AAFwk::Want &want, const sptr<AAFwk::SessionInfo> &sessionInfo,
         bool needForeground);
     bool HandleSessionCreate(const AAFwk::Want &want, const sptr<AAFwk::SessionInfo> &sessionInfo);
+    void RefreshContentSessionParent(uint64_t componentId, const sptr<AAFwk::SessionInfo> &info);
     void OnInsightIntentExecuteDone(const sptr<AAFwk::SessionInfo> &sessionInfo,
         const AppExecFwk::InsightIntentExecuteResult &result);
     void PostInsightIntentExecuted(const sptr<AAFwk::SessionInfo> &sessionInfo,
@@ -212,6 +216,10 @@ protected:
 private:
     sptr<Rosen::WindowOption> CreateWindowOption(const sptr<AAFwk::SessionInfo> &sessionInfo,
         const AAFwk::Want &want);
+    bool OnGetConfigurationStrategy(const sptr<AAFwk::SessionInfo> &sessionInfo);
+    void RegisterBrandColorChangeListener(const sptr<Rosen::Window> &uiWindow);
+    int32_t WindowNotifeBrandColorChange(Rosen::SubSystemId id, uint32_t customId, AAFwk::Want &&data,
+        std::optional<AAFwk::Want> &reply);
 
 #ifdef SUPPORT_GRAPHICS
 private:

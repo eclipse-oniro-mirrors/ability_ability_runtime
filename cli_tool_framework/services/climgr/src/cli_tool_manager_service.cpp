@@ -18,9 +18,11 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <cinttypes>
 #include <csignal>
 #include <cstdio>
 #include <cstring>
+#include <set>
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/types.h>
@@ -32,6 +34,7 @@
 #include "ability_manager_errors.h"
 #include "accesstoken_kit.h"
 #include "app_mgr_client.h"
+#include "base_interfaces.h"
 #include "ccm_util.h"
 #include "cli_error_code.h"
 #include "cli_event_report.h"
@@ -50,13 +53,16 @@
 #include "permission_query_util.h"
 #include "permission_util.h"
 #include "process_manager.h"
+#include "proc_scanner.h"
 #include "session_record.h"
+#include "task_attribution_manager.h"
 #include "tool_util.h"
+#include "want_params.h"
+#include "want_params_wrapper.h"
 
 namespace OHOS {
 namespace CliTool {
 namespace {
-// Post-before-hook defense: drop hook-supplied ids that fail validation (INP-001 invariant).
 template <typename OptionsT>
 void SanitizeTraceIds(OptionsT &options)
 {
@@ -76,12 +82,56 @@ void SanitizeTraceIds(OptionsT &options)
     }
 }
 
+// Full standard whitespace set (space, tab, newline, CR, FF, VT) shared by the shell-cancel
+// tokenizers: ExtractSecondToken splits tokens on it, TrimTrailingWhitespace strips it from
+// token tails, so abnormal inputs (trailing line breaks, mixed separators) resolve the same
+// token a plain single-space command would; other control characters are not separators.
+constexpr const char* WHITESPACE = " \t\n\r\f\v";
+
+// Second whitespace-delimited token of cmd (subcommand candidate); empty if absent.
+// Deliberately lenient: an unregistered candidate falls back to the tool-level declaration
+// (the subcommand dimension is unknown, not declared-false), unlike SnapshotCancelable.
+std::string ExtractSecondToken(const std::string &cmd)
+{
+    auto first = cmd.find_first_not_of(WHITESPACE);
+    if (first == std::string::npos) {
+        return "";
+    }
+    auto second = cmd.find_first_not_of(WHITESPACE, cmd.find_first_of(WHITESPACE, first));
+    if (second == std::string::npos) {
+        return "";
+    }
+    auto end = cmd.find_first_of(WHITESPACE, second);
+    return (end == std::string::npos) ? cmd.substr(second) : cmd.substr(second, end - second);
+}
+
+// Trailing whitespace (the shared WHITESPACE set) trimmed from an extracted token.
+// Shell commands commonly end with a line ending, and without the trim the token
+// "tool\n" fails the registry lookup (KV keys are exact, no trim), so the cancel snapshot
+// would silently fall to best-effort true and bypass a registered tool's cancelable=false
+// declaration. Whitespace inside the token is NOT touched: "tool\nbuild" is two shell
+// commands and deliberately stays unresolvable.
+void TrimTrailingWhitespace(std::string &token)
+{
+    auto end = token.find_last_not_of(WHITESPACE);
+    token = (end == std::string::npos) ? "" : token.substr(0, end + 1);
+}
+
 constexpr const char* PERMISSION_EXEC_CLI_TOOL = "ohos.permission.EXEC_CLI_TOOL";
 constexpr const char* PERMISSION_EXEC_PUBLIC_CLI_TOOL = "ohos.permission.EXEC_PUBLIC_CLI_TOOL";
 constexpr const char* PERMISSION_QUERY_CLI_TOOL = "ohos.permission.QUERY_CLI_TOOL";
+constexpr const char* PERMISSION_QUERY_PUBLIC_CLI_TOOL = "ohos.permission.QUERY_PUBLIC_CLI_TOOL";
 constexpr const char* PERMISSION_REGISTER_CLI_TOOL = "ohos.permission.REGISTER_CLI_TOOL";
 constexpr const char* PERMISSION_ACCESS_FUNCTION = "ohos.permission.ACCESS_FUNCTION";
+constexpr const char* PERMISSION_ACCESS_PUBLIC_FUNCTION = "ohos.permission.ACCESS_PUBLIC_FUNCTION";
 constexpr const char* PERMISSION_REGISTER_AGENT_HOOK = "ohos.permission.REGISTER_AGENT_HOOK";
+// Only the exact string "public" opens a tool to QUERY_PUBLIC_CLI_TOOL callers (REQ 20260812019200).
+constexpr const char* TOOL_VISIBILITY_PUBLIC = "public";
+
+// Cooperative cancel signals (INV-5): values must stay in sync with the CancellationSignal enum
+// declared in ICliToolData.idl (SIGINT = 2, SIGTERM = 15); the service whitelists exactly these.
+constexpr int32_t CANCEL_SIGNAL_SIGINT = 2;
+constexpr int32_t CANCEL_SIGNAL_SIGTERM = 15;
 
 constexpr int32_t FOUNDATION_UID = 5523;
 constexpr int32_t COEFFICIENT = 1000;
@@ -246,8 +296,9 @@ void CliToolManagerService::FinalizeBackgroundSession(const std::shared_ptr<Sess
         EventDispatcher::GetInstance().DispatchExecToolReplyEvent(
             record->callerPid, record->callerUid, record->eventId, ERR_OK, session);
     }
-    if (ioMonitor_) {
-        ioMonitor_->UnregisterSession(sessionId);
+    auto ioMonitor = GetIOMonitor();
+    if (ioMonitor) {
+        ioMonitor->UnregisterSession(sessionId);
     }
 
     const int32_t status = record->GetTerminalStatus();
@@ -384,14 +435,25 @@ void CliToolManagerService::OnStop()
     TAG_LOGI(AAFwkTag::CLI_TOOL, "climgr stop");
     initialized_ = false;
 
-    // Collect active PIDs before clearing sessions.
-    std::vector<pid_t> activePids;
+    // Collect the active kill targets (sandbox anchors) before clearing sessions: every kill
+    // keys on the anchor pid alone (Killpg revert), so the resolved command pid is no longer
+    // collected — the attribution chain is commandPid's only remaining producer/reader.
+    std::vector<pid_t> activeTargets;
+    std::vector<std::string> detachTaskIds;
+    std::vector<int64_t> detachAttributionIds;
+    std::vector<int32_t> detachUids;
     {
         std::lock_guard<ffrt::mutex> guard(sessionsMutex_);
         for (const auto &[sessionId, record] : sessionRecords_) {
-            if (record != nullptr && record->processId > 0 && !record->HasProcessExited()) {
-                activePids.emplace_back(record->processId);
+            if (record == nullptr) {
+                continue;
             }
+            if (record->processId > 0 && !record->HasProcessExited()) {
+                activeTargets.emplace_back(record->processId);
+            }
+            // ATTACHED collected here; PENDING relayed to the attach write-back (its compensating
+            // detach is the single finisher — without the relay the registration would leak).
+            CollectDetachRequest(*record, detachTaskIds, detachAttributionIds, detachUids);
         }
         sessionRecords_.clear();
     }
@@ -399,19 +461,21 @@ void CliToolManagerService::OnStop()
     // Clear event dispatcher
     EventDispatcher::GetInstance().ClearAll();
 
-    // Stop the reaper subsystem: disarms SIGCHLD (SIG_IGN auto-reaps future exits; status discarded is fine —
-    // sessions are already cleared so no FinalizeBackgroundSession is needed), stops the loop, joins it, and
-    // closes the pipe. With sessionRecords_ cleared, any in-flight WaitPid on the reaper finds no record and
-    // only runs AccessTokenKit::DeleteToolTokenByPid (bounded IPC).
+    PostDetachRequests(detachTaskIds, detachAttributionIds, detachUids);
+
+    // Stop the reaper: disarm SIGCHLD (SIG_IGN auto-reaps future exits; discarded status is fine —
+    // sessions are cleared, so no FinalizeBackgroundSession is needed), stop/join the loop, close
+    // the pipe. With sessionRecords_ cleared, an in-flight WaitPid finds no record and only runs
+    // AccessTokenKit::DeleteToolTokenByPid (bounded IPC).
     StopReaper();
 
-    // Kill each active child and clean up its tool token. SIG_IGN (set in StopReaper) auto-reaps the killed
-    // children; WaitPid is called for the unconditional AccessTokenKit::DeleteToolTokenByPid(pid) — it finds no
-    // record (sessions cleared) so it does NOT run FinalizeBackgroundSession/IPC beyond token deletion.
+    // Kill each active child and clean up its tool token: SIG_IGN (set in StopReaper) auto-reaps
+    // them; WaitPid runs only for DeleteToolTokenByPid (no record, so no FinalizeBackgroundSession).
+    // WaitPid still keys on the sandbox pid: only the anchor is a direct child of climgr.
     auto &processManager = ProcessManager::GetInstance();
-    for (pid_t pid : activePids) {
-        processManager.Killpg(pid);
-        WaitPid(pid, 0, SIGCHLD);
+    for (pid_t processId : activeTargets) {
+        processManager.Killpg(processId);
+        WaitPid(processId, 0, SIGCHLD);
     }
 
     // Backstop: reap any pre-existing zombies SIG_IGN did not retroactively catch (defensive; on OHOS Linux
@@ -422,9 +486,16 @@ void CliToolManagerService::OnStop()
         WaitPid(pid, status, SIGCHLD);
     }
 
-    if (ioMonitor_ != nullptr) {
-        ioMonitor_->Stop();
-        ioMonitor_ = nullptr;
+    // Swap the monitor out under ioMonitorMutex_ so concurrent in-flight readers never race with the
+    // OnStop clear (plain shared_ptr concurrent read/write is UB). Readers that snapshotted before the
+    // swap keep the object alive via the refcount; Stop() runs outside the lock as before.
+    std::shared_ptr<IOMonitor> ioMonitor;
+    {
+        std::lock_guard<ffrt::mutex> guard(ioMonitorMutex_);
+        ioMonitor = std::move(ioMonitor_);
+    }
+    if (ioMonitor != nullptr) {
+        ioMonitor->Stop();
     }
 }
 
@@ -457,6 +528,22 @@ void CliToolManagerService::AddSessionRecord(const std::shared_ptr<SessionRecord
 {
     std::lock_guard<ffrt::mutex> guard(sessionsMutex_);
     sessionRecords_[record->sessionId] = record;
+}
+
+int32_t CliToolManagerService::TryAddSessionRecord(const std::shared_ptr<SessionRecord> &record)
+{
+    if (record == nullptr) {
+        TAG_LOGE(AAFwkTag::CLI_TOOL, "null record");
+        return ERR_NO_INIT;
+    }
+    auto cliQuantity = CcmUtil::GetInstance().GetCliConcurrencyLimit();
+    std::lock_guard<ffrt::mutex> guard(sessionsMutex_);
+    if (static_cast<int32_t>(sessionRecords_.size()) >= cliQuantity) {
+        TAG_LOGE(AAFwkTag::CLI_TOOL, "Session limit exceeded: %{public}d", cliQuantity);
+        return ERR_SESSION_LIMIT_EXCEEDED;
+    }
+    sessionRecords_[record->sessionId] = record;
+    return ERR_OK;
 }
 
 std::shared_ptr<SessionRecord> CliToolManagerService::GetSessionRecord(const std::string &sessionId)
@@ -492,8 +579,316 @@ std::vector<std::shared_ptr<SessionRecord>> CliToolManagerService::GetSessionRec
 void CliToolManagerService::RemoveSessionRecord(const std::string &sessionId)
 {
     EventDispatcher::GetInstance().UnregisterTraceIds(sessionId);
+    std::string taskId;
+    int64_t attributionId = 0;
+    int32_t callerUid = -1;
+    {
+        std::lock_guard<ffrt::mutex> guard(sessionsMutex_);
+        auto it = sessionRecords_.find(sessionId);
+        if (it != sessionRecords_.end() && it->second != nullptr) {
+            TryConsumeAttribution(*it->second, taskId, attributionId, callerUid);
+        }
+        sessionRecords_.erase(sessionId);
+    }
+    PostDetachTaskAttribution(taskId, attributionId, callerUid);
+}
+
+void CliToolManagerService::AttachTaskAttribution(const std::shared_ptr<SessionRecord> &record)
+{
+    if (record == nullptr) {
+        return;
+    }
+    // Phase 1 — snapshot under the table lock and mark PENDING. A record that already left
+    // the table (or was attached twice) must not register: no teardown could consume an
+    // ATTACHED written to an off-table record, leaking the attribution to the appmgr backstop.
+    std::string taskId;
+    pid_t anchor = -1;
+    int32_t callerUid = -1;
+    {
+        std::lock_guard<ffrt::mutex> guard(sessionsMutex_);
+        if (record->taskId.empty() || record->attributionState != AttributionState::NONE) {
+            return;
+        }
+        auto it = sessionRecords_.find(record->sessionId);
+        if (it == sessionRecords_.end() || it->second != record) {
+            return;
+        }
+        // Capture the anchor once: the reaper may invalidate record->processId at any moment.
+        anchor = record->processId;
+        if (anchor <= 0) {
+            TAG_LOGW(AAFwkTag::CLI_TOOL,
+                "AttachTaskAttribution skipped: invalid anchor pid, sessionId=%{public}s, taskId=%{public}s",
+                record->sessionId.c_str(), record->taskId.c_str());
+            return;
+        }
+        taskId = record->taskId;
+        callerUid = record->callerUid;
+        record->attributionState = AttributionState::PENDING;
+    }
+    // Phase 2 — async resolution + registration. The real command process is a grandchild:
+    // claw_sandbox (the anchor) forks it after unshare(CLONE_NEWPID), so the anchor is only a
+    // monitor. Resolving the command pid polls /proc for up to the discovery window and must
+    // never run inline — it would delay the execTool/execCmd IPC reply (BR-3: no timing impact).
+    ffrt::submit([record, taskId, anchor, callerUid]() {
+        auto service = CliToolManagerService::GetInstance();
+        if (service == nullptr) {
+            return;
+        }
+        service->ResolveCommandAndAttach(record, taskId, anchor, callerUid);
+    });
+}
+
+void CliToolManagerService::ResolveCommandAndAttach(const std::shared_ptr<SessionRecord> &record,
+    const std::string &taskId, pid_t anchor, int32_t callerUid)
+{
+    if (record == nullptr || anchor <= 0) {
+        return;
+    }
+    // Chain start: read the seams ONCE and freeze them into the state, so later mutations
+    // (e.g. a test restoring the production window mid-run) cannot retime a chain in flight.
+    auto state = std::make_shared<DiscoveryState>();
+    state->record = record;
+    state->taskId = taskId;
+    state->anchor = anchor;
+    state->callerUid = callerUid;
+    state->pollMs = std::max(commandDiscoveryPollMs_.load(std::memory_order_relaxed), 1);
+    int32_t timeoutMs = std::max(commandDiscoveryTimeoutMs_.load(std::memory_order_relaxed), 0);
+    state->deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    state->observedAlive = false;
+    // First round runs immediately (no delay): the command child is usually forked long
+    // before the first poll interval would have elapsed.
+    PollCommandDiscovery(state);
+}
+
+void CliToolManagerService::PollCommandDiscovery(std::shared_ptr<DiscoveryState> state)
+{
+    // One discovery round, in the historical order: pending-check => FindCommandProcess =>
+    // deadline-check => liveness gate => delayed resubmit. The anchor was forked by climgr
+    // microseconds before this chain started: it is alive by construction, so a
+    // first-observation DEAD verdict is an observation artifact (on hidepid=2 systems aimgr
+    // without the readproc gid cannot even see the root-owned sandbox), never a real death —
+    // only an observed ALIVE->DEAD transition may abort. Not-yet-seen-alive or UNKNOWN
+    // (unreadable /proc) rounds keep polling: never conclude death from an untrustworthy
+    // observation; the deadline then lapses into the unresolved, no-registration outcome
+    // below. Every non-terminal round resubmits through ResubmitCommandDiscovery with an
+    // ffrt delay instead of sleeping on the worker.
+    const std::shared_ptr<SessionRecord> &record = state->record;
+    // Round start guard: a teardown that consumed the PENDING state wins the race (nothing
+    // registered, nothing to compensate) — terminal, no further rounds are submitted.
+    if (!IsAttributionPending(record)) {
+        return;
+    }
+    pid_t commandPid = ProcScanner::FindCommandProcess(state->anchor);
+    if (commandPid > 0) {
+        // Child visible: hand the resolved pid to the shared terminal (attach IPC, or the
+        // relay write-back when a teardown raced in while the IPC was in flight).
+        FinishCommandAttribution(state, commandPid);
+        return;
+    }
+    if (std::chrono::steady_clock::now() >= state->deadline) {
+        // Window lapsed with no visible child: the shared terminal concludes with the
+        // no-registration outcome (PENDING -> FAILED, zero IPC) — an unresolved command pid
+        // is never registered, not even on the anchor (ISSUE-4: the anchor is only the
+        // sandbox monitor; in the exec-in-place form nothing attributable survives either).
+        FinishCommandAttribution(state, commandPid);
+        return;
+    }
+    // Liveness gate: the abort guard first, arming last — the guard reads only the flag
+    // armed by EARLIER rounds (an ALIVE verdict can never satisfy the DEAD gate), so this
+    // order keeps the two steps provably independent and the flow a pure guard chain.
+    ProcLiveness liveness = ProcScanner::CheckLiveness(state->anchor);
+    if (liveness == ProcLiveness::DEAD && state->observedAlive) {
+        // Observed alive first, gone afterwards: the anchor really exited before any command
+        // child became visible. In the pid-ns form the command child (if it ever existed)
+        // died with the monitor or was reparented beyond ppid reach; in the exec-in-place
+        // form the anchor WAS the command. Nothing attributable survives, so do NOT create
+        // the registration at all: the reaper teardown consumes the PENDING state with zero
+        // IPC — timelier than registering a dead pid only to post a compensating unregister.
+        TAG_LOGI(AAFwkTag::CLI_TOOL,
+            "anchor exited before command discovery, skip attach, sessionId=%{public}s, "
+            "anchorPid=%{public}d",
+            record->sessionId.c_str(), state->anchor);
+        return;
+    }
+    // Arm for the later rounds, now that the gate has spoken: sticky on ALIVE only — an
+    // UNKNOWN verdict must not disarm a previously observed-alive anchor.
+    state->observedAlive = state->observedAlive || (liveness == ProcLiveness::ALIVE);
+    ResubmitCommandDiscovery(state);
+}
+
+void CliToolManagerService::ResubmitCommandDiscovery(const std::shared_ptr<DiscoveryState> &state)
+{
+    // Delay-resubmit instead of sleep_for: a blind /proc or an exec-in-place anchor (no child
+    // ever appears) must not park an ffrt worker for the whole window — sibling tasks in this
+    // process (PostDetachTaskAttribution detach IPC, DelayUnloadTask, timeout scheduling)
+    // share the same worker pool. The chain state rides the shared_ptr; the singleton is
+    // re-fetched inside the task because the service may unload between rounds.
+    ffrt::submit([state]() {
+        auto service = CliToolManagerService::GetInstance();
+        if (service == nullptr) {
+            return;
+        }
+        service->PollCommandDiscovery(state);
+    }, ffrt::task_attr().delay(static_cast<uint64_t>(state->pollMs) * COEFFICIENT));
+}
+
+void CliToolManagerService::FinishCommandAttribution(std::shared_ptr<DiscoveryState> state, pid_t commandPid)
+{
+    const std::shared_ptr<SessionRecord> &record = state->record;
+    if (commandPid <= 0) {
+        // Unresolved (window lapsed, no visible child): register NOTHING — not even on the
+        // anchor. The anchor is only the sandbox monitor, so an anchor registration would
+        // attribute the wrong process (ISSUE-4: maintainer ruling — an invalid commandPid
+        // means climgr does not report/register attribution at all; the exec-in-place form
+        // now deliberately ends unattributed). The record must still leave PENDING so
+        // teardowns stop relaying: conclude it through the shared write-back — under
+        // sessionsMutex_, PENDING -> FAILED with zero IPC. When a teardown (the
+        // TryConsumeAttribution relay) already consumed the PENDING state, the write-back's
+        // relay branch computes compensate = attributed = false and this finisher does
+        // nothing. That locked PENDING re-check — shared with TryConsumeAttribution, the
+        // only other code allowed to transition out of PENDING — is the single-finisher
+        // guarantee: exactly one side observes PENDING and settles the lifecycle.
+        TAG_LOGI(AAFwkTag::CLI_TOOL,
+            "command process unresolved, no attribution registered, sessionId=%{public}s, "
+            "anchorPid=%{public}d",
+            record->sessionId.c_str(), state->anchor);
+        WriteBackAttachResult(record, "AttachTaskAttribution", false, ERR_OK, commandPid, state->taskId, 0);
+        return;
+    }
+    // Resolved: cache the valid command pid only — the -1 sentinel means "never resolved",
+    // and storing the raw verdict would blur that contract (nothing else consumes the field
+    // anymore: kill paths key on the anchor pid, so this store is the sole remaining use).
+    record->commandPid.store(commandPid, std::memory_order_relaxed);
+    TAG_LOGI(AAFwkTag::CLI_TOOL,
+        "command process resolved, sessionId=%{public}s, anchorPid=%{public}d, commandPid=%{public}d",
+        record->sessionId.c_str(), state->anchor, commandPid);
+    if (!IsAttributionPending(record)) {
+        // Teardown consumed the PENDING state while polling; nothing was registered.
+        return;
+    }
+    // Sync IPC outside any lock (lock-held long IPC is forbidden).
+    int64_t attributionId = 0;
+    int32_t ret = TaskAttributionManager::GetInstance().AttachProcess(state->taskId, commandPid,
+        state->callerUid, attributionId);
+    // Phase 3+4 — reconcile the verdict under the lock; a teardown that consumed while the IPC
+    // was in flight leaves this side the single finisher, compensating its own registration.
+    if (WriteBackAttachResult(record, "AttachTaskAttribution", ret == ERR_OK, ret, commandPid, state->taskId,
+        attributionId)) {
+        PostDetachTaskAttribution(state->taskId, attributionId, state->callerUid);
+    }
+}
+
+bool CliToolManagerService::IsAttributionPending(const std::shared_ptr<SessionRecord> &record)
+{
+    if (record == nullptr) {
+        return false;
+    }
     std::lock_guard<ffrt::mutex> guard(sessionsMutex_);
-    sessionRecords_.erase(sessionId);
+    auto it = sessionRecords_.find(record->sessionId);
+    if (it == sessionRecords_.end() || it->second != record) {
+        return false;
+    }
+    return record->attributionState == AttributionState::PENDING;
+}
+
+void CliToolManagerService::PostDetachTaskAttribution(const std::string &taskId, int64_t attributionId,
+    int32_t callerUid)
+{
+    if (taskId.empty() || attributionId <= 0) {
+        return;
+    }
+    // The synchronous unregister IPC must not run inline on the reaper/timeout thread.
+    ffrt::submit([taskId, attributionId, callerUid]() {
+        int32_t ret = TaskAttributionManager::GetInstance().DetachProcess(taskId, attributionId, callerUid);
+        if (ret != ERR_OK) {
+            TAG_LOGW(AAFwkTag::CLI_TOOL,
+                "PostDetachTaskAttribution detach ret=%{public}d, "
+                "attributionId=%{public}" PRId64 ", taskId=%{public}s",
+                ret, attributionId, taskId.c_str());
+        }
+    });
+}
+
+bool CliToolManagerService::TryConsumeAttribution(SessionRecord &record, std::string &taskId,
+    int64_t &attributionId, int32_t &callerUid)
+{
+    if (record.attributionState == AttributionState::ATTACHED) {
+        // The unregister key is attributionId, never processId.
+        taskId = record.taskId;
+        attributionId = record.attributionId;
+        callerUid = record.callerUid;
+        record.attributionId = 0;
+        record.attributionState = AttributionState::CONSUMED;
+        return true;
+    }
+    if (record.attributionState == AttributionState::PENDING) {
+        // Relay: the attach IPC is still in flight; its write-back is the single finisher and
+        // compensates its own registration once it returns.
+        record.attributionState = AttributionState::CONSUMED;
+    }
+    return false;
+}
+
+bool CliToolManagerService::WriteBackAttachResult(const std::shared_ptr<SessionRecord> &record,
+    const char *action, bool attributed, int32_t ret, pid_t reportedPid, const std::string &taskId,
+    int64_t attributionId)
+{
+    bool compensate = false;
+    {
+        std::lock_guard<ffrt::mutex> guard(sessionsMutex_);
+        if (record->attributionState == AttributionState::PENDING) {
+            if (attributed) {
+                record->attributionId = attributionId;
+                record->attributionState = AttributionState::ATTACHED;
+                TAG_LOGI(AAFwkTag::CLI_TOOL,
+                    "%{public}s attributed, sessionId=%{public}s, pid=%{public}d, "
+                    "attributionId=%{public}" PRId64 ", taskId=%{public}s",
+                    action, record->sessionId.c_str(), reportedPid, attributionId, taskId.c_str());
+            } else {
+                // FAILED: nothing was registered; taskId is kept for audit, teardown sees FAILED and skips.
+                // INFO level, no branching on ret: both finisher outcomes (unresolved
+                // discovery, failed attach IPC) are expected terminal states, not warning
+                // class — keep which finisher fired and with what ret visible for field
+                // troubleshooting.
+                record->attributionState = AttributionState::FAILED;
+                TAG_LOGI(AAFwkTag::CLI_TOOL,
+                    "%{public}s not attributed, ret=%{public}d, sessionId=%{public}s, taskId=%{public}s",
+                    action, ret, record->sessionId.c_str(), taskId.c_str());
+            }
+        } else {
+            // Relay: a teardown consumed while the IPC was in flight — this side is the single
+            // finisher and must compensate its own registration.
+            compensate = attributed;
+        }
+    }
+    if (compensate) {
+        TAG_LOGW(AAFwkTag::CLI_TOOL,
+            "%{public}s compensating late detach, sessionId=%{public}s, taskId=%{public}s, "
+            "attributionId=%{public}" PRId64,
+            action, record->sessionId.c_str(), taskId.c_str(), attributionId);
+    }
+    return compensate;
+}
+
+void CliToolManagerService::CollectDetachRequest(SessionRecord &record, std::vector<std::string> &taskIds,
+    std::vector<int64_t> &attributionIds, std::vector<int32_t> &uids)
+{
+    std::string taskId;
+    int64_t attributionId = 0;
+    int32_t callerUid = -1;
+    if (TryConsumeAttribution(record, taskId, attributionId, callerUid)) {
+        taskIds.emplace_back(taskId);
+        attributionIds.emplace_back(attributionId);
+        uids.emplace_back(callerUid);
+    }
+}
+
+void CliToolManagerService::PostDetachRequests(const std::vector<std::string> &taskIds,
+    const std::vector<int64_t> &attributionIds, const std::vector<int32_t> &uids)
+{
+    for (size_t i = 0; i < taskIds.size(); ++i) {
+        PostDetachTaskAttribution(taskIds[i], attributionIds[i], uids[i]);
+    }
 }
 
 bool CliToolManagerService::IsSessionOwner(const std::shared_ptr<SessionRecord> &record, const char *action) const
@@ -509,6 +904,27 @@ bool CliToolManagerService::IsSessionOwner(const std::shared_ptr<SessionRecord> 
         return false;
     }
     return true;
+}
+
+int32_t CliToolManagerService::CheckCancelSessionOwner(const std::shared_ptr<SessionRecord> &record) const
+{
+    if (record == nullptr) {
+        return ERR_CLI_NOT_SESSION_OWNER;
+    }
+    auto callingPid = IPCSkeleton::GetCallingPid();
+    if (record->callerPid != callingPid) {
+        TAG_LOGE(AAFwkTag::CLI_TOOL,
+            "CancelSession failed: caller pid=%{public}d is not session owner pid=%{public}d, sessionId=%{public}s",
+            callingPid, record->callerPid, record->sessionId.c_str());
+        return ERR_CLI_NOT_SESSION_OWNER;
+    }
+    return ERR_OK;
+}
+
+std::shared_ptr<IOMonitor> CliToolManagerService::GetIOMonitor()
+{
+    std::lock_guard<ffrt::mutex> guard(ioMonitorMutex_);
+    return ioMonitor_;
 }
 
 void CliToolManagerService::DelayUnloadTask()
@@ -556,14 +972,15 @@ void CliToolManagerService::DelayUnloadTask()
 bool CliToolManagerService::RegisterSessionWithMonitors(const std::shared_ptr<SessionRecord> &record,
     const ExecOptions &options)
 {
-    if (ioMonitor_ == nullptr || !ioMonitor_->RegisterSession(
+    auto ioMonitor = GetIOMonitor();
+    if (ioMonitor == nullptr || !ioMonitor->RegisterSession(
         record->sessionId, record->stdoutPipe[0], record->stderrPipe[0], record->stdinPipe[1])) {
         // RegisterSession takes ownership only on success. On failure, close the pipe ends held by this service side.
         fdsan_close_with_tag(record->stdoutPipe[0], FD_OWNER_TAG);
         fdsan_close_with_tag(record->stderrPipe[0], FD_OWNER_TAG);
         fdsan_close_with_tag(record->stdinPipe[1], FD_OWNER_TAG);
         TAG_LOGE(AAFwkTag::CLI_TOOL, "ioMonitor registration failed: sessionId=%{public}s, pid=%{public}d",
-            record->sessionId.c_str(), record->processId);
+            record->sessionId.c_str(), record->processId.load());
         return false;
     }
 
@@ -578,8 +995,9 @@ bool CliToolManagerService::RegisterSessionWithMonitors(const std::shared_ptr<Se
 
 void CliToolManagerService::UnregisterSessionWithMonitors(const std::string &sessionId)
 {
-    if (ioMonitor_) {
-        ioMonitor_->UnregisterSession(sessionId);
+    auto ioMonitor = GetIOMonitor();
+    if (ioMonitor) {
+        ioMonitor->UnregisterSession(sessionId);
     }
 }
 
@@ -587,54 +1005,83 @@ int32_t CliToolManagerService::GetAllToolInfos(ToolsRawData &tools)
 {
     TAG_LOGI(AAFwkTag::CLI_TOOL, "GetAllToolInfos called");
     InterfaceCallCounter counter(interfaceCalledCount_);
-    if (!PermissionUtil::IsSystemApp()) {
-        TAG_LOGE(AAFwkTag::CLI_TOOL, "GetAllToolInfos: Not system app");
-        return ERR_NOT_SYSTEM_APP;
-    }
-
     auto tokenId = IPCSkeleton::GetCallingTokenID();
-    if (!PermissionUtil::VerifyAccessToken(tokenId, PERMISSION_QUERY_CLI_TOOL)) {
+    bool isFullPermitted = PermissionUtil::VerifyAccessToken(tokenId, PERMISSION_QUERY_CLI_TOOL);
+    if (!isFullPermitted && !PermissionUtil::VerifyAccessToken(tokenId, PERMISSION_QUERY_PUBLIC_CLI_TOOL)) {
         TAG_LOGE(AAFwkTag::CLI_TOOL, "GetAllToolInfos: Permission denied");
         return ERR_PERMISSION_DENIED;
     }
 
-    return CliToolDataManager::GetInstance().GetAllToolsRawData(tools);
+    std::vector<ToolInfo> allTools;
+    int32_t ret = CliToolDataManager::GetInstance().GetAllTools(allTools);
+    if (ret != ERR_OK) {
+        TAG_LOGE(AAFwkTag::CLI_TOOL, "GetAllToolInfos: Failed to get tools, ret=%{public}d", ret);
+        return ret;
+    }
+    if (!isFullPermitted) {
+        // In-place filter: drop non-public tools without copying into a second vector.
+        allTools.erase(std::remove_if(allTools.begin(), allTools.end(),
+            [](const ToolInfo &tool) { return tool.visibility != TOOL_VISIBILITY_PUBLIC; }),
+            allTools.end());
+    }
+    ToolsRawData::FromToolInfoVec(allTools, tools);
+    return ERR_OK;
 }
 
 int32_t CliToolManagerService::GetAllToolSummaries(std::vector<ToolSummary> &summaries)
 {
     TAG_LOGI(AAFwkTag::CLI_TOOL, "GetAllToolSummaries called");
     InterfaceCallCounter counter(interfaceCalledCount_);
-    if (!PermissionUtil::IsSystemApp()) {
-        TAG_LOGE(AAFwkTag::CLI_TOOL, "GetAllToolSummaries: Not system app");
-        return ERR_NOT_SYSTEM_APP;
-    }
-
     auto tokenId = IPCSkeleton::GetCallingTokenID();
-    if (!PermissionUtil::VerifyAccessToken(tokenId, PERMISSION_QUERY_CLI_TOOL)) {
+    bool isFullPermitted = PermissionUtil::VerifyAccessToken(tokenId, PERMISSION_QUERY_CLI_TOOL);
+    if (!isFullPermitted && !PermissionUtil::VerifyAccessToken(tokenId, PERMISSION_QUERY_PUBLIC_CLI_TOOL)) {
         TAG_LOGE(AAFwkTag::CLI_TOOL, "GetAllToolSummaries: Permission denied");
         return ERR_PERMISSION_DENIED;
     }
 
-    return CliToolDataManager::GetInstance().QueryToolSummaries(summaries);
+    std::vector<ToolInfo> allTools;
+    int32_t ret = CliToolDataManager::GetInstance().GetAllTools(allTools);
+    if (ret != ERR_OK) {
+        TAG_LOGE(AAFwkTag::CLI_TOOL, "GetAllToolSummaries: Failed to get tools, ret=%{public}d", ret);
+        return ret;
+    }
+    summaries.clear();
+    summaries.reserve(allTools.size());
+    for (const auto &tool : allTools) {
+        if (!isFullPermitted && tool.visibility != TOOL_VISIBILITY_PUBLIC) {
+            continue;
+        }
+        ToolSummary summary;
+        summary.name = tool.name;
+        summary.version = tool.version;
+        summary.description = tool.description;
+        summaries.push_back(std::move(summary));
+    }
+    return ERR_OK;
 }
 
 int32_t CliToolManagerService::GetToolInfoByName(const std::string &name, ToolInfo &tool)
 {
     TAG_LOGI(AAFwkTag::CLI_TOOL, "GetToolInfoByName called, name='%{public}s'", name.c_str());
     InterfaceCallCounter counter(interfaceCalledCount_);
-    if (!PermissionUtil::IsSystemApp()) {
-        TAG_LOGE(AAFwkTag::CLI_TOOL, "GetToolInfoByName: Not system app");
-        return ERR_NOT_SYSTEM_APP;
-    }
-
     auto tokenId = IPCSkeleton::GetCallingTokenID();
-    if (!PermissionUtil::VerifyAccessToken(tokenId, PERMISSION_QUERY_CLI_TOOL)) {
+    bool isFullPermitted = PermissionUtil::VerifyAccessToken(tokenId, PERMISSION_QUERY_CLI_TOOL);
+    if (!isFullPermitted && !PermissionUtil::VerifyAccessToken(tokenId, PERMISSION_QUERY_PUBLIC_CLI_TOOL)) {
         TAG_LOGE(AAFwkTag::CLI_TOOL, "GetToolInfoByName: Permission denied");
         return ERR_PERMISSION_DENIED;
     }
 
-    return CliToolDataManager::GetInstance().GetToolByName(name, tool);
+    int32_t ret = CliToolDataManager::GetInstance().GetToolByName(name, tool);
+    if (ret != ERR_OK) {
+        TAG_LOGE(AAFwkTag::CLI_TOOL, "GetToolInfoByName: Failed to get tool, ret=%{public}d", ret);
+        return ret;
+    }
+    if (!isFullPermitted && tool.visibility != TOOL_VISIBILITY_PUBLIC) {
+        // Do not log the tool name: a private tool must stay indistinguishable from an absent one.
+        TAG_LOGE(AAFwkTag::CLI_TOOL, "GetToolInfoByName: Tool not exist");
+        return ERR_TOOL_NOT_EXIST;
+    }
+    return ERR_OK;
 }
 
 int32_t CliToolManagerService::ValidateFoundationCaller(const char *apiName)
@@ -929,6 +1376,72 @@ int32_t CliToolManagerService::GetAllFunctions(FunctionsRawData &functions)
     return ERR_OK;
 }
 
+int32_t CliToolManagerService::GetPublicFunctions(FunctionsRawData &functions)
+{
+    TAG_LOGD(AAFwkTag::CLI_TOOL, "GetPublicFunctions called");
+    InterfaceCallCounter counter(interfaceCalledCount_);
+
+    auto tokenId = IPCSkeleton::GetCallingTokenID();
+    if (!PermissionUtil::VerifyAccessToken(tokenId, PERMISSION_ACCESS_PUBLIC_FUNCTION)) {
+        TAG_LOGE(AAFwkTag::CLI_TOOL, "GetPublicFunctions: permission denied");
+        return ERR_PERMISSION_DENIED;
+    }
+
+    int32_t queryUserId = GetCallingUserId();
+    std::vector<FunctionInfo> functionList;
+    int32_t ret = CliFunctionDataManager::GetInstance().GetAllFunctions(queryUserId, functionList);
+    if (ret != ERR_OK) {
+        TAG_LOGE(AAFwkTag::CLI_TOOL, "GetPublicFunctions: Failed to get functions, ret=%{public}d", ret);
+        return ret;
+    }
+
+    functionList.erase(std::remove_if(functionList.begin(), functionList.end(),
+        [](const FunctionInfo &f) { return !f.visible; }), functionList.end());
+
+    ret = FunctionsRawData::FromFunctionInfoVec(functionList, functions);
+    if (ret != ERR_OK) {
+        TAG_LOGE(AAFwkTag::CLI_TOOL, "GetPublicFunctions: FromFunctionInfoVec failed: %{public}d", ret);
+        return ret;
+    }
+    TAG_LOGI(AAFwkTag::CLI_TOOL, "GetPublicFunctions: got %{public}zu public functions", functionList.size());
+    return ERR_OK;
+}
+
+int32_t CliToolManagerService::GetPublicFunctionInfo(const std::string &functionNamespace,
+    const std::string &functionName, FunctionInfo &function)
+{
+    TAG_LOGD(AAFwkTag::CLI_TOOL, "GetPublicFunctionInfo called: %{public}s/%{public}s",
+        functionNamespace.c_str(), functionName.c_str());
+    InterfaceCallCounter counter(interfaceCalledCount_);
+
+    auto tokenId = IPCSkeleton::GetCallingTokenID();
+    if (!PermissionUtil::VerifyAccessToken(tokenId, PERMISSION_ACCESS_PUBLIC_FUNCTION)) {
+        TAG_LOGE(AAFwkTag::CLI_TOOL, "GetPublicFunctionInfo: permission denied");
+        return ERR_PERMISSION_DENIED;
+    }
+
+    // Function data is strictly per-user: queries always resolve to the IPC caller's
+    // own user, cross-user access is not supported
+    int32_t queryUserId = GetCallingUserId();
+    int32_t ret = CliFunctionDataManager::GetInstance().GetFunctionByName(
+        queryUserId, functionNamespace, functionName, function);
+    if (ret != ERR_OK) {
+        TAG_LOGE(AAFwkTag::CLI_TOOL, "GetPublicFunctionInfo: Failed to get function, ret=%{public}d", ret);
+        return ret;
+    }
+
+    // Only functions open to third-party applications (visible=true) can be obtained;
+    // the error is indistinguishable from "function does not exist" to avoid leaking existence
+    if (!function.visible) {
+        TAG_LOGE(AAFwkTag::CLI_TOOL, "GetPublicFunctionInfo: function is not open to third-party apps");
+        return ERR_FUNCTION_NOT_EXIST;
+    }
+
+    TAG_LOGI(AAFwkTag::CLI_TOOL, "GetPublicFunctionInfo: Successfully got public function: %{public}s/%{public}s",
+        functionNamespace.c_str(), functionName.c_str());
+    return ERR_OK;
+}
+
 int32_t CliToolManagerService::BatchRegisterFunctionsAsync(const FunctionsRawData &functions)
 {
     TAG_LOGD(AAFwkTag::CLI_TOOL, "BatchRegisterFunctionsAsync called: %{public}u bytes", functions.size);
@@ -1080,7 +1593,10 @@ int32_t CliToolManagerService::SetupAndStartSession(const ExecToolParam &param, 
     if (createRet != ERR_OK) {
         return createRet;
     }
-    AddSessionRecord(record);
+    if (auto limitRet = TryAddSessionRecord(record); limitRet != ERR_OK) {
+        ProcessManager::GetInstance().Killpg(record->processId);
+        return limitRet;
+    }
     EventDispatcher::GetInstance().RegisterTraceIds(
         record->sessionId, record->toolCallId, record->dmSessionId);
 
@@ -1089,6 +1605,8 @@ int32_t CliToolManagerService::SetupAndStartSession(const ExecToolParam &param, 
         RemoveSessionRecord(record->sessionId);
         return ERR_NO_INIT;
     }
+
+    AttachTaskAttribution(record);
 
     if (!bundleName.empty()) {
         RegisterAppStateObserver(bundleName, record->callerPid);
@@ -1297,7 +1815,7 @@ sptr<ICliHookInterface> CliToolManagerService::CheckCliHook(uint32_t flag)
     if (cliHook_ == nullptr) {
         return nullptr;
     }
-    if (cliHookActiveMethods_ != 0 && !(cliHookActiveMethods_ & flag)) { // 仅当hook存在且对应hookMethod有效
+    if (cliHookActiveMethods_ != 0 && !(cliHookActiveMethods_ & flag)) { // hook active and method enabled
         return nullptr;
     }
     return cliHook_;
@@ -1356,12 +1874,14 @@ void CliToolManagerService::InvokeAfterCallTool(CliSessionInfo &session, const S
     // record carries the post-before-hook values the process ran with.
     execResultWrap.toolCallId = record.toolCallId;
     execResultWrap.dmSessionId = record.dmSessionId;
-    if (record.sessionType == SessionType::CLI_CMD &&
-        !InvokeHookAsync([hook](ExecResultWrap &w) { hook->AfterCallCmd(w); }, execResultWrap)) {
-        TAG_LOGW(AAFwkTag::CLI_TOOL, "InvokeAfterCallCmd timeout, using original result");
-    } else if (record.sessionType == SessionType::CLI &&
-        !InvokeHookAsync([hook](ExecResultWrap &w) { hook->AfterCallTool(w); }, execResultWrap)) {
-        TAG_LOGW(AAFwkTag::CLI_TOOL, "InvokeAfterCallTool timeout, using original result");
+    if (record.sessionType == SessionType::CLI_CMD) {
+        if (!InvokeHookAsync([hook](ExecResultWrap &w) { hook->AfterCallCmd(w); }, execResultWrap)) {
+            TAG_LOGW(AAFwkTag::CLI_TOOL, "InvokeAfterCallCmd timeout, using original result");
+        }
+    } else {
+        if (!InvokeHookAsync([hook](ExecResultWrap &w) { hook->AfterCallTool(w); }, execResultWrap)) {
+            TAG_LOGW(AAFwkTag::CLI_TOOL, "InvokeAfterCallTool timeout, using original result");
+        }
     }
     *session.result = execResultWrap.execResult;
 }
@@ -1425,10 +1945,18 @@ int32_t CliToolManagerService::ExecTool(const ExecToolParam &param, const std::s
         return ret;
     }
     ExecToolParam actualParam = param;
+    // taskId rides the serialized options tail: snapshot before the hook, re-assert after (read-only).
+    std::string taskId = actualParam.options.taskId;
+    if (!IsValidTraceId(taskId)) {
+        TAG_LOGW(AAFwkTag::CLI_TOOL, "ExecTool taskId invalid, treated as not provided, length: %{public}zu",
+            taskId.length());
+        taskId.clear();
+    }
     InvokeBeforeCallTool(actualParam);
-    // The before-hook may have modified the options; re-sanitize (INP-001).
+    // Re-sanitize: the before-hook may have modified the options.
     SanitizeTraceIds(actualParam.options);
-    // Trace-id logging stays behind the permission check; values are post-before-hook (R-3).
+    // Re-assert the authoritative taskId: read-only on the hook face.
+    actualParam.options.taskId = taskId;
     if (!actualParam.options.toolCallId.empty() || !actualParam.options.dmSessionId.empty()) {
         TAG_LOGI(AAFwkTag::CLI_TOOL,
             "ExecTool trace ids: toolCallId=%{public}s, dmSessionId=%{public}s",
@@ -1486,7 +2014,6 @@ int32_t CliToolManagerService::ExecCmd(const ExecCmdParam &param, const std::str
     if (auto ret = ValidateExecCmdPublicPermissions(param.execCmdOptions.isShellCommand); ret != ERR_OK) {
         return ret;
     }
-    // Trace-id logging stays behind the permission check (see ExecTool).
     if (!param.execCmdOptions.toolCallId.empty() || !param.execCmdOptions.dmSessionId.empty()) {
         TAG_LOGI(AAFwkTag::CLI_TOOL,
             "ExecCmd trace ids: toolCallId=%{public}s, dmSessionId=%{public}s",
@@ -1508,16 +2035,21 @@ int32_t CliToolManagerService::ExecCmd(const ExecCmdParam &param, const std::str
         return ret;
     }
 
-    // Hook is registered via RegisterCliHook which requires system permission
-    // (PERMISSION_REGISTER_AGENT_HOOK) and developer mode. It is a trusted component.
-    // The hook may modify actualParam.cmd but is not expected to change
-    // actualParam.execCmdOptions.isShellCommand, as that would alter the routing
-    // after the permission/capability check at ValidateExecCmdPublicPermissions above.
+    // The before-hook is trusted (RegisterCliHook gates PERMISSION_REGISTER_AGENT_HOOK and
+    // developer mode). It may modify cmd but is not expected to change
+    // execCmdOptions.isShellCommand, which would reroute past the permission check above.
     ExecCmdParam actualParam = param;
+    // taskId discipline mirrors ExecTool: snapshot before the hook, re-assert after (read-only).
+    std::string taskId = actualParam.execCmdOptions.taskId;
+    if (!IsValidTraceId(taskId)) {
+        TAG_LOGW(AAFwkTag::CLI_TOOL, "ExecCmd taskId invalid, treated as not provided, length: %{public}zu",
+            taskId.length());
+        taskId.clear();
+    }
     InvokeBeforeCallCmd(actualParam);
-    // Defense in depth (see ExecTool): drop hook-supplied identifiers that fail
-    // validation so unvalidated data never reaches logs or the child env.
     SanitizeTraceIds(actualParam.execCmdOptions);
+    // Re-assert the authoritative taskId: read-only on the hook face.
+    actualParam.execCmdOptions.taskId = taskId;
 
     // Tool command mode
     if (!actualParam.execCmdOptions.isShellCommand) {
@@ -1546,13 +2078,20 @@ int32_t CliToolManagerService::ExecCmd(const ExecCmdParam &param, const std::str
     record->sessionId = ToolUtil::GenerateCliSessionId("shell", record);
     record->toolName = "shell";
     record->sessionType = SessionType::CLI_CMD;
+    // Snapshot from the command string: a registered CLI tool keeps its declared eligibility
+    // even when reached via execCmd (shell mode); anything else is best-effort true.
+    record->cancelable = SnapshotShellCancelable(actualParam.cmd);
     record->toolCallId = actualParam.execCmdOptions.toolCallId;
     record->dmSessionId = actualParam.execCmdOptions.dmSessionId;
+    // Hand-built record: write the attribution key explicitly, or it is silently lost.
+    record->taskId = actualParam.execCmdOptions.taskId;
     record->timeoutMs = actualParam.execCmdOptions.timeout * COEFFICIENT;
     record->SetState(SessionState::RUNNING);
     record->SetBackground(actualParam.execCmdOptions.background);
     record->eventId = eventId;
-    AddSessionRecord(record);
+    if (auto limitRet = TryAddSessionRecord(record); limitRet != ERR_OK) {
+        return limitRet;
+    }
     EventDispatcher::GetInstance().RegisterTraceIds(
         record->sessionId, record->toolCallId, record->dmSessionId);
     auto subscribeRet = SubscribeSessionInternal(record->sessionId, subscriptionId, scheduler);
@@ -1575,6 +2114,7 @@ int32_t CliToolManagerService::ExecCmd(const ExecCmdParam &param, const std::str
         RemoveSessionRecord(record->sessionId);
         return ERR_NO_INIT;
     }
+    AttachTaskAttribution(record);
     if (!bundleName.empty()) {
         RegisterAppStateObserver(bundleName, record->callerPid);
     }
@@ -1652,7 +2192,10 @@ int32_t CliToolManagerService::SetupCmdSession(const ExecToolParam &toolParam, c
         return ERR_NO_INIT;
     }
     record->sessionType = SessionType::CLI_CMD;
-    AddSessionRecord(record);
+    if (auto limitRet = TryAddSessionRecord(record); limitRet != ERR_OK) {
+        ReportCliExecuteFailed(context.callerBundleName, toolName, GetFailureReason(limitRet));
+        return limitRet;
+    }
 
     auto subscribeRet = SubscribeSessionInternal(record->sessionId, context.subscriptionId, context.scheduler);
     if (subscribeRet != ERR_OK) {
@@ -1679,6 +2222,8 @@ int32_t CliToolManagerService::SetupCmdSession(const ExecToolParam &toolParam, c
         ReportCliExecuteFailed(context.callerBundleName, toolName, GetFailureReason(ERR_NO_INIT));
         return ERR_NO_INIT;
     }
+
+    AttachTaskAttribution(record);
 
     if (!context.callerBundleName.empty()) {
         RegisterAppStateObserver(context.callerBundleName, record->callerPid);
@@ -1710,6 +2255,9 @@ void CliToolManagerService::PostExecToolTask(int64_t time, const std::string &se
 void CliToolManagerService::WaitPid(pid_t pid, int32_t status, int32_t sig)
 {
     std::shared_ptr<SessionRecord> record = nullptr;
+    std::string detachTaskId;
+    int64_t detachAttributionId = 0;
+    int32_t detachCallerUid = -1;
     {
         std::lock_guard<ffrt::mutex> guard(sessionsMutex_);
         for (auto iter = sessionRecords_.begin(); iter != sessionRecords_.end();) {
@@ -1725,6 +2273,9 @@ void CliToolManagerService::WaitPid(pid_t pid, int32_t status, int32_t sig)
             if (pid == iter->second->processId) {
                 record = iter->second;
                 iter->second->processId = -1; // invalidate: reaped pid may be reused by kernel
+                // Consume the attribution inside the lock: exactly one detach per attribution
+                // (ATTACHED consumed here, PENDING relayed to the attach write-back).
+                TryConsumeAttribution(*iter->second, detachTaskId, detachAttributionId, detachCallerUid);
                 break;
             }
             ++iter;
@@ -1732,27 +2283,29 @@ void CliToolManagerService::WaitPid(pid_t pid, int32_t status, int32_t sig)
     }
     AccessToken::AccessTokenKit::DeleteToolTokenByPid(pid);
     TAG_LOGI(AAFwkTag::CLI_TOOL, "WaitPid delete tool pid:%{public}d", pid);
+    // Post (never inline) — this runs on the dedicated reaper thread.
+    PostDetachTaskAttribution(detachTaskId, detachAttributionId, detachCallerUid);
 
-    if (record) {
-        TAG_LOGI(AAFwkTag::CLI_TOOL, "WaitPid: found record for pid=%{public}d, toolName=%{public}s",
-            pid, record->toolName.c_str());
-
-        int32_t termSignal = 0;
-        // WIFSIGNALED/WTERMSIG decode the waitpid() status value when the child exited because of a signal.
-        if (WIFSIGNALED(status)) {
-            termSignal = WTERMSIG(status);
-            TAG_LOGI(AAFwkTag::CLI_TOOL, "WaitPid: process killed by signal=%{public}d", termSignal);
-            if (termSignal != 0 && termSignal != SIGTERM && termSignal != SIGHUP && termSignal != SIGCHLD) {
-                ReportCliSignal(record->toolName, termSignal);
-            }
-        }
-
-        record->SetTerminalResult(status, sig);
-        if (record->OutputDrained()) {
-            FinalizeBackgroundSession(record);
-        }
-    } else {
+    if (record == nullptr) {
         TAG_LOGW(AAFwkTag::CLI_TOOL, "WaitPid: no record found for pid=%{public}d", pid);
+        return;
+    }
+    TAG_LOGI(AAFwkTag::CLI_TOOL, "WaitPid: found record for pid=%{public}d, toolName=%{public}s",
+        pid, record->toolName.c_str());
+
+    int32_t termSignal = 0;
+    // WIFSIGNALED/WTERMSIG decode the waitpid() status value when the child exited because of a signal.
+    if (WIFSIGNALED(status)) {
+        termSignal = WTERMSIG(status);
+        TAG_LOGI(AAFwkTag::CLI_TOOL, "WaitPid: process killed by signal=%{public}d", termSignal);
+        if (termSignal != 0 && termSignal != SIGTERM && termSignal != SIGHUP && termSignal != SIGCHLD) {
+            ReportCliSignal(record->toolName, termSignal);
+        }
+    }
+
+    record->SetTerminalResult(status, sig);
+    if (record->OutputDrained()) {
+        FinalizeBackgroundSession(record);
     }
 }
 
@@ -1803,11 +2356,10 @@ void CliToolManagerService::StopReaper()
     if (!reaperStarted_.exchange(false)) {
         return;
     }
-    // (1) Disarm the handler FIRST: SIG_IGN auto-reaps future (and, on Linux, already-zombied) child exits
-    //     with status discarded, and guarantees no new wake byte is written to the pipe we are about to close.
-    //     By the time StopReaper runs, OnStop has already cleared sessionRecords_, so discarded status is fine
-    //     (no FinalizeBackgroundSession needed); token cleanup for explicitly-killed active pids is done by the
-    //     caller (OnStop) after StopReaper returns.
+    // (1) Disarm the handler FIRST: SIG_IGN auto-reaps future (and, on Linux, already-zombied) child
+    //     exits with status discarded, and guarantees no wake byte is written to the pipe we are
+    //     about to close. sessionRecords_ is already cleared by OnStop (no FinalizeBackgroundSession
+    //     needed); token cleanup for explicitly-killed active pids is done by the caller after return.
     struct sigaction sa = {};
     sa.sa_handler = SIG_IGN;
     sigemptyset(&sa.sa_mask);
@@ -1821,10 +2373,9 @@ void CliToolManagerService::StopReaper()
         (void)write(wakeFd, &wake, 1);
     }
 
-    // (3) Join the reaper. Bounded in practice: once woken, the loop finishes at most the current waitpid drain
-    //     pass (each WaitPid finds no record because sessions were cleared, so it only runs a bounded
-    //     DeleteToolTokenByPid IPC) and then sees reaperRunning_==false and exits. This matches the existing
-    //     ioMonitor_->Stop() posture. The singleton sptr held by GetInstance keeps `this` valid throughout.
+    // (3) Join the reaper. Bounded: once woken, the loop finishes at most the current waitpid drain
+    //     (no records, only bounded DeleteToolTokenByPid IPCs) then exits. The singleton sptr held
+    //     by GetInstance keeps `this` valid throughout.
     if (reaperThread_.joinable()) {
         reaperThread_.join();
     }
@@ -1850,8 +2401,13 @@ void CliToolManagerService::OnProcessDied(const std::string &bundleName, pid_t d
         std::lock_guard<ffrt::mutex> guard(observerMutex_);
         bundleObservers_.erase(bundleName);
     }
-    std::vector<pid_t> activePids;
+    // Active kill targets (sandbox anchors): every kill keys on the anchor pid alone (Killpg
+    // revert) — the resolved command pid is no longer collected (same as OnStop).
+    std::vector<pid_t> activeTargets;
     std::vector<std::string> removedSessionIds;
+    std::vector<std::string> detachTaskIds;
+    std::vector<int64_t> detachAttributionIds;
+    std::vector<int32_t> detachUids;
     // Iterate through sessionRecords_ to find matching SessionRecord by callerPid
     {
         std::lock_guard<ffrt::mutex> guard(sessionsMutex_);
@@ -1874,8 +2430,10 @@ void CliToolManagerService::OnProcessDied(const std::string &bundleName, pid_t d
             }
 
             if (sessionRecord->processId > 0 && !sessionRecord->HasProcessExited()) {
-                activePids.emplace_back(sessionRecord->processId);
+                activeTargets.emplace_back(sessionRecord->processId);
             }
+            // ATTACHED collected here; PENDING relayed to the attach write-back (same contract as OnStop).
+            CollectDetachRequest(*sessionRecord, detachTaskIds, detachAttributionIds, detachUids);
             removedSessionIds.emplace_back(iter->first);
             iter = sessionRecords_.erase(iter);
         }
@@ -1885,9 +2443,11 @@ void CliToolManagerService::OnProcessDied(const std::string &bundleName, pid_t d
         EventDispatcher::GetInstance().UnregisterTraceIds(sessionId);
     }
 
-    for (pid_t pid : activePids) {
-        ProcessManager::GetInstance().Killpg(pid);
+    for (pid_t processId : activeTargets) {
+        ProcessManager::GetInstance().Killpg(processId);
     }
+
+    PostDetachRequests(detachTaskIds, detachAttributionIds, detachUids);
 }
 
 void CliToolManagerService::RegisterAppStateObserver(const std::string &bundleName, pid_t callerPid)
@@ -1950,8 +2510,13 @@ std::shared_ptr<SessionRecord> CliToolManagerService::CreateSessionRecord(const 
     }
     record->sessionId = ToolUtil::GenerateCliSessionId(param.toolName, record);
     record->toolName = param.toolName;
+    record->subcommand = param.subcommand;
+    // Snapshot the cancel eligibility at creation (CC-001, dev-spec 6.2): later tool config
+    // changes must not affect existing sessions, so cooperative cancel only reads this field.
+    record->cancelable = SnapshotCancelable(param.toolName, param.subcommand);
     record->toolCallId = param.options.toolCallId;
     record->dmSessionId = param.options.dmSessionId;
+    record->taskId = param.options.taskId;
     record->timeoutMs = param.options.timeout * COEFFICIENT;
     record->SetState(SessionState::RUNNING);
     record->SetBackground(param.options.background);
@@ -1982,7 +2547,7 @@ int32_t CliToolManagerService::ClearSession(const std::string &sessionId)
         return ERR_CLI_SESSION_NOT_FOUND;
     }
     TAG_LOGI(AAFwkTag::CLI_TOOL, "ClearSession: sessionId=%{public}s, pid=%{public}d",
-        sessionId.c_str(), record->processId);
+        sessionId.c_str(), record->processId.load());
 
     if (record->sessionType == SessionType::SKILL) {
         // Skill sessions don't have a child process, mark as cancelling and clean up
@@ -2004,6 +2569,189 @@ int32_t CliToolManagerService::ClearSession(const std::string &sessionId)
         return ERR_NOT_KILL;
     }
     record->SetState(SessionState::CANCELLING);
+    return ERR_OK;
+}
+
+bool CliToolManagerService::SnapshotCancelable(const std::string &toolName,
+    const std::string &subcommand) const
+{
+    ToolInfo toolInfo;
+    if (CliToolDataManager::GetInstance().GetToolByName(toolName, toolInfo) != ERR_OK) {
+        TAG_LOGW(AAFwkTag::CLI_TOOL, "SnapshotCancelable: tool=%{public}s not found", toolName.c_str());
+        return false;
+    }
+    if (!subcommand.empty()) {
+        auto it = toolInfo.subcommands.find(subcommand);
+        if (it == toolInfo.subcommands.end()) {
+            // An unregistered subcommand has no declaration: false, no tool-level fallback.
+            return false;
+        }
+        // The subcommand's own declared value, independent of the tool-level flag.
+        return it->second.cancelable;
+    }
+    // No subcommand dimension: the tool-level declaration governs the session.
+    return toolInfo.cancelable;
+}
+
+bool CliToolManagerService::SnapshotShellCancelable(const std::string &cmd) const
+{
+    // execCmd (shell mode) sessions: resolve the command against the tool registry first.
+    // A registered CLI tool is governed by its own declaration (same model as execTool
+    // sessions, so a tool's cancelable value is honored no matter which exec path was
+    // taken); anything else (arbitrary shell command, unresolvable input) has no
+    // declaration to consult and returns true (best-effort cooperative cancel).
+    std::string toolName = ExecCmdParam::ExtractToolName(cmd);
+    // Tool-name dimension of the same whitespace normalization the subcommand side applies:
+    // a trailing line ending is stripped so "tool\n" resolves to the registered "tool".
+    // (ExecCmdToolMode rejects such names via its charset whitelist instead; here a failed
+    // resolution would silently widen cancel eligibility.)
+    TrimTrailingWhitespace(toolName);
+    if (toolName.empty()) {
+        return true;
+    }
+    ToolInfo toolInfo;
+    if (CliToolDataManager::GetInstance().GetToolByName(toolName, toolInfo) != ERR_OK) {
+        return true;
+    }
+    // Try the second token as a subcommand: a registered one contributes its own declared
+    // value; anything else (options, paths, arguments) leaves the subcommand dimension
+    // unknown, so the tool-level declaration is the best information available.
+    const std::string subcommand = ExtractSecondToken(cmd);
+    if (!subcommand.empty()) {
+        auto it = toolInfo.subcommands.find(subcommand);
+        if (it != toolInfo.subcommands.end()) {
+            return it->second.cancelable;
+        }
+    }
+    return toolInfo.cancelable;
+}
+
+int32_t CliToolManagerService::CheckCancelEligibility(const std::shared_ptr<SessionRecord> &record,
+    const std::string &sessionId, int32_t signal) const
+{
+    auto ownerRet = CheckCancelSessionOwner(record);
+    if (ownerRet != ERR_OK) {
+        return ownerRet;
+    }
+    if (record->GetState() != SessionState::RUNNING && record->GetState() != SessionState::SPAWNING) {
+        TAG_LOGE(AAFwkTag::CLI_TOOL,
+            "CancelSession failed: sessionId=%{public}s state=%{public}d is not cancellable",
+            sessionId.c_str(), static_cast<int32_t>(record->GetState()));
+        return ERR_CLI_SESSION_NOT_FOUND;
+    }
+    if (!record->IsCancelable()) {
+        TAG_LOGE(AAFwkTag::CLI_TOOL,
+            "CancelSession failed: sessionId=%{public}s tool=%{public}s does not support cancel",
+            sessionId.c_str(), record->toolName.c_str());
+        return ERR_CLI_NOT_SUPPORT_CANCEL;
+    }
+    if (signal != CANCEL_SIGNAL_SIGINT && signal != CANCEL_SIGNAL_SIGTERM) {
+        TAG_LOGE(AAFwkTag::CLI_TOOL, "CancelSession failed: invalid signal=%{public}d", signal);
+        return ERR_INVALID_PARAM;
+    }
+    // Snapshot semantics: the session may be torn down concurrently after GetSessionRecord,
+    // so re-confirm the pid right before signaling (same reason the reaper invalidates it
+    // under sessionsMutex_). No state/subscription change on any failure (INV-3).
+    if (record->processId <= 0) {
+        TAG_LOGE(AAFwkTag::CLI_TOOL, "CancelSession failed: invalid processId, sessionId=%{public}s",
+            sessionId.c_str());
+        return ERR_CLI_SEND_SIGNAL;
+    }
+    return ERR_OK;
+}
+
+pid_t CliToolManagerService::ResolveCommandPid(const std::shared_ptr<SessionRecord> &record,
+    const std::string &sessionId)
+{
+    // The signal goes to the real tool process only (direct delivery): the anchor-keyed
+    // process-group delivery is not reachable from the outer namespace on this deployment.
+    pid_t commandPid = record->commandPid.load(std::memory_order_relaxed);
+    if (commandPid > 0) {
+        // Pid-reuse guard: the tool process may have exited and been reaped while the
+        // session stays RUNNING (state is driven by the anchor), and a recycled pid would
+        // send the signal to an unrelated process. Re-verify with a fresh scan (same
+        // ppid-filtered live-child semantics) and prefer its result.
+        pid_t fresh = ProcScanner::FindCommandProcess(record->processId.load(std::memory_order_relaxed));
+        if (fresh != commandPid) {
+            commandPid = fresh;
+            record->commandPid.store(commandPid, std::memory_order_relaxed);
+        }
+    }
+    if (commandPid <= 0) {
+        // The attribution chain (and thus commandPid resolution) only starts when the caller
+        // passed a taskId; without one, resolve the tool process here with the same bounded
+        // polling the discovery chain uses: the sandbox forks the command child some delay
+        // after the anchor, so a single scan may run before the child even exists.
+        int32_t pollMs = std::max(commandDiscoveryPollMs_.load(std::memory_order_relaxed), 1);
+        int32_t timeoutMs = std::max(commandDiscoveryTimeoutMs_.load(std::memory_order_relaxed), 0);
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+        pid_t anchor = record->processId.load(std::memory_order_relaxed);
+        while (commandPid <= 0) {
+            commandPid = ProcScanner::FindCommandProcess(anchor);
+            if (commandPid > 0) {
+                break;
+            }
+            if (std::chrono::steady_clock::now() >= deadline) {
+                TAG_LOGW(AAFwkTag::CLI_TOOL,
+                    "Command process discovery timed out, sessionId=%{public}s processId:%{public}d",
+                    sessionId.c_str(), anchor);
+                break;
+            }
+            if (ProcScanner::CheckLiveness(anchor) == ProcLiveness::DEAD) {
+                TAG_LOGW(AAFwkTag::CLI_TOOL,
+                    "Command process discovery stopped: anchor exited, sessionId=%{public}s processId:%{public}d",
+                    sessionId.c_str(), anchor);
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(pollMs));
+        }
+        if (commandPid > 0) {
+            record->commandPid.store(commandPid, std::memory_order_relaxed);
+        }
+    }
+    if (commandPid <= 0) {
+        TAG_LOGE(AAFwkTag::CLI_TOOL,
+            "CancelSession failed: tool process not found, sessionId=%{public}s processId:%{public}d",
+            sessionId.c_str(), record->processId.load(std::memory_order_relaxed));
+    }
+    return commandPid;
+}
+
+int32_t CliToolManagerService::CancelSession(const std::string &sessionId, int32_t signal)
+{
+    InterfaceCallCounter counter(interfaceCalledCount_);
+    TAG_LOGI(AAFwkTag::CLI_TOOL, "CancelSession: sessionId=%{public}s, signal=%{public}d",
+        sessionId.c_str(), signal);
+    auto ret = PermissionUtil::CheckSystemAppAndPermission(PERMISSION_EXEC_CLI_TOOL);
+    if (ret != ERR_OK) {
+        return ret;
+    }
+    auto record = GetSessionRecord(sessionId);
+    if (record == nullptr) {
+        TAG_LOGE(AAFwkTag::CLI_TOOL, "CancelSession failed: sessionId=%{public}s not found", sessionId.c_str());
+        return ERR_CLI_SESSION_NOT_FOUND;
+    }
+    auto eligibility = CheckCancelEligibility(record, sessionId, signal);
+    if (eligibility != ERR_OK) {
+        return eligibility;
+    }
+    pid_t commandPid = ResolveCommandPid(record, sessionId);
+    if (commandPid <= 0) {
+        return ERR_CLI_SEND_SIGNAL;
+    }
+    int32_t sendRet = ProcessManager::GetInstance().SendSignalToProcess(commandPid, signal);
+    if (sendRet != ERR_OK) {
+        TAG_LOGE(AAFwkTag::CLI_TOOL,
+            "CancelSession failed to send signal: %{public}d commandPid:%{public}d processId:%{public}d",
+            signal, commandPid, record->processId.load(std::memory_order_relaxed));
+        return sendRet;
+    }
+    // Best-effort semantics (ADR-6): signal delivered; no CANCELLING state, no subscription
+    // cleanup, no wait for the tool to exit.
+    TAG_LOGI(AAFwkTag::CLI_TOOL,
+        "CancelSession: signal sent, sessionId=%{public}s, signal=%{public}d, "
+        "commandPid:%{public}d, processId:%{public}d",
+        sessionId.c_str(), signal, commandPid, record->processId.load(std::memory_order_relaxed));
     return ERR_OK;
 }
 
@@ -2113,7 +2861,8 @@ int32_t CliToolManagerService::SendMessage(const std::string &sessionId,
         return ERR_PERMISSION_DENIED;
     }
 
-    if (ioMonitor_ == nullptr) {
+    auto ioMonitor = GetIOMonitor();
+    if (ioMonitor == nullptr) {
         return ERR_CLI_SEND_MESSAGE;
     }
 
@@ -2136,7 +2885,7 @@ int32_t CliToolManagerService::SendMessage(const std::string &sessionId,
     if (!EventDispatcher::GetInstance().SetScheduler(callerPid, callerUid, scheduler)) {
         return ERR_NO_INIT;
     }
-    ioMonitor_->SendMessage(sessionId, inputText, eventId);
+    ioMonitor->SendMessage(sessionId, inputText, eventId);
     return ERR_OK;
 }
 
@@ -2248,7 +2997,9 @@ int32_t CliToolManagerService::SetupAndStartSkillSession(const ExecToolParam &pa
         return ERR_NO_INIT;
     }
     record->sessionType = SessionType::SKILL;
-    AddSessionRecord(record);
+    if (auto limitRet = TryAddSessionRecord(record); limitRet != ERR_OK) {
+        return limitRet;
+    }
     EventDispatcher::GetInstance().RegisterTraceIds(
         record->sessionId, record->toolCallId, record->dmSessionId);
 
@@ -2265,6 +3016,10 @@ int32_t CliToolManagerService::SetupAndStartSkillSession(const ExecToolParam &pa
     skillRequest.functionName = funcName;
     skillRequest.skillArgs = skillArgs;
     skillRequest.toolCallId = toolCallId;
+    // Stamped from the sanitized options; consumed by the AMS-side registration.
+    skillRequest.taskId = record->taskId;
+    // Forensic creator uid; the ownership anchor for the AMS-side registration.
+    skillRequest.callerUid = record->callerUid;
 
     TAG_LOGD(AAFwkTag::CLI_TOOL, "execSkill before ExecuteInAppSkillWithTokenId");
     int32_t ret = AAFwk::AbilityManagerClient::GetInstance()->ExecuteInAppSkillWithTokenId(
@@ -2274,6 +3029,9 @@ int32_t CliToolManagerService::SetupAndStartSkillSession(const ExecToolParam &pa
         RemoveSessionRecord(record->sessionId);
         return ret;
     }
+
+    // Attribution is AMS-owned (cold UIAbility attach / warm dispatch before ExecuteSkill);
+    // a climgr-side attach would double-register and can anchor the wrong pid.
 
     if (param.options.background) {
         HandleBackgroundSessionReply(record, eventId);

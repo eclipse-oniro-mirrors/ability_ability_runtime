@@ -34,8 +34,7 @@ void MultiAppUtils::GetRunningMultiAppIndex(const std::string &bundleName, int32
     }
     auto ret = IN_PROCESS_CALL(appMgr->GetRunningMultiAppInfoByBundleName(bundleName, runningMultiAppInfo));
     if (ret != ERR_OK) {
-        TAG_LOGW(AAFwkTag::ABILITYMGR, "getAppInfo failed, bundle:%{public}s",
-            bundleName.c_str());
+        TAG_LOGW(AAFwkTag::ABILITYMGR, "fail: %{public}s", bundleName.c_str());
     }
     for (auto &item : runningMultiAppInfo.runningAppClones) {
         if (item.uid == uid) {
@@ -67,7 +66,7 @@ bool MultiAppUtils::GetPreferredAppCloneIndex(const std::string &bundleName, int
         return false;
     }
 
-    if (appIndex != 0 && appIndex != AbilityRuntime::GlobalConstant::PC_TABLET_INDEX &&
+    if (preference.appIndex != 0 && preference.appIndex != AbilityRuntime::GlobalConstant::PC_TABLET_INDEX &&
         !AbilityRuntime::GlobalConstant::IsAppCloneIndex(preference.appIndex)) {
         TAG_LOGW(AAFwkTag::ABILITYMGR, "invalid default clone index:%{public}d", preference.appIndex);
         return false;

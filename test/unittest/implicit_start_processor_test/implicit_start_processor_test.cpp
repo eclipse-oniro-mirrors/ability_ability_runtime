@@ -25,10 +25,12 @@
 #include "hilog_tag_wrapper.h"
 #include "parameters.h"
 #include "mock_parameters.h"
+#include "mock_app_utils_status.h"
 #include "mock_bundle_mgr_helper_status.h"
 #include "mock_multi_app_utils_status.h"
 #include "permission_constants.h"
 #include "permission_verification.h"
+#include "ability_manager_service.h"
 #include "utils/start_ability_utils.h"
 
 using namespace OHOS;
@@ -68,6 +70,7 @@ void ImplicitStartProcessorTest::SetUp()
 {
     MockBundleMgrHelperStatus::Reset();
     MockMultiAppUtilsStatus::Reset();
+    MockAppUtilsStatus::Reset();
     OHOS::system::ResetParameters();
     StartAbilityUtils::CloneAppIndexesResult().clear();
 }
@@ -999,9 +1002,8 @@ HWTEST_F(ImplicitStartProcessorTest, FilterAbilityList_001, TestSize.Level1)
     auto processor = std::make_shared<ImplicitStartProcessor>();
     Want want;
     std::vector<AppExecFwk::AbilityInfo> abilityInfos;
-    std::vector<AppExecFwk::ExtensionAbilityInfo> extensionAbInfos;
     int32_t  userId = 100;
-    auto result = processor->FilterAbilityList(want, abilityInfos, extensionAbInfos, userId);
+    auto result = processor->FilterAbilityList(want, abilityInfos, userId);
     EXPECT_EQ(result, true);
 }
 
@@ -2050,12 +2052,23 @@ HWTEST_F(ImplicitStartProcessorTest, GenerateAbilityRequestByAction_DefaultOpen_
 }
 namespace {
 int32_t RunImplicitStartWithCandidates(const std::vector<AppExecFwk::AbilityInfo> &candidates,
-    uint32_t specifyTokenId)
+    uint32_t specifyTokenId,
+    const std::vector<AppExecFwk::AbilityInfo> &moreHapListCandidates = {})
 {
     MockBundleMgrHelperStatus::implicitQueryInfosRet_ = true;
     MockBundleMgrHelperStatus::queryAbilityInfos_ = candidates;
+    MockBundleMgrHelperStatus::implicitQueryCallCount_ = 0;
+    MockBundleMgrHelperStatus::queryMoreHapListEnabled_ = !moreHapListCandidates.empty();
+    MockBundleMgrHelperStatus::queryMoreHapListInfos_ = moreHapListCandidates;
+    // The permission family pins the PC selector layout: the "more apps" wildcard
+    // re-query and the second invisible-ability gate only run when the selector dialog
+    // is not in the default (phone) position.
+    MockAppUtilsStatus::isSelectorDialogDefaultPossion_ = false;
     PermissionVerification::verifyBackgroundCallPermissionRet_ = true;
     PermissionVerification::verifyCallingPermissionCount_ = 0;
+    AbilityManagerService::startAbilityInnerCount_ = 0;
+    AbilityManagerService::lastStartAbilityInnerBundleName_.clear();
+    AbilityManagerService::lastStartAbilityInnerAbilityName_.clear();
     auto processor = std::make_shared<ImplicitStartProcessor>();
     AbilityRequest request;
     request.want.SetAction("ohos.want.action.sendData");
@@ -2064,35 +2077,42 @@ int32_t RunImplicitStartWithCandidates(const std::vector<AppExecFwk::AbilityInfo
         AbilityWindowConfiguration::MULTI_WINDOW_DISPLAY_UNDEFINED, "", false);
 }
 
-void ExpectGateCalledWith(uint32_t specifyTokenId)
+void ExpectGateCalledWith(uint32_t specifyTokenId, int32_t expectedCount = 1)
 {
-    EXPECT_EQ(PermissionVerification::verifyCallingPermissionCount_, 1);
+    EXPECT_EQ(PermissionVerification::verifyCallingPermissionCount_, expectedCount);
     EXPECT_EQ(PermissionVerification::lastPermissionName_,
         PermissionConstants::PERMISSION_START_INVISIBLE_ABILITY);
     EXPECT_EQ(PermissionVerification::lastSpecifyTokenId_, specifyTokenId);
 }
 
-AppExecFwk::AbilityInfo MakeCandidateInfo(const std::string &bundleName, bool visible)
+AppExecFwk::AbilityInfo MakeCandidateInfo(const std::string &bundleName, bool visible, uint32_t accessTokenId = 0)
 {
     AppExecFwk::AbilityInfo info;
     info.bundleName = bundleName;
     info.name = "MainAbility";
     info.visible = visible;
+    info.applicationInfo.accessTokenId = accessTokenId;
     return info;
 }
 }
 
 /**
  * @tc.name: ImplicitStartAbility_Permission_001
- * @tc.desc: single invisible candidate without permission is rejected
+ * @tc.desc: single invisible candidate without permission is erased on the primary list and
+ *           on the PC "more apps" re-query, and the empty list falls through to the
+ *           no-candidate dialog path
  */
 HWTEST_F(ImplicitStartProcessorTest, ImplicitStartAbility_Permission_001, TestSize.Level1)
 {
     TAG_LOGI(AAFwkTag::TEST, "ImplicitStartAbility_Permission_001 start");
     PermissionVerification::verifyCallingPermissionRet_ = false;
     auto ret = RunImplicitStartWithCandidates({ MakeCandidateInfo("com.test.implicit", false) }, 1);
-    EXPECT_EQ(ret, CHECK_PERMISSION_FAILED);
-    ExpectGateCalledWith(1);
+    // The erased-to-empty list flows to the no-candidate dialog path, not a permission failure.
+    EXPECT_NE(ret, CHECK_PERMISSION_FAILED);
+    // The PC "more apps" re-query echoes the invisible candidate, so the gate filters both
+    // lists and the permission is verified once per list.
+    ExpectGateCalledWith(1, 2);
+    EXPECT_EQ(AbilityManagerService::startAbilityInnerCount_, 0);
     TAG_LOGI(AAFwkTag::TEST, "ImplicitStartAbility_Permission_001 end");
 }
 
@@ -2119,8 +2139,8 @@ HWTEST_F(ImplicitStartProcessorTest, ImplicitStartAbility_Permission_003, TestSi
     TAG_LOGI(AAFwkTag::TEST, "ImplicitStartAbility_Permission_003 start");
     PermissionVerification::verifyCallingPermissionRet_ = false;
     auto ret = RunImplicitStartWithCandidates({ MakeCandidateInfo("com.test.implicit", true) }, 1);
-    // Visible candidate short-circuits the gate before the permission call.
-    EXPECT_EQ(PermissionVerification::verifyCallingPermissionCount_, 0);
+    // Permission is verified once up front; a visible candidate is never erased.
+    EXPECT_EQ(PermissionVerification::verifyCallingPermissionCount_, 1);
     EXPECT_NE(ret, CHECK_PERMISSION_FAILED);
     TAG_LOGI(AAFwkTag::TEST, "ImplicitStartAbility_Permission_003 end");
 }
@@ -2142,7 +2162,9 @@ HWTEST_F(ImplicitStartProcessorTest, ImplicitStartAbility_Permission_004, TestSi
 
 /**
  * @tc.name: ImplicitStartAbility_Permission_005
- * @tc.desc: multiple candidates skip the invisible-ability permission check (selector dialog)
+ * @tc.desc: all invisible candidates without permission are erased on the primary list and
+ *           on the PC "more apps" re-query, and the empty list falls through to the
+ *           no-candidate dialog path
  */
 HWTEST_F(ImplicitStartProcessorTest, ImplicitStartAbility_Permission_005, TestSize.Level1)
 {
@@ -2150,10 +2172,161 @@ HWTEST_F(ImplicitStartProcessorTest, ImplicitStartAbility_Permission_005, TestSi
     PermissionVerification::verifyCallingPermissionRet_ = false;
     auto ret = RunImplicitStartWithCandidates(
         { MakeCandidateInfo("com.test.implicit", false), MakeCandidateInfo("com.test.other", false) }, 1);
-    // Multiple candidates short-circuit the gate before the permission call.
+    // The erased-to-empty list flows to the no-candidate dialog path, not a permission failure.
+    EXPECT_NE(ret, CHECK_PERMISSION_FAILED);
+    // The PC "more apps" re-query echoes both invisible candidates, so the gate filters both
+    // lists; the permission is verified once per list regardless of candidate count.
+    ExpectGateCalledWith(1, 2);
+    EXPECT_EQ(AbilityManagerService::startAbilityInnerCount_, 0);
+    TAG_LOGI(AAFwkTag::TEST, "ImplicitStartAbility_Permission_005 end");
+}
+
+/**
+ * @tc.name: ImplicitStartAbility_Permission_006
+ * @tc.desc: invisible candidates are erased while visible candidates remain startable
+ */
+HWTEST_F(ImplicitStartProcessorTest, ImplicitStartAbility_Permission_006, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "ImplicitStartAbility_Permission_006 start");
+    PermissionVerification::verifyCallingPermissionRet_ = false;
+    auto ret = RunImplicitStartWithCandidates(
+        { MakeCandidateInfo("com.test.implicit", false), MakeCandidateInfo("com.test.other", true) }, 1);
+    ExpectGateCalledWith(1);
+    EXPECT_NE(ret, CHECK_PERMISSION_FAILED);
+    // The surviving visible candidate is the one finally started.
+    EXPECT_EQ(AbilityManagerService::startAbilityInnerCount_, 1);
+    EXPECT_EQ(AbilityManagerService::lastStartAbilityInnerBundleName_, "com.test.other");
+    EXPECT_EQ(AbilityManagerService::lastStartAbilityInnerAbilityName_, "MainAbility");
+    TAG_LOGI(AAFwkTag::TEST, "ImplicitStartAbility_Permission_006 end");
+}
+
+/**
+ * @tc.name: ImplicitStartAbility_Permission_007
+ * @tc.desc: empty candidate list with specifyTokenId skips the gate instead of being rejected
+ */
+HWTEST_F(ImplicitStartProcessorTest, ImplicitStartAbility_Permission_007, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "ImplicitStartAbility_Permission_007 start");
+    PermissionVerification::verifyCallingPermissionRet_ = false;
+    auto ret = RunImplicitStartWithCandidates({}, 1);
+    // Guards the !dialogAppInfos.empty() design: a legitimately empty candidate list flows to
+    // the no-candidate dialog path, never a permission failure, and never triggers the gate.
     EXPECT_EQ(PermissionVerification::verifyCallingPermissionCount_, 0);
     EXPECT_NE(ret, CHECK_PERMISSION_FAILED);
-    TAG_LOGI(AAFwkTag::TEST, "ImplicitStartAbility_Permission_005 end");
+    EXPECT_EQ(AbilityManagerService::startAbilityInnerCount_, 0);
+    TAG_LOGI(AAFwkTag::TEST, "ImplicitStartAbility_Permission_007 end");
+}
+
+/**
+ * @tc.name: ImplicitStartAbility_Permission_008
+ * @tc.desc: multiple invisible candidates with permission are all kept startable
+ */
+HWTEST_F(ImplicitStartProcessorTest, ImplicitStartAbility_Permission_008, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "ImplicitStartAbility_Permission_008 start");
+    PermissionVerification::verifyCallingPermissionRet_ = true;
+    auto ret = RunImplicitStartWithCandidates(
+        { MakeCandidateInfo("com.test.implicit", false), MakeCandidateInfo("com.test.other", false) }, 1);
+    // Permission granted (verified once): no candidate is erased, so the start is not rejected.
+    EXPECT_EQ(PermissionVerification::verifyCallingPermissionCount_, 1);
+    EXPECT_EQ(PermissionVerification::lastPermissionName_,
+        PermissionConstants::PERMISSION_START_INVISIBLE_ABILITY);
+    EXPECT_EQ(PermissionVerification::lastSpecifyTokenId_, 1);
+    EXPECT_NE(ret, CHECK_PERMISSION_FAILED);
+    TAG_LOGI(AAFwkTag::TEST, "ImplicitStartAbility_Permission_008 end");
+}
+
+/**
+ * @tc.name: ImplicitStartAbility_Permission_009
+ * @tc.desc: on PC, a visible candidate from the "more apps" re-query survives the
+ *           invisible-ability gate and the list reaches the PC selector
+ */
+HWTEST_F(ImplicitStartProcessorTest, ImplicitStartAbility_Permission_009, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "ImplicitStartAbility_Permission_009 start");
+    PermissionVerification::verifyCallingPermissionRet_ = false;
+    auto ret = RunImplicitStartWithCandidates({ MakeCandidateInfo("com.test.implicit", false) }, 1,
+        { MakeCandidateInfo("com.test.visible", true) });
+    // The invisible primary candidate is erased; the visible "more apps" candidate survives
+    // the gate, so the non-empty list reaches the PC selector start instead of the tips dialog.
+    EXPECT_EQ(ret, ERR_OK);
+    ExpectGateCalledWith(1, 2);
+    EXPECT_EQ(AbilityManagerService::startAbilityInnerCount_, 0);
+    TAG_LOGI(AAFwkTag::TEST, "ImplicitStartAbility_Permission_009 end");
+}
+
+/**
+ * @tc.name: ImplicitStartAbility_Permission_010
+ * @tc.desc: on PC, a caller holding the permission keeps invisible "more apps" candidates
+ */
+HWTEST_F(ImplicitStartProcessorTest, ImplicitStartAbility_Permission_010, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "ImplicitStartAbility_Permission_010 start");
+    PermissionVerification::verifyCallingPermissionRet_ = true;
+    auto ret = RunImplicitStartWithCandidates({}, 1, { MakeCandidateInfo("com.test.implicit", false) });
+    // The empty primary list reaches the "more apps" re-query; the permission is granted, so
+    // the invisible candidate is kept and the PC selector start proceeds.
+    EXPECT_EQ(ret, ERR_OK);
+    ExpectGateCalledWith(1);
+    EXPECT_EQ(AbilityManagerService::startAbilityInnerCount_, 0);
+    TAG_LOGI(AAFwkTag::TEST, "ImplicitStartAbility_Permission_010 end");
+}
+
+/**
+ * @tc.name: ImplicitStartAbility_Permission_011
+ * @tc.desc: on PC, a start without specifyTokenId skips the invisible-ability gate on both
+ *           the primary list and the "more apps" re-query (baseline: the selector may show
+ *           invisible apps; the final start is still guarded by the caller permission check)
+ */
+HWTEST_F(ImplicitStartProcessorTest, ImplicitStartAbility_Permission_011, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "ImplicitStartAbility_Permission_011 start");
+    PermissionVerification::verifyCallingPermissionRet_ = false;
+    auto ret = RunImplicitStartWithCandidates({}, 0, { MakeCandidateInfo("com.test.implicit", false) });
+    // No specifyTokenId: both gates are skipped, no permission verification happens, and the
+    // invisible "more apps" candidate is shown in the PC selector (documented baseline).
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(PermissionVerification::verifyCallingPermissionCount_, 0);
+    EXPECT_EQ(AbilityManagerService::startAbilityInnerCount_, 0);
+    TAG_LOGI(AAFwkTag::TEST, "ImplicitStartAbility_Permission_011 end");
+}
+
+/**
+ * @tc.name: ImplicitStartAbility_Permission_012
+ * @tc.desc: an invisible candidate of the proxied app itself is exempt from erasure
+ */
+HWTEST_F(ImplicitStartProcessorTest, ImplicitStartAbility_Permission_012, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "ImplicitStartAbility_Permission_012 start");
+    PermissionVerification::verifyCallingPermissionRet_ = false;
+    auto ret = RunImplicitStartWithCandidates({
+        MakeCandidateInfo("com.test.implicit", false),
+        MakeCandidateInfo("com.test.self", false, 1)
+    }, 1);
+    // The candidate whose accessTokenId equals specifyTokenId mirrors the downstream
+    // JudgeStartInvisibleAbility same-token exemption: it is kept and finally started.
+    EXPECT_NE(ret, CHECK_PERMISSION_FAILED);
+    ExpectGateCalledWith(1);
+    EXPECT_EQ(AbilityManagerService::startAbilityInnerCount_, 1);
+    EXPECT_EQ(AbilityManagerService::lastStartAbilityInnerBundleName_, "com.test.self");
+    TAG_LOGI(AAFwkTag::TEST, "ImplicitStartAbility_Permission_012 end");
+}
+
+/**
+ * @tc.name: ImplicitStartAbility_Permission_013
+ * @tc.desc: a different accessTokenId (e.g. another clone instance) is not exempt
+ */
+HWTEST_F(ImplicitStartProcessorTest, ImplicitStartAbility_Permission_013, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "ImplicitStartAbility_Permission_013 start");
+    PermissionVerification::verifyCallingPermissionRet_ = false;
+    auto ret = RunImplicitStartWithCandidates({ MakeCandidateInfo("com.test.clone", false, 2) }, 1);
+    // Only exact token equality is exempt: a same-bundle/different-token candidate is still
+    // erased on both the primary list and the PC "more apps" re-query.
+    EXPECT_NE(ret, CHECK_PERMISSION_FAILED);
+    ExpectGateCalledWith(1, 2);
+    EXPECT_EQ(AbilityManagerService::startAbilityInnerCount_, 0);
+    TAG_LOGI(AAFwkTag::TEST, "ImplicitStartAbility_Permission_013 end");
 }
 }  // namespace AAFwk
 }  // namespace OHOS

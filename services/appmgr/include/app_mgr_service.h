@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021-2025 Huawei Device Co., Ltd.
+ * Copyright (c) 2021-2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -17,6 +17,8 @@
 #define OHOS_ABILITY_RUNTIME_APP_MGR_SERVICE_H
 
 #include <list>
+#include <functional>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -88,7 +90,7 @@ public:
         AppExecFwk::PreloadMode preloadMode, int32_t appIndex) override;
 
     virtual int32_t MakeImage(const AAFwk::Want &want, int32_t userId,
-        AppExecFwk::PreloadMode preloadMode, int32_t appIndex = -1,
+        AppExecFwk::PreloadMode preloadMode, int32_t appIndex = 0,
         sptr<IImageErrorHandler> errorHandler = nullptr) override;
 
     virtual int32_t DestroyImage(uint64_t checkpointId, sptr<IImageErrorHandler> errorHandler = nullptr) override;
@@ -419,12 +421,11 @@ public:
     int Dump(int fd, const std::vector<std::u16string>& args) override;
 
     /**
-     * @brief Starts a task with the specified task id and priority.
+     * @brief Starts a task with the specified task id.
      * @param taskId Indicates the attribution key of the task.
-     * @param priority Indicates the task priority.
      * @return Returns ERR_OK on success; others on failure.
      */
-    int32_t StartTask(const std::string &taskId, int32_t priority) override;
+    int32_t StartTask(const std::string &taskId) override;
 
     /**
      * @brief Finishes the task with the specified task id.
@@ -432,6 +433,58 @@ public:
      * @return Returns ERR_OK on success; others on failure.
      */
     int32_t FinishTask(const std::string &taskId) override;
+
+    /*
+     * @brief Attributes the target Agent process into the task after a successful
+     *        A2A connect. Best-effort: failures are logged and do NOT fail the
+     *        connect result.
+     * @param taskId Indicates the task id claimed in Want.parameters[ohos.aafwk.param.agent.taskId].
+     * @param callerTokenId Indicates the app's token id captured at the convergence.
+     * @param targetPid Indicates the target Agent process pid (resolved post-connect).
+     * @param attributionId Indicates the server-assigned attribution handle for later
+     *        unregister; 0 on failure.
+     * @return Returns ERR_OK on success; others on failure.
+     */
+    int32_t AttributeTaskForA2A(const std::string &taskId, uint32_t callerTokenId,
+        pid_t targetPid, int64_t &attributionId) override;
+
+    /**
+     * @brief Unregisters the A2A attribution previously created by AttributeTaskForA2A.
+     *        Only the Foundation process may call this.
+     * @param taskId Indicates the task id.
+     * @param attributionId Indicates the attribution handle returned by AttributeTaskForA2A.
+     * @return Returns ERR_OK on success; others on failure.
+     */
+    int32_t UnregisterTaskForA2A(const std::string &taskId, int64_t attributionId) override;
+
+    /**
+     * @brief Attributes a process into the task owned by the caller and hands back
+     *        the server-assigned attribution id used for later unregistration. Only
+     *        the climgr process (aimgr uid) may call this.
+     * @param taskId Indicates the attribution key of the task.
+     * @param pid Indicates the pid of the managed process to attribute.
+     * @param tool Indicates the tool type of the attribution (AttributionTool value).
+     * @param callerUid Indicates the forensic uid of the original task creator; a
+     *        negative value skips the ownership check.
+     * @param attributionId Outputs the server-assigned attribution id (AttributionId)
+     *        on success, or 0 on any failure.
+     * @return Returns ERR_OK on success; others on failure.
+     */
+    int32_t RegisterManagedProcess(const std::string &taskId, int32_t pid, int32_t tool,
+        int32_t callerUid, int64_t &attributionId) override;
+
+    /**
+     * @brief Removes the attribution record with the given id from the task owned by
+     *        the caller (idempotent). Only the climgr process (aimgr uid) may call this.
+     * @param taskId Indicates the attribution key of the task.
+     * @param attributionId Indicates the id returned by RegisterManagedProcess
+     *        (AttributionId).
+     * @param callerUid Indicates the forensic uid of the original task creator; a
+     *        negative value skips the ownership check.
+     * @return Returns ERR_OK on success; others on failure.
+     */
+    int32_t UnregisterManagedProcess(const std::string &taskId, int64_t attributionId,
+        int32_t callerUid) override;
 
     /**
      * @brief called when the abilityStage's onAcceptWant lifecycle completed.
@@ -546,7 +599,7 @@ public:
      * @return Returns ERR_OK on success, others on failure.
      */
     virtual int32_t UpdateConfigurationByBundleName(const Configuration &config, const std::string &name,
-        int32_t appIndex = -1) override;
+        int32_t appIndex = 0) override;
 
     /**
      * @brief register a configuration observer which will receive notifies when updated.
@@ -750,7 +803,7 @@ public:
      *
      * @return Is the status change completed.
      */
-    virtual int32_t ChangeAppGcState(pid_t pid, int32_t state, uint64_t tid = 0) override;
+    virtual int32_t ChangeAppGcState(pid_t pid, int32_t state, uint64_t tid = 0, bool ipcPrioTrans = false) override;
 
     /**
      * Register appRunning status listener.
@@ -781,6 +834,11 @@ public:
      * @return Returns ERR_OK on success, others on failure.
      */
     int32_t UnregisterAppForegroundStateObserver(const sptr<IAppForegroundStateObserver> &observer) override;
+
+    int32_t RegisterProcessLifecycleObserver(const sptr<IProcessLifecycleObserver> &observer) override;
+    int32_t UnregisterProcessLifecycleObserver(const sptr<IProcessLifecycleObserver> &observer) override;
+    int32_t RegisterFocusedApplicationObserver(const sptr<IFocusedApplicationObserver> &observer) override;
+    int32_t UnregisterFocusedApplicationObserver(const sptr<IFocusedApplicationObserver> &observer) override;
 
 #ifdef SUPPORT_CHILD_PROCESS
     /**
@@ -827,6 +885,22 @@ public:
      * @return Returns ERR_OK on success, others on failure.
      */
     int32_t UnregisterRenderStateObserver(const sptr<IRenderStateObserver> &observer) override;
+
+    /**
+     * @brief register a child process state observer to receive change.
+     * @param observer the child process state observer to receive notify.
+     *
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    int32_t RegisterChildProcessStateObserver(const sptr<IChildProcessStateObserver> &observer) override;
+
+    /**
+     * @brief unregister a child process state observer registered before.
+     * @param observer the child process state observer registered before.
+     *
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    int32_t UnregisterChildProcessStateObserver(const sptr<IChildProcessStateObserver> &observer) override;
 
     /**
      * @brief update a render process state.
@@ -1060,7 +1134,18 @@ public:
      */
     virtual int32_t GetAllAbilityInfos(const int32_t pid, std::vector<AppExecFwk::AbilityStateData> &infos) override;
 
+    /**
+     * Notify the state change of a child process.
+     *
+     * @param pid The pid of the child process whose state has changed.
+     * @param state The new state of the child process.
+     * @return ERR_OK on success, server error code otherwise;
+     *         ERROR_SERVICE_NOT_CONNECTED when the service is unavailable.
+     */
+    int32_t NotifyChildProcessState(int32_t pid, int32_t state) override;
+
 private:
+    int32_t ScheduleLaunchServicesAfterIAMReady();
     /**
      * Init, Initialize application services.
      *
@@ -1140,6 +1225,7 @@ private:
     int Dump(const std::vector<std::u16string>& args, std::string& result);
     int ShowHelp(const std::vector<std::u16string>& args, std::string& result);
     int DumpTask(const std::vector<std::u16string>& args, std::string& result);
+    int DumpTaskHook(const std::string &subCmd, const std::vector<std::u16string>& args, std::string& result);
     int DumpIpc(const std::vector<std::u16string>& args, std::string& result);
     int DumpIpcAllStart(std::string& result);
     int DumpIpcAllStop(std::string& result);
@@ -1208,6 +1294,15 @@ private:
     bool IsFinalAppProcess() override;
 
     /**
+     * Query whether the current process is doing snapshot initialization.
+     *
+     * @return Returns true if the current process is doing snapshot initialization,
+     *         false otherwise (completed, failed, not a template process,
+     *         or service unavailable).
+     */
+    bool IsHyperSnapInitializing() override;
+
+    /**
      * Get pids of processes which belong to specific bundle name and support process cache feature.
      *
      * @param bundleName bundle name.
@@ -1235,6 +1330,21 @@ private:
 
     void CancelDelayedExitTask(int32_t pid) override;
 
+    int32_t RegisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor) override;
+    int32_t UnregisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor) override;
+    int32_t StartDaemon(const AAFwk::LaunchServiceDescriptor &descriptor) override;
+    int32_t StopDaemon(const AAFwk::LaunchServiceDescriptor &descriptor) override;
+    int32_t GetLaunchServiceInformation(const AbilityRuntime::LaunchServiceDescriptor &descriptor,
+        AbilityRuntime::LaunchServiceInformation &information) override;
+    int32_t GetAllRegisteredInformation(
+        int32_t userId, std::vector<AbilityRuntime::LaunchServiceInformation> &informations) override;
+    int32_t SetLaunchServicesEnabled(const std::string &bundleName, int32_t userId, int32_t appIndex,
+        const std::vector<uint8_t> &token, bool enable,
+        const sptr<AbilityRuntime::ILaunchServiceOperationCallback> &callback) override;
+
+    int32_t RegisterLaunchServiceObserver(const sptr<AbilityRuntime::ILaunchServiceObserver> &observer) override;
+    int32_t UnregisterLaunchServiceObserver(const sptr<AbilityRuntime::ILaunchServiceObserver> &observer) override;
+
     enum DumpIpcKey {
         KEY_DUMP_IPC_START = 0,
         KEY_DUMP_IPC_STOP,
@@ -1242,6 +1352,8 @@ private:
     };
 
 private:
+    int32_t RunLaunchServiceTask(const std::function<int32_t(const std::shared_ptr<AppMgrServiceInner> &)> &task);
+
     int DumpIpcAllInner(const AppMgrService::DumpIpcKey key, std::string& result);
     int DumpIpcWithPidInner(const AppMgrService::DumpIpcKey key,
         const std::string& optionPid, std::string& result);
@@ -1254,6 +1366,8 @@ private:
     AppMgrServiceState appMgrServiceState_;
     std::shared_ptr<AppMgrServiceInner> appMgrServiceInner_;
     std::shared_ptr<AAFwk::TaskHandlerWrap> taskHandler_;
+    std::mutex launchServiceTaskMutex_;
+    std::shared_ptr<AAFwk::TaskHandlerWrap> launchServiceTaskHandler_;
     std::shared_ptr<AMSEventHandler> eventHandler_;
     sptr<ISystemAbilityManager> systemAbilityMgr_;
     sptr<IAmsMgr> amsMgrScheduler_;

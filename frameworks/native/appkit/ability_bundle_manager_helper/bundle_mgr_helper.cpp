@@ -23,6 +23,7 @@
 #include "system_ability_definition.h"
 #include "app_utils.h"
 #include "record_cost_time_util.h"
+#include "in_process_call_wrapper.h"
 
 namespace OHOS {
 using AAFwk::RecordCostTimeUtil;
@@ -142,7 +143,7 @@ ErrCode BundleMgrHelper::GetSandboxBundleInfo(
 {
     TAG_LOGD(AAFwkTag::BUNDLEMGRHELPER, "called");
     if (bundleName.empty() || appIndex <= AbilityRuntime::GlobalConstant::MAX_APP_CLONE_INDEX) {
-        TAG_LOGE(AAFwkTag::BUNDLEMGRHELPER, "invalid params");
+        TAG_LOGE(AAFwkTag::BUNDLEMGRHELPER, "invalid");
         return ERR_APPEXECFWK_SANDBOX_INSTALL_PARAM_ERROR;
     }
     auto bundleMgr = Connect();
@@ -696,7 +697,7 @@ bool BundleMgrHelper::GetApplicationInfo(
 bool BundleMgrHelper::GetApplicationInfoWithAppIndex(
     const std::string &appName, int32_t appIndex, int32_t userId, ApplicationInfo &appInfo)
 {
-    TAG_LOGI(AAFwkTag::BUNDLEMGRHELPER, "appName: %{public}s, appIndex: %{public}d", appName.c_str(), appIndex);
+    TAG_LOGI(AAFwkTag::BUNDLEMGRHELPER, "app:%{public}s,i:%{public}d", appName.c_str(), appIndex);
     if (appIndex < 0) {
         TAG_LOGE(AAFwkTag::BUNDLEMGRHELPER, "Invalid appIndex");
         return false;
@@ -710,11 +711,12 @@ bool BundleMgrHelper::GetApplicationInfoWithAppIndex(
     RecordCostTimeUtil timeRecord("GetApplicationInfoWithAppIndex");
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
     BundleInfo bundleInfo;
-    if (appIndex == 0 || appIndex == AbilityRuntime::GlobalConstant::PC_TABLET_INDEX) {
+    if (appIndex == 0) {
         if (bundleMgr->GetApplicationInfo(appName, AppExecFwk::BundleFlag::GET_BUNDLE_DEFAULT, userId, appInfo)) {
             return true;
         }
     } else if (AbilityRuntime::GlobalConstant::IsAppCloneIndex(appIndex) ||
+               appIndex == AbilityRuntime::GlobalConstant::PC_TABLET_INDEX ||
                AbilityRuntime::GlobalConstant::IsSandboxCloneIndex(appIndex)) {
         if (bundleMgr->GetCloneBundleInfo(appName,
             static_cast<int32_t>(GetBundleInfoFlag::GET_BUNDLE_INFO_WITH_APPLICATION),
@@ -770,7 +772,7 @@ bool BundleMgrHelper::QueryExtensionAbilityInfoByUriOptimal(
     TAG_LOGD(AAFwkTag::BUNDLEMGRHELPER, "called");
     auto bundleMgr = Connect();
     if (bundleMgr == nullptr) {
-        TAG_LOGE(AAFwkTag::BUNDLEMGRHELPER, "null bundleMgr");
+        TAG_LOGE(AAFwkTag::BUNDLEMGRHELPER, "null bMgr");
         return false;
     }
 
@@ -895,6 +897,20 @@ bool BundleMgrHelper::QueryDataGroupInfos(
     return bundleMgr->QueryDataGroupInfos(bundleName, userId, infos);
 }
 
+ErrCode BundleMgrHelper::QueryIpcGroupInfos(
+    const std::string &bundleName, int32_t userId, std::vector<IpcGroupInfo> &infos)
+{
+    TAG_LOGD(AAFwkTag::BUNDLEMGRHELPER, "called");
+    auto bundleMgr = Connect();
+    if (bundleMgr == nullptr) {
+        TAG_LOGE(AAFwkTag::BUNDLEMGRHELPER, "null bundleMgr");
+        return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
+    }
+
+    HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    return bundleMgr->QueryIpcGroupInfos(bundleName, userId, infos);
+}
+
 bool BundleMgrHelper::RegisterBundleEventCallback(const sptr<IBundleEventCallback> &bundleEventCallback)
 {
     TAG_LOGD(AAFwkTag::BUNDLEMGRHELPER, "called");
@@ -950,6 +966,48 @@ ErrCode BundleMgrHelper::GetUidByBundleName(const std::string &bundleName, int32
 
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
     return bundleMgr->GetUidByBundleName(bundleName, userId, appCloneIndex);
+}
+
+ErrCode BundleMgrHelper::GetAppProvisionInfo(
+    const std::string &bundleName, int32_t userId, AppProvisionInfo &appProvisionInfo)
+{
+    TAG_LOGD(AAFwkTag::BUNDLEMGRHELPER, "called");
+    auto bundleMgr = Connect();
+    if (bundleMgr == nullptr) {
+        TAG_LOGE(AAFwkTag::BUNDLEMGRHELPER, "null bundleMgr");
+        return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
+    }
+
+    HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    return bundleMgr->GetAppProvisionInfo(bundleName, userId, appProvisionInfo);
+}
+
+ErrCode BundleMgrHelper::GetLaunchServices(
+    const std::string &bundleName, const std::string &moduleName, int32_t userId, LaunchServicesResult &result)
+{
+    TAG_LOGD(AAFwkTag::BUNDLEMGRHELPER, "called");
+    auto bundleMgr = Connect();
+    if (bundleMgr == nullptr) {
+        TAG_LOGE(AAFwkTag::BUNDLEMGRHELPER, "null bundleMgr");
+        return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
+    }
+
+    HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    return bundleMgr->GetLaunchServices(bundleName, moduleName, userId, result);
+}
+
+ErrCode BundleMgrHelper::IsApplicationDisableForbidden(const std::string &bundleName, int32_t userId,
+    int32_t appIndex, bool &forbidden)
+{
+    TAG_LOGD(AAFwkTag::BUNDLEMGRHELPER, "called");
+    auto bundleMgr = Connect();
+    if (bundleMgr == nullptr) {
+        TAG_LOGE(AAFwkTag::BUNDLEMGRHELPER, "null bundleMgr");
+        return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
+    }
+
+    HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    return bundleMgr->IsApplicationDisableForbidden(bundleName, userId, appIndex, forbidden);
 }
 
 ErrCode BundleMgrHelper::QueryExtensionAbilityInfosOnlyWithTypeName(const std::string &extensionTypeName,
@@ -1109,11 +1167,11 @@ ErrCode BundleMgrHelper::GetDualModeBundleInfo(const std::string &bundleName, in
     }
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
     DualModeBundleInfo preference;
-    auto ret = bundleMgr->GetDualModeBundleInfo(bundleName, userId, preference);
+    auto ret = IN_PROCESS_CALL(bundleMgr->GetDualModeBundleInfo(bundleName, userId, preference));
     if (ret == ERR_OK) {
         appIndex = preference.appIndex;
     } else {
-        TAG_LOGE(AAFwkTag::BUNDLEMGRHELPER, "GetDualModeBundleInfo ERROR");
+        TAG_LOGE(AAFwkTag::BUNDLEMGRHELPER, "GDMBI ERROR");
         appIndex = 0;
     }
     return ret;

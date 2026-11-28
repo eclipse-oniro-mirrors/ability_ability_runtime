@@ -15,6 +15,7 @@
 
 #include "js_function_manager_utils.h"
 
+#include "ability_context.h"
 #include "exec_options.h"
 #include "function_info.h"
 #include "hilog_tag_wrapper.h"
@@ -101,6 +102,37 @@ inline bool UnwrapOptionalTraceId(napi_env env, napi_value options, const char* 
     }
     out = std::move(traceId);
     return true;
+}
+
+// Classification of the JS options value before field parsing.
+enum class OptionsKind {
+    ABSENT,   // nullptr / undefined / null: nothing to parse
+    OBJECT,   // an object: parse the optional trace identifiers
+    INVALID,  // non-object value or typeof failure: reported via msg
+};
+
+// Helper: classify the options parameter. Sets msg and logs on a non-object
+// value or a typeof failure (INVALID).
+inline OptionsKind GetOptionsKind(napi_env env, napi_value options, std::string& msg)
+{
+    if (options == nullptr) {
+        return OptionsKind::ABSENT;
+    }
+    napi_valuetype optionsType = napi_undefined;
+    if (napi_typeof(env, options, &optionsType) != napi_ok) {
+        msg = "Parameter error. Failed to parse the option.";
+        TAG_LOGE(AAFwkTag::CLI_TOOL, "%{public}s", msg.c_str());
+        return OptionsKind::INVALID;
+    }
+    if (optionsType == napi_undefined || optionsType == napi_null) {
+        return OptionsKind::ABSENT;
+    }
+    if (optionsType != napi_object) {
+        msg = "Parameter error. The type of \"option\" must be object.";
+        TAG_LOGE(AAFwkTag::CLI_TOOL, "%{public}s", msg.c_str());
+        return OptionsKind::INVALID;
+    }
+    return OptionsKind::OBJECT;
 }
 } // namespace
 
@@ -200,11 +232,13 @@ napi_value CreateJsInvokeFunctionParam(napi_env env, const InvokeFunctionParam &
     napi_set_named_property(env, jsObj, "args", AppExecFwk::WrapWantParams(env, param.args));
     // Matches FunctionHook.d.ts InvokeFunctionParam {invokeOptions?: InvokeOptions}; the ids
     // are read-only for the hook (not parsed back from the hook result).
-    if (!param.invokeOptions.toolCallId.empty() || !param.invokeOptions.dmSessionId.empty()) {
+    if (!param.invokeOptions.toolCallId.empty() || !param.invokeOptions.dmSessionId.empty() ||
+        !param.invokeOptions.taskId.empty()) {
         napi_value jsOptions = nullptr;
         napi_create_object(env, &jsOptions);
         SetOptionalStringProperty(env, jsOptions, "toolCallId", param.invokeOptions.toolCallId);
         SetOptionalStringProperty(env, jsOptions, "dmSessionId", param.invokeOptions.dmSessionId);
+        SetOptionalStringProperty(env, jsOptions, "taskId", param.invokeOptions.taskId);
         napi_set_named_property(env, jsObj, "invokeOptions", jsOptions);
     }
     return jsObj;
@@ -234,29 +268,53 @@ void UnwrapInvokeFunctionParam(napi_env env, napi_value jsObj, InvokeFunctionPar
     }
 }
 
-bool UnwrapInvokeOptions(napi_env env, napi_value options,
-    std::string& toolCallId, std::string& dmSessionId, std::string& msg)
+sptr<IRemoteObject> GetCallerTokenFromOptionsContext(napi_env env, napi_value contextValue)
 {
-    if (options == nullptr) {
-        return true;
+    if (contextValue == nullptr) {
+        return nullptr;
     }
-    napi_valuetype optionsType = napi_undefined;
-    napi_status status = napi_typeof(env, options, &optionsType);
-    if (status != napi_ok) {
-        msg = "Parameter error. Failed to parse the option.";
-        TAG_LOGE(AAFwkTag::CLI_TOOL, "%{public}s", msg.c_str());
-        return false;
+    void *wrapped = nullptr;
+    if (napi_unwrap(env, contextValue, &wrapped) != napi_ok || wrapped == nullptr) {
+        TAG_LOGW(AAFwkTag::CLI_TOOL, "context is not a napi-bound ability context");
+        return nullptr;
     }
-    if (optionsType == napi_undefined || optionsType == napi_null) {
-        return true;  // options absent: no identifiers to parse
+    auto weakAbilityContext = static_cast<std::weak_ptr<AbilityContext> *>(wrapped);
+    auto abilityContext = (weakAbilityContext != nullptr) ? weakAbilityContext->lock() : nullptr;
+    if (abilityContext == nullptr) {
+        TAG_LOGW(AAFwkTag::CLI_TOOL, "lock ability context failed");
+        return nullptr;
     }
-    if (optionsType != napi_object) {
-        msg = "Parameter error. The type of \"option\" must be object.";
-        TAG_LOGE(AAFwkTag::CLI_TOOL, "%{public}s", msg.c_str());
-        return false;
+    return abilityContext->GetToken();
+}
+
+void UnwrapInvokeOptionsContext(napi_env env, napi_value options, InvokeOptions &invokeOptions)
+{
+    napi_value contextValue = nullptr;
+    napi_get_named_property(env, options, "context", &contextValue);
+    if (contextValue == nullptr) {
+        return;
     }
-    return UnwrapOptionalTraceId(env, options, "toolCallId", toolCallId, msg) &&
-        UnwrapOptionalTraceId(env, options, "dmSessionId", dmSessionId, msg);
+    napi_valuetype contextType = napi_undefined;
+    if (napi_typeof(env, contextValue, &contextType) != napi_ok ||
+        contextType == napi_undefined || contextType == napi_null) {
+        return;  // context field absent / null: nothing to extract
+    }
+    invokeOptions.callerAbilityToken = GetCallerTokenFromOptionsContext(env, contextValue);
+    if (invokeOptions.callerAbilityToken == nullptr) {
+        TAG_LOGW(AAFwkTag::CLI_TOOL, "get caller token from options.context failed");
+    }
+}
+
+bool UnwrapInvokeOptions(napi_env env, napi_value options, InvokeOptions& invokeOptions, std::string& msg)
+{
+    OptionsKind kind = GetOptionsKind(env, options, msg);
+    if (kind != OptionsKind::OBJECT) {
+        return kind == OptionsKind::ABSENT;
+    }
+    UnwrapInvokeOptionsContext(env, options, invokeOptions);
+    return UnwrapOptionalTraceId(env, options, "toolCallId", invokeOptions.toolCallId, msg) &&
+        UnwrapOptionalTraceId(env, options, "dmSessionId", invokeOptions.dmSessionId, msg) &&
+        UnwrapOptionalTraceId(env, options, "taskId", invokeOptions.taskId, msg);
 }
 
 } // namespace CliTool

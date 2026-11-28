@@ -797,6 +797,51 @@ enum class AbilityManagerInterfaceCode {
 
     // kill process with user id
     KILL_PROCESS_WITH_USER_ID = 6183,
+
+    // extend game prelaunch timeout
+    EXTEND_GAME_PRELAUNCH_TIMEOUT = 6184,
+
+    // register listener that an insight intent is about to be executed
+    REGISTER_WILL_INSIGHT_INTENT_EXECUTE_CALLBACK = 6185,
+
+    // unregister listener that an insight intent is about to be executed
+    UNREGISTER_WILL_INSIGHT_INTENT_EXECUTE_CALLBACK = 6186,
+
+    // get pid by call stub (RSS only)
+    GET_PID_BY_CALL_STUB = 6187,
+
+    // get dynamic agent cards (API-source) from the old KV store for migration
+    GET_DYNAMIC_AGENT_CARDS_FOR_MIGRATION = 6188,
+
+    // attribute the task id onto an existing ConnectionRecord after a reused agent connect (oneway)
+    ATTRIBUTE_SAME_CONNECTION_RECORD_TASK_ID = 6189,
+
+    // kill collaborator process
+    KILL_COLLABORATOR_PROCESS = 6190,
+
+    // complete game prelaunch by pid
+    COMPLETE_GAME_PRELAUNCH_BY_PID = 6191,
+
+    // get ui extension root host info by ability record id
+    GET_UI_EXTENSION_HOST_INFO_BY_ID = 6192,
+
+// start ui ability with displayId passthrough, restricted to softbus_service
+    START_UI_ABILITY_WITH_DISPLAY_ID_PASSTHROUGH = 6193,
+
+    // pre-register the insight intent execute record for the invokePublicFunction
+    // caller (exported visibility + ACCESS_PUBLIC_FUNCTION) before the consent dialog
+    PRE_REGISTER_INTENT_RECORD = 6194,
+
+    // force stop process with kill id for cli tool
+    FORCE_STOP_PROCESS = 6195,
+
+    // remove the pre-registered insight intent execute record when the
+    // third-party consent dialog is declined / dismissed (no grant)
+    REMOVE_INTENT_RECORD = 6196,
+
+    // query the caller bundle name of the insight intent execution with the
+    // given intent id (privacy-center ownership verification)
+    GET_INSIGHT_INTENT_CALLER_BUNDLE_NAME = 6197,
 };
 }  // namespace AAFwk
 }  // namespace OHOS

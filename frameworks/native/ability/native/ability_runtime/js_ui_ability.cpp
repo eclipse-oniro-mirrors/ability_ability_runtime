@@ -170,20 +170,20 @@ void *DetachNewAbilityContext(napi_env, void *nativeObject, void *)
         TAG_LOGE(AAFwkTag::UIABILITY, "origContext is null");
         return nullptr;
     }
-    TAG_LOGI(AAFwkTag::UIABILITY, "New detached ability context");
+    TAG_LOGI(AAFwkTag::UIABILITY, "detach a ctx");
     auto detachNewContext = new std::weak_ptr<AbilityRuntime::AbilityContext>(*origContext);
     return detachNewContext;
 }
 
 void DetachFinalizeAbilityContext(void *detachedObject, void *)
 {
-    TAG_LOGI(AAFwkTag::UIABILITY, "Finalizer detached ability context");
+    TAG_LOGI(AAFwkTag::UIABILITY, "Final a ctx");
     delete static_cast<std::weak_ptr<AbilityRuntime::AbilityContext> *>(detachedObject);
 }
 
 napi_value AttachJsAbilityContext(napi_env env, void *value, void *)
 {
-    TAG_LOGI(AAFwkTag::UIABILITY, "AttachJsAbilityContext");
+    TAG_LOGI(AAFwkTag::UIABILITY, "atta js a ctx");
     if (value == nullptr) {
         TAG_LOGE(AAFwkTag::UIABILITY, "invalid params");
         return nullptr;
@@ -1457,7 +1457,7 @@ void JsUIAbility::RequestFocus(const Want &want)
     int32_t scbRequestId = want.GetIntParam(AAFwk::Want::PARAM_RESV_SCB_REQUEST_ID, 0);
     TAG_LOGD(AAFwkTag::UIABILITY, "Get requestId: %{public}d, scbRequestId: %{public}d from want for GoForeground",
         requestId, scbRequestId);
-    scene_->GoForeground(UIAbility::sceneFlag_, requestId, scbRequestId);
+    scene_->GoForeground(UIAbility::sceneFlag_, false, requestId, scbRequestId);
     const_cast<AAFwk::Want &>(want).RemoveParam(AAFwk::Want::PARAM_RESV_APP_REQUEST_ID);
     const_cast<AAFwk::Want &>(want).RemoveParam(AAFwk::Want::PARAM_RESV_SCB_REQUEST_ID);
     TAG_LOGD(AAFwkTag::UIABILITY, "end");
@@ -2041,7 +2041,10 @@ void JsUIAbility::OnConfigurationUpdated(const Configuration &configuration)
         }
     }
 
-    TAG_LOGD(AAFwkTag::UIABILITY, "realConfig: %{public}s", realConfig.GetName().c_str());
+    TAG_LOGD(AAFwkTag::UIABILITY,
+             "realConfig: %{public}s full :%{public}s",
+             realConfig.GetName().c_str(),
+             fullConfig->GetName().c_str());
     napi_value napiConfiguration = OHOS::AppExecFwk::WrapConfiguration(env, realConfig);
 
     CallObjectMethod("onConfigurationUpdated", &napiConfiguration, 1);
@@ -2610,7 +2613,7 @@ void JsUIAbility::SetContinueState(int32_t state)
         return;
     }
     window->SetContinueState(state);
-    TAG_LOGI(AAFwkTag::UIABILITY, "window SetContinueState, state: %{public}d.", state);
+    TAG_LOGI(AAFwkTag::UIABILITY, "win SecCS:%{public}d", state);
 }
 
 void JsUIAbility::NotifyWindowDestroy()

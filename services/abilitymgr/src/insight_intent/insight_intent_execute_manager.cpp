@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023-2024 Huawei Device Co., Ltd.
+ * Copyright (c) 2023-2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -17,15 +17,20 @@
 #include "json_safe_util.h"
 
 #include <algorithm>
+#include <cinttypes>
+#include <new>
 #include <unordered_map>
 
 #include "ability_config.h"
 #include "ability_util.h"
 #include "ability_manager_errors.h"
+#include "accesstoken_kit.h"
 #include "distributed_ability_runtime/distributed_client.h"
 #include "extract_insight_intent_profile.h"
 #include "ffrt.h"
+#include "app_scheduler.h"
 #include "hilog_tag_wrapper.h"
+#include "in_process_call_wrapper.h"
 #include "insight_intent_execute_callback_interface.h"
 #include "insight_intent_db_cache.h"
 #include "insight_intent_utils.h"
@@ -43,6 +48,7 @@ using AppExecFwk::ParamType;
 namespace {
 constexpr size_t INSIGHT_INTENT_EXECUTE_RECORDS_MAX_SIZE = 256;
 constexpr char EXECUTE_INSIGHT_INTENT_PERMISSION[] = "ohos.permission.EXECUTE_INSIGHT_INTENT";
+constexpr char ACCESS_PUBLIC_FUNCTION_PERMISSION[] = "ohos.permission.ACCESS_PUBLIC_FUNCTION";
 constexpr char PERMISSION_GET_BUNDLE_INFO_PRIVILEGED[] = "ohos.permission.GET_BUNDLE_INFO_PRIVILEGED";
 constexpr const char *KEY_INTERACTION_INFO = "interactionInfo";
 constexpr int32_t OPERATION_DURATION = 10000;
@@ -144,6 +150,9 @@ InsightIntentExecuteManager::~InsightIntentExecuteManager() = default;
 int32_t InsightIntentExecuteManager::CheckAndUpdateParam(uint64_t key, const sptr<IRemoteObject> &callerToken,
     const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param, const ExecuteParam &execParam)
 {
+    // System entry (invokeFunction / ExecuteIntent): keeps the original fail-closed
+    // system-API gate. CheckCallerPermission returns ERR_NOT_SYSTEM_APP for a
+    // non-system caller, which is the contract this entry must not break.
     std::string targetBundleName = (param != nullptr) ? param->bundleName_ : "";
     int32_t result = CheckCallerPermission(execParam.specifiedFullTokenId, execParam.callerBundleName,
         targetBundleName);
@@ -158,20 +167,111 @@ int32_t InsightIntentExecuteManager::CheckAndUpdateParam(uint64_t key, const spt
         TAG_LOGE(AAFwkTag::INTENT, "null param");
         return ERR_INVALID_VALUE;
     }
-
     if (param->bundleName_.empty() || param->moduleName_.empty() ||
         (!execParam.ignoreAbilityName && param->abilityName_.empty()) || param->insightIntentName_.empty()) {
         TAG_LOGE(AAFwkTag::INTENT, "invalid param");
         return ERR_INVALID_VALUE;
     }
-    uint64_t intentId = 0;
-    result = AddRecord(key, callerToken, param->bundleName_, intentId, execParam);
+    return AcquireExecuteRecord(key, callerToken, param, execParam);
+}
+
+int32_t InsightIntentExecuteManager::CheckAndUpdatePublicParam(uint64_t key, const sptr<IRemoteObject> &callerToken,
+    const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param, const ExecuteParam &execParam)
+{
+    // Public invoke entry (invokePublicFunction): the target intent must be
+    // exported and the caller must hold ACCESS_PUBLIC_FUNCTION, then the caller
+    // must present consent evidence (automation control access). These run before
+    // the shared validation + record acquisition below.
+    std::string targetBundleName = (param != nullptr) ? param->bundleName_ : "";
+    std::string targetModuleName = (param != nullptr) ? param->moduleName_ : "";
+    std::string targetIntentName = (param != nullptr) ? param->insightIntentName_ : "";
+    int32_t targetUserId = (param != nullptr) ? param->userId_ : 0;
+    int32_t result = CheckExportedIntentCallerPermission(
+        targetBundleName, targetModuleName, targetIntentName, targetUserId);
     if (result != ERR_OK) {
         return result;
     }
+    result = CheckConsentGranted(targetBundleName);
+    if (result != ERR_OK) {
+        return result;
+    }
+    if (!execParam.isDistributed && callerToken == nullptr) {
+        TAG_LOGE(AAFwkTag::INTENT, "null callerToken");
+        return ERR_INVALID_VALUE;
+    }
+    if (param == nullptr) {
+        TAG_LOGE(AAFwkTag::INTENT, "null param");
+        return ERR_INVALID_VALUE;
+    }
+    if (param->bundleName_.empty() || param->moduleName_.empty() ||
+        (!execParam.ignoreAbilityName && param->abilityName_.empty()) || param->insightIntentName_.empty()) {
+        TAG_LOGE(AAFwkTag::INTENT, "invalid param");
+        return ERR_INVALID_VALUE;
+    }
+    return AcquireExecuteRecord(key, callerToken, param, execParam);
+}
 
-    param->insightIntentId_ = intentId;
-    return ERR_OK;
+int32_t InsightIntentExecuteManager::AcquireExecuteRecord(uint64_t key, const sptr<IRemoteObject> &callerToken,
+    const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
+    const ExecuteParam &execParam)
+{
+    TAG_LOGD(AAFwkTag::INTENT, "called, key: %{public}" PRIu64 ", intentId: %{public}" PRIu64,
+        key, param->insightIntentId_);
+    if (param->insightIntentId_ == 0) {
+        // Fresh record: AddRecord allocates a new id and stamps it into param->insightIntentId_.
+        return AddRecord(key, callerToken, param->bundleName_, param->insightIntentId_, execParam, param->taskId_,
+            InsightIntentExecuteState::EXECUTING, param->callerUid_);
+    }
+    // Reuse the record pre-registered by PreRegisterIntentRecord: same bundle and
+    // PENDING_CONSENT (promote) or EXECUTING (reuse); any other state is rejected.
+    std::lock_guard<ffrt::mutex> lock(mutex_);
+    auto it = records_.find(param->insightIntentId_);
+    if (it == records_.end() || it->second == nullptr ||
+        it->second->bundleName != param->bundleName_) {
+        TAG_LOGE(AAFwkTag::INTENT, "specified intentId not usable: %{public}" PRIu64,
+            param->insightIntentId_);
+        return ERR_INVALID_VALUE;
+    }
+    // Ownership gate: only the caller that pre-registered the record (the IPC caller
+    // token id captured at AddRecord time) may promote or reuse it. Prevents a
+    // third-party caller from consuming a consent record it does not own.
+    if (it->second->callerTokenId != IPCSkeleton::GetCallingTokenID()) {
+        TAG_LOGE(AAFwkTag::INTENT, "caller token mismatch, deny reuse, intentId: %{public}" PRIu64,
+            param->insightIntentId_);
+        return ERR_PERMISSION_DENIED;
+    }
+    if (it->second->state == InsightIntentExecuteState::PENDING_CONSENT) {
+        // Promote the pre-registered record and fill key/taskId/callerToken that
+        // were not available at pre-check time.
+        it->second->state = InsightIntentExecuteState::EXECUTING;
+        it->second->key = key;
+        it->second->taskId = param->taskId_;
+        it->second->callerUid = param->callerUid_;
+        if (it->second->callerToken == nullptr && callerToken != nullptr) {
+            it->second->callerToken = callerToken;
+            it->second->deathRecipient = sptr<InsightIntentExecuteRecipient>::MakeSptr(param->insightIntentId_);
+            callerToken->AddDeathRecipient(it->second->deathRecipient);
+        }
+        TAG_LOGI(AAFwkTag::INTENT, "promoted pre-registered record to EXECUTING, id: %{public}" PRIu64,
+            param->insightIntentId_);
+        return ERR_OK;
+    }
+    if (it->second->state == InsightIntentExecuteState::EXECUTING) {
+        return ERR_OK;
+    }
+    TAG_LOGE(AAFwkTag::INTENT, "record in unexpected state: %{public}d, id: %{public}" PRIu64,
+        static_cast<int>(it->second->state), param->insightIntentId_);
+    return ERR_INVALID_VALUE;
+}
+
+int32_t InsightIntentExecuteManager::RegisterExecuteRecord(uint64_t key, const sptr<IRemoteObject> &callerToken,
+    const std::string &bundleName, const ExecuteParam &execParam, uint64_t &intentId)
+{
+    TAG_LOGD(AAFwkTag::INTENT, "called, bundleName: %{public}s", bundleName.c_str());
+    // Park in PENDING_CONSENT: queryable while the consent dialog shows, consumed only
+    // after UpdateRecordState moves it to EXECUTING.
+    return AddRecord(key, callerToken, bundleName, intentId, execParam, "",
+        InsightIntentExecuteState::PENDING_CONSENT);
 }
 
 int32_t InsightIntentExecuteManager::CheckAndUpdateWant(Want &want, ExecuteMode executeMode, int32_t userId,
@@ -255,19 +355,23 @@ int32_t InsightIntentExecuteManager::UpdateEntryDecoratorParams(Want &want, Exec
 }
 
 int32_t InsightIntentExecuteManager::AddRecord(uint64_t key, const sptr<IRemoteObject> &callerToken,
-    const std::string &bundleName, uint64_t &intentId, const ExecuteParam &execParam)
+    const std::string &bundleName, uint64_t &intentId, const ExecuteParam &execParam, const std::string &taskId,
+    InsightIntentExecuteState initialState, int32_t callerUid)
 {
     std::lock_guard<ffrt::mutex> lock(mutex_);
     intentId = ++intentIdCount_;
     auto record = std::make_shared<InsightIntentExecuteRecord>();
     record->key = key;
-    record->state = InsightIntentExecuteState::EXECUTING;
+    record->state = initialState;
     record->callerToken = callerToken;
     record->bundleName = bundleName;
     record->callerBundleName = execParam.callerBundleName;
+    record->callerTokenId = IPCSkeleton::GetCallingTokenID();
     record->isDistributed = execParam.isDistributed;
     record->deviceId = execParam.srcDeviceId;
     record->requestCode = execParam.requestCode;
+    record->taskId = taskId;
+    record->callerUid = callerUid;
     if (callerToken != nullptr) {
         record->deathRecipient = sptr<InsightIntentExecuteRecipient>::MakeSptr(intentId);
         callerToken->AddDeathRecipient(record->deathRecipient);
@@ -291,10 +395,57 @@ int32_t InsightIntentExecuteManager::AddRecord(uint64_t key, const sptr<IRemoteO
 
 int32_t InsightIntentExecuteManager::RemoveExecuteIntent(uint64_t intentId)
 {
-    std::lock_guard<ffrt::mutex> lock(mutex_);
-    records_.erase(intentId);
-    TAG_LOGI(AAFwkTag::INTENT, "remove intentId: %{public}" PRIu64 ", records_ size: %{public}zu",
-        intentId, records_.size());
+    std::string taskId;
+    int64_t attributionId = 0;
+    int32_t callerUid = 0;
+    {
+        std::lock_guard<ffrt::mutex> lock(mutex_);
+        auto it = records_.find(intentId);
+        if (it != records_.end() && it->second != nullptr) {
+            taskId = it->second->taskId;
+            attributionId = it->second->attributionId;
+            callerUid = it->second->callerUid;
+        }
+        records_.erase(intentId);
+        TAG_LOGI(AAFwkTag::INTENT, "remove intentId: %{public}" PRIu64 ", records_ size: %{public}zu",
+            intentId, records_.size());
+    }
+    // Every intent failure path funnels into this removal, so the attribution
+    // unregister must live here as the single point: by this moment most
+    // failures happened before SetTargetPid (attributionId 0 -> helper no-op,
+    // the attribution was never registered), which is the expected safe net.
+    UnregisterAttributedProcess(taskId, attributionId, callerUid);
+    return ERR_OK;
+}
+
+int32_t InsightIntentExecuteManager::RemoveExecuteRecordIfCaller(uint64_t intentId)
+{
+    TAG_LOGD(AAFwkTag::INTENT, "called, intentId: %{public}" PRIu64, intentId);
+    // Ownership gate: drop only the record the caller pre-registered (caller token
+    // id must match the token id captured at AddRecord time).
+    uint32_t callerTokenId = IPCSkeleton::GetCallingTokenID();
+    std::string taskId;
+    int64_t attributionId = 0;
+    int32_t callerUid = 0;
+    {
+        std::lock_guard<ffrt::mutex> lock(mutex_);
+        auto it = records_.find(intentId);
+        if (it == records_.end() || it->second == nullptr) {
+            return ERR_OK;  // already cleaned / never existed
+        }
+        if (it->second->callerTokenId != callerTokenId) {
+            TAG_LOGE(AAFwkTag::INTENT, "caller token mismatch, deny remove, intentId: %{public}" PRIu64,
+                intentId);
+            return ERR_PERMISSION_DENIED;
+        }
+        taskId = it->second->taskId;
+        attributionId = it->second->attributionId;
+        callerUid = it->second->callerUid;
+        records_.erase(intentId);
+        TAG_LOGI(AAFwkTag::INTENT, "caller removed own record, intentId: %{public}" PRIu64
+            ", records_ size: %{public}zu", intentId, records_.size());
+    }
+    UnregisterAttributedProcess(taskId, attributionId, callerUid);
     return ERR_OK;
 }
 
@@ -303,81 +454,107 @@ int32_t InsightIntentExecuteManager::ExecuteIntentDone(uint64_t intentId, int32_
 {
     TAG_LOGI(AAFwkTag::INTENT, "execute start, intentId: %{public}" PRIu64 ", resultCode: %{public}d",
         intentId, resultCode);
-    std::lock_guard<ffrt::mutex> lock(mutex_);
-    EventInfo eventInfo;
-    auto findResult = records_.find(intentId);
-    if (findResult == records_.end()) {
-        TAG_LOGE(AAFwkTag::INTENT, "intent not found, id: %{public}" PRIu64, intentId);
-        eventInfo.errReason = "intent not found";
-        SendIntentReport(eventInfo, INTENT_NOT_EXIST);
-        return ERR_INVALID_VALUE;
-    }
-
-    std::shared_ptr<InsightIntentExecuteRecord> record = findResult->second;
-    if (record == nullptr) {
-        TAG_LOGE(AAFwkTag::INTENT, "null record, id: %{public}" PRIu64, intentId);
-        return ERR_INVALID_VALUE;
-    }
-
-    TAG_LOGD(AAFwkTag::INTENT, "callback start, id:%{public}" PRIu64, intentId);
-    if (record->state != InsightIntentExecuteState::EXECUTING) {
-        TAG_LOGW(AAFwkTag::INTENT, "insight intent execute state is not EXECUTING, id:%{public}" PRIu64, intentId);
-        eventInfo.errReason = "intent state error";
-        SendIntentReport(eventInfo, INTENT_STATE_NOT_EXECUTING);
-        return ERR_INVALID_OPERATION;
-    }
-    record->state = InsightIntentExecuteState::EXECUTE_DONE;
-
-    AppExecFwk::InsightIntentExecuteResult filteredResult = result;
-    bool isSystemApp = PermissionVerification::GetInstance()->IsSACallByTokenId(accessToken) ||
-        PermissionVerification::GetInstance()->IsShellCallByTokenId(accessToken) ||
-        PermissionVerification::GetInstance()->IsSystemAppCallByTokenId(accessToken);
-    if (!isSystemApp) {
-        filteredResult.interactionInfo = nullptr;
-        if (filteredResult.result != nullptr) {
-            filteredResult.result->Remove(KEY_INTERACTION_INFO);
-        }
-        TAG_LOGE(AAFwkTag::INTENT, "filtered interactionInfo for non-system app");
-    }
-
-    if (record->isDistributed) {
-        filteredResult.interactionInfo = nullptr;
-        if (filteredResult.result != nullptr) {
-            filteredResult.result->Remove(KEY_INTERACTION_INFO);
-        }
-        TAG_LOGW(AAFwkTag::INTENT, "filtered interactionInfo for distributed scenario");
-        std::string msg = filteredResult.ToJsonString();
-        Want want;
-        want.SetElementName(record->deviceId, record->bundleName, "", "");
-        IntentCallerInfo callerInfo;
-        callerInfo.callerUid = callerUid;
-        callerInfo.requestCode = record->requestCode;
-        callerInfo.accessToken = accessToken;
-        DistributedClient dmsClient;
-        int32_t ret = dmsClient.SendIntentResult(want, callerInfo, msg);
-        if (ret != ERR_OK) {
-            TAG_LOGE(AAFwkTag::INTENT, "SendIntentResult failed: %{public}d", ret);
-        }
-    } else {
-        sptr<IInsightIntentExecuteCallback> remoteCallback =
-            iface_cast<IInsightIntentExecuteCallback>(record->callerToken);
-        if (remoteCallback == nullptr) {
-            TAG_LOGE(AAFwkTag::INTENT, "intentExecuteCallback empty,"
-                " intentId: %{public}" PRIu64 ", records_ size: %{public}zu", intentId, records_.size());
+    // Attribution to unregister once the record is finalized: captured under the lock,
+    // the unregister IPC itself runs outside mutex_ (same pattern as SetTargetPid and
+    // RemoveExecuteIntent) because UnregisterAttributedProcess delegates to appmgr via
+    // the AppScheduler IPC channel.
+    std::string taskId;
+    int64_t attributionId = 0;
+    int32_t recordCallerUid = 0;
+    int32_t ret = ERR_OK;
+    {
+        std::lock_guard<ffrt::mutex> lock(mutex_);
+        EventInfo eventInfo;
+        auto findResult = records_.find(intentId);
+        if (findResult == records_.end()) {
+            TAG_LOGE(AAFwkTag::INTENT, "intent not found, id: %{public}" PRIu64, intentId);
+            eventInfo.errReason = "intent not found";
+            SendIntentReport(eventInfo, INTENT_NOT_EXIST);
             return ERR_INVALID_VALUE;
         }
-        remoteCallback->OnExecuteDone(record->key, resultCode, filteredResult);
-    }
-    
-    if (record->callerToken != nullptr) {
-        record->callerToken->RemoveDeathRecipient(record->deathRecipient);
-        record->callerToken = nullptr;
-    }
-    TAG_LOGI(AAFwkTag::INTENT, "execute done, intentId: %{public}" PRIu64 ", records_ size: %{public}zu",
-        intentId, records_.size());
-    return ERR_OK;
-}
 
+        std::shared_ptr<InsightIntentExecuteRecord> record = findResult->second;
+        if (record == nullptr) {
+            TAG_LOGE(AAFwkTag::INTENT, "null record, id: %{public}" PRIu64, intentId);
+            return ERR_INVALID_VALUE;
+        }
+
+        TAG_LOGD(AAFwkTag::INTENT, "callback start, id:%{public}" PRIu64, intentId);
+        if (record->state != InsightIntentExecuteState::EXECUTING) {
+            TAG_LOGW(AAFwkTag::INTENT, "insight intent execute state is not EXECUTING, id:%{public}" PRIu64, intentId);
+            eventInfo.errReason = "intent state error";
+            SendIntentReport(eventInfo, INTENT_STATE_NOT_EXECUTING);
+            return ERR_INVALID_OPERATION;
+        }
+        record->state = InsightIntentExecuteState::EXECUTE_DONE;
+        // The intent lifecycle ends here (both success and error results funnel into
+        // this state transition), so the task attribution registered in SetTargetPid
+        // is no longer needed. Capture it and clear the record field immediately so a
+        // concurrent completion path cannot double-unregister; attributionId 0
+        // (SetTargetPid not reached, e.g. immediate-completion links) is skipped
+        // inside the helper.
+        taskId = record->taskId;
+        attributionId = record->attributionId;
+        recordCallerUid = record->callerUid;
+        record->attributionId = 0;
+
+        AppExecFwk::InsightIntentExecuteResult filteredResult = result;
+        bool isSystemApp = PermissionVerification::GetInstance()->IsSACallByTokenId(accessToken) ||
+            PermissionVerification::GetInstance()->IsShellCallByTokenId(accessToken) ||
+            PermissionVerification::GetInstance()->IsSystemAppCallByTokenId(accessToken);
+        if (!isSystemApp) {
+            filteredResult.interactionInfo = nullptr;
+            if (filteredResult.result != nullptr) {
+                filteredResult.result->Remove(KEY_INTERACTION_INFO);
+            }
+            TAG_LOGE(AAFwkTag::INTENT, "filtered interactionInfo for non-system app");
+        }
+
+        if (record->isDistributed) {
+            filteredResult.interactionInfo = nullptr;
+            if (filteredResult.result != nullptr) {
+                filteredResult.result->Remove(KEY_INTERACTION_INFO);
+            }
+            TAG_LOGW(AAFwkTag::INTENT, "filtered interactionInfo for distributed scenario");
+            std::string msg = filteredResult.ToJsonString();
+            Want want;
+            want.SetElementName(record->deviceId, record->bundleName, "", "");
+            IntentCallerInfo callerInfo;
+            callerInfo.callerUid = callerUid;
+            callerInfo.requestCode = record->requestCode;
+            callerInfo.accessToken = accessToken;
+            DistributedClient dmsClient;
+            int32_t dmsRet = dmsClient.SendIntentResult(want, callerInfo, msg);
+            if (dmsRet != ERR_OK) {
+                TAG_LOGE(AAFwkTag::INTENT, "SendIntentResult failed: %{public}d", dmsRet);
+            }
+        } else {
+            sptr<IInsightIntentExecuteCallback> remoteCallback =
+                iface_cast<IInsightIntentExecuteCallback>(record->callerToken);
+            if (remoteCallback == nullptr) {
+                TAG_LOGE(AAFwkTag::INTENT, "intentExecuteCallback empty,"
+                    " intentId: %{public}" PRIu64 ", records_ size: %{public}zu", intentId, records_.size());
+                ret = ERR_INVALID_VALUE;
+            } else {
+                remoteCallback->OnExecuteDone(record->key, resultCode, filteredResult);
+            }
+        }
+
+        // The death-recipient teardown and the completion log stay on the successful
+        // callback path only, matching the previous early-return on an empty callback.
+        if (ret == ERR_OK) {
+            if (record->callerToken != nullptr) {
+                record->callerToken->RemoveDeathRecipient(record->deathRecipient);
+                record->callerToken = nullptr;
+            }
+            TAG_LOGI(AAFwkTag::INTENT, "execute done, intentId: %{public}" PRIu64 ", records_ size: %{public}zu",
+                intentId, records_.size());
+        }
+    }
+
+    UnregisterAttributedProcess(taskId, attributionId, recordCallerUid);
+    return ret;
+}
 int32_t InsightIntentExecuteManager::RemoteDied(uint64_t intentId)
 {
     std::lock_guard<ffrt::mutex> lock(mutex_);
@@ -424,6 +601,46 @@ int32_t InsightIntentExecuteManager::GetCallerBundleName(uint64_t intentId, std:
         return ERR_INVALID_VALUE;
     }
     callerBundleName = result->second->callerBundleName;
+    return ERR_OK;
+}
+
+int32_t InsightIntentExecuteManager::GetInsightIntentCallerBundleName(uint64_t intentId,
+    std::string &callerBundleName) const
+{
+    std::lock_guard<ffrt::mutex> lock(mutex_);
+    auto it = records_.find(intentId);
+    if (it == records_.end() || it->second == nullptr) {
+        TAG_LOGE(AAFwkTag::INTENT, "record not found, id: %{public}" PRIu64, intentId);
+        return ERR_CODE_INVALID_ID;
+    }
+    // Only a live invocation (waiting for user consent or actively executing)
+    // exposes its caller. Stale EXECUTE_DONE / REMOTE_DIED entries are invalid.
+    auto state = it->second->state;
+    if (state != InsightIntentExecuteState::PENDING_CONSENT &&
+        state != InsightIntentExecuteState::EXECUTING) {
+        TAG_LOGW(AAFwkTag::INTENT, "record not live, id: %{public}" PRIu64, intentId);
+        return ERR_CODE_INVALID_ID;
+    }
+    callerBundleName = it->second->callerBundleName;
+    return ERR_OK;
+}
+
+int32_t InsightIntentExecuteManager::UpdateRecordState(uint64_t intentId, InsightIntentExecuteState expected,
+    InsightIntentExecuteState next)
+{
+    std::lock_guard<ffrt::mutex> lock(mutex_);
+    auto it = records_.find(intentId);
+    if (it == records_.end() || it->second == nullptr) {
+        TAG_LOGE(AAFwkTag::INTENT, "record not found, intentId: %{public}" PRIu64, intentId);
+        return ERR_INVALID_VALUE;
+    }
+    if (it->second->state != expected) {
+        TAG_LOGW(AAFwkTag::INTENT, "state mismatch, intentId: %{public}" PRIu64
+            ", expect: %{public}d, actual: %{public}d", intentId, static_cast<int>(expected),
+            static_cast<int>(it->second->state));
+        return ERR_INVALID_OPERATION;
+    }
+    it->second->state = next;
     return ERR_OK;
 }
 
@@ -584,20 +801,11 @@ int32_t InsightIntentExecuteManager::UpdateEntryDecoratorParams(
 
 int32_t InsightIntentExecuteManager::CheckAndUpdateDecoratorParams(
     const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
-    const AbilityRuntime::ExtractInsightIntentGenericInfo &decoratorInfo,
+    AbilityRuntime::ExtractInsightIntentInfo &extractInfo,
     Want &want)
 {
-    // ExtractInsightIntentGenericInfo don't satisfy for now
-    ExtractInsightIntentInfo info;
-    int32_t userId = param->userId_;
-    if (userId == DEFAULT_INVAL_VALUE) {
-        userId = IPCSkeleton::GetCallingUid() / AppExecFwk::Constants::BASE_USER_RANGE;
-    }
-    DelayedSingleton<AbilityRuntime::InsightIntentDbCache>::GetInstance()->GetInsightIntentInfo(
-        AbilityRuntime::IntentKey{param->bundleName_, param->moduleName_, param->insightIntentName_, userId}, info);
-
     InsightIntentType type = InsightIntentType::DECOR_NONE;
-    std::string decoratorType = info.genericInfo.decoratorType;
+    std::string decoratorType = extractInfo.genericInfo.decoratorType;
     TAG_LOGD(AAFwkTag::INTENT, "intentName %{public}s, decoratorType %{public}s", param->insightIntentName_.c_str(),
         decoratorType.c_str());
     static const std::unordered_map<std::string, InsightIntentType> mapping = {
@@ -617,13 +825,13 @@ int32_t InsightIntentExecuteManager::CheckAndUpdateDecoratorParams(
         static_cast<int8_t>(type));
     switch (type) {
         case InsightIntentType::DECOR_FUNC: {
-            return UpdateFuncDecoratorParams(param, info, want);
+            return UpdateFuncDecoratorParams(param, extractInfo, want);
         }
         case InsightIntentType::DECOR_PAGE: {
-            return UpdatePageDecoratorParams(param, info, want);
+            return UpdatePageDecoratorParams(param, extractInfo, want);
         }
         case InsightIntentType::DECOR_ENTRY: {
-            return UpdateEntryDecoratorParams(param, info, want);
+            return UpdateEntryDecoratorParams(param, extractInfo, want);
         }
         case InsightIntentType::DECOR_NONE:
         case InsightIntentType::DECOR_LINK:
@@ -637,6 +845,7 @@ int32_t InsightIntentExecuteManager::CheckAndUpdateDecoratorParams(
 int32_t InsightIntentExecuteManager::GenerateWant(
     const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
     const AbilityRuntime::ExtractInsightIntentGenericInfo &decoratorInfo,
+    AbilityRuntime::ExtractInsightIntentInfo &extractInfo,
     Want &want)
 {
     if (param == nullptr) {
@@ -644,12 +853,33 @@ int32_t InsightIntentExecuteManager::GenerateWant(
         return ERR_INVALID_VALUE;
     }
     want.SetElementName("", param->bundleName_, param->abilityName_, param->moduleName_);
+    SetInsightIntentExecuteParam(want, param);
 
+    auto srcRet = ResolveSrcEntry(want, param, decoratorInfo);
+    if (srcRet != ERR_OK) {
+        return srcRet;
+    }
+    SetInsightIntentBaseParams(want, param);
+
+    auto intRet = AddWantUirsAndFlagsFromParam(param, want);
+    if (intRet != ERR_OK) {
+        return intRet;
+    }
+
+    intRet = CheckAndUpdateDecoratorParams(param, extractInfo, want);
+    if (intRet != ERR_OK) {
+        return intRet;
+    }
+    return ERR_OK;
+}
+
+void InsightIntentExecuteManager::SetInsightIntentExecuteParam(
+    Want &want, const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param)
+{
     if (!param->toolCallId_.empty()) {
         want.SetParam(INSIGHT_INTENT_TOOL_CALL_ID, param->toolCallId_);
         TAG_LOGI(AAFwkTag::INTENT, "GenerateWant with toolCallId: %{public}s", param->toolCallId_.c_str());
     }
-
     if (param->insightIntentParam_ != nullptr) {
         sptr<AAFwk::IWantParams> pExecuteParams = WantParamWrapper::Box(*param->insightIntentParam_);
         if (pExecuteParams != nullptr) {
@@ -662,39 +892,28 @@ int32_t InsightIntentExecuteManager::GenerateWant(
             want.SetParams(merged);
         }
     }
+}
 
-    auto srcRet = ResolveSrcEntry(want, param, decoratorInfo);
-    if (srcRet != ERR_OK) {
-        return srcRet;
-    }
-
+void InsightIntentExecuteManager::SetInsightIntentBaseParams(
+    Want &want, const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param)
+{
     want.SetParam(INSIGHT_INTENT_EXECUTE_PARAM_NAME, param->insightIntentName_);
     want.SetParam(INSIGHT_INTENT_EXECUTE_PARAM_MODE, param->executeMode_);
     want.SetParam(INSIGHT_INTENT_EXECUTE_PARAM_ID, std::to_string(param->insightIntentId_));
     want.SetParam(INSIGHT_INTENT_PARAM_USER_ID, param->userId_);
+    want.SetParam(INSIGHT_INTENT_CALLER_BUNDLE_NAME, param->callerBundleName_);
+    want.SetParam(INSIGHT_INTENT_CALLER_TOKEN_ID, param->callerTokenId_);
+    want.SetParam(INSIGHT_INTENT_CALLER_UID, param->callerUid_);
     if (param->displayId_ != INVALID_DISPLAY_ID) {
         want.SetParam(Want::PARAM_RESV_DISPLAY_ID, param->displayId_);
         TAG_LOGD(AAFwkTag::INTENT, "Generate want with displayId: %{public}d", param->displayId_);
     }
-
     if (!param->deviceId_.empty()) {
         want.SetDeviceId(param->deviceId_);
     }
     if (!param->uris_.empty()) {
         want.SetParam(INSIGHT_INTENT_EXECUTE_PARAM_URI, param->uris_);
     }
-
-    auto intRet = AddWantUirsAndFlagsFromParam(param, want);
-    if (intRet != ERR_OK) {
-        return intRet;
-    }
-
-    intRet = CheckAndUpdateDecoratorParams(param, decoratorInfo, want);
-    if (intRet != ERR_OK) {
-        return intRet;
-    }
-
-    return ERR_OK;
 }
 
 int32_t InsightIntentExecuteManager::ResolveSrcEntry(Want &want,
@@ -785,6 +1004,101 @@ int32_t InsightIntentExecuteManager::CheckCallerPermission(uint64_t specifiedFul
     return ERR_OK;
 }
 
+int32_t InsightIntentExecuteManager::CheckExportedIntentCallerPermission(const std::string &targetBundleName,
+    const std::string &targetModuleName, const std::string &targetIntentName, int32_t userId)
+{
+    bool exported = GetInsightIntentExported(targetBundleName, targetModuleName, targetIntentName, userId);
+    if (!exported) {
+        TAG_LOGE(AAFwkTag::INTENT, "target intent not exported for third-party caller, bundle:%{public}s, "
+            "module:%{public}s, intent:%{public}s, userId:%{public}d", targetBundleName.c_str(),
+            targetModuleName.c_str(), targetIntentName.c_str(), userId);
+        return INTENT_NOT_EXIST;
+    }
+
+    bool isCallingPerm = PermissionVerification::GetInstance()->VerifyCallingPermission(
+        ACCESS_PUBLIC_FUNCTION_PERMISSION);
+    if (!isCallingPerm) {
+        TAG_LOGE(AAFwkTag::INTENT,
+            "permission %{public}s verification failed",
+            ACCESS_PUBLIC_FUNCTION_PERMISSION);
+        return ERR_PERMISSION_DENIED;
+    }
+    return ERR_OK;
+}
+
+bool InsightIntentExecuteManager::GetInsightIntentExported(const std::string &targetBundleName,
+    const std::string &targetModuleName, const std::string &targetIntentName, int32_t userId)
+{
+    if (targetBundleName.empty() || targetModuleName.empty() || targetIntentName.empty()) {
+        TAG_LOGW(AAFwkTag::INTENT, "GetInsightIntentExported invalid param, bundle:%{public}s, module:%{public}s, "
+            "intent:%{public}s", targetBundleName.c_str(), targetModuleName.c_str(), targetIntentName.c_str());
+        return false;
+    }
+    AbilityRuntime::IntentKey key{targetBundleName, targetModuleName, targetIntentName, userId};
+    auto cache = DelayedSingleton<AbilityRuntime::InsightIntentDbCache>::GetInstance();
+    if (cache == nullptr) {
+        TAG_LOGW(AAFwkTag::INTENT, "GetInsightIntentExported null cache");
+        return false;
+    }
+    TAG_LOGD(AAFwkTag::INTENT, "GetInsightIntentExported query, bundle:%{public}s, module:%{public}s, "
+        "intent:%{public}s, userId:%{public}d", targetBundleName.c_str(), targetModuleName.c_str(),
+        targetIntentName.c_str(), userId);
+    // Dual-mode storage (mirrors GetInsightIntentExecuteInfo): config info first,
+    // then the full extract info as a fallback.
+    AbilityRuntime::InsightIntentInfo configInfo;
+    cache->GetConfigInsightIntentInfo(key, configInfo);
+    if (!configInfo.bundleName.empty()) {
+        TAG_LOGD(AAFwkTag::INTENT, "GetInsightIntentExported config hit, exported:%{public}d",
+            configInfo.exported ? 1 : 0);
+        return configInfo.exported;
+    }
+    TAG_LOGW(AAFwkTag::INTENT, "GetInsightIntentExported config miss, fallback to extract, bundle:%{public}s, "
+        "module:%{public}s, intent:%{public}s", targetBundleName.c_str(), targetModuleName.c_str(),
+        targetIntentName.c_str());
+    AbilityRuntime::ExtractInsightIntentInfo extractInfo;
+    cache->GetInsightIntentInfo(key, extractInfo);
+    TAG_LOGD(AAFwkTag::INTENT, "GetInsightIntentExported extract fallback, exported:%{public}d",
+        extractInfo.exported ? 1 : 0);
+    return extractInfo.exported;
+}
+
+int32_t InsightIntentExecuteManager::CheckConsentGranted(const std::string &targetBundleName)
+{
+    // Mirror the client TryAutomationControlShortcut decision on the server so a
+    // direct IPC caller cannot bypass the consent dialog: the automation-control
+    // access state (NO_POPUP_NEEDED_GRANTED) is the only objective grant evidence.
+    // Applies to every public-entry caller, system app and third-party alike.
+    auto controllerTokenId = static_cast<Security::AccessToken::AccessTokenID>(IPCSkeleton::GetCallingTokenID());
+    Security::AccessToken::HapTokenInfo callerHapInfo;
+    if (Security::AccessToken::AccessTokenKit::GetHapTokenInfo(controllerTokenId, callerHapInfo) !=
+        Security::AccessToken::RET_SUCCESS) {
+        TAG_LOGE(AAFwkTag::INTENT, "get caller hap token info failed, token:%{public}u", controllerTokenId);
+        return ERR_PERMISSION_DENIED;
+    }
+    Security::AccessToken::AccessTokenID targetTokenId =
+        Security::AccessToken::AccessTokenKit::GetHapTokenID(callerHapInfo.userID, targetBundleName, 0);
+    if (targetTokenId == Security::AccessToken::INVALID_TOKENID) {
+        TAG_LOGE(AAFwkTag::INTENT, "target token id invalid, bundle:%{public}s", targetBundleName.c_str());
+        return ERR_PERMISSION_DENIED;
+    }
+    std::vector<Security::AccessToken::AccessTokenID> targetList{targetTokenId};
+    std::vector<Security::AccessToken::AutomationControlAccessDecision> decisions;
+    int32_t checkRet = Security::AccessToken::AccessTokenKit::CheckAutomationControlAccess(
+        controllerTokenId, targetList, decisions);
+    if (checkRet != Security::AccessToken::RET_SUCCESS || decisions.size() != 1) {
+        TAG_LOGE(AAFwkTag::INTENT, "check automation control access failed, ret:%{public}d", checkRet);
+        return ERR_PERMISSION_DENIED;
+    }
+    if (decisions[0] != Security::AccessToken::AutomationControlAccessDecision::NO_POPUP_NEEDED_GRANTED) {
+        TAG_LOGE(AAFwkTag::INTENT, "caller not granted, decision:%{public}d",
+            static_cast<int32_t>(decisions[0]));
+        return ERR_PERMISSION_DENIED;
+    }
+    TAG_LOGI(AAFwkTag::INTENT, "caller automation control granted, target:%{public}s",
+        targetBundleName.c_str());
+    return ERR_OK;
+}
+
 std::string InsightIntentExecuteManager::GetCallerBundleNameByUid()
 {
     int32_t callerUid = IPCSkeleton::GetCallingUid();
@@ -865,6 +1179,56 @@ void InsightIntentExecuteManager::SendIntentReport(EventInfo &eventInfo, int32_t
     EventReport::SendExecuteIntentEvent(EventName::EXECUTE_INSIGHT_INTENT_ERROR, HISYSEVENT_FAULT, eventInfo);
 }
 
+void InsightIntentExecuteManager::UnregisterAttributedProcess(const std::string &taskId, int64_t attributionId,
+    int32_t callerUid)
+{
+    // Failure paths mostly happen before SetTargetPid, leaving attributionId 0
+    // and no attribution registered yet; guard here to avoid noisy no-op calls.
+    if (taskId.empty() || attributionId <= 0) {
+        return;
+    }
+    // Best-effort: attribution is a side capability and its failure must never
+    // affect the intent result flow. ERR_TASK_NOT_FOUND means the task already
+    // finished, which is a legal timing rather than an error.
+    auto ret = DelayedSingleton<AppScheduler>::GetInstance()->UnregisterManagedProcess(
+        taskId, attributionId, callerUid);
+    if (ret != ERR_OK && ret != AAFwk::ERR_TASK_NOT_FOUND && ret != AAFwk::ERR_ATTRIBUTION_NOT_FOUND) {
+        TAG_LOGW(AAFwkTag::INTENT, "unregister attributed process failed, ret: %{public}d, "
+            "attributionId: %{public}" PRId64, ret, attributionId);
+    } else {
+        TAG_LOGI(AAFwkTag::INTENT, "attributed process unregistered, taskId: %{public}s, "
+            "attributionId: %{public}" PRId64, taskId.c_str(), attributionId);
+    }
+}
+
+void InsightIntentExecuteManager::RegisterAttributedProcess(const std::string &taskId, pid_t pid,
+    int32_t callerUid, int64_t &attributionId)
+{
+    attributionId = 0;
+    // No anchor, no attribution: a non-positive callerUid (degraded value or
+    // missing anchor) skips registration entirely — attributions always carry
+    // their creator anchor, mirroring the skill-path rule.
+    if (taskId.empty() || pid <= 0 || callerUid <= 0) {
+        return;
+    }
+    // Best-effort: each intent registers its own attribution (server-allocated
+    // attributionId) and unregisters exactly that id on completion, so warm
+    // start re-invocations of the same process each get a fresh record.
+    // Delegated to appmgr via AppScheduler; appmgr enforces creator ownership.
+    auto ret = DelayedSingleton<AppScheduler>::GetInstance()->RegisterManagedProcess(
+        taskId, static_cast<int32_t>(pid), ATTRIBUTION_TOOL_INSIGHT, callerUid, attributionId);
+    if (ret != ERR_OK || attributionId <= 0) {
+        // ERR_TASK_NOT_FOUND also covers a forged taskId — the ownership check
+        // holds for the forwarded callerUid; a degraded uid never gets here.
+        attributionId = 0;
+        TAG_LOGW(AAFwkTag::INTENT, "register attributed process failed, ret: %{public}d, pid: %{public}d",
+            ret, pid);
+    } else {
+        TAG_LOGI(AAFwkTag::INTENT, "attributed process registered, taskId: %{public}s, pid: %{public}d, "
+            "attributionId: %{public}" PRId64, taskId.c_str(), pid, attributionId);
+    }
+}
+
 void InsightIntentExecuteManager::OnInsightAppDied(const std::string &bundleName, pid_t pid)
 {
     TAG_LOGD(AAFwkTag::INTENT, "app died: %{public}s, pid: %{public}d", bundleName.c_str(), pid);
@@ -900,14 +1264,44 @@ void InsightIntentExecuteManager::OnInsightAppDied(const std::string &bundleName
 
 void InsightIntentExecuteManager::SetTargetPid(uint64_t intentId, pid_t pid)
 {
+    std::string taskId;
+    int32_t callerUid = 0;
+    AppExecFwk::InsightIntentExecutionInfo executionInfo;
+    {
+        std::lock_guard<ffrt::mutex> lock(mutex_);
+        auto it = records_.find(intentId);
+        if (it == records_.end() || it->second == nullptr) {
+            TAG_LOGD(AAFwkTag::INTENT, "SetTargetPid: record not found, intentId: %{public}" PRIu64, intentId);
+            return;
+        }
+        it->second->targetPid = pid;
+        taskId = it->second->taskId;
+        callerUid = it->second->callerUid;
+        executionInfo = it->second->executionInfo;
+        TAG_LOGD(AAFwkTag::INTENT, "SetTargetPid: intentId: %{public}" PRIu64 ", pid: %{public}d", intentId, pid);
+    }
+    NotifyInsightIntentWillExecute(pid, executionInfo);
+    // The target process is attributed to the task here, delegated to appmgr's
+    // TaskManagerService through the AppScheduler IPC channel. The call runs
+    // outside mutex_: the server side takes its inner lock, and keeping that
+    // ordering avoids any potential lock cycle.
+    int64_t attributionId = 0;
+    RegisterAttributedProcess(taskId, pid, callerUid, attributionId);
+    if (attributionId <= 0) {
+        return;
+    }
     std::lock_guard<ffrt::mutex> lock(mutex_);
     auto it = records_.find(intentId);
     if (it == records_.end() || it->second == nullptr) {
-        TAG_LOGD(AAFwkTag::INTENT, "SetTargetPid: record not found, intentId: %{public}" PRIu64, intentId);
+        TAG_LOGD(AAFwkTag::INTENT, "SetTargetPid: record gone after register, intentId: %{public}" PRIu64,
+            intentId);
+        // The record was removed concurrently (RemoveExecuteIntent saw
+        // attributionId 0 and skipped the unregister), so compensate here to
+        // avoid leaking the attribution just registered.
+        UnregisterAttributedProcess(taskId, attributionId, callerUid);
         return;
     }
-    it->second->targetPid = pid;
-    TAG_LOGD(AAFwkTag::INTENT, "SetTargetPid: intentId: %{public}" PRIu64 ", pid: %{public}d", intentId, pid);
+    it->second->attributionId = attributionId;
 }
 
 void InsightIntentExecuteManager::HandleDiedRecordsCleanup(const std::vector<uint64_t> &toRemove,
@@ -1108,6 +1502,89 @@ void InsightIntentExecuteManager::SetQueryEntityWantExtras(Want &want,
     want.SetParam(INSIGHT_INTENT_DECORATOR_TYPE, static_cast<int>(InsightIntentType::DECOR_QUERY_ENTITY));
     want.SetParam(INSIGHT_INTENT_QUERY_ENTITY_CLASS_NAME, param.className_);
     want.SetParam(INSIGHT_INTENT_QUERY_TYPE, param.queryEntityParam_.queryType_);
+}
+
+namespace {
+class InsightIntentWillExecuteDeathRecipient : public IRemoteObject::DeathRecipient {
+public:
+    explicit InsightIntentWillExecuteDeathRecipient(pid_t pid) : pid_(pid) {}
+
+    void OnRemoteDied(const wptr<IRemoteObject> &remote) override
+    {
+        DelayedSingleton<InsightIntentExecuteManager>::GetInstance()
+            ->RemoveInsightIntentWillExecuteCallback(pid_);
+    }
+
+private:
+    pid_t pid_ = 0;
+};
+} // namespace
+
+int32_t InsightIntentExecuteManager::RegisterWillInsightIntentExecuteCallback(
+    pid_t pid, const sptr<IRemoteObject> &callback)
+{
+    TAG_LOGD(AAFwkTag::INTENT, "register will insight intent execute callback, pid:%{public}d", pid);
+    auto proxy = iface_cast<IInsightIntentWillExecuteCallback>(callback);
+    if (proxy == nullptr) {
+        TAG_LOGE(AAFwkTag::INTENT, "iface_cast failed");
+        return ERR_INVALID_VALUE;
+    }
+    sptr<IRemoteObject::DeathRecipient> deathRecipient =
+        new (std::nothrow) InsightIntentWillExecuteDeathRecipient(pid);
+    if (deathRecipient != nullptr) {
+        callback->AddDeathRecipient(deathRecipient);
+    } else {
+        TAG_LOGE(AAFwkTag::INTENT, "new death recipient failed");
+    }
+    std::lock_guard<std::mutex> lock(insightIntentWillExecuteMutex_);
+    insightIntentWillExecuteCallbacks_[pid] = proxy;
+    return ERR_OK;
+}
+
+int32_t InsightIntentExecuteManager::UnregisterWillInsightIntentExecuteCallback(pid_t pid)
+{
+    TAG_LOGD(AAFwkTag::INTENT, "unregister will insight intent execute callback, pid:%{public}d", pid);
+    std::lock_guard<std::mutex> lock(insightIntentWillExecuteMutex_);
+    insightIntentWillExecuteCallbacks_.erase(pid);
+    return ERR_OK;
+}
+
+void InsightIntentExecuteManager::NotifyInsightIntentWillExecute(
+    pid_t pid, const AppExecFwk::InsightIntentExecutionInfo &info)
+{
+    TAG_LOGD(AAFwkTag::INTENT, "notify will insight intent execute, pid:%{public}d, intent:%{public}s",
+        pid, info.intentName.c_str());
+    sptr<IInsightIntentWillExecuteCallback> callback;
+    {
+        std::lock_guard<std::mutex> lock(insightIntentWillExecuteMutex_);
+        auto it = insightIntentWillExecuteCallbacks_.find(pid);
+        if (it == insightIntentWillExecuteCallbacks_.end()) {
+            return;
+        }
+        callback = it->second;
+    }
+    if (callback != nullptr) {
+        callback->OnWillInsightIntentExecute(info);
+    }
+}
+
+void InsightIntentExecuteManager::RemoveInsightIntentWillExecuteCallback(pid_t pid)
+{
+    TAG_LOGD(AAFwkTag::INTENT, "remove will insight intent execute callback, pid:%{public}d", pid);
+    std::lock_guard<std::mutex> lock(insightIntentWillExecuteMutex_);
+    insightIntentWillExecuteCallbacks_.erase(pid);
+}
+
+void InsightIntentExecuteManager::SetInsightIntentExecutionInfo(uint64_t intentId,
+    const AppExecFwk::InsightIntentExecutionInfo &info)
+{
+    std::lock_guard<ffrt::mutex> lock(mutex_);
+    auto it = records_.find(intentId);
+    if (it == records_.end() || it->second == nullptr) {
+        TAG_LOGW(AAFwkTag::INTENT, "record not found, intentId: %{public}" PRIu64, intentId);
+        return;
+    }
+    it->second->executionInfo = info;
 }
 } // namespace AAFwk
 } // namespace OHOS

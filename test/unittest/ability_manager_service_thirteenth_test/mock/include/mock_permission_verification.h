@@ -72,6 +72,8 @@ public:
 
     bool VerifyBlockAllAppStartPermission() const;
 
+    bool VerifySAInterceptorPermission() const;
+
     int CheckCallDataAbilityPermission(const VerificationInfo &verificationInfo, bool isShell) const;
 
     int CheckCallServiceAbilityPermission(const VerificationInfo &verificationInfo) const;
@@ -100,7 +102,9 @@ public:
     bool JudgeCallerIsAllowedToUseSystemAPI() const;
     bool JudgeCallerIsAllowedToUseSystemAPIByTokenId(uint64_t specifiedFullTokenId) const;
     bool IsSystemAppCall() const;
-    bool IsLocalDebugOtherAppsCall() const;
+    bool IsLocalDebugOtherAppsCall(const uint32_t specifyTokenId = 0, int32_t targetUserId = -1) const;
+    bool IsCustomSandboxCall(const uint32_t specifyTokenId = 0, int32_t targetUserId = -1) const;
+    bool CheckPermissionForForceStopProcess(int32_t targetUserId) const;
 };
 } // namespace AAFwk
 } // namespace OHOS

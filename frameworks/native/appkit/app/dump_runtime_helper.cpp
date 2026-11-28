@@ -37,6 +37,7 @@
 #include <string>
 #include <vector>
 #include "app_mgr_client.h"
+#include "application_context.h"
 #include "faultloggerd_client.h"
 #include "hilog_tag_wrapper.h"
 #include "js_runtime.h"
@@ -76,10 +77,13 @@ static constexpr const char* const OOM_QUOTA_XATTR_NAME = "user.oomdump.quota";
 static constexpr const char* const RUNNING_ID_NAME = "user.runningId";
 static constexpr const char* const PROPERTY2C = "user.oomdumptelemetry.quota";
 static constexpr const char* const TELEMETRY_ENABLE_PROPERTY = "user.oomdumptelemetry.enable";
-static constexpr const char* const HIAPPEVENT_PATH = "/data/storage/el2/base/cache/hiappevent";
+static constexpr const char* const WATCHER_CONFIG_PATH = "/data/storage/el2/base/files/watcherConfig";
 static constexpr const char* const OOM_QUOTA_PATH = "/data/storage/el2/base/cache/rawheap";
 static constexpr const char* const JS_HEAP_LOGTYPE = "user.event_config.js_heap_logtype";
 static constexpr const char* const EVENT_RAWHEAP = "event_rawheap";
+static constexpr const char* const JSVM_HEAP_LOGTYPE = "user.event_config.jsvm_heap_log_enable";
+static constexpr const char* const V8_HEAP_LOGTYPE = "user.event_config.v8_heap_log_enable";
+static constexpr const char* const HEAP_LOG_ENABLE_VALUE = "1";
 #ifdef __LP64__
 static constexpr const char* const SO_NAME = "liborphanmem.z.so";
 #else
@@ -110,6 +114,11 @@ static constexpr size_t THREAD_STACK_READ_CHUNK = 4096; // 4KB batch read size
 static void ScanChunkForPcs(const uint8_t *buf, uint64_t bytesValid,
     const std::shared_ptr<OHOS::HiviewDFX::DfxMaps> &maps, std::vector<uintptr_t> &pcs)
 {
+    // Defensive null check: callers currently guard maps before calling, but
+    // keep this function self-consistent so future callers cannot deref null.
+    if (maps == nullptr) {
+        return;
+    }
     for (uint64_t offset = bytesValid; offset >= sizeof(uintptr_t) &&
         pcs.size() < THREAD_STACK_LEAK_MAX_FRAMES; offset -= THREAD_STACK_SCAN_UNIT) {
         uintptr_t value = 0;
@@ -176,8 +185,13 @@ void DumpRuntimeHelper::SetAppFreezeFilterCallback()
         return;
     }
     auto appfreezeFilterCallback =
-        [this] (const int32_t pid, const bool needDecreaseQuota, std::string &eventConfig) -> bool {
-        eventConfig = GetEventConfig(JS_HEAP_LOGTYPE);
+        [] (const int32_t pid, const bool needDecreaseQuota, std::string &eventConfigKey) -> bool {
+        TAG_LOGI(AAFwkTag::APPKIT, "enter appfreezeFilterCallback");
+        if (eventConfigKey.empty()) {
+            TAG_LOGW(AAFwkTag::APPKIT, "eventConfigKey is empty, fallback to JS_HEAP_LOGTYPE");
+            eventConfigKey = JS_HEAP_LOGTYPE;
+        }
+        std::string configValue = GetEventConfig(eventConfigKey);
         auto client = DelayedSingleton<AppExecFwk::AppMgrClient>::GetInstance();
         if (client == nullptr) {
             TAG_LOGE(AAFwkTag::APPKIT, "null client");
@@ -187,14 +201,23 @@ void DumpRuntimeHelper::SetAppFreezeFilterCallback()
             TAG_LOGE(AAFwkTag::APPKIT, "failed to check oomdump switch");
             return false;
         }
-        if (CheckDumpQuota(eventConfig, needDecreaseQuota)) {
+        if (CheckDumpQuota(configValue, needDecreaseQuota, eventConfigKey)) {
             client->SetAppFreezeFilter(pid);
+            eventConfigKey = configValue;
+            TAG_LOGI(AAFwkTag::APPKIT, "appfreezeFilterCallback return true");
             return true;
         }
         return false;
     };
     auto vm = (static_cast<AbilityRuntime::JsRuntime&>(*runtime)).GetEcmaVm();
     panda::DFXJSNApi::SetAppFreezeFilterCallback(vm, appfreezeFilterCallback);
+
+    auto applicationContext = AbilityRuntime::ApplicationContext::GetInstance();
+    if (applicationContext == nullptr) {
+        TAG_LOGE(AAFwkTag::APPKIT, "null applicationContext");
+        return;
+    }
+    applicationContext->RegisterAppFreezeFilterCallback(appfreezeFilterCallback);
 }
 
 void DumpRuntimeHelper::WriteRunningId()
@@ -432,6 +455,11 @@ void DumpRuntimeHelper::DumpMem(const OHOS::AppExecFwk::MemDumpInfo &info, sptr<
         return;
     }
 
+    if (info.dumpType == MemDumpType::THREAD_STACK_LEAK) {
+        SubmitThreadStackLeakTask(callback);
+        return;
+    }
+
     std::string dumpResult;
     if (info.dumpType == MemDumpType::KMP_KOTLIN) {
         DumpKmpKotlinHeap(info);
@@ -448,6 +476,65 @@ void DumpRuntimeHelper::DumpMem(const OHOS::AppExecFwk::MemDumpInfo &info, sptr<
     if (client != nullptr && callback != nullptr) {
         client->ReportDumpMemResult(callback, dumpResult);
     }
+}
+
+bool DumpRuntimeHelper::ReportThreadStackLeakResult(const sptr<IMemDumpCallback> &callback,
+    const std::string &dumpResult)
+{
+    auto client = DelayedSingleton<AppExecFwk::AppMgrClient>::GetInstance();
+    if (client == nullptr) {
+        return false;
+    }
+    try {
+        auto ret = client->ReportDumpMemResult(callback, dumpResult);
+        if (ret == RESULT_OK) {
+            return true;
+        }
+        TAG_LOGE(AAFwkTag::APPKIT, "ReportDumpMemResult failed: %{public}d", static_cast<int32_t>(ret));
+    } catch (const std::exception &e) {
+        TAG_LOGE(AAFwkTag::APPKIT, "ReportDumpMemResult exception: %{public}s", e.what());
+    } catch (...) {
+        TAG_LOGE(AAFwkTag::APPKIT, "ReportDumpMemResult unknown exception");
+    }
+    return false;
+}
+
+void DumpRuntimeHelper::SubmitThreadStackLeakTask(sptr<IMemDumpCallback> callback)
+{
+    // Async branch: result is reported via IPC callback. On success, the service
+    // invokes the callback. On failure, we fall back to invoking the callback
+    // directly on this ffrt worker thread so the caller does not hang.
+    auto task = [callback]() {
+        if (callback == nullptr) {
+            TAG_LOGE(AAFwkTag::APPKIT, "callback is null, cannot report thread stack leak result");
+            return;
+        }
+        std::string dumpResult;
+        try {
+            dumpResult = DumpRuntimeHelper::DetectAndUnwindThreadStackLeak();
+        } catch (const std::exception &e) {
+            TAG_LOGE(AAFwkTag::APPKIT, "DetectAndUnwindThreadStackLeak exception: %{public}s", e.what());
+            dumpResult = "DetectAndUnwindThreadStackLeak failed: exception occurred\n";
+        } catch (...) {
+            TAG_LOGE(AAFwkTag::APPKIT, "DetectAndUnwindThreadStackLeak unknown exception");
+            dumpResult = "DetectAndUnwindThreadStackLeak failed: unknown exception\n";
+        }
+        if (!ReportThreadStackLeakResult(callback, dumpResult)) {
+            // Fallback: invoke callback directly on this ffrt worker thread so the
+            // caller does not hang waiting for the result. The callback is expected
+            // to be a Binder proxy whose OnMemDumpDone marshals across the binder
+            // driver (thread-safe); an in-process stub implementation must guarantee
+            // its own thread-safety since this call runs off the caller's thread.
+            try {
+                callback->OnMemDumpDone(dumpResult);
+            } catch (const std::exception &e) {
+                TAG_LOGE(AAFwkTag::APPKIT, "OnMemDumpDone exception: %{public}s", e.what());
+            } catch (...) {
+                TAG_LOGE(AAFwkTag::APPKIT, "OnMemDumpDone unknown exception");
+            }
+        }
+    };
+    ffrt::submit(task, {}, {}, {ffrt::task_attr().name("ffrt_DumpThreadStackLeak")});
 }
 
 void DumpRuntimeHelper::DumpNativeHeap(const OHOS::AppExecFwk::MemDumpInfo &info, std::string &dumpResult)
@@ -600,7 +687,7 @@ int32_t DumpRuntimeHelper::ParseTidFromMapName(const std::string &mapName)
     }
     return static_cast<int32_t>(val);
 }
- 
+
 // Check whether the given tid is still alive in current process by looking up
 // /proc/self/task/<tid>. Returns true if the tid directory exists.
 bool DumpRuntimeHelper::IsTidAlive(int32_t tid)
@@ -634,7 +721,7 @@ size_t DumpRuntimeHelper::CountTotalThreads()
     closedir(dir);
     return count;
 }
- 
+
 // Parse /proc/self/smaps and collect all thread stack map regions whose name
 // starts with THREAD_STACK_MAP_PREFIX. Each region's tid is extracted from the
 // map name and validated against /proc/self/task.
@@ -712,10 +799,14 @@ std::vector<uintptr_t> DumpRuntimeHelper::CollectPcsFromStack(
             break;
         }
         uint64_t chunkSize = chunkEnd - chunkBegin;
-        buffer.resize(chunkSize);
+        // Use explicit cast to silence narrowing/portability warnings:
+        // chunkSize is uint64_t but resize() takes size_t, and the remote
+        // address must go through uintptr_t before reinterpret_cast to void*
+        // to avoid truncation on 32-bit targets.
+        buffer.resize(static_cast<size_t>(chunkSize));
         size_t readLen = static_cast<size_t>(chunkSize);
         struct iovec localiov = {buffer.data(), readLen};
-        struct iovec remoteiov = {reinterpret_cast<void *>(chunkBegin), readLen};
+        struct iovec remoteiov = {reinterpret_cast<void *>(static_cast<uintptr_t>(chunkBegin)), readLen};
         ssize_t nread = process_vm_readv(getpid(), &localiov, 1, &remoteiov, 1, 0);
         if (nread <= 0) {
             TAG_LOGW(AAFwkTag::APPKIT, "process_vm_readv failed, errno:%{public}d", errno);
@@ -730,7 +821,7 @@ std::vector<uintptr_t> DumpRuntimeHelper::CollectPcsFromStack(
     TAG_LOGI(AAFwkTag::APPKIT, "CollectPcsFromStack: pcs:%{public}zu", pcs.size());
     return pcs;
 }
- 
+
 // Build a standardized stack string for one leaked thread stack using
 // faultloggerd's Unwinder + DfxFrameFormatter, which produces the canonical
 // "#00 pc <pc> <mapName>(<funcName>+<offset>)" format.
@@ -753,27 +844,41 @@ std::string DumpRuntimeHelper::FormatLeakedStack(int32_t tid, const std::vector<
 
 std::string DumpRuntimeHelper::DetectAndUnwindThreadStackLeak()
 {
-    std::string dumpResult;
     size_t totalThreadCount = CountTotalThreads();
     auto regions = ParseLeakedThreadStackRegions();
+    size_t leakCount = regions.size();
+    std::string statusSuffix;
+    std::string body;
+
     if (regions.empty()) {
         TAG_LOGI(AAFwkTag::APPKIT, "no leaked thread stack found, total thread count:%{public}zu",
             totalThreadCount);
-        return dumpResult;
+    } else {
+        auto maps = OHOS::HiviewDFX::DfxMaps::Create(0, true, false);
+        if (maps == nullptr) {
+            TAG_LOGE(AAFwkTag::APPKIT, "failed to create DfxMaps, skip stack unwinding");
+            statusSuffix = " (unwind failed)";
+        } else {
+            body = UnwindLeakedStacks(regions, maps);
+        }
     }
-    auto maps = OHOS::HiviewDFX::DfxMaps::Create(0, true, false);
-    if (maps == nullptr) {
-        TAG_LOGE(AAFwkTag::APPKIT, "failed to create DfxMaps, skip stack unwinding");
-        std::ostringstream errHeader;
-        errHeader << "total thread count: " << totalThreadCount
-                  << ", orphan thread stack count: " << regions.size() << " (unwind failed)\n";
-        dumpResult.append(errHeader.str());
-        return dumpResult;
-    }
+
+    std::ostringstream header;
+    header << "total thread count: " << totalThreadCount
+           << ", leak thread stack count: " << leakCount << statusSuffix << "\n";
+    return header.str() + body;
+}
+
+std::string DumpRuntimeHelper::UnwindLeakedStacks(
+    const std::vector<ThreadStackRegion> &regions,
+    std::shared_ptr<OHOS::HiviewDFX::DfxMaps> &maps)
+{
+    std::string dumpResult;
     size_t printedStacks = 0;
     for (const auto &region : regions) {
         if (printedStacks >= THREAD_STACK_LEAK_MAX_STACKS) {
-            TAG_LOGI(AAFwkTag::APPKIT, "max stack limit reached, printedStacks:%{public}zu totalOrphan:%{public}zu",
+            TAG_LOGI(AAFwkTag::APPKIT,
+                "max stack limit reached, printedStacks:%{public}zu totalOrphan:%{public}zu",
                 printedStacks, regions.size());
             break;
         }
@@ -791,10 +896,6 @@ std::string DumpRuntimeHelper::DetectAndUnwindThreadStackLeak()
         printedStacks++;
         dumpResult.append(stackStr);
     }
-    std::ostringstream header;
-    header << "total thread count: " << totalThreadCount
-           << ", orphan thread stack count: " << regions.size() << "\n";
-    dumpResult.insert(0, header.str());
     return dumpResult;
 }
 
@@ -806,36 +907,76 @@ void DumpRuntimeHelper::DumpKmpKotlinHeap(const OHOS::AppExecFwk::MemDumpInfo &i
         return;
     }
     DumpFdGuard kmpFdGuard(fd);
-    auto& dumpListener = OHOS::HiviewDFX::HidebugMemDumpListener::GetInstance();
-    bool ret = dumpListener.TriggerListener("KMP", fd,
-        OH_HiDebug_MemListenerType::OH_HIDEBUG_DUMP_SNAPSHOT, info.mayReportToOEM, nullptr);
-    if (!ret) {
-        TAG_LOGE(AAFwkTag::APPKIT, "TriggerListener failed");
-        return;
+    if (info.needGc) {
+        DumpKmpGc(fd);
+    } else {
+        DumpKmpSnapshot(fd, info.mayReportToOEM);
     }
 }
 
-void DumpRuntimeHelper::DumpJsvmHeap(const OHOS::AppExecFwk::MemDumpInfo &info)
+void DumpRuntimeHelper::DumpKmpGc(int32_t fd)
 {
-    TAG_LOGI(AAFwkTag::APPKIT, "dump jsvm heaps, tid:%{public}d, needRaw:%{public}d", info.tid, info.needRaw);
-    void* jsvmHandle = dlopen("libjsvm.so", RTLD_LAZY);
-    if (jsvmHandle == nullptr) {
-        TAG_LOGE(AAFwkTag::APPKIT, "jsvm dlopen failed");
+    auto& dumpListener = OHOS::HiviewDFX::HidebugMemDumpListener::GetInstance();
+    bool gcRet = dumpListener.TriggerListener("KMP", fd,
+        OH_HiDebug_MemListenerType::OH_HIDEBUG_RUNNING_GC, false, nullptr);
+    if (!gcRet) {
+        TAG_LOGE(AAFwkTag::APPKIT, "TriggerListener gc failed");
+    }
+}
+
+void DumpRuntimeHelper::DumpKmpSnapshot(int32_t fd, bool mayReportToOEM)
+{
+    auto& dumpListener = OHOS::HiviewDFX::HidebugMemDumpListener::GetInstance();
+    bool ret = dumpListener.TriggerListener("KMP", fd,
+        OH_HiDebug_MemListenerType::OH_HIDEBUG_DUMP_SNAPSHOT, mayReportToOEM, nullptr);
+    if (!ret) {
+        TAG_LOGE(AAFwkTag::APPKIT, "TriggerListener failed");
+    }
+}
+
+void DumpRuntimeHelper::DumpJsvmGc(void *jsvmHandle, uint32_t tid)
+{
+    typedef int (*JsvmRequestGcFn)(uint32_t);
+    JsvmRequestGcFn jsvmGc = (JsvmRequestGcFn)dlsym(jsvmHandle, "JsvmRequestGc");
+    if (jsvmGc == nullptr) {
+        TAG_LOGE(AAFwkTag::APPKIT, "jsvm request gc dlsym failed");
         return;
     }
+    int32_t gcRet = jsvmGc(tid);
+    if (gcRet != 0) {
+        TAG_LOGE(AAFwkTag::APPKIT, "jsvm request gc failed, ret:%{public}d", gcRet);
+    }
+    TAG_LOGI(AAFwkTag::APPKIT, "jsvm request gc done");
+}
+
+void DumpRuntimeHelper::DumpJsvmSnapshot(void *jsvmHandle, const OHOS::AppExecFwk::MemDumpInfo &info)
+{
     using jsvmFunc = int (*)(uint32_t, int);
     auto jsvmDump = reinterpret_cast<jsvmFunc>(dlsym(jsvmHandle, "jsvm_dump_heapsnapshot"));
     if (jsvmDump == nullptr) {
         TAG_LOGE(AAFwkTag::APPKIT, "jsvm dlsym failed");
-        dlclose(jsvmHandle);
         return;
     }
     int dumpType = info.needRaw ? JSVM_RAW : JSVM_SNAPSHOT;
     int ret = jsvmDump(info.tid, dumpType);
     if (ret != 0) {
         TAG_LOGE(AAFwkTag::APPKIT, "jsvm dump failed");
-        dlclose(jsvmHandle);
+    }
+}
+
+void DumpRuntimeHelper::DumpJsvmHeap(const OHOS::AppExecFwk::MemDumpInfo &info)
+{
+    TAG_LOGI(AAFwkTag::APPKIT, "dump jsvm heaps, tid:%{public}d, needRaw:%{public}d, needGc:%{public}d",
+        info.tid, info.needRaw, info.needGc);
+    void* jsvmHandle = dlopen("libjsvm.so", RTLD_LAZY);
+    if (jsvmHandle == nullptr) {
+        TAG_LOGE(AAFwkTag::APPKIT, "jsvm dlopen failed");
         return;
+    }
+    if (info.needGc) {
+        DumpJsvmGc(jsvmHandle, info.tid);
+    } else {
+        DumpJsvmSnapshot(jsvmHandle, info);
     }
     dlclose(jsvmHandle);
 }
@@ -1038,7 +1179,7 @@ bool DumpRuntimeHelper::CreateDir(const std::string &path)
 
 bool DumpRuntimeHelper::Check2DOOMDumpQuota(uint32_t oomDumpMaxQuota, uint32_t oomDumpProcessMaxQuota)
 {
-    if (!CheckAppListenedEvents(HIAPPEVENT_PATH)) {
+    if (!CheckAppListenedEvents(WATCHER_CONFIG_PATH)) {
         TAG_LOGI(AAFwkTag::APPKIT, "Not subscribe oom event.");
         return false;
     }
@@ -1372,10 +1513,17 @@ bool DumpRuntimeHelper::CheckRandomTelemetryQuota()
     return true;
 }
 
-bool DumpRuntimeHelper::CheckDumpQuota(const std::string &eventConfig, bool needDecreaseQuota)
+bool DumpRuntimeHelper::CheckDumpQuota(const std::string &configValue, bool needDecreaseQuota,
+                                       const std::string &eventConfigKey)
 {
     // Step 1: 2custom — highest priority
-    if (eventConfig == EVENT_RAWHEAP) {
+    if (eventConfigKey == JS_HEAP_LOGTYPE && configValue == EVENT_RAWHEAP) {
+        TAG_LOGI(AAFwkTag::APPKIT, "2custom matched, must dump.");
+        return true;
+    }
+
+    if ((eventConfigKey == JSVM_HEAP_LOGTYPE || eventConfigKey == V8_HEAP_LOGTYPE) &&
+        configValue == HEAP_LOG_ENABLE_VALUE) {
         TAG_LOGI(AAFwkTag::APPKIT, "2custom matched, must dump.");
         return true;
     }

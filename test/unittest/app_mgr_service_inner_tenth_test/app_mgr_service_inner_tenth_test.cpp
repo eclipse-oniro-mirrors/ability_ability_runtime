@@ -361,6 +361,44 @@ HWTEST_F(AppMgrServiceInnerTenthTest, SetAppInfo_002, TestSize.Level1)
 }
 
 /**
+ * @tc.name: SetAppInfo_ShareUid_001
+ * @tc.desc: Test SetAppInfo pass-through appUid and set shareUid flag when sharedUID is true
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerTenthTest, SetAppInfo_ShareUid_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "SetAppInfo_ShareUid_001 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    BundleInfo bundleInfo;
+    bundleInfo.appUid = 20010034;
+    bundleInfo.applicationInfo.sharedUID = true;
+    AppSpawnStartMsg startMsg = {};
+    appMgrServiceInner->SetAppInfo(bundleInfo, startMsg);
+    EXPECT_EQ(startMsg.appUid, 20010034);
+    EXPECT_NE(startMsg.flags & (1ULL << AppFlagsIndex::APP_FLAGS_SHAREUID_ENABLED), 0ULL);
+    TAG_LOGI(AAFwkTag::TEST, "SetAppInfo_ShareUid_001 end");
+}
+ 
+/**
+ * @tc.name: SetAppInfo_ShareUid_002
+ * @tc.desc: Test SetAppInfo pass-through appUid and not set shareUid flag when sharedUID is false
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerTenthTest, SetAppInfo_ShareUid_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "SetAppInfo_ShareUid_002 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    BundleInfo bundleInfo;
+    bundleInfo.appUid = 20010034;
+    bundleInfo.applicationInfo.sharedUID = false;
+    AppSpawnStartMsg startMsg = {};
+    appMgrServiceInner->SetAppInfo(bundleInfo, startMsg);
+    EXPECT_EQ(startMsg.appUid, 20010034);
+    EXPECT_EQ(startMsg.flags & (1ULL << AppFlagsIndex::APP_FLAGS_SHAREUID_ENABLED), 0ULL);
+    TAG_LOGI(AAFwkTag::TEST, "SetAppInfo_ShareUid_002 end");
+}
+
+/**
  * @tc.name: SetAppInfo_003
  * @tc.desc: Test SetAppInfo function with apiTargetVersion % API_VERSION_MOD >= API15 but maxChildProcess != 0
  * @tc.type: FUNC
@@ -378,6 +416,61 @@ HWTEST_F(AppMgrServiceInnerTenthTest, SetAppInfo_003, TestSize.Level1)
     EXPECT_EQ(startMsg.maxChildProcess, 3);
     EXPECT_NE(startMsg.maxChildProcess, bundleInfo.applicationInfo.maxChildProcess);
     TAG_LOGI(AAFwkTag::TEST, "SetAppInfo_003 end");
+}
+
+/**
+ * @tc.name: SetAppInfo_AgentId_001
+ * @tc.desc: Test SetAppInfo function: agentId empty when no execCmd permission (default token)
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerTenthTest, SetAppInfo_AgentId_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "SetAppInfo_AgentId_001 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    BundleInfo bundleInfo;
+    bundleInfo.applicationInfo.accessTokenId = 0;
+    bundleInfo.signatureInfo.appIdentifier = "test_app_identifier";
+    AppSpawnStartMsg startMsg;
+    appMgrServiceInner->SetAppInfo(bundleInfo, startMsg);
+    EXPECT_TRUE(startMsg.agentId.empty());
+    TAG_LOGI(AAFwkTag::TEST, "SetAppInfo_AgentId_001 end");
+}
+
+/**
+ * @tc.name: SetAppInfo_AgentId_002
+ * @tc.desc: Test SetAppInfo function: agentId empty when appIdentifier is empty
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerTenthTest, SetAppInfo_AgentId_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "SetAppInfo_AgentId_002 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    BundleInfo bundleInfo;
+    bundleInfo.applicationInfo.accessTokenId = 0;
+    bundleInfo.signatureInfo.appIdentifier = "";
+    AppSpawnStartMsg startMsg;
+    appMgrServiceInner->SetAppInfo(bundleInfo, startMsg);
+    EXPECT_TRUE(startMsg.agentId.empty());
+    TAG_LOGI(AAFwkTag::TEST, "SetAppInfo_AgentId_002 end");
+}
+
+/**
+ * @tc.name: SetAppInfo_AgentId_003
+ * @tc.desc: Test SetAppInfo function: ownerId unchanged after agentId field added
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerTenthTest, SetAppInfo_AgentId_003, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "SetAppInfo_AgentId_003 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    BundleInfo bundleInfo;
+    bundleInfo.applicationInfo.accessTokenId = 0;
+    bundleInfo.signatureInfo.appIdentifier = "test_owner_id";
+    AppSpawnStartMsg startMsg;
+    appMgrServiceInner->SetAppInfo(bundleInfo, startMsg);
+    EXPECT_EQ(startMsg.ownerId, "test_owner_id");
+    EXPECT_TRUE(startMsg.agentId.empty());
+    TAG_LOGI(AAFwkTag::TEST, "SetAppInfo_AgentId_003 end");
 }
 
 /**

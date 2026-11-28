@@ -23,6 +23,11 @@
 namespace OHOS {
 namespace AppExecFwk {
 
+// Wire values of the registering tool; the enum is not exported across the service boundary,
+// so CLI is mirrored as plain int32_t constants in climgr (task_attribution_manager.h) and the
+// AMS skill executor (skill_execute_manager.cpp); the climgr copy is pinned by the static_assert
+// in task_attribution_manager_test.cpp. Reordering breaks the mirrors silently: never reshuffle,
+// only append.
 enum class AttributionTool : int32_t {
     UNKNOWN = 0,
     INSIGHT = 1,
@@ -31,10 +36,17 @@ enum class AttributionTool : int32_t {
     ABILITY = 4,
 };
 
+// Server-assigned monotonic id of a managed attribution; handed out to the registering
+// tool as the handle for later operations (e.g. unregister). 0 is the invalid sentinel.
+using AttributionId = int64_t;
+
 struct AttributionRecord {
+    // Pid of the attributed target process, not the caller's.
     pid_t pid = -1;
+    // Channel that created this attribution.
     AttributionTool tool = AttributionTool::UNKNOWN;
-    int64_t attributedTimeMillis = 0;  // server-authoritative, set at registration
+    // Registration time, assigned by the task manager.
+    int64_t attributedTimeMillis = 0;
 };
 
 const char *AttributionToolToString(AttributionTool tool);

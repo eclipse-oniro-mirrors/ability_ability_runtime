@@ -179,7 +179,7 @@ void ConnectionRecord::CompleteConnect()
         });
     }
     DelayedSingleton<ConnectionStateManager>::GetInstance()->AddConnection(shared_from_this());
-    TAG_LOGI(AAFwkTag::CONNECTION, "state:%{public}d", state_);
+    TAG_LOGD(AAFwkTag::CONNECTION, "state:%{public}d", state_);
 }
 
 void ConnectionRecord::CompleteConnectAndOnlyCallConnectDone()
@@ -369,6 +369,10 @@ void ConnectionRecord::ScheduleConnectAbilityDone()
     bool isLowCodeAgentConnect = IsLowCodeAgentWant(connectWant_);
     bool hasAgentNonce = connectWant_.HasParameter(AgentRuntime::AGENT_VERIFICATION_NONCE_KEY);
     int64_t agentNonce = AgentAbilityUtil::GetAgentVerificationNonceParam(connectWant_);
+    std::string taskId;
+    if (connectWant_.HasParameter(Want::PARAM_RESV_AGENT_TASK_ID)) {
+        taskId = connectWant_.GetStringParam(Want::PARAM_RESV_AGENT_TASK_ID);
+    }
     auto element = connectWant_.GetElement();
     Want::ClearWant(&connectWant_);
     connectWant_.SetElement(element);
@@ -386,6 +390,9 @@ void ConnectionRecord::ScheduleConnectAbilityDone()
     }
     if (hasAgentNonce && !isLowCodeAgentConnect) {
         AgentAbilityUtil::SetAgentVerificationNonceParam(connectWant_, agentNonce);
+    }
+    if (!taskId.empty()) {
+        connectWant_.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, taskId);
     }
 
     CancelConnectTimeoutTask();
@@ -560,7 +567,7 @@ void ConnectionRecord::AttachCallerInfo(std::shared_ptr<IndirectCallerInfo> indi
         callerTokenId_ = indirectCallerInfo->tokenId;
         callerUid_ = indirectCallerInfo->callerUid;
         callerPid_ = indirectCallerInfo->callerPid;
-        callerName_ = ConnectionStateManager::GetProcessNameByPid(callerPid_);
+        callerName_ = std::to_string(callerPid_);
         TAG_LOGD(AAFwkTag::CONNECTION, "callerTokenId_:%{public}u, callerUid_:%{public}d, callerPid_:%{public}d, "
             "callerName_:%{public}s", callerTokenId_, callerUid_, callerPid_, callerName_.c_str());
         return;
@@ -627,7 +634,7 @@ void ConnectionRecord::SetDirectCallerInfo()
 
     directCallerUid_ = static_cast<int32_t>(IPCSkeleton::GetCallingUid());
     directCallerPid_ = static_cast<int32_t>(IPCSkeleton::GetCallingPid());
-    directCallerName_ = ConnectionStateManager::GetProcessNameByPid(directCallerPid_);
+    directCallerName_ = std::to_string(directCallerPid_);
 
     TAG_LOGD(AAFwkTag::CONNECTION, "directCallerTokenId_:%{public}u, directCallerUid_:%{public}d, "
         "directCallerPid_:%{public}d, directCallerName_:%{public}s", directCallerTokenId_, directCallerUid_,

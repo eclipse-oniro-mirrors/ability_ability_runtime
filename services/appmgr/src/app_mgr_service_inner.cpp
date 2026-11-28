@@ -15,6 +15,7 @@
 
 #include "app_mgr_service_inner.h"
 
+#include <algorithm>
 #include <atomic>
 #include <charconv>
 #include <chrono>
@@ -55,6 +56,7 @@
 #include "appspawn_util.h"
 #include "bundle_constants.h"
 #include "bundle_mgr_helper.h"
+#include "child_process_state_observer_manager.h"
 #include "common_event.h"
 #include "common_event_manager.h"
 #include "common_event_support.h"
@@ -63,6 +65,7 @@
 #include "distributed_data_mgr.h"
 #include "extension_ability_info.h"
 #include "ffrt.h"
+#include "focused_application_info.h"
 #include "freeze_util.h"
 #include "global_constant.h"
 #include "hap_token_info.h"
@@ -75,13 +78,17 @@
 #include "itest_observer.h"
 #include "killing_process_manager.h"
 #include "last_exit_detail_info.h"
+#include "launch_service_manager.h"
 #include "os_account_manager.h"
 #include "app_native_spawn_manager.h"
 #include "app_pidfd_manager.h"
+#include "sub_spawn_manager.h"
+#include "native_lib_path_util.h"
 #ifdef SUPPORT_SCREEN
 #include "locale_config.h"
 #endif
 #include "mem_mgr_client.h"
+#include "process_state_callback.h"
 #include "mem_mgr_process_state_info.h"
 #include "os_account_manager_wrapper.h"
 #ifdef OHOS_ACCOUNT_ENABLED
@@ -102,6 +109,7 @@
 #include "sandbox_manager_kit.h"
 #endif
 #include "system_ability_definition.h"
+#include "task_mgr/task_manager_service.h"
 #include "time_util.h"
 #include "ui_extension_wrapper.h"
 #ifdef SUPPORT_UPMS
@@ -133,8 +141,8 @@
 #include "xcollie/xcollie.h"
 #include "xcollie/xcollie_define.h"
 #endif
-#ifdef APP_MGR_KILL_REASON_TAG
 #include "ability_manager_client.h"
+#ifdef APP_MGR_KILL_REASON_TAG
 #include "ability_state.h"
 #include "exit_reason.h"
 #endif
@@ -149,6 +157,8 @@ using namespace OHOS::Security;
 using namespace OHOS::Rosen;
 
 namespace {
+constexpr int32_t PROCESS_AVAILABLE_QUERY_TIMEOUT_MS = 100;
+
 #define CHECK_CALLER_IS_SYSTEM_APP                                                             \
     if (!AAFwk::PermissionVerification::GetInstance()->JudgeCallerIsAllowedToUseSystemAPI()) { \
         TAG_LOGE(AAFwkTag::APPMGR, "can't use SA");    \
@@ -217,6 +227,8 @@ constexpr const char* ENTER_SANDBOX = "sandboxApp";
 constexpr const char* PERMISSION_INTERNET = "ohos.permission.INTERNET";
 constexpr const char* PERMISSION_MANAGE_VPN = "ohos.permission.MANAGE_VPN";
 constexpr const char* PERMISSION_ACCESS_BUNDLE_DIR = "ohos.permission.ACCESS_BUNDLE_DIR";
+constexpr const char* PERMISSION_EXEC_CLI_TOOL = "ohos.permission.EXEC_CLI_TOOL";
+constexpr const char* PERMISSION_EXEC_PUBLIC_CLI_TOOL = "ohos.permission.EXEC_PUBLIC_CLI_TOOL";
 constexpr const char* PERMISSION_PROTECT_SCREEN_LOCK_DATA = "ohos.permission.PROTECT_SCREEN_LOCK_DATA";
 constexpr const char* PERMISSION_TEMP_JIT_ALLOW = "TEMPJITALLOW";
 constexpr const char* TARGET_UID_KEY = "ohos.aafwk.param.targetUid";
@@ -229,6 +241,8 @@ constexpr size_t MAX_PROCESS_NAME_LENGTH = 64;
 constexpr const int32_t DEFAULT_APPFREEZE_KILL_WAIT_TIME = 3500; // 3.5s
 constexpr const int32_t BETA_APPFREEZE_KILL_WAIT_TIME = 6000; // 6s
 constexpr const int64_t PROCESS_KILL_DELAY_TIME = 600 * 1000; // 600ms
+constexpr const int32_t COLLABORATOR_TYPE_RESERVE = 1;
+constexpr const int32_t COLLABORATOR_TYPE_OTHERS = 2;
 
 #ifdef WITH_DLP
 constexpr const char* DLP_PARAMS_SECURITY_FLAG = "ohos.dlp.params.securityFlag";
@@ -261,6 +275,11 @@ constexpr const char* RENDER_PROCESS_TYPE = "render";
 constexpr const char* GPU_PROCESS_NAME = ":gpu";
 constexpr const char* GPU_PROCESS_TYPE = "gpu";
 constexpr const char* KILL_REASON_USER_REQUEST = "User Request";
+constexpr const char* KILL_REASON_LOW_MEMORY = "LowMemoryKill";
+constexpr const char* MEMMGR_POOL_MEMORY_PREPARE = "resourceschedule.memmgr.pool.memory.prepare";
+constexpr int32_t LOW_MEM_THRESHOLD = 10;
+constexpr int64_t LOW_MEM_KILL_COOLDOWN_MS = 10000;
+
 const std::chrono::hours REPORT_INTERVAL{6};
 const int32_t REPORT_THRESHOLD = 10;
 const std::string TOKEN_ID = "TOKEN_ID";
@@ -362,7 +381,6 @@ constexpr int32_t DEFAULT_INVAL_VALUE = -1;
 constexpr int32_t DEFAULT_KILL_ID = -1;
 constexpr int32_t NO_ABILITY_RECORD_ID = -1;
 constexpr int64_t IPC_LATENCY_THREAD_BLOCK = 0;
-constexpr int64_t IPC_LATENCY_NOT_MEASURED = -1;
 constexpr int32_t EXIT_REASON_UNKNOWN = 0;
 constexpr int32_t PROCESS_START_FAILED_SUB_REASON_UNKNOWN = 0;
 constexpr int32_t ATTACH_TIMEOUT_SUB_REASON_TIMEOUT = 0;
@@ -394,9 +412,13 @@ constexpr const char* AGENT_EXTENSION_TYPE = "agent";
 
 // kill resaon
 constexpr int32_t PROCESS_KILL_PARAM = 26; // PROCESS_KILL params
+constexpr int32_t PROCESS_KILL_EXIT_PARAM = 10; // PROCESS_KILL exit params
 
 constexpr int32_t FORK_ALL_LIVING_BEGIN = 0;
 constexpr int32_t FORK_ALL_LIVING_END = 1;
+
+constexpr int32_t CHILD_PROCESS_STATE_ACTIVE = 0;
+constexpr int32_t CHILD_PROCESS_STATE_INACTIVE = 1;
 
 constexpr const char* TEMPLATE_MONITOR_PATH = "/proc/checkpoint/monitor";
 
@@ -504,6 +526,9 @@ std::pair<int, std::string> GetEventTypeAndMsg(int32_t eventId)
 }
 }  // namespace
 
+std::atomic<int32_t> AppMgrServiceInner::memoryPoolValue_{0};
+std::atomic<int64_t> AppMgrServiceInner::lastLowMemKillTimeMs_{0};
+
 using OHOS::AppExecFwk::Constants::PERMISSION_GRANTED;
 using OHOS::AppExecFwk::Constants::PERMISSION_NOT_GRANTED;
 
@@ -533,6 +558,7 @@ void AppMgrServiceInner::Init()
     ParseServiceExtMultiProcessWhiteList();
     DelayedSingleton<AppStateObserverManager>::GetInstance()->Init();
     DelayedSingleton<RenderStateObserverManager>::GetInstance()->Init();
+    DelayedSingleton<ChildProcessStateObserverManager>::GetInstance()->Init();
     dfxTaskHandler_ = AAFwk::TaskHandlerWrap::CreateConcurrentQueueHandler(
         "dfx_freeze_task_queue", DFX_TASKWORKER_NUM, AAFwk::TaskQoS::USER_INITIATED);
     dfxTaskHandler_->SetPrintTaskLog(true);
@@ -573,7 +599,15 @@ void AppMgrServiceInner::StartSpecifiedProcess(const AAFwk::Want &want, const Ap
     HapModuleInfo hapModuleInfo;
     auto appInfo = std::make_shared<ApplicationInfo>(abilityInfo.applicationInfo);
 
-    int32_t appIndex = abilityInfo.applicationInfo.appIndex;
+    int32_t appIndex = 0;
+    if (want.HasParameter(DLP_INDEX)) {
+        int32_t defaultAppIndex = 0;
+        auto bundleMgrHelper = remoteClientManager_->GetBundleManagerHelper();
+        bundleMgrHelper->GetDualModeBundleInfo(appInfo->bundleName, GetUserIdByUid(appInfo->uid), defaultAppIndex);
+        appIndex = want.GetIntParam(DLP_INDEX, defaultAppIndex);
+    } else {
+        appIndex = abilityInfo.appIndex;
+    }
     if (!GetBundleAndHapInfo(abilityInfo, appInfo, bundleInfo, hapModuleInfo, appIndex)) {
         return;
     }
@@ -674,12 +708,14 @@ int32_t AppMgrServiceInner::PreloadApplication(const std::string &bundleName, in
         TAG_LOGE(AAFwkTag::APPMGR, "permission verify fail");
         return ERR_PERMISSION_DENIED;
     }
-    if (appIndex == -1) {
+    if (appIndex == 0) {
         auto bundleMgrHelper = remoteClientManager_->GetBundleManagerHelper();
         bundleMgrHelper->GetDualModeBundleInfo(bundleName, userId, appIndex);
     }
-    if (appIndex != 0 && appIndex != AbilityRuntime::GlobalConstant::PC_TABLET_INDEX) {
-        TAG_LOGE(AAFwkTag::APPMGR, "not support clone app preload");
+    if (!(appIndex == 0 || appIndex == AbilityRuntime::GlobalConstant::PC_TABLET_INDEX ||
+        AbilityRuntime::GlobalConstant::IsAppCloneIndex(appIndex) ||
+        AbilityRuntime::GlobalConstant::IsSandboxCloneIndex(appIndex))) {
+        TAG_LOGE(AAFwkTag::APPMGR, "invalid appIndex for preload: %{public}d", appIndex);
         return ERR_INVALID_VALUE;
     }
     Want want;
@@ -1082,7 +1118,6 @@ int32_t AppMgrServiceInner::HandleForkAll(int32_t pid)
     CHECK_POINTER_AND_RETURN_VALUE(appRecord, -1);
     auto ret = HandleForkAllInner(appRecord, pid);
     if (ret != ImageError::ERR_OK) {
-        appRecord->SetMakeImageState(MakeImageState::NONE);
         HandleMakeImageFailed(appRecord, ret);
         return -1;
     }
@@ -1224,6 +1259,10 @@ void AppMgrServiceInner::HandleMakeImageFailed(const std::string& bundleName, co
     UnMarkTemplateProcess(imageInfo->templatePid);
     RemoveImageInfo(bundleName, abilityName, userId, appIndex);
     NotifyMakeImageFailed(imageInfo->bundleInfo.uid, imageInfo->errorHandler, err);
+    auto appRecord = GetAppRunningRecordByPid(imageInfo->templatePid);
+    if (appRecord != nullptr) {
+        appRecord->SetMakeImageState(MakeImageState::NONE);
+    }
 }
 
 int32_t AppMgrServiceInner::PreAddImageInfo(const std::string& bundleName, int32_t userId, int32_t appIndex,
@@ -1584,7 +1623,7 @@ int32_t AppMgrServiceInner::TryToUseImageInfo(std::shared_ptr<AbilityInfo> abili
     std::shared_ptr<ApplicationInfo> appInfo, sptr<IRemoteObject> token, const std::string& callerKey,
     int32_t appIndex, const std::string& processName, const std::string& instanceKey,
     const std::string& specifiedProcessFlag, const std::string& customProcessFlag,
-    std::shared_ptr<AppRunningRecord>& appRecord)
+    std::shared_ptr<AppRunningRecord>& appRecord, bool isPrelaunch)
 {
     HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
     if (appRunningManager_ == nullptr || appInfo == nullptr || abilityInfo == nullptr) {
@@ -1621,6 +1660,9 @@ int32_t AppMgrServiceInner::TryToUseImageInfo(std::shared_ptr<AbilityInfo> abili
         SaveHyperSnapError(appInfo->uid, HyperSnapErrorType::FORK_FROM_SNAPSHOT, HyperSnapErrorCode::ERR_SYSTEM_INNER);
         TAG_LOGE(AAFwkTag::APPMGR, "Saved FORK_FROM_SNAPSHOT error: CreateAppRunningRecordFromImageInfo failed");
         return ERR_OK;
+    }
+    if (isPrelaunch) {
+        appRecord->SetPreloadMode(PreloadMode::PRE_LAUNCH);
     }
     int32_t workPid = -1;
     AAFwk::ResSchedUtil::GetInstance().ReportForkAllEventToRSS(imageInfo->imagePid, appRecord->GetPid(),
@@ -1669,7 +1711,7 @@ int32_t AppMgrServiceInner::TryToUseImageInfo(std::shared_ptr<AbilityInfo> abili
     if (!appExistFlag) {
         OnAppStarted(appRecord);
     }
-    SendProcessStartEvent(appRecord, false, PreloadMode::PRELOAD_NONE);
+    SendProcessStartEvent(appRecord, isPrelaunch, appRecord->GetPreloadMode());
     ffrt::submit([appRecord, abilityInfo, innerServiceWeak = weak_from_this()]() {
         auto innerService = innerServiceWeak.lock();
         CHECK_POINTER_AND_RETURN_LOG(innerService, "get appMgrServiceInner fail");
@@ -1932,7 +1974,7 @@ void AppMgrServiceInner::HandlePreloadApplication(const PreloadRequest &request)
     std::shared_ptr<AppRunningRecord> appRecord;
     if (request.preloadMode == AppExecFwk::PreloadMode::PRESS_DOWN) {
         auto ret = TryToUseImageInfo(abilityInfo, appInfo, nullptr, "", request.appIndex, processName,
-            "", specifiedProcessFlag, "", appRecord);
+            "", specifiedProcessFlag, "", appRecord, false);
         if (ret != ERR_OK) {
             return;
         }
@@ -1980,7 +2022,7 @@ bool AppMgrServiceInner::CheckPreloadAppRecordExist(const std::string &bundleNam
         TAG_LOGE(AAFwkTag::APPMGR, "null appPreloader");
         return false;
     }
-    if (appIndex == -1) {
+    if (appIndex == 0) {
         auto bundleMgrHelper = remoteClientManager_->GetBundleManagerHelper();
         bundleMgrHelper->GetDualModeBundleInfo(bundleName, userId, appIndex);
     }
@@ -2227,7 +2269,7 @@ void AppMgrServiceInner::LoadAbility(std::shared_ptr<AbilityInfo> abilityInfo, s
             return;
         }
         std::shared_ptr<AppRunningRecord> appRecord =
-            appRunningManager_->GetValidAppRunningRecordByPid(loadParam->selfPid);
+            appRunningManager_->GetAppRunningRecordByPid(loadParam->selfPid);
         if (appRecord == nullptr) {
             TAG_LOGW(AAFwkTag::APPMGR, "appRecord not found by pid %{public}d", loadParam->selfPid);
             NotifyStartProcessFailed(loadParam->token);
@@ -2248,6 +2290,14 @@ void AppMgrServiceInner::LoadAbility(std::shared_ptr<AbilityInfo> abilityInfo, s
     std::string customProcessFlag = loadParam->customProcessFlag;
     bool isExtensionSandBox = false;
     if (want != nullptr) {
+        if (want->HasParameter(DLP_INDEX)) {
+            int32_t defaultAppIndex = 0;
+            auto bundleMgrHelper = remoteClientManager_->GetBundleManagerHelper();
+            bundleMgrHelper->GetDualModeBundleInfo(appInfo->bundleName, GetUserIdByUid(appInfo->uid), defaultAppIndex);
+            appIndex = want->GetIntParam(DLP_INDEX, defaultAppIndex);
+        } else {
+            appIndex = abilityInfo->appIndex;
+        }
         callerKey = want->GetStringParam(Want::PARAMS_REAL_CALLER_KEY);
         want->RemoveParam(Want::PARAMS_REAL_CALLER_KEY);
     }
@@ -2357,6 +2407,10 @@ void AppMgrServiceInner::LoadAbility(std::shared_ptr<AbilityInfo> abilityInfo, s
         DelayedSingleton<CacheProcessManager>::GetInstance()->OnAppProcessCacheBlocked(appRecord);
         appRecord = nullptr;
     }
+    if (appRecord && !CheckProcessAvailable(appRecord)) {
+        TAG_LOGD(AAFwkTag::APPMGR, "process %{public}s is being killed by memmgr, skip reuse", processName.c_str());
+        appRecord = nullptr;
+    }
     if (appRecord && abilityInfo->type == AppExecFwk::AbilityType::PAGE) {
         NotifyMemMgrPriorityChanged(appRecord);
         if (appRecord->GetPreloadMode() == AppExecFwk::PreloadMode::GAME_PRELAUNCH) {
@@ -2381,7 +2435,7 @@ void AppMgrServiceInner::LoadAbility(std::shared_ptr<AbilityInfo> abilityInfo, s
     bool isProcessReuse = false;
     if (!appRecord) {
         auto ret = TryToUseImageInfo(abilityInfo, appInfo, loadParam->token, callerKey, appIndex, processName,
-            loadParam->instanceKey, specifiedProcessFlag, customProcessFlag, appRecord);
+            loadParam->instanceKey, specifiedProcessFlag, customProcessFlag, appRecord, loadParam->isPrelaunch);
         if (ret != ERR_OK) {
             return;
         }
@@ -2428,12 +2482,16 @@ void AppMgrServiceInner::LoadAbility(std::shared_ptr<AbilityInfo> abilityInfo, s
         LoadAbilityNoAppRecord(appRecord, loadParam->isShellCall, appInfo, abilityInfo, processName,
             specifiedProcessFlag, bundleInfo, hapModuleInfo, want, appExistFlag, false,
             AppExecFwk::PreloadMode::PRESS_DOWN, loadParam->token, customProcessFlag, loadParam->isStartupHide);
+        if (appRecord != nullptr) {
+            ReportPromotePriorityToRss(appRecord, abilityInfo, appInfo, loadParam);
+        }
         if (ProcessKia(isKia, appRecord, watermarkBusinessName, isWatermarkEnabled) != ERR_OK) {
             TAG_LOGE(AAFwkTag::APPMGR, "ProcessKia failed");
             return;
         }
     } else {
         isProcessReuse = true;
+        ReportPromotePriorityToRss(appRecord, abilityInfo, appInfo, loadParam);
         ReportAbilityStartInfoForSpecified(appRecord, *abilityInfo);
         HandleExistingAppRecordAfterFound(appRecord, abilityInfo, hapModuleInfo, want, isProcCache, loadParam);
         if (AAFwk::UIExtensionWrapper::IsUIExtension(abilityInfo->extensionAbilityType)) {
@@ -2478,6 +2536,22 @@ void AppMgrServiceInner::ReportUIExtensionProcColdStartToRss(const std::shared_p
         AAFwk::ResSchedUtil::GetInstance().ReportUIExtensionProcColdStartToRss(extensionAbilityType,
             hostPid, hostBundleName, bundleName, abilityName, moduleName, isPreloadUIExtension);
     }
+}
+
+void AppMgrServiceInner::ReportPromotePriorityToRss(const std::shared_ptr<AppRunningRecord>& appRecord,
+    const std::shared_ptr<AbilityInfo>& abilityInfo, const std::shared_ptr<ApplicationInfo>& appInfo,
+    const std::shared_ptr<AbilityRuntime::LoadParam>& loadParam)
+{
+    if (!loadParam->promotePriority ||
+        abilityInfo->extensionAbilityType != AppExecFwk::ExtensionAbilityType::SERVICE) {
+        return;
+    }
+    AAFwk::ExtensionPromoteInfo info {
+        loadParam->callerUid, loadParam->callerPid,
+        appInfo->uid, appRecord->GetPid(), appInfo->bundleName,
+        static_cast<int32_t>(abilityInfo->extensionAbilityType)
+    };
+    AAFwk::ResSchedUtil::GetInstance().PromoteExtensionPriorityToRSS(info);
 }
 
 void AppMgrServiceInner::AfterLoadAbility(std::shared_ptr<AppRunningRecord> appRecord,
@@ -2540,7 +2614,7 @@ void AppMgrServiceInner::HandleExistingAppRecordAfterFound(std::shared_ptr<AppRu
     std::shared_ptr<AbilityInfo> abilityInfo, const HapModuleInfo &hapModuleInfo,
     std::shared_ptr<AAFwk::Want> want, bool isProcCache, const std::shared_ptr<AbilityRuntime::LoadParam> &loadParam)
 {
-    TAG_LOGI(AAFwkTag::APPMGR, "have apprecord");
+    TAG_LOGI(AAFwkTag::APPMGR, "have rec");
     CheckMakeImageState(appRecord, ImageError::ERR_TEMPLATE_HAS_BEEN_USED);
     if (!appRecord->IsKeepAliveDkv()) {
         TAG_LOGD(AAFwkTag::APPMGR, "appRecord setKeepAlive");
@@ -2562,7 +2636,7 @@ void AppMgrServiceInner::HandleExistingAppRecordAfterFound(std::shared_ptr<AppRu
     } else {
         SendAppStartupTypeEvent(appRecord, abilityInfo, AppStartType::WARM, AppStartReason::SUGGEST_CACHE);
     }
-    if (appRecord->GetPreloadMode() == PreloadMode::PRE_LAUNCH) {
+    if (!loadParam->isPrelaunch && appRecord->GetPreloadMode() == PreloadMode::PRE_LAUNCH) {
         appRecord->SetPreloadMode(PreloadMode::PRELOAD_NONE);
     }
     if (appRecord->IsPreloaded() || appRecord->IsPreloading()) {
@@ -2716,7 +2790,9 @@ void AppMgrServiceInner::MakeProcessName(const std::shared_ptr<AbilityInfo> &abi
     }
     MakeProcessName(appInfo, hapModuleInfo, processName);
     MakeServiceExtProcessName(abilityInfo, appInfo, processName);
-    if (appIndex != 0) {
+    if (appIndex >= AbilityRuntime::GlobalConstant::PC_TABLET_INDEX) {
+        processName += ":" + std::to_string(appIndex);
+    } else if (appIndex != 0) {
         processName += std::to_string(appIndex);
     }
 
@@ -2949,11 +3025,11 @@ bool AppMgrServiceInner::GetBundleAndHapInfo(const AbilityInfo &abilityInfo,
     }
     bool hapQueryResult = false;
     if (appIndex == 0 || appIndex == AbilityRuntime::GlobalConstant::PC_TABLET_INDEX ||
-+       AbilityRuntime::GlobalConstant::IsAppCloneIndex(appIndex) ||
+        AbilityRuntime::GlobalConstant::IsAppCloneIndex(appIndex) ||
         AbilityRuntime::GlobalConstant::IsSandboxCloneIndex(appIndex)) {
-        hapQueryResult = bundleMgrHelper->GetHapModuleInfo(abilityInfo, userId, hapModuleInfo);
+        hapQueryResult = IN_PROCESS_CALL(bundleMgrHelper->GetHapModuleInfo(abilityInfo, userId, hapModuleInfo));
     } else {
-        hapQueryResult = (bundleMgrHelper->GetSandboxHapModuleInfo(abilityInfo, appIndex, userId, hapModuleInfo) == 0);
+        hapQueryResult = (IN_PROCESS_CALL(bundleMgrHelper->GetSandboxHapModuleInfo(abilityInfo, appIndex, userId, hapModuleInfo)) == 0);
     }
     if (!hapQueryResult) {
         TAG_LOGE(AAFwkTag::APPMGR, "getHapModuleInfo fail");
@@ -3370,11 +3446,18 @@ void AppMgrServiceInner::ApplicationTerminated(const int32_t recordId)
     KillAttachedChildProcess(appRecord);
 #endif // SUPPORT_CHILD_PROCESS
     appRecord->SetState(ApplicationState::APP_STATE_TERMINATED);
+    AppfreezeManager::GetInstance()->ClearAppfreezeTasks(
+        appRecord->GetPid(), appRecord->GetUid(), appRecord->GetRecordId());
     appRecord->RemoveAppDeathRecipient();
     appRecord->SetApplicationClient(nullptr);
     appRecord->SetProcessChangeReason(ProcessChangeReason::REASON_APP_TERMINATED);
     OnAppStateChanged(appRecord, ApplicationState::APP_STATE_TERMINATED, false, false, false);
     appRunningManager_->RemoveAppRunningRecordById(recordId);
+    if (!appRunningManager_->CheckAppRunningRecordIsExistByUid(appRecord->GetUid())) {
+        SubSpawnManager::GetInstance().OnAppProcessDied(appRecord->GetUid());
+    } else {
+        TAG_LOGD(AAFwkTag::APPMGR, "keep subspawn, other live process with uid:%{public}d", appRecord->GetUid());
+    }
     AAFwk::EventInfo eventInfo;
     auto applicationInfo = appRecord->GetApplicationInfo();
     if (!applicationInfo) {
@@ -3468,11 +3551,16 @@ int32_t AppMgrServiceInner::KillApplication(const std::string &bundleName, bool 
 
     auto result = VerifyKillProcessPermission(bundleName);
     if (result != ERR_OK) {
-        TAG_LOGE(AAFwkTag::APPMGR, "permission verification fail");
-        return result;
+        if (AAFwk::PermissionVerification::GetInstance()->IsLocalDebugOtherAppsCall() ||
+            AAFwk::PermissionVerification::GetInstance()->IsCustomSandboxCall()) {
+            userId = GetUserIdByUid(IPCSkeleton::GetCallingUid());
+        } else {
+            TAG_LOGE(AAFwkTag::APPMGR, "permission verification fail");
+            return result;
+        }
     }
 
-    if (appIndex == -1) {
+    if (appIndex == 0) {
         auto bundleMgrHelper = remoteClientManager_->GetBundleManagerHelper();
         int32_t localUserId = GetValidUserId(userId);
         bundleMgrHelper->GetDualModeBundleInfo(bundleName, localUserId, appIndex);
@@ -3489,7 +3577,7 @@ int32_t AppMgrServiceInner::ForceKillApplication(const std::string &bundleName,
         return AAFwk::CHECK_PERMISSION_FAILED;
     }
 
-    if (appIndex == -1) {
+    if (appIndex == 0) {
         auto bundleMgrHelper = remoteClientManager_->GetBundleManagerHelper();
         bundleMgrHelper->GetDualModeBundleInfo(bundleName, userId, appIndex);
     }
@@ -3511,7 +3599,7 @@ int32_t AppMgrServiceInner::KillApplicationWithUserId(const std::string &bundleN
         return result;
     }
 
-    if (appIndex == -1) {
+    if (appIndex == 0) {
         auto bundleMgrHelper = remoteClientManager_->GetBundleManagerHelper();
         bundleMgrHelper->GetDualModeBundleInfo(bundleName, userId, appIndex);
     }
@@ -3757,8 +3845,9 @@ int32_t AppMgrServiceInner::NotifyUninstallOrUpgradeApp(const std::string &bundl
     TAG_LOGD(AAFwkTag::APPMGR,
         "bundleName: %{public}s, uid: %{public}d", bundleName.c_str(), uid);
     std::unique_lock lock(startProcessLock_);
-    std::string killReason = isUpgrade ? "UpgradeApp" : "UninstallApp";
     InsertUninstallOrUpgradeUidSet(uid);
+    GetLaunchServiceManager()->HandleLaunchServiceUninstallOrUpgrade(bundleName, uid, isUpgrade);
+    std::string killReason = isUpgrade ? "UpgradeApp" : "UninstallApp";
     auto ret = KillApplicationByUid(bundleName, uid, killReason);
     DestroyImageForUninstallOrUpgrade(uid);
     ClearHyperSnapError(uid);
@@ -3769,6 +3858,7 @@ void AppMgrServiceInner::NotifyUninstallOrUpgradeAppEnd(int32_t uid)
 {
     TAG_LOGD(AAFwkTag::APPMGR, "uid: %{public}d", uid);
     RemoveUninstallOrUpgradeUidSet(uid);
+    GetLaunchServiceManager()->HandleLaunchServiceUpgradeEnd(uid);
 }
 
 int32_t AppMgrServiceInner::UpdateProcessMemoryState(const std::vector<ProcessMemoryState> &procMemState)
@@ -3928,6 +4018,20 @@ int32_t AppMgrServiceInner::KillApplicationByUserId(
     const std::string &bundleName, int32_t appCloneIndex, const int userId,
     const bool clearPageStack, const std::string& reason)
 {
+    return KillApplicationByUserIdImpl(bundleName, appCloneIndex, userId, clearPageStack, reason, false, true);
+}
+
+int32_t AppMgrServiceInner::KillApplicationByUserIdSafely(
+    const std::string &bundleName, int32_t appCloneIndex, const int userId,
+    const bool clearPageStack, const std::string& reason)
+{
+    return KillApplicationByUserIdImpl(bundleName, appCloneIndex, userId, clearPageStack, reason, true, true);
+}
+
+int32_t AppMgrServiceInner::KillApplicationByUserIdImpl(
+    const std::string &bundleName, int32_t appCloneIndex, int32_t userId,
+    const bool clearPageStack, const std::string& reason, bool checkMDM, bool checkCollaborator)
+{
     CHECK_CALLER_IS_SYSTEM_APP;
     if (VerifyAccountPermission(
         AAFwk::PermissionConstants::PERMISSION_KILL_APP_PROCESSES, userId) == ERR_PERMISSION_DENIED &&
@@ -3936,13 +4040,81 @@ int32_t AppMgrServiceInner::KillApplicationByUserId(
         TAG_LOGE(AAFwkTag::APPMGR, "permission verify fail");
         return ERR_PERMISSION_DENIED;
     }
-
-    KillProcessConfig config{clearPageStack, true, reason};
-    if(appCloneIndex == -1) {
-        auto bundleMgrHelper = remoteClientManager_->GetBundleManagerHelper();
+    CHECK_POINTER_AND_RETURN_VALUE(remoteClientManager_, ERR_NO_INIT);
+    auto bundleMgrHelper = remoteClientManager_->GetBundleManagerHelper();
+    CHECK_POINTER_AND_RETURN_VALUE(bundleMgrHelper, ERR_NO_INIT);
+    TAG_LOGI(AAFwkTag::APPMGR, "KillApplicationByUserId bundle=%{public}s, userId=%{public}d, checkMDM=%{public}d",
+        bundleName.c_str(), userId, checkMDM);
+    if (checkCollaborator) {
+        int32_t collaboratorType = 0;
+        GetCollaboratorTypeForKill(bundleName, appCloneIndex, userId, collaboratorType);
+        if (collaboratorType != 0) {
+            TAG_LOGI(AAFwkTag::APPMGR, "collaborator type=%{public}d, kill via KillCollaboratorProcess",
+                collaboratorType);
+            if (VerifyAccountPermission(
+                AAFwk::PermissionConstants::PERMISSION_KILL_APP_PROCESSES, userId) == ERR_PERMISSION_DENIED) {
+                TAG_LOGE(AAFwkTag::APPMGR, "collaborator kill permission denied");
+                return ERR_PERMISSION_DENIED;
+            }
+            return IN_PROCESS_CALL(
+                AbilityManagerClient::GetInstance()->KillCollaboratorProcess(collaboratorType, bundleName, userId));
+        }
+    }
+    if (appCloneIndex == 0) {
         bundleMgrHelper->GetDualModeBundleInfo(bundleName, userId, appCloneIndex);
     }
+    if (checkMDM) {
+        bool isDisableForbidden = false;
+        auto ret = IN_PROCESS_CALL(bundleMgrHelper->IsApplicationDisableForbidden(
+            bundleName, userId, appCloneIndex, isDisableForbidden));
+        if (ret != ERR_OK) {
+            TAG_LOGW(AAFwkTag::APPMGR,
+                "query disable forbidden failed, continue safe kill, ret=%{public}d", ret);
+        }
+        if (ret == ERR_OK && isDisableForbidden) {
+            TAG_LOGW(AAFwkTag::APPMGR, "safe kill rejected for disable forbidden bundle=%{public}s",
+                bundleName.c_str());
+            return AAFwk::ERR_KILL_PROCESS_MDM_PROTECTED;
+        }
+    }
+    KillProcessConfig config{clearPageStack, true, reason};
     return KillApplicationByUserIdLocked(bundleName, appCloneIndex, userId, config);
+}
+
+int32_t AppMgrServiceInner::GetCollaboratorTypeForKill(
+    const std::string &bundleName, int32_t &appCloneIndex, int32_t userId, int32_t &collaboratorType)
+{
+    collaboratorType = 0;
+    CHECK_POINTER_AND_RETURN_VALUE(remoteClientManager_, ERR_NO_INIT);
+    auto bundleMgrHelper = remoteClientManager_->GetBundleManagerHelper();
+    CHECK_POINTER_AND_RETURN_VALUE(bundleMgrHelper, ERR_NO_INIT);
+    AppExecFwk::BundleInfo bundleInfo;
+#ifdef ENABLE_CLONE_FOR_ACCOUNT
+    if (appCloneIndex == 0) {
+        auto res = IN_PROCESS_CALL(bundleMgrHelper->GetBundleInfoV9(bundleName,
+            static_cast<int32_t>(AppExecFwk::GetBundleInfoFlag::GET_BUNDLE_INFO_WITH_APPLICATION),
+            bundleInfo, userId));
+        if (res == ERR_OK && bundleInfo.applicationInfo.enabled) {
+            appCloneIndex = bundleInfo.applicationInfo.appIndex;
+        }
+    }
+#endif
+    if (appCloneIndex == 0) {
+        bundleMgrHelper->GetDualModeBundleInfo(bundleName, userId, appCloneIndex);
+    }
+    if (IN_PROCESS_CALL(bundleMgrHelper->GetCloneBundleInfoExt(bundleName,
+        static_cast<uint32_t>(AppExecFwk::GetBundleInfoFlag::GET_BUNDLE_INFO_WITH_APPLICATION),
+        appCloneIndex, userId, bundleInfo)) != ERR_OK) {
+        TAG_LOGE(AAFwkTag::APPMGR, "get bundle info for collaborator type failed");
+        return AAFwk::GET_BUNDLE_INFO_FAILED;
+    }
+    const std::string &codePath = bundleInfo.applicationInfo.codePath;
+    if (codePath == std::to_string(COLLABORATOR_TYPE_RESERVE)) {
+        collaboratorType = COLLABORATOR_TYPE_RESERVE;
+    } else if (codePath == std::to_string(COLLABORATOR_TYPE_OTHERS)) {
+        collaboratorType = COLLABORATOR_TYPE_OTHERS;
+    }
+    return ERR_OK;
 }
 
 int32_t AppMgrServiceInner::KillApplicationByUserIdLocked(
@@ -3969,7 +4141,7 @@ int32_t AppMgrServiceInner::KillApplicationByUserIdLocked(
         userId, bundleName.c_str(), appCloneIndex);
     int uid = IN_PROCESS_CALL(bundleMgrHelper->GetUidByBundleName(bundleName, userId, appCloneIndex));
     TAG_LOGI(AAFwkTag::APPMGR, "KillApplicationByUserIdLocked value: %{public}d", uid);
-    if(appCloneIndex == -1) {
+    if (appCloneIndex == 0) {
         bundleMgrHelper->GetDualModeBundleInfo(bundleName, userId, appCloneIndex);
     }
     if (!appRunningManager_->ProcessExitByBundleNameAndUid(bundleName, uid, pids, config)) {
@@ -4085,7 +4257,7 @@ int32_t AppMgrServiceInner::ClearUpApplicationDataByUserId(const std::string &bu
     // 4.revoke user rights
     result =
         isBySelf ? KillApplicationSelf(false, reason)
-            : KillApplicationByUserId(bundleName, appCloneIndex, userId, false, reason);
+            : KillApplicationByUserIdImpl(bundleName, appCloneIndex, userId, false, reason, false, false);
     if (result < 0) {
         TAG_LOGE(AAFwkTag::APPMGR, "kill app fail");
         return ERR_INVALID_OPERATION;
@@ -4103,11 +4275,26 @@ int32_t AppMgrServiceInner::ClearUpApplicationDataByUserId(const std::string &bu
         TAG_LOGW(
             AAFwkTag::APPMGR, "fail, bundleName:%{public}s", bundleName.c_str());
     }
+    // 6.notify abilityms the application data is cleared, so the recover info and exit reason
+    // records are removed and the window stack recovery flag is cleared.
+    NotifyAppDataCleared(userId, bundleName, tokenId);
     int targetUid = IN_PROCESS_CALL(bundleMgrHelper->GetUidByBundleName(bundleName, userId, appCloneIndex));
     NotifyAppStatusByCallerUid(bundleName, tokenId, userId, callerUid, targetUid,
         EventFwk::CommonEventSupport::COMMON_EVENT_PACKAGE_DATA_CLEARED);
     TAG_LOGI(AAFwkTag::APPMGR, "clear");
     return ERR_OK;
+}
+
+void AppMgrServiceInner::NotifyAppDataCleared(int32_t userId, const std::string &bundleName,
+    uint32_t accessTokenId)
+{
+    TAG_LOGI(AAFwkTag::APPMGR, "bundleName:%{public}s userId:%{public}d", bundleName.c_str(), userId);
+    std::lock_guard<ffrt::mutex> lock(appStateCallbacksLock_);
+    for (const auto &item : appStateCallbacks_) {
+        if (item.callback != nullptr) {
+            item.callback->NotifyAppDataCleared(userId, bundleName, accessTokenId);
+        }
+    }
 }
 
 int32_t AppMgrServiceInner::GetAllRunningProcesses(std::vector<RunningProcessInfo> &info)
@@ -4310,7 +4497,7 @@ int AppMgrServiceInner::GetSelfChildrenProcesses(std::vector<ChildProcessInfo> &
 
 int32_t AppMgrServiceInner::NotifyMemoryLevel(int32_t level)
 {
-    TAG_LOGI(AAFwkTag::APPMGR, "start");
+    TAG_LOGD(AAFwkTag::APPMGR, "start");
 
     bool isMemmgrCall = AAFwk::PermissionVerification::GetInstance()->CheckSpecificSystemAbilityAccessPermission(
         MEMMGR_PROC_NAME);
@@ -4333,24 +4520,43 @@ int32_t AppMgrServiceInner::NotifyMemoryLevel(int32_t level)
 
 int32_t AppMgrServiceInner::NotifyProcMemoryLevel(const std::map<pid_t, MemoryLevel> &procLevelMap)
 {
-    TAG_LOGI(AAFwkTag::APPMGR, "start");
+    TAG_LOGD(AAFwkTag::APPMGR, "start");
 
     bool isMemmgrCall = AAFwk::PermissionVerification::GetInstance()->CheckSpecificSystemAbilityAccessPermission(
         MEMMGR_PROC_NAME);
     auto isShellCall = AAFwk::PermissionVerification::GetInstance()->IsShellCall();
     auto isLocalDebugOtherAppsCall = AAFwk::PermissionVerification::GetInstance()->IsLocalDebugOtherAppsCall();
     bool isDevelopMode = system::GetBoolParameter(DEVELOPER_MODE_STATE, false);
-    if (!(isMemmgrCall || (isShellCall && isDevelopMode) || isLocalDebugOtherAppsCall)) {
-        TAG_LOGE(AAFwkTag::APPMGR, "Permission check failed: callerToken is not %{public}s, isMemmgrCall=%{public}d, "
-        "isShellCall=%{public}d, isDevelopMode=%{public}d", MEMMGR_PROC_NAME, isMemmgrCall, isShellCall, isDevelopMode);
-        return ERR_INVALID_VALUE;
-    }
     if (!appRunningManager_) {
         TAG_LOGE(AAFwkTag::APPMGR, "appRunningManager null");
         return ERR_INVALID_VALUE;
     }
     bool isShellOrLocalDebug = isShellCall || isLocalDebugOtherAppsCall;
     TAG_LOGD(AAFwkTag::APPMGR, "isShellCall %{public}d", isShellCall);
+    if (!(isMemmgrCall || (isShellCall && isDevelopMode))) {
+        if (isLocalDebugOtherAppsCall) {
+            auto callingUserId = GetUserIdByUid(IPCSkeleton::GetCallingUid());
+            std::map<pid_t, MemoryLevel> filteredMap;
+            for (const auto &item : procLevelMap) {
+                auto appRecord = appRunningManager_->GetAppRunningRecordByPid(item.first);
+                if (appRecord == nullptr) {
+                    TAG_LOGW(AAFwkTag::APPMGR, "isLocalDebugOtherAppsCall filter: pid:%{public}d appRecord null",
+                        item.first);
+                    continue;
+                }
+                if (GetUserIdByUid(appRecord->GetUid()) != callingUserId) {
+                    TAG_LOGW(AAFwkTag::APPMGR, "isLocalDebugOtherAppsCall filter: pid:%{public}d not same user",
+                        item.first);
+                    continue;
+                }
+                filteredMap.emplace(item.first, item.second);
+            }
+            return appRunningManager_->NotifyProcMemoryLevel(filteredMap, isShellOrLocalDebug);
+        }
+        TAG_LOGE(AAFwkTag::APPMGR, "Permission check failed: callerToken is not %{public}s, isMemmgrCall=%{public}d, "
+        "isShellCall=%{public}d, isDevelopMode=%{public}d", MEMMGR_PROC_NAME, isMemmgrCall, isShellCall, isDevelopMode);
+        return ERR_INVALID_VALUE;
+    }
     return appRunningManager_->NotifyProcMemoryLevel(procLevelMap, isShellOrLocalDebug);
 }
 
@@ -4527,10 +4733,13 @@ void AppMgrServiceInner::SendProcessKillEvent(std::shared_ptr<AppRunningRecord> 
     int32_t killId = appRecord->GetKillId() == DEFAULT_KILL_ID ?
         HiviewDFX::ProcessKillReason::KillEventId::REASON_APP_EXIT : appRecord->GetKillId();
     std::string newReason = appRecord->GetKillReason().empty() ? defaultReason : appRecord->GetKillReason();
+    int32_t callingPid = appRecord->GetKillCallerPid();
+    std::string callingProcessName = appRecord->GetKillCallerProcessName();
+    std::string bundleName = appRecord->GetBundleName();
     bool foreground = appRecord->GetState() == ApplicationState::APP_STATE_FOREGROUND ||
         appRecord->GetState() == ApplicationState::APP_STATE_FOCUS;
     AAFwk::EventReport::SendAppEvent(AAFwk::EventName::APP_TERMINATE, HISYSEVENT_BEHAVIOR, eventInfo);
-    auto hisyseventReport = std::make_shared<AAFwk::HisyseventReport>(6);
+    auto hisyseventReport = std::make_shared<AAFwk::HisyseventReport>(PROCESS_KILL_EXIT_PARAM);
     hisyseventReport->InsertParam(EVENT_KEY_PID, std::to_string(eventInfo.pid));
     hisyseventReport->InsertParam(EVENT_KEY_PROCESS_NAME, eventInfo.processName);
     hisyseventReport->InsertParam(EVENT_KEY_MESSAGE, newReason);
@@ -4538,11 +4747,17 @@ void AppMgrServiceInner::SendProcessKillEvent(std::shared_ptr<AppRunningRecord> 
     hisyseventReport->InsertParam(EVENT_KEY_FOREGROUND, foreground);
     hisyseventReport->InsertParam("APP_RUNNING_UNIQUE_ID", appRunningUniqueId);
     hisyseventReport->InsertParam(EVENT_KEY_KILL_ID, killId);
+    hisyseventReport->InsertParam(EVENT_KEY_CALLING_PID, callingPid);
+    hisyseventReport->InsertParam(EVENT_KEY_CALLING_PROCESS_NAME, callingProcessName);
+    hisyseventReport->InsertParam(EVENT_KEY_BUNDLE_NAME, bundleName);
     int result = hisyseventReport->Report("FRAMEWORK", "PROCESS_KILL", HISYSEVENT_FAULT);
     TAG_LOGW(AAFwkTag::APPMGR, "hisysevent write result=%{public}d, send event [FRAMEWORK,PROCESS_KILL], pid="
         "%{public}d, processName=%{public}s, msg=%{public}s, reason=%{public}s, FOREGROUND=%{public}d,"
-        " appRunningUniqueId=%{public}s, killId=%{public}d", result, eventInfo.pid, eventInfo.processName.c_str(),
-        newReason.c_str(), newReason.c_str(), foreground, appRunningUniqueId.c_str(), killId);
+        " appRunningUniqueId=%{public}s, killId=%{public}d, callingPid=%{public}d, callingProcessName=%{public}s,"
+        " bundleName=%{public}s",
+        result, eventInfo.pid, eventInfo.processName.c_str(),
+        newReason.c_str(), newReason.c_str(), foreground, appRunningUniqueId.c_str(), killId,
+        callingPid, callingProcessName.c_str(), bundleName.c_str());
 }
 
 int32_t AppMgrServiceInner::KillProcessByPidInner(const pid_t pid, const std::string& reason,
@@ -4696,7 +4911,15 @@ std::shared_ptr<AppRunningRecord> AppMgrServiceInner::CreateAppRunningRecord(
         appRecord->SetPerfCmd(want->GetStringParam(PERF_CMD));
         appRecord->SetErrorInfoEnhance(want->GetBoolParam(ERROR_INFO_ENHANCE, false));
         appRecord->SetMultiThread(want->GetBoolParam(MULTI_THREAD, false));
-        int32_t appIndex = abilityInfo->applicationInfo.appIndex;
+        int32_t appIndex = 0;
+        if (want->HasParameter(DLP_INDEX)) {
+            int32_t defaultAppIndex = 0;
+            auto bundleMgrHelper = remoteClientManager_->GetBundleManagerHelper();
+            bundleMgrHelper->GetDualModeBundleInfo(appInfo->bundleName, GetUserIdByUid(appInfo->uid), defaultAppIndex);
+            appIndex = want->GetIntParam(DLP_INDEX, defaultAppIndex);
+        } else {
+            appIndex = abilityInfo->appIndex;
+        }
         appRecord->SetAppIndex(appIndex);
         if (loadParam->isGamePrelaunch) {
             appRecord->SetPreloadMode(AppExecFwk::PreloadMode::GAME_PRELAUNCH);
@@ -4799,6 +5022,23 @@ void AppMgrServiceInner::UpdateAbilityState(const sptr<IRemoteObject> &token, co
     }
     appRecord->UpdateAbilityState(token, state, isFromScreenOffBackground, callerInfo);
     CheckCleanAbilityByUserRequest(appRecord, abilityRecord, state);
+    CheckCleanAbilityByLowMem(appRecord, abilityRecord, state);
+}
+
+void AppMgrServiceInner::NotifyGamePrelaunchForeground(const sptr<IRemoteObject> &token)
+{
+    HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
+    TAG_LOGD(AAFwkTag::APPMGR, "NotifyGamePrelaunchForeground called");
+    CHECK_POINTER_AND_RETURN_LOG(token, "token null");
+    auto appRecord = GetAppRunningRecordByAbilityToken(token);
+    CHECK_POINTER_AND_RETURN_LOG(appRecord, "app unexist");
+    if (appRecord->GetPreloadMode() != PreloadMode::GAME_PRELAUNCH) {
+        TAG_LOGD(AAFwkTag::APPMGR, "not game prelaunch, bundle:%{public}s", appRecord->GetBundleName().c_str());
+        return;
+    }
+
+    DelayedSingleton<AppStateObserverManager>::GetInstance()->OnGamePrelaunchForegroundChanged(appRecord);
+    appRecord->SetPreloadMode(PreloadMode::PRELOAD_NONE);
 }
 
 void AppMgrServiceInner::UpdateExtensionState(const sptr<IRemoteObject> &token, const ExtensionState state)
@@ -4903,6 +5143,16 @@ void AppMgrServiceInner::RegisterAppStateCallback(const sptr<IAppStateCallback>&
                 sptr<AppStateCallbackDeathRecipient>(new AppStateCallbackDeathRecipient(weak_from_this())));
         }
     }
+}
+
+void AppMgrServiceInner::RegisterTaskStateCallback(const sptr<ITaskStateCallback> &callback)
+{
+    HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
+    if (callback == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "callback null");
+        return;
+    }
+    TaskManagerService::GetInstance().SetTaskStateCallback(callback);
 }
 
 void AppMgrServiceInner::RemoveDeadAppStateCallback(const wptr<IRemoteObject> &remote)
@@ -5658,6 +5908,9 @@ int32_t AppMgrServiceInner::CreatNewStartMsg(const Want &want, const AbilityInfo
     BundleInfo bundleInfo;
     HapModuleInfo hapModuleInfo;
     int32_t appIndex = want.GetIntParam(AppspawnUtil::DLP_PARAMS_INDEX, 0);
+    if (appIndex == 0) {
+        appIndex = appInfo->appIndex;
+    }
     if (!GetBundleAndHapInfo(abilityInfo, appInfo, bundleInfo, hapModuleInfo, appIndex)) {
         TAG_LOGE(AAFwkTag::APPMGR, "getBundleAndHapInfo fail");
         return ERR_NO_INIT;
@@ -5707,19 +5960,28 @@ void AppMgrServiceInner::SetAtomicServiceInfo(BundleType bundleType, AppSpawnSta
 
 void AppMgrServiceInner::SetAppInfo(const BundleInfo &bundleInfo, AppSpawnStartMsg &startMsg)
 {
-    bool hasAccessBundleDirReq;
-    bool tempJitAllow = false;
-    uint8_t setAllowInternet = 0;
-    uint8_t allowInternet = 1;
-    std::vector<int32_t> gids;
-    StartProcessVerifyPermission(bundleInfo, hasAccessBundleDirReq, setAllowInternet, allowInternet, gids);
     startMsg.uid = bundleInfo.uid;
     startMsg.gid = bundleInfo.gid;
+    startMsg.appUid = bundleInfo.appUid;
+    if (bundleInfo.applicationInfo.sharedUID) {
+        startMsg.flags |= (1ULL << AppFlagsIndex::APP_FLAGS_SHAREUID_ENABLED);
+    }
+    TAG_LOGD(AAFwkTag::APPMGR, "get uid: %{public}d, appUid: %{public}d, isShareUID: %{public}d",
+        startMsg.uid, startMsg.appUid, bundleInfo.applicationInfo.sharedUID ? 1 : 0);
     startMsg.hapFlags = bundleInfo.isPreInstallApp ? 1 : 0;
     startMsg.accessTokenId = bundleInfo.applicationInfo.accessTokenId;
     startMsg.accessTokenIdEx = bundleInfo.applicationInfo.accessTokenIdEx;
     startMsg.apl = bundleInfo.applicationInfo.appPrivilegeLevel;
     startMsg.ownerId = bundleInfo.signatureInfo.appIdentifier;
+    auto token = bundleInfo.applicationInfo.accessTokenId;
+    if (Security::AccessToken::AccessTokenKit::VerifyAccessToken(
+            token, PERMISSION_EXEC_CLI_TOOL, false) == Security::AccessToken::PERMISSION_GRANTED ||
+        Security::AccessToken::AccessTokenKit::VerifyAccessToken(
+            token, PERMISSION_EXEC_PUBLIC_CLI_TOOL, false) == Security::AccessToken::PERMISSION_GRANTED) {
+        startMsg.agentId = bundleInfo.signatureInfo.appIdentifier;
+        startMsg.flags |= (START_FLAG_BASE << AppFlagsIndex::APP_FLAGS_AGENT);
+        TAG_LOGI(AAFwkTag::APPMGR, "agentId: %{private}s", startMsg.agentId.c_str());
+    }
     startMsg.provisionType = bundleInfo.applicationInfo.appProvisionType;
     startMsg.appDistributionType = bundleInfo.applicationInfo.appDistributionType;
     startMsg.apiTargetVersion = bundleInfo.applicationInfo.apiTargetVersion % API_VERSION_MOD;
@@ -5732,9 +5994,26 @@ void AppMgrServiceInner::SetAppInfo(const BundleInfo &bundleInfo, AppSpawnStartM
         }
     }
 #endif // SUPPORT_CHILD_PROCESS
+    SetAppPermissionInfo(bundleInfo, startMsg);
+}
+
+void AppMgrServiceInner::SetAppPermissionInfo(const BundleInfo &bundleInfo, AppSpawnStartMsg &startMsg)
+{
+    bool hasAccessBundleDirReq;
+    bool tempJitAllow = false;
+    uint8_t setAllowInternet = 0;
+    uint8_t allowInternet = 1;
+    std::vector<int32_t> gids;
+    StartProcessVerifyPermission(bundleInfo, hasAccessBundleDirReq, setAllowInternet, allowInternet, gids);
     startMsg.setAllowInternet = setAllowInternet;
     startMsg.allowInternet = allowInternet;
-    startMsg.gids = gids;
+    startMsg.gids = std::move(gids);
+    if (startMsg.code == MSG_SPAWN_SERVICE_BIN) {
+        if (std::find(startMsg.gids.begin(), startMsg.gids.end(), bundleInfo.gid) == startMsg.gids.end()) {
+            startMsg.gids.emplace_back(bundleInfo.gid);
+        }
+        startMsg.appUid = bundleInfo.uid;
+    }
     startMsg.flags |= hasAccessBundleDirReq ? APP_ACCESS_BUNDLE_DIR : 0;
     tempJitAllow = std::any_of(bundleInfo.reqPermissions.begin(), bundleInfo.reqPermissions.end(),
         [] (const auto &reqPermission) {
@@ -5778,11 +6057,17 @@ int32_t AppMgrServiceInner::CreateStartMsg(const CreateStartMsgParam &param, App
 
     auto userId = GetUserIdByUid(param.uid);
     DataGroupInfoList dataGroupInfoList;
-    bool result = bundleMgrHelper->QueryDataGroupInfos(bundleInfo.name, userId, dataGroupInfoList);
+    bool result = IN_PROCESS_CALL(bundleMgrHelper->QueryDataGroupInfos(bundleInfo.name, userId, dataGroupInfoList));
     if (!result || dataGroupInfoList.empty()) {
         TAG_LOGD(AAFwkTag::APPMGR, "the bundle has no groupInfos.");
     }
     QueryExtensionSandBox(param.moduleName, param.abilityName, bundleInfo, startMsg, dataGroupInfoList, param.want);
+    IpcGroupInfoList ipcGroupInfoList;
+    ret = IN_PROCESS_CALL(bundleMgrHelper->QueryIpcGroupInfos(bundleInfo.name, userId, ipcGroupInfoList));
+    if (ret != ERR_OK || ipcGroupInfoList.empty()) {
+        TAG_LOGD(AAFwkTag::APPMGR, "the bundle has no ipcGroupInfos.");
+    }
+    startMsg.ipcGroupInfoList = ipcGroupInfoList;
     SetStartMsgStrictMode(startMsg, param);
     startMsg.bundleName = bundleInfo.name;
     startMsg.renderParam = RENDER_PARAM;
@@ -6301,7 +6586,7 @@ static bool GetAbilityNames(
 void AppMgrServiceInner::CacheExitInfo(const std::shared_ptr<AppRunningRecord> &appRecord)
 {
     if (appRecord == nullptr) {
-        TAG_LOGE(AAFwkTag::APPMGR, "appRecord null");
+        TAG_LOGE(AAFwkTag::APPMGR, "null rec");
         return;
     }
     if (appRecord->GetReasonExist()) {
@@ -6454,9 +6739,10 @@ void AppMgrServiceInner::OnRemoteDied(const wptr<IRemoteObject> &remote, bool is
         TAG_LOGI(AAFwkTag::APPMGR, "null appRecord");
         return;
     }
+    AppfreezeManager::GetInstance()->ClearAppfreezeTasks(
+        appRecord->GetPid(), appRecord->GetUid(), appRecord->GetRecordId());
     CheckMakeImageState(appRecord, ImageError::ERR_TEMPLATE_DIED);
     SendProcessKillEvent(appRecord);
-    AppExecFwk::AppfreezeManager::GetInstance()->ClearLogValidity(appRecord->GetPid());
     AppExecFwk::AppfreezeManager::GetInstance()->RemoveDeathProcess(appRecord->GetBundleName());
     std::vector<sptr<IRemoteObject>> abilityTokens;
     for (const auto &token : appRecord->GetAbilities()) {
@@ -6492,6 +6778,8 @@ void AppMgrServiceInner::ClearAppRunningData(const std::shared_ptr<AppRunningRec
     }
 
     appRunningManager_->RemoveAppRunningRecordById(appRecord->GetRecordId());
+    AppfreezeManager::GetInstance()->ClearAppfreezeTasks(
+        appRecord->GetPid(), appRecord->GetUid(), appRecord->GetRecordId());
     FinishUserTestLocked("App died", -1, appRecord);
     appRecord->SetProcessChangeReason(ProcessChangeReason::REASON_REMOTE_DIED);
 
@@ -6514,6 +6802,11 @@ void AppMgrServiceInner::ClearAppRunningData(const std::shared_ptr<AppRunningRec
     KillChildProcess(appRecord);
     KillAttachedChildProcess(appRecord);
 #endif // SUPPORT_CHILD_PROCESS
+    if (!appRunningManager_->CheckAppRunningRecordIsExistByUid(appRecord->GetUid())) {
+        SubSpawnManager::GetInstance().OnAppProcessDied(appRecord->GetUid());
+    } else {
+        TAG_LOGD(AAFwkTag::APPMGR, "keep subspawn, other live process with uid:%{public}d", appRecord->GetUid());
+    }
 
     SendProcessExitEvent(appRecord);
 
@@ -6632,6 +6925,18 @@ void AppMgrServiceInner::PrepareTerminate(const sptr<IRemoteObject> &token, bool
         return;
     }
     appRunningManager_->PrepareTerminate(token, clearMissionFlag);
+    if (!clearMissionFlag) {
+        return;
+    }
+    auto appRecord = GetAppRunningRecordByAbilityToken(token);
+    if (!appRecord) {
+        return;
+    }
+    auto abilityRecord = appRecord->GetAbilityRunningRecordByToken(token);
+    if (!abilityRecord) {
+        return;
+    }
+    CheckCleanAbilityByLowMem(appRecord, abilityRecord, abilityRecord->GetState());
 }
 
 void AppMgrServiceInner::HandleTerminateApplicationTimeOut(std::shared_ptr<AppRunningRecord> appRecord)
@@ -6647,6 +6952,8 @@ void AppMgrServiceInner::TerminateApplication(const std::shared_ptr<AppRunningRe
         return;
     }
     appRecord->SetState(ApplicationState::APP_STATE_TERMINATED);
+    AppfreezeManager::GetInstance()->ClearAppfreezeTasks(
+        appRecord->GetPid(), appRecord->GetUid(), appRecord->GetRecordId());
     appRecord->RemoveAppDeathRecipient();
     appRecord->SetApplicationClient(nullptr);
     appRecord->SetProcessChangeReason(ProcessChangeReason::REASON_APP_TERMINATED_TIMEOUT);
@@ -7067,6 +7374,27 @@ int32_t AppMgrServiceInner::UnregisterAppForegroundStateObserver(const sptr<IApp
     return DelayedSingleton<AppStateObserverManager>::GetInstance()->UnregisterAppForegroundStateObserver(observer);
 }
 
+
+int32_t AppMgrServiceInner::RegisterProcessLifecycleObserver(const sptr<IProcessLifecycleObserver> &observer)
+{
+    return DelayedSingleton<AppStateObserverManager>::GetInstance()->RegisterProcessLifecycleObserver(observer);
+}
+
+int32_t AppMgrServiceInner::UnregisterProcessLifecycleObserver(const sptr<IProcessLifecycleObserver> &observer)
+{
+    return DelayedSingleton<AppStateObserverManager>::GetInstance()->UnregisterProcessLifecycleObserver(observer);
+}
+
+int32_t AppMgrServiceInner::RegisterFocusedApplicationObserver(const sptr<IFocusedApplicationObserver> &observer)
+{
+    return DelayedSingleton<AppStateObserverManager>::GetInstance()->RegisterFocusedApplicationObserver(observer);
+}
+
+int32_t AppMgrServiceInner::UnregisterFocusedApplicationObserver(const sptr<IFocusedApplicationObserver> &observer)
+{
+    return DelayedSingleton<AppStateObserverManager>::GetInstance()->UnregisterFocusedApplicationObserver(observer);
+}
+
 int32_t AppMgrServiceInner::RegisterAbilityForegroundStateObserver(
     const sptr<IAbilityForegroundStateObserver> &observer)
 {
@@ -7085,6 +7413,29 @@ int32_t AppMgrServiceInner::UnregisterAbilityForegroundStateObserver(
 int32_t AppMgrServiceInner::GetForegroundApplications(std::vector<AppStateData> &list)
 {
     return appQueryHelper_.GetForegroundApplications(list);
+}
+
+void AppMgrServiceInner::GetForegroundAbilityTokensByPid(pid_t pid, std::vector<uintptr_t> &tokens) const
+{
+    tokens.clear();
+    if (appRunningManager_ == nullptr) {
+        return;
+    }
+    auto appRecord = appRunningManager_->GetAppRunningRecordByPid(pid);
+    if (appRecord == nullptr) {
+        return;
+    }
+    for (const auto &moduleRecord : appRecord->GetAllModuleRecord()) {
+        if (moduleRecord == nullptr) {
+            continue;
+        }
+        for (const auto &abilityItem : moduleRecord->GetAbilities()) {
+            const auto &ability = abilityItem.second;
+            if (ability != nullptr && ability->GetState() == AbilityState::ABILITY_STATE_FOREGROUND) {
+                tokens.push_back(reinterpret_cast<uintptr_t>(ability->GetToken().GetRefPtr()));
+            }
+        }
+    }
 }
 
 int AppMgrServiceInner::StartUserTestProcess(
@@ -7107,7 +7458,10 @@ int AppMgrServiceInner::StartUserTestProcess(
     }
 
     KillProcessConfig config{false, false, "StartUserTestProcess"};
-    if (KillApplicationByUserIdLocked(bundleName, 0, userId, config)) {
+    int32_t appIndex = 0;
+    auto bundleMgrHelper = remoteClientManager_->GetBundleManagerHelper();
+    bundleMgrHelper->GetDualModeBundleInfo(bundleName, userId, appIndex);
+    if (KillApplicationByUserIdLocked(bundleName, appIndex, userId, config)) {
         TAG_LOGE(AAFwkTag::APPMGR, "kill app fail");
         return ERR_INVALID_VALUE;
     }
@@ -7120,6 +7474,9 @@ int AppMgrServiceInner::StartUserTestProcess(
 
     std::string processName;
     MakeProcessName(std::make_shared<ApplicationInfo>(bundleInfo.applicationInfo), hapModuleInfo, processName);
+    if (appIndex == AbilityRuntime::GlobalConstant::PC_TABLET_INDEX) {
+        processName += std::to_string(appIndex);
+    }
     TAG_LOGI(AAFwkTag::APPMGR, "processName: [%{public}s]", processName.c_str());
 
     // Inspection records
@@ -7224,7 +7581,15 @@ int AppMgrServiceInner::StartEmptyProcess(const AAFwk::Want &want, const sptr<IR
     testRecord->userId = userId;
     appRecord->SetUserTestInfo(testRecord);
 
-    int32_t appIndex = info.applicationInfo.appIndex;
+    int32_t appIndex = 0;
+    if (want.HasParameter(DLP_INDEX)) {
+        int32_t defaultAppIndex = 0;
+        auto bundleMgrHelper = remoteClientManager_->GetBundleManagerHelper();
+        bundleMgrHelper->GetDualModeBundleInfo(appInfo->bundleName, GetUserIdByUid(appInfo->uid), defaultAppIndex);
+        appIndex = want.GetIntParam(DLP_INDEX, defaultAppIndex);
+    } else {
+        appIndex = appInfo->appIndex;
+    }
     uint64_t startFlags = AppspawnUtil::BuildStartFlags(want, info.applicationInfo);
     StartProcess(appInfo->name, processName, startFlags, appRecord, appInfo->uid, info, appInfo->bundleName,
         appIndex, appExistFlag);
@@ -7328,7 +7693,15 @@ void AppMgrServiceInner::StartSpecifiedAbility(const AAFwk::Want &want, const Ap
     HapModuleInfo hapModuleInfo;
     auto appInfo = std::make_shared<ApplicationInfo>(abilityInfo.applicationInfo);
 
-    int32_t appIndex = abilityInfo.applicationInfo.appIndex;
+    int32_t appIndex = 0;
+    if (want.HasParameter(DLP_INDEX)) {
+        int32_t defaultAppIndex = 0;
+        auto bundleMgrHelper = remoteClientManager_->GetBundleManagerHelper();
+        bundleMgrHelper->GetDualModeBundleInfo(appInfo->bundleName, GetUserIdByUid(appInfo->uid), defaultAppIndex);
+        appIndex = want.GetIntParam(DLP_INDEX, defaultAppIndex);
+    } else {
+        appIndex = abilityInfo.appIndex;
+    }
     if (!GetBundleAndHapInfo(abilityInfo, appInfo, bundleInfo, hapModuleInfo, appIndex)) {
         return;
     }
@@ -7359,7 +7732,7 @@ void AppMgrServiceInner::StartSpecifiedAbility(const AAFwk::Want &want, const Ap
         "", nullptr, instanceKey, customProcessFlag);
     if (!appRecord) {
         auto ret = TryToUseImageInfo(abilityInfoPtr, appInfo, nullptr, "", appIndex, processName,
-            instanceKey, "", customProcessFlag, appRecord);
+            instanceKey, "", customProcessFlag, appRecord, false);
         if (ret != ERR_OK) {
             return;
         }
@@ -7743,7 +8116,7 @@ int32_t AppMgrServiceInner::UpdateConfigurationByBundleName(const Configuration 
     if (ret != ERR_OK) {
         return ret;
     }
-    if (appIndex == -1) {
+    if (appIndex == 0) {
         auto bundleMgrHelper = remoteClientManager_->GetBundleManagerHelper();
         int userId = -1;
         userId = GetValidUserId(userId);
@@ -8204,10 +8577,6 @@ int32_t AppMgrServiceInner::VerifyKillProcessPermissionCommon() const
         return ERR_OK;
     }
 
-    if (AAFwk::PermissionVerification::GetInstance()->IsLocalDebugOtherAppsCall()) {
-        return ERR_OK;
-    }
-
     if (VerifyAPL()) {
         return ERR_OK;
     }
@@ -8363,26 +8732,29 @@ void AppMgrServiceInner::AttachRenderProcess(const pid_t pid, const sptr<IRender
         TAG_LOGE(AAFwkTag::APPMGR, "invalid render process pid:%{public}d", pid);
         return;
     }
-    if (eventHandler_) {
-        eventHandler_->RemoveEvent(AMSEventHandler::RENDER_ATTACH_TIMEOUT_MSG, pid);
-    }
     if (!scheduler) {
         TAG_LOGE(AAFwkTag::APPMGR, "render scheduler null");
         return;
     }
-
     if (!appRunningManager_) {
         TAG_LOGE(AAFwkTag::APPMGR, "appRunningManager_ null");
         return;
     }
-
+    if (eventHandler_) {
+        eventHandler_->RemoveEvent(AMSEventHandler::RENDER_ATTACH_TIMEOUT_MSG, pid);
+    }
+    std::shared_ptr<RenderRecord> renderRecord;
     auto appRecord = appRunningManager_->GetAppRunningRecordByRenderPid(pid);
     if (!appRecord) {
         TAG_LOGE(AAFwkTag::APPMGR, "no appRecord, pid:%{public}d", pid);
+        HandleRenderProcessAttachFailed(pid);
         return;
     }
-
-    auto renderRecord = appRecord->GetRenderRecordByPid(pid);
+    {
+        std::lock_guard<ffrt::mutex> lock(pendingRenderRecordMapLock_);
+        pendingRenderRecordMap_.erase(pid);
+    }
+    renderRecord = appRecord->GetRenderRecordByPid(pid);
     if (!renderRecord) {
         TAG_LOGE(AAFwkTag::APPMGR, "no renderRecord, pid:%{public}d", pid);
         return;
@@ -8395,7 +8767,12 @@ void AppMgrServiceInner::AttachRenderProcess(const pid_t pid, const sptr<IRender
     renderRecord->SetScheduler(scheduler);
 
     TAG_LOGI(AAFwkTag::APPMGR, "attachRenderProcess_%{public}d, notify fd", pid);
-    // notify fd to render process
+    NotifyBrowserFdToRenderProcess(appRecord, renderRecord, scheduler);
+}
+
+void AppMgrServiceInner::NotifyBrowserFdToRenderProcess(const std::shared_ptr<AppRunningRecord> &appRecord,
+    const std::shared_ptr<RenderRecord> &renderRecord, const sptr<IRenderScheduler> &scheduler)
+{
     if (appRecord->GetBrowserHost() != nullptr && renderRecord->GetProcessType() == ProcessType::GPU) {
         TAG_LOGD(AAFwkTag::APPMGR, "GPU has host remote object");
         scheduler->NotifyBrowserFd(renderRecord->GetIpcFd(),
@@ -8403,6 +8780,24 @@ void AppMgrServiceInner::AttachRenderProcess(const pid_t pid, const sptr<IRender
     } else {
         scheduler->NotifyBrowserFd(renderRecord->GetIpcFd(),
             renderRecord->GetSharedFd(), renderRecord->GetCrashFd(), nullptr);
+    }
+}
+
+void AppMgrServiceInner::HandleRenderProcessAttachFailed(pid_t pid)
+{
+    std::shared_ptr<RenderRecord> renderRecord;
+    {
+        std::lock_guard<ffrt::mutex> lock(pendingRenderRecordMapLock_);
+        auto it = pendingRenderRecordMap_.find(pid);
+        if (it != pendingRenderRecordMap_.end()) {
+            renderRecord = it->second;
+            pendingRenderRecordMap_.erase(it);
+        }
+    }
+    if (renderRecord) {
+        TAG_LOGI(AAFwkTag::APPMGR, "found renderRecord in pending map, kill process, pid:%{public}d", pid);
+        KillProcessByPid(pid, "AttachRenderProcessFailed");
+        OnRenderProcessDied(renderRecord);
     }
 }
 
@@ -8532,6 +8927,10 @@ int AppMgrServiceInner::StartRenderProcessImpl(const std::shared_ptr<RenderRecor
         isPreload);
     DelayedSingleton<AppStateObserverManager>::GetInstance()->OnRenderProcessCreated(renderRecord, isPreload);
     PostRenderAttachTimeoutTask(renderRecord);
+    {
+        std::lock_guard<ffrt::mutex> lock(pendingRenderRecordMapLock_);
+        pendingRenderRecordMap_.emplace(pid, renderRecord);
+    }
     return 0;
 }
 
@@ -8657,6 +9056,13 @@ void AppMgrServiceInner::AddWatchParameter()
         TAG_LOGE(AAFwkTag::APPMGR, "watch parameter %{public}s fail with %{public}d",
             AAFwk::GlobalConfigurationKey::INPUT_POINTER_DEVICE, ret);
     }
+    int32_t memValue = GetIntParameter(MEMMGR_POOL_MEMORY_PREPARE, 0);
+    memoryPoolValue_.store(memValue);
+    ret = WatchParameter(MEMMGR_POOL_MEMORY_PREPARE, HandleMemoryPoolPrepareCallback, context);
+    if (ret != 0) {
+        TAG_LOGE(AAFwkTag::APPMGR, "watch parameter %{public}s fail with %{public}d",
+            MEMMGR_POOL_MEMORY_PREPARE, ret);
+    }
 }
 
 void AppMgrServiceInner::InitFocusListener()
@@ -8728,6 +9134,9 @@ void AppMgrServiceInner::HandleFocused(const sptr<OHOS::Rosen::FocusChangeInfo> 
         return;
     }
 
+    NotifyFocusedApplicationChanged(focusChangeInfo->uid_, focusChangeInfo->otherUid_,
+        focusChangeInfo->displayGroupId_, appRecord);
+
     if (!appRecord->UpdateAbilityFocusState(focusChangeInfo->abilityToken_, true)) {
         TAG_LOGD(
             AAFwkTag::APPMGR, "only change ability focus state, do not change process or application focus state.");
@@ -8739,6 +9148,35 @@ void AppMgrServiceInner::HandleFocused(const sptr<OHOS::Rosen::FocusChangeInfo> 
         OnAppStateChanged(appRecord, ApplicationState::APP_STATE_FOREGROUND, needNotifyApp, true, false);
     }
     DelayedSingleton<AppStateObserverManager>::GetInstance()->OnProcessStateChanged(appRecord, true);
+}
+
+void AppMgrServiceInner::NotifyFocusedApplicationChanged(int32_t focusedUid, int32_t unfocusedUid,
+    OHOS::Rosen::DisplayGroupId displayGroupId, const std::shared_ptr<AppRunningRecord> &appRecord)
+{
+    if (displayGroupId == OHOS::Rosen::DISPLAY_GROUP_ID_INVALID) {
+        TAG_LOGW(AAFwkTag::APPMGR, "invalid displayGroupId, skip notify");
+        return;
+    }
+    if (displayGroupId != OHOS::Rosen::DISPLAY_GROUP_ID_DEFAULT) {
+        TAG_LOGI(AAFwkTag::APPMGR, "non-main display group, displayGroupId:%{public}" PRIu64 ", "
+            "focusedUid:%{public}d, unfocusedUid:%{public}d, focusedBundleName:%{public}s, skip notify",
+            displayGroupId, focusedUid, unfocusedUid,
+            appRecord ? appRecord->GetBundleName().c_str() : "");
+        return;
+    }
+    if (focusedUid == unfocusedUid) {
+        TAG_LOGI(AAFwkTag::APPMGR, "same uid focus change, skip notify");
+        return;
+    }
+    FocusedApplicationInfo data;
+    data.focusedUid = focusedUid;
+    if (appRecord) {
+        data.focusedBundleName = appRecord->GetBundleName();
+    }
+    TAG_LOGI(AAFwkTag::APPMGR, "NotifyFocusedApplicationChanged focusedUid:%{public}d, unfocusedUid:%{public}d, "
+        "focusedBundleName:%{public}s",
+        focusedUid, unfocusedUid, data.focusedBundleName.c_str());
+    DelayedSingleton<AppStateObserverManager>::GetInstance()->NotifyFocusedApplicationChanged(data);
 }
 
 void AppMgrServiceInner::HandleUnfocused(const sptr<OHOS::Rosen::FocusChangeInfo> &focusChangeInfo)
@@ -9081,6 +9519,10 @@ void AppMgrServiceInner::ParseInfoToAppfreeze(const FaultData &faultData, int32_
     const std::string &bundleName, const std::string &processName, const bool isOccurException)
 {
     if (faultData.faultType == FaultDataType::APP_FREEZE) {
+        if (!ValidateFreezeTargetSnapshot(pid, uid, bundleName)) {
+            TAG_LOGE(AAFwkTag::APPDFR, "invalid freeze target snapshot, skip appfreeze report, pid:%{public}d", pid);
+            return;
+        }
         bool isFrozen = AbilityRuntime::FreezeUtil::GetInstance().IsFrozen(pid);
         AppfreezeManager::AppInfo info = {
             .isOccurException = isOccurException,
@@ -9104,40 +9546,27 @@ void AppMgrServiceInner::ParseInfoToAppfreeze(const FaultData &faultData, int32_
 int AppMgrServiceInner::GetExceptionTimerId(const FaultData &faultData, const std::string &bundleName,
     const std::shared_ptr<AppRunningRecord> &appRecord, const int32_t pid, const int32_t callerUid)
 {
-    auto exceptionCallback = [faultData, bundleName, appRecord, pid, callerUid,
-        innerService = shared_from_this()](void *) {
-        auto threadTask = [faultData, bundleName, appRecord, pid, callerUid, innerService]() {
-            if (innerService->CheckAppFault(appRecord, faultData)) {
-                TAG_LOGI(AAFwkTag::APPMGR, "Ffrt Exception current dfx task is working.");
-                return;
-            }
-            bool isOccurException = true;
-            innerService->ParseInfoToAppfreeze(faultData, pid, callerUid, bundleName, appRecord->GetProcessName(),
-                isOccurException);
-            if (faultData.errorObject.name != AppFreezeType::THREAD_BLOCK_3S &&
-                faultData.errorObject.name != AppFreezeType::LIFECYCLE_HALF_TIMEOUT &&
-                faultData.errorObject.name != AppFreezeType::LIFECYCLE_HALF_TIMEOUT_WARNING) {
-                TAG_LOGI(AAFwkTag::APPMGR, "Ffrt Exception faultData: %{public}s,pid: %{public}d "
-                    "will exit because"" %{public}s", bundleName.c_str(), pid,
-                    innerService->FaultTypeToString(faultData.faultType).c_str());
+    auto fallback = [faultData, bundleName, appRecord, pid, callerUid, innerService = shared_from_this()] {
+        if (innerService->CheckAppFault(appRecord, faultData)) {
+            TAG_LOGI(AAFwkTag::APPMGR, "Ffrt Exception current dfx task is working.");
+            return;
+        }
+        bool isOccurException = true;
+        innerService->ParseInfoToAppfreeze(faultData, pid, callerUid, bundleName, appRecord->GetProcessName(),
+            isOccurException);
+        if (faultData.errorObject.name != AppFreezeType::THREAD_BLOCK_3S &&
+            faultData.errorObject.name != AppFreezeType::LIFECYCLE_HALF_TIMEOUT &&
+            faultData.errorObject.name != AppFreezeType::LIFECYCLE_HALF_TIMEOUT_WARNING) {
+            TAG_LOGI(AAFwkTag::APPMGR, "Ffrt Exception faultData: %{public}s,pid: %{public}d "
+                "will exit because"" %{public}s", bundleName.c_str(), pid,
+                innerService->FaultTypeToString(faultData.faultType).c_str());
 #ifdef APP_MGR_KILL_REASON_TAG
-                innerService->RecordAppfreezeKillReason(pid, faultData);
+            innerService->RecordAppfreezeKillReason(pid, faultData);
 #endif
-                return;
-            }
-        };
-        std::thread dfxThread(threadTask);
-        if (dfxThread.joinable()) {
-            dfxThread.join();
+            return;
         }
     };
-    constexpr uint32_t timeout = 30; // 30s
-    int exceptionId = -1;
-#ifdef APP_MGR_SERVICE_HICOLLIE_ENABLE
-    exceptionId = HiviewDFX::XCollie::GetInstance().SetTimer("DfxFault::Exception", timeout,
-        exceptionCallback, nullptr, HiviewDFX::XCOLLIE_FLAG_NOOP);
-#endif
-    return exceptionId;
+    return AppfreezeManager::GetInstance()->GetExceptionTimerId(fallback);
 }
 
 bool AppMgrServiceInner::UpdateForeground(const std::shared_ptr<AppRunningRecord> &appRecord,
@@ -9210,6 +9639,42 @@ int32_t AppMgrServiceInner::SubmitDfxFaultTask(const FaultData &faultData, const
     return ERR_OK;
 }
 
+void AppMgrServiceInner::HandleFaultDisposition(const FaultData& faultData,
+    const std::shared_ptr<AppRunningRecord>& record, bool saTimeout, bool focusFlag)
+{
+    const int32_t pid = record->GetPid();
+    const int32_t recordId = record->GetRecordId();
+    const std::string bundleName = record->GetBundleName();
+    if (!ValidateFreezeTargetSnapshot(pid, record->GetUid(), bundleName)) {
+        TAG_LOGE(AAFwkTag::APPDFR, "invalid freeze target snapshot, stop notify and kill, pid:%{public}d", pid);
+        return;
+    }
+    const bool isExit = AppfreezeManager::GetInstance()->CheckProcessExit(record->GetProcessName(),
+        faultData.errorObject.name, faultData.isInForeground);
+    if (faultData.faultType == FaultDataType::APP_FREEZE && isExit && faultData.waitSaveState) {
+        AppRecoveryNotifyApp(pid, bundleName, FaultDataType::APP_FREEZE, "recoveryTimeout", recordId);
+    }
+    const bool needExit = saTimeout && (faultData.errorObject.name == AppFreezeType::APP_INPUT_BLOCK ||
+        faultData.errorObject.name == AppFreezeType::LIFECYCLE_TIMEOUT);
+#ifdef APP_NO_RESPONSE_DIALOG
+    auto kill = [weak = weak_from_this(), pid, bundleName, faultData, needExit, recordId] {
+        if (auto inner = weak.lock()) {
+            inner->KillFaultApp(pid, bundleName, faultData, needExit, recordId);
+        }
+    };
+    ModalSystemAppFreezeUIExtension::GetInstance().ProcessAppFreeze(saTimeout || focusFlag,
+        faultData, std::to_string(pid), bundleName, kill);
+#else
+    if (saTimeout || isExit) {
+        KillFaultApp(pid, bundleName, faultData, needExit, recordId);
+    } else {
+        TAG_LOGW(AAFwkTag::APPMGR, "Process does not exit, pid:%{public}d, isExit:%{public}d, "
+            "eventName:%{public}s, processName:%{public}s", pid, isExit, faultData.errorObject.name.c_str(),
+            record->GetProcessName().c_str());
+    }
+#endif
+}
+
 bool AppMgrServiceInner::IsAsanEnabled(const std::shared_ptr<AppRunningRecord> &record)
 {
     if (record == nullptr) {
@@ -9223,6 +9688,88 @@ bool AppMgrServiceInner::IsAsanEnabled(const std::shared_ptr<AppRunningRecord> &
     return applicationInfo->asanEnabled || applicationInfo->hwasanEnabled || applicationInfo->tsanEnabled;
 }
 
+AppfreezeAppInfo AppMgrServiceInner::GetAppfreezeAppInfo(const std::shared_ptr<AppRunningRecord>& record)
+{
+    AppfreezeManager::AppInfo info {};
+    std::weak_ptr<AppRunningRecord> weakRecord = record;
+    info.refresh = [weak = weak_from_this(), weakRecord](auto& current, bool checkDebug) {
+        auto inner = weak.lock();
+        auto record = weakRecord.lock();
+        if (!inner || !record || inner->GetAppRunningRecordByPid(record->GetPid()) != record ||
+            record->GetState() == ApplicationState::APP_STATE_TERMINATED ||
+            record->GetState() == ApplicationState::APP_STATE_END || (checkDebug && record->IsDebugging())) {
+            return false;
+        }
+        current.pid = record->GetPid();
+        current.uid = record->GetUid();
+        current.instanceId = record->GetRecordId();
+        current.bundleName = record->GetBundleName();
+        current.processName = record->GetProcessName();
+        current.focusFlag = record->GetFocusFlag();
+        return true;
+    };
+    info.handleFault = [weak = weak_from_this(), weakRecord](const auto& fault, const auto& current, bool saTimeout) {
+        auto inner = weak.lock();
+        auto record = weakRecord.lock();
+        if (!inner || !record) {
+            return;
+        }
+        if (!current.isOccurException) {
+            inner->HandleFaultDisposition(fault, record, saTimeout, current.focusFlag);
+        }
+#ifdef APP_MGR_KILL_REASON_TAG
+        else {
+            inner->RecordAppfreezeKillReason(current.pid, fault);
+        }
+#endif
+    };
+    return info;
+}
+
+int32_t AppMgrServiceInner::SubmitAppFault(FaultData& nonConstFaultData,
+    const std::shared_ptr<AppRunningRecord>& appRecord, int32_t pid, int64_t receiveTime)
+{
+    const auto& faultData = nonConstFaultData;
+    const auto& eventName = faultData.errorObject.name;
+    const auto bundleName = appRecord->GetBundleName();
+    nonConstFaultData.isInForeground = UpdateForeground(appRecord, eventName,
+        faultData.abilityPendingBackground, faultData.isInForeground);
+    bool isThreadBlock = faultData.errorObject.name == AppFreezeType::THREAD_BLOCK_3S ||
+        faultData.errorObject.name == AppFreezeType::THREAD_BLOCK_6S;
+    nonConstFaultData.ipcLatency = isThreadBlock ? 0 : -1;
+    std::shared_ptr<AppFreezeInfo> reserved;
+    if (faultData.faultType == FaultDataType::APP_FREEZE) {
+        if (HandleFaultTimeout(nonConstFaultData, pid, appRecord->GetRecordId(), receiveTime, isThreadBlock) ||
+            !AppfreezeManager::GetInstance()->PrepareAppfreezeFeedback(faultData, pid, appRecord->GetRecordId(),
+                dfxTaskHandler_, reserved)) {
+            return ERR_OK;
+        }
+        if (appRecord->IsDebugging() || (!reserved && CheckAppFault(appRecord, faultData))) {
+            AppfreezeManager::GetInstance()->CancelAppfreezeEvent(reserved);
+            return ERR_OK;
+        }
+    } else if (AppfreezeManager::GetInstance()->CheckAppfreezeHappend(std::to_string(pid) + "_" +
+        std::to_string(IPCSkeleton::GetCallingUid()) + "_" + bundleName, eventName)) {
+        return ERR_OK;
+    }
+    if (appRunningManager_ && AppExecFwk::AppfreezeManager::GetInstance()->CheckNeedRecordAppRunningUnquieId(eventName)) {
+        std::string appRunningUniqueId;
+        int32_t ret = appRunningManager_->GetAppRunningUniqueIdByPid(pid, appRunningUniqueId);
+        TAG_LOGI(AAFwkTag::APPDFR, "ret=%{public}d, appRunningUniqueId=%{public}s", ret, appRunningUniqueId.c_str());
+        nonConstFaultData.appRunningUniqueId = appRunningUniqueId;
+    }
+    int32_t result = faultData.faultType == FaultDataType::APP_FREEZE ?
+        AppfreezeManager::GetInstance()->SubmitAppfreezeFault(nonConstFaultData, GetAppfreezeAppInfo(appRecord),
+            dfxTaskHandler_, reserved) : SubmitDfxFaultTask(nonConstFaultData, bundleName, appRecord, pid);
+    if (result != ERR_OK) {
+        return ERR_INVALID_VALUE;
+    }
+    if (faultData.faultType != FaultDataType::APP_FREEZE) {
+        HandleFaultDisposition(faultData, appRecord, false, appRecord->GetFocusFlag());
+    }
+    return ERR_OK;
+}
+
 int32_t AppMgrServiceInner::NotifyAppFault(const FaultData &faultData)
 {
     int64_t receiveTime = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -9230,9 +9777,18 @@ int32_t AppMgrServiceInner::NotifyAppFault(const FaultData &faultData)
     TAG_LOGI(AAFwkTag::APPMGR, "call");
     int32_t pid = IPCSkeleton::GetCallingPid();
     int32_t uid = IPCSkeleton::GetCallingUid();
+    if (pid <= 0) {
+        TAG_LOGE(AAFwkTag::APPMGR, "invalid calling pid:%{public}d", pid);
+        return ERR_INVALID_VALUE;
+    }
     auto appRecord = GetAppRunningRecordByPid(pid);
     if (appRecord == nullptr) {
         TAG_LOGE(AAFwkTag::APPMGR, "no appRecord, pid:%{public}d", pid);
+        return ERR_INVALID_VALUE;
+    }
+    if (appRecord->GetUid() != uid) {
+        TAG_LOGE(AAFwkTag::APPMGR, "calling uid:%{public}d does not own record pid:%{public}d, recordUid:%{public}d",
+            uid, pid, appRecord->GetUid());
         return ERR_INVALID_VALUE;
     }
     std::string eventName = faultData.errorObject.name;
@@ -9240,12 +9796,16 @@ int32_t AppMgrServiceInner::NotifyAppFault(const FaultData &faultData)
         TAG_LOGE(AAFwkTag::APPDFR, "called failed, invalid freeze name: %{public}s", eventName.c_str());
         return ERR_INVALID_VALUE;
     }
+    if (faultData.faultType == FaultDataType::APP_FREEZE && eventName == AppFreezeType::APP_INPUT_BLOCK &&
+        faultData.timeoutMarkers.empty()) {
+        TAG_LOGE(AAFwkTag::APPDFR, "APP_INPUT_BLOCK feedback without server-issued marker, pid:%{public}d", pid);
+        return ERR_INVALID_VALUE;
+    }
     if (appRecord->GetState() == ApplicationState::APP_STATE_TERMINATED ||
         appRecord->GetState() == ApplicationState::APP_STATE_END) {
         TAG_LOGE(AAFwkTag::APPMGR, "appfreeze detect end");
         return ERR_OK;
     }
-    int32_t recordId = appRecord->GetRecordId();
     std::string bundleName = appRecord->GetBundleName();
     TAG_LOGW(AAFwkTag::APPDFR, "called, eventName:%{public}s, pid:%{public}d, bundleName:%{public}s, "
         "currentTime:%{public}s", eventName.c_str(), pid, bundleName.c_str(),
@@ -9260,60 +9820,7 @@ int32_t AppMgrServiceInner::NotifyAppFault(const FaultData &faultData)
         return ERR_OK;
     }
 
-    FaultData& nonConstFaultData = const_cast<FaultData&>(faultData);
-    nonConstFaultData.isInForeground = UpdateForeground(appRecord, eventName,
-        faultData.abilityPendingBackground, faultData.isInForeground);
-    std::string processName = appRecord->GetProcessName();
-    bool isExit = AppExecFwk::AppfreezeManager::GetInstance()->CheckProcessExit(processName,
-        eventName, nonConstFaultData.isInForeground);
-    bool isThreadBlock = faultData.errorObject.name == AppFreezeType::THREAD_BLOCK_3S ||
-        faultData.errorObject.name == AppFreezeType::THREAD_BLOCK_6S;
-    nonConstFaultData.ipcLatency = isThreadBlock ? 0 : -1;
-    if (faultData.faultType == FaultDataType::APP_FREEZE) {
-        if (HandleFaultTimeout(nonConstFaultData, pid, recordId, receiveTime, isThreadBlock)) {
-            return ERR_OK;
-        }
-        // Only the original pending task can claim this notification's feedback.
-        if (CheckAppFault(appRecord, faultData)) {
-            return ERR_OK;
-        }
-
-        if (isExit && faultData.waitSaveState) {
-            AppRecoveryNotifyApp(pid, bundleName, FaultDataType::APP_FREEZE, "recoveryTimeout", recordId);
-        }
-    }
-
-    std::string key = std::to_string(pid) + "_" + std::to_string(uid) + "_" + bundleName;
-    if (AppExecFwk::AppfreezeManager::GetInstance()->CheckAppfreezeHappend(key, eventName)) {
-        return ERR_OK;
-    }
-
-    if (appRunningManager_ && AppExecFwk::AppfreezeManager::GetInstance()->CheckNeedRecordAppRunningUnquieId(eventName)) {
-        std::string appRunningUniqueId;
-        int32_t ret = appRunningManager_->GetAppRunningUniqueIdByPid(pid, appRunningUniqueId);
-        TAG_LOGI(AAFwkTag::APPDFR, "ret=%{public}d, appRunningUniqueId=%{public}s", ret, appRunningUniqueId.c_str());
-        nonConstFaultData.appRunningUniqueId = appRunningUniqueId;
-    }
-
-    if (SubmitDfxFaultTask(nonConstFaultData, bundleName, appRecord, pid) != ERR_OK) {
-        return ERR_INVALID_VALUE;
-    }
-
-#ifdef APP_NO_RESPONSE_DIALOG
-    auto killFaultApp = std::bind(&AppMgrServiceInner::KillFaultApp, this, pid, bundleName, faultData, false,
-        recordId);
-    ModalSystemAppFreezeUIExtension::GetInstance().ProcessAppFreeze(appRecord->GetFocusFlag(), faultData,
-        std::to_string(pid), bundleName, killFaultApp);
-#else
-    if (isExit) {
-        KillFaultApp(pid, bundleName, faultData, false, recordId);
-    } else {
-        TAG_LOGW(AAFwkTag::APPMGR, "Process does not exit, pid:%{public}d, isExit:%{public}d, "
-            "eventName:%{public}s, processName:%{public}s", pid, isExit, eventName.c_str(), processName.c_str());
-    }
-#endif
-
-    return ERR_OK;
+    return SubmitAppFault(const_cast<FaultData&>(faultData), appRecord, pid, receiveTime);
 }
 
 bool AppMgrServiceInner::HandleFaultTimeout(FaultData &faultData, int32_t pid, int32_t recordId,
@@ -9351,6 +9858,34 @@ int64_t AppMgrServiceInner::GetAppFaultNotifyLatency(const std::string& marker, 
         return -1;
     }
     return receiveTime - startTime;
+}
+
+bool AppMgrServiceInner::ValidateFreezeTargetSnapshot(int32_t pid, int32_t uid, const std::string &bundleName)
+{
+    if (pid <= 0 || uid <= 0 || bundleName.empty()) {
+        TAG_LOGE(AAFwkTag::APPDFR, "invalid freeze target, pid:%{public}d, uid:%{public}d, bundle:%{public}s",
+            pid, uid, bundleName.c_str());
+        return false;
+    }
+    if (remoteClientManager_ == nullptr) {
+        return true;
+    }
+    auto bundleMgrHelper = remoteClientManager_->GetBundleManagerHelper();
+    if (bundleMgrHelper == nullptr) {
+        return true;
+    }
+    std::string uidBundleName;
+    // Only a positive BMS mismatch blocks the report; a failed lookup must not.
+    if (IN_PROCESS_CALL(bundleMgrHelper->GetNameForUid(uid, uidBundleName)) != ERR_OK || uidBundleName.empty()) {
+        TAG_LOGW(AAFwkTag::APPDFR, "BMS lookup unavailable, fail-open for uid:%{public}d", uid);
+        return true;
+    }
+    if (uidBundleName != bundleName) {
+        TAG_LOGE(AAFwkTag::APPDFR, "freeze target uid/bundle mismatch, uid:%{public}d, bundle:%{public}s, "
+            "resolved:%{public}s", uid, bundleName.c_str(), uidBundleName.c_str());
+        return false;
+    }
+    return true;
 }
 
 bool AppMgrServiceInner::CheckAppFault(const std::shared_ptr<AppRunningRecord> &appRecord, const FaultData &faultData)
@@ -9410,31 +9945,6 @@ int32_t AppMgrServiceInner::KillFaultApp(int32_t pid, const std::string &bundleN
     return ERR_OK;
 }
 
-void AppMgrServiceInner::TimeoutNotifyApp(int32_t pid, int32_t uid,
-    const std::string& bundleName, const std::string& processName, const FaultData &faultData, int32_t recordId)
-{
-    bool isNeedExit = (faultData.errorObject.name == AppFreezeType::APP_INPUT_BLOCK) ||
-        (faultData.errorObject.name == AppFreezeType::LIFECYCLE_TIMEOUT);
-#ifdef APP_NO_RESPONSE_DIALOG
-    auto killFaultApp = std::bind(&AppMgrServiceInner::KillFaultApp, this, pid, bundleName, faultData, isNeedExit, recordId);
-    ModalSystemAppFreezeUIExtension::GetInstance().ProcessAppFreeze(true, faultData, std::to_string(pid),
-        bundleName, killFaultApp);
-#else
-    KillFaultApp(pid, bundleName, faultData, isNeedExit, recordId);
-#endif
-    if (faultData.faultType == FaultDataType::APP_FREEZE) {
-        bool isFrozen = AbilityRuntime::FreezeUtil::GetInstance().IsFrozen(pid);    
-        AppfreezeManager::AppInfo info = {
-            .isFrozen = isFrozen,
-            .pid = pid,
-            .uid = uid,
-            .bundleName = bundleName,
-            .processName = processName,
-        };
-        AppExecFwk::AppfreezeManager::GetInstance()->AppfreezeHandleWithStack(faultData, info);
-    }
-}
-
 struct AppFaultCtx {
     int32_t pid;
     int32_t uid;
@@ -9446,9 +9956,18 @@ struct AppFaultCtx {
 
 int32_t AppMgrServiceInner::TransformedNotifyAppFault(const AppFaultDataBySA &faultData)
 {
+    if (faultData.pid <= 0) {
+        TAG_LOGE(AAFwkTag::APPMGR, "invalid target pid:%{public}d", faultData.pid);
+        return ERR_INVALID_VALUE;
+    }
     auto record = GetAppRunningRecordByPid(faultData.pid);
     if (record == nullptr) {
         TAG_LOGE(AAFwkTag::APPMGR, "no such AppRunningRecord");
+        return ERR_INVALID_VALUE;
+    }
+    if (record->GetUid() <= 0) {
+        TAG_LOGE(AAFwkTag::APPMGR, "record uid not ready, pid:%{public}d, uid:%{public}d", faultData.pid,
+            record->GetUid());
         return ERR_INVALID_VALUE;
     }
     FaultData transformedFaultData = ConvertDataTypes(faultData);
@@ -9473,34 +9992,16 @@ int32_t AppMgrServiceInner::TransformedNotifyAppFault(const AppFaultDataBySA &fa
         transformedFaultData.timeoutMarkers = "notifyFault:" + ctx.eventName +
             std::to_string(ctx.pid) + "-" + std::to_string(SystemTimeMillisecond());
     }
-    const int64_t timeout = 3000; // ipc timeout 3000ms
+    std::shared_ptr<AppFreezeInfo> reserved;
     if (faultData.faultType == FaultDataType::APP_FREEZE) {
-        if (!AppExecFwk::AppfreezeManager::GetInstance()->IsHandleAppfreeze(ctx.bundleName) || record->IsDebugging()) {
-            return ERR_OK;
+        auto result = AppfreezeManager::GetInstance()->PrepareAppfreezeNotification(
+            transformedFaultData, GetAppfreezeAppInfo(record), dfxTaskHandler_, reserved);
+        if (result != ERR_OK || !reserved) {
+            return result;
         }
-        if (dfxTaskHandler_ == nullptr) {
-            TAG_LOGE(AAFwkTag::APPMGR, "dfxTaskHandler_ null");
-            return ERR_NO_INIT;
-        }
-        static std::atomic<uint64_t> notifySequence {0};
-        const auto notifyTime = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count();
-        // The application echoes this opaque marker; the pending task owns its lifetime.
-        transformedFaultData.timeoutMarkers = "notifyFault:" + std::to_string(ctx.pid) + ":" +
-            std::to_string(ctx.recordId) + ":" + std::to_string(notifyTime) + ":" +
-            std::to_string(notifySequence.fetch_add(1));
-        transformedFaultData.ipcLatency = ctx.eventName == AppFreezeType::THREAD_BLOCK_3S ||
-            ctx.eventName == AppFreezeType::THREAD_BLOCK_6S ? IPC_LATENCY_THREAD_BLOCK : IPC_LATENCY_NOT_MEASURED;
-        auto timeoutNotifyApp = [this, ctx, transformedFaultData]() {
-            std::string key = std::to_string(ctx.pid) + "_" + std::to_string(ctx.uid) + "_" + ctx.bundleName;
-            std::string message = transformedFaultData.errorObject.message;
-            if (AppExecFwk::AppfreezeManager::GetInstance()->CheckPreloadUIExtension(message, ctx.bundleName, ctx.pid,
-                ctx.eventName) || AppExecFwk::AppfreezeManager::GetInstance()->CheckAppfreezeHappend(key, ctx.eventName)) {
-                return;
-            }
-            this->TimeoutNotifyApp(ctx.pid, ctx.uid, ctx.bundleName, ctx.processName, transformedFaultData, ctx.recordId);
-        };
-        dfxTaskHandler_->SubmitTask(timeoutNotifyApp, transformedFaultData.timeoutMarkers, timeout);
+    }
+    if (reserved && (reserved->IsCancelled() || GetAppRunningRecordByPid(ctx.pid) != record)) {
+        return ERR_OK;
     }
     record->NotifyAppFault(transformedFaultData);
     TAG_LOGW(AAFwkTag::APPMGR, "FaultDataBySA is: name: %{public}s, faultType: %{public}s, uid: %{public}d,"
@@ -9903,7 +10404,7 @@ int32_t AppMgrServiceInner::GetRunningProcessInformation(
     return appQueryHelper_.GetRunningProcessInformation(bundleName, userId, info);
 }
 
-int32_t AppMgrServiceInner::ChangeAppGcState(pid_t pid, int32_t state, uint64_t tid)
+int32_t AppMgrServiceInner::ChangeAppGcState(pid_t pid, int32_t state, uint64_t tid, bool ipcPrioTrans)
 {
     auto callerUid = IPCSkeleton::GetCallingUid();
     TAG_LOGD(AAFwkTag::APPMGR, "called, pid:%{public}d, state:%{public}d, uid:%{public}d.", pid, state, callerUid);
@@ -9918,7 +10419,7 @@ int32_t AppMgrServiceInner::ChangeAppGcState(pid_t pid, int32_t state, uint64_t 
         TAG_LOGD(AAFwkTag::APPMGR, "no appRecord");
         return ERR_INVALID_VALUE;
     }
-    return appRecord->ChangeAppGcState(state, tid);
+    return appRecord->ChangeAppGcState(state, tid, ipcPrioTrans);
 }
 
 int32_t AppMgrServiceInner::RegisterAppDebugListener(const sptr<IAppDebugListener> &listener)
@@ -10674,6 +11175,38 @@ int32_t AppMgrServiceInner::StartChildProcessImpl(const std::shared_ptr<ChildPro
     }
     {
         std::lock_guard<ffrt::mutex> lock(startChildProcessLock_);
+        auto appInfo = appRecord->GetApplicationInfo();
+        const auto &preloadSoList = appInfo ? appInfo->nativeChildProcessPreloadSoList :
+            std::vector<std::string>();
+        std::string nativeLibraryPath;
+        if (appInfo) {
+            nativeLibraryPath = appInfo->nativeLibraryPath;
+        }
+        if (SubSpawnManager::GetInstance().ShouldUseSubSpawn(
+                childProcessRecord->GetChildProcessType(), preloadSoList, nativeLibraryPath,
+                options.isolationMode)) {
+            startMsg.preloadSoList = preloadSoList;
+            if (appInfo) {
+                startMsg.appLibPath = GetDefaultAppLibPath(appInfo->nativeLibraryPath);
+            }
+            startMsg.bundleName = appRecord->GetBundleName();
+            pid_t subSpawnChildPid = SubSpawnManager::GetInstance().StartChildViaSubSpawn(
+                appRecord->GetUid(), startMsg);
+            if (subSpawnChildPid > 0) {
+                childPid = subSpawnChildPid;
+                childProcessRecord->SetPid(subSpawnChildPid);
+                childProcessRecord->SetUid(startMsg.uid);
+                appRecord->AddChildProcessRecord(subSpawnChildPid, childProcessRecord);
+                SubSpawnManager::GetInstance().OnChildProcessCreated(appRecord->GetUid(), subSpawnChildPid);
+                AppPidFdManager::GetInstance().AddWatcher(subSpawnChildPid, PidFdType::CHILD);
+                DelayedSingleton<AppStateObserverManager>::GetInstance()
+                    ->OnChildProcessCreated(childProcessRecord);
+                PostChildProcessAttachTimeoutTask(childProcessRecord);
+                TAG_LOGI(AAFwkTag::APPMGR, "child started via subspawn, pid:%{public}d", subSpawnChildPid);
+                return ERR_OK;
+            }
+            TAG_LOGW(AAFwkTag::APPMGR, "subspawn not available, fallback to nativespawn");
+        }
         ErrCode errCode = spawnClient->StartProcess(startMsg, pid);
         if (FAILED(errCode)) {
             if (options.isolationMode && options.isolationUid) {
@@ -10778,10 +11311,18 @@ int32_t AppMgrServiceInner::GetChildProcessInfoEx(const std::shared_ptr<ChildPro
         TAG_LOGE(AAFwkTag::APPMGR, "GetOsAccountLocalIdFromUid failed,errcode=%{public}d", errCode);
         return errCode;
     }
+    int32_t appIndex = appRecord->GetAppIndex();
     BundleInfo bundleInfo;
-    if (IN_PROCESS_CALL(bundleMgrHelper->GetCloneBundleInfo(appRecord->GetBundleName(),
-        BUNDLE_INFO_FLAG_WITH_HAP_APP_METADATA, appRecord->GetAppIndex(), bundleInfo, userId) != ERR_OK)) {
-        TAG_LOGE(AAFwkTag::APPMGR, "GetCloneBundleInfo fail");
+    int32_t bundleMgrResult = ERR_OK;
+    if (AbilityRuntime::GlobalConstant::IsDlpIndex(appIndex)) {
+        bundleMgrResult = IN_PROCESS_CALL(bundleMgrHelper->GetSandboxBundleInfo(appRecord->GetBundleName(),
+            appIndex, userId, bundleInfo));
+    } else {
+        bundleMgrResult = IN_PROCESS_CALL(bundleMgrHelper->GetCloneBundleInfo(appRecord->GetBundleName(),
+            BUNDLE_INFO_FLAG_WITH_HAP_APP_METADATA, appIndex, bundleInfo, userId));
+    }
+    if (bundleMgrResult != ERR_OK) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Get bundle info fail");
         return ERR_INVALID_VALUE;
     }
     info.bundleInfo = std::make_shared<BundleInfo>(bundleInfo);
@@ -10892,7 +11433,17 @@ void AppMgrServiceInner::OnChildProcessDied(std::shared_ptr<ChildProcessRecord> 
 {
     if (childProcessRecord) {
         RemoveChildProcessIsolationUid(childProcessRecord->GetUid());
+        childProcessRecord->SetState(AppProcessState::APP_STATE_TERMINATED);
         DelayedSingleton<AppStateObserverManager>::GetInstance()->OnChildProcessDied(childProcessRecord);
+        auto hostRecord = childProcessRecord->GetHostRecord();
+        if (hostRecord) {
+            SubSpawnManager::GetInstance().OnChildProcessExited(hostRecord->GetUid(),
+                childProcessRecord->GetPid());
+        } else {
+            TAG_LOGD(AAFwkTag::APPMGR,
+                "host record gone, skip subspawn child count update, childPid:%{public}d",
+                childProcessRecord->GetPid());
+        }
     }
 }
 
@@ -11154,6 +11705,11 @@ bool AppMgrServiceInner::IsFinalAppProcessByBundleName(const std::string &bundle
     return appQueryHelper_.IsFinalAppProcessByBundleName(bundleName);
 }
 
+bool AppMgrServiceInner::IsHyperSnapInitializing()
+{
+    return appQueryHelper_.IsHyperSnapInitializing();
+}
+
 void AppMgrServiceInner::ParseServiceExtMultiProcessWhiteList()
 {
     auto serviceExtMultiProcessWhiteList =
@@ -11323,6 +11879,40 @@ bool AppMgrServiceInner::NotifyMemMgrPriorityChanged(const std::shared_ptr<AppRu
         TAG_LOGE(AAFwkTag::APPMGR, "notifyPriorityChangedSync error, result:%{public}d", result);
         return false;
     }
+    return true;
+}
+
+bool AppMgrServiceInner::CheckProcessAvailable(const std::shared_ptr<AppRunningRecord> &appRecord)
+{
+    if (!appRecord) {
+        return true;
+    }
+    auto priorityObject = appRecord->GetPriorityObject();
+    if (!priorityObject) {
+        return true;
+    }
+    int32_t pid = priorityObject->GetPid();
+    if (pid <= 0) {
+        TAG_LOGE(AAFwkTag::APPMGR, "pid not ready, skip check, pid:%{public}d", pid);
+        return true;
+    }
+
+    sptr<AppExecFwk::ProcessStateCallback> callback = sptr<AppExecFwk::ProcessStateCallback>::MakeSptr();
+    if (callback == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "callback is null, skip check, pid:%{public}d", pid);
+        return true;
+    }
+    HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
+    TAG_LOGD(AAFwkTag::APPMGR, "QueryProcessStateWithCallback begin, pid:%{public}d, timeout:%{public}d",
+        pid, PROCESS_AVAILABLE_QUERY_TIMEOUT_MS);
+    int32_t result = Memory::MemMgrClient::GetInstance().QueryProcessStateWithCallback(
+        pid, callback, PROCESS_AVAILABLE_QUERY_TIMEOUT_MS);
+    if (result != ERR_OK) {
+        TAG_LOGE(AAFwkTag::APPMGR, "QueryProcessStateWithCallback failed, result:%{public}d, pid:%{public}d",
+            result, pid);
+        return true;
+    }
+    TAG_LOGD(AAFwkTag::APPMGR, "QueryProcessStateWithCallback sent, pid:%{public}d", pid);
     return true;
 }
 
@@ -12001,6 +12591,101 @@ void AppMgrServiceInner::CheckCleanAbilityByUserRequest(const std::shared_ptr<Ap
     KillProcessByPid(pid, KILL_REASON_USER_REQUEST);
 }
 
+void AppMgrServiceInner::HandleMemoryPoolPrepareCallback(const char *key, const char *value, void *context)
+{
+    if (key == nullptr || value == nullptr) {
+        return;
+    }
+    if (strcmp(key, MEMMGR_POOL_MEMORY_PREPARE) != 0) {
+        return;
+    }
+    int32_t memValue = GetIntParameter(MEMMGR_POOL_MEMORY_PREPARE, 0);
+    int32_t oldValue = memoryPoolValue_.exchange(memValue);
+    if (oldValue >= LOW_MEM_THRESHOLD || memValue < LOW_MEM_THRESHOLD) {
+        return;
+    }
+    TAG_LOGI(AAFwkTag::APPMGR, "memory pool transition to low mem: %{public}d", memValue);
+    auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (nowMs - lastLowMemKillTimeMs_.load() < LOW_MEM_KILL_COOLDOWN_MS) {
+        TAG_LOGI(AAFwkTag::APPMGR, "low mem kill cooldown, skip");
+        return;
+    }
+    lastLowMemKillTimeMs_.store(nowMs);
+    auto weak = static_cast<std::weak_ptr<AppMgrServiceInner>*>(context);
+    if (weak == nullptr) {
+        return;
+    }
+    auto appMgrInner = weak->lock();
+    if (appMgrInner == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "manager service inner null");
+        return;
+    }
+    ffrt::submit([appMgrInner]() {
+        appMgrInner->KillProcessesByLowMem();
+    }, ffrt::task_attr().name("KillProcessesByLowMem"));
+}
+
+bool AppMgrServiceInner::IsLowMem() const
+{
+    return memoryPoolValue_.load() >= LOW_MEM_THRESHOLD;
+}
+
+void AppMgrServiceInner::CheckCleanAbilityByLowMem(const std::shared_ptr<AppRunningRecord> &appRecord,
+    const std::shared_ptr<AbilityRunningRecord> &abilityRecord, const AbilityState state)
+{
+    if (!appRecord || !abilityRecord) {
+        return;
+    }
+    if (!IsLowMem()) {
+        return;
+    }
+    if (state != AbilityState::ABILITY_STATE_BACKGROUND) {
+        return;
+    }
+    if (abilityRecord->GetAbilityInfo() && abilityRecord->GetAbilityInfo()->type != AppExecFwk::AbilityType::PAGE) {
+        return;
+    }
+    if (appRecord->IsKeepAliveApp()) {
+        return;
+    }
+    if (!appRecord->IsAllAbilityReadyToCleanedByClearSession()) {
+        return;
+    }
+    pid_t pid = 0;
+    if (appRecord->GetPriorityObject()) {
+        pid = appRecord->GetPid();
+    }
+    TAG_LOGI(AAFwkTag::APPMGR, "low mem clean ability, force kill, pid:%{public}d", pid);
+    KillProcessByPid(pid, KILL_REASON_LOW_MEMORY);
+}
+
+void AppMgrServiceInner::KillProcessesByLowMem()
+{
+    TAG_LOGI(AAFwkTag::APPMGR, "call");
+    if (!appRunningManager_) {
+        TAG_LOGE(AAFwkTag::APPMGR, "appRunningManager_ is nullptr");
+        return;
+    }
+    for (const auto &item : appRunningManager_->GetAppRunningRecordMap()) {
+        const auto &appRecord = item.second;
+        if (!appRecord || !appRecord->GetSpawned() || appRecord->IsKeepAliveApp()) {
+            continue;
+        }
+        if (appRecord->IsAllAbilityReadyToCleanedByClearSession()) {
+            pid_t pid = appRecord->GetPid();
+            TAG_LOGI(AAFwkTag::APPMGR, "low mem kill process, pid:%{public}d, bundle:%{public}s",
+                pid, appRecord->GetBundleName().c_str());
+            KillProcessByPid(pid, KILL_REASON_LOW_MEMORY);
+        } else if (appRecord->IsTerminating() && appRecord->GetAbilities().empty()) {
+            pid_t pid = appRecord->GetPid();
+            TAG_LOGI(AAFwkTag::APPMGR, "low mem kill terminating empty process, pid:%{public}d, bundle:%{public}s",
+                pid, appRecord->GetBundleName().c_str());
+            KillProcessByPid(pid, KILL_REASON_LOW_MEMORY);
+        }
+    }
+}
+
 bool AppMgrServiceInner::IsKilledForUpgradeWeb(const std::string &bundleName) const
 {
     return appQueryHelper_.IsKilledForUpgradeWeb(bundleName);
@@ -12126,7 +12811,15 @@ bool AppMgrServiceInner::IsSpecifiedModuleLoaded(const AAFwk::Want &want, const 
         return false;
     }
     auto appInfo = std::make_shared<ApplicationInfo>(abilityInfo.applicationInfo);
-    int32_t appIndex = abilityInfo.applicationInfo.appIndex;
+    int32_t appIndex = 0;
+    if (want.HasParameter(DLP_INDEX)) {
+        int32_t defaultAppIndex = 0;
+        auto bundleMgrHelper = remoteClientManager_->GetBundleManagerHelper();
+        bundleMgrHelper->GetDualModeBundleInfo(appInfo->bundleName, GetUserIdByUid(appInfo->uid), defaultAppIndex);
+        appIndex = want.GetIntParam(DLP_INDEX, defaultAppIndex);
+    } else {
+        appIndex = abilityInfo.appIndex;
+    }
     BundleInfo bundleInfo;
     HapModuleInfo hapModuleInfo;
     if (!GetBundleAndHapInfo(abilityInfo, appInfo, bundleInfo, hapModuleInfo, appIndex)) {
@@ -12434,6 +13127,27 @@ int32_t AppMgrServiceInner::ExitMasterProcessRole()
     return ERR_OK;
 }
 
+void AppMgrServiceInner::DispatchLaunchServiceProcessExitCleanup(pid_t pid)
+{
+    auto handler = GetLaunchServiceTaskHandler();
+    if (handler == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "null launch service handler, pid:%{public}d", pid);
+        return;
+    }
+    auto task = [inner = shared_from_this(), pid]() {
+        inner->OnLaunchServiceProcessExited(pid);
+    };
+    handler->SubmitTask(task, AAFwk::TaskAttribute{
+        .taskName_ = "OnLaunchServiceProcessExitedTask",
+        .taskQos_ = AAFwk::TaskQoS::USER_INTERACTIVE
+    });
+}
+
+void AppMgrServiceInner::OnLaunchServiceProcessExited(pid_t pid)
+{
+    GetLaunchServiceManager()->HandleLaunchServiceProcessDied(pid);
+}
+
 void AppMgrServiceInner::OnProcessDied(std::shared_ptr<AppRunningRecord> appRecord)
 {
     if (appRunningManager_ == nullptr) {
@@ -12583,15 +13297,18 @@ void AppMgrServiceInner::RecordAppExitSignalReason(int32_t pid, int32_t uid, int
 
 void AppMgrServiceInner::SetProcessPrepareExit(int32_t pid)
 {
-    TAG_LOGI(AAFwkTag::APPMGR, "SetProcessPrepareExit %{public}d", pid);
+    TAG_LOGD(AAFwkTag::APPMGR, "SetProcessPrepareExit %{public}d", pid);
     auto appRecord = GetAppRunningRecordByPid(pid);
     if (appRecord == nullptr) {
         TAG_LOGW(AAFwkTag::APPMGR, "SetProcessPrepareExit appRecord null: %{public}d", pid);
         return;
     }
+    TAG_LOGD(AAFwkTag::APPMGR, "SetProcessPrepareExit executing, pid:%{public}d, bundle:%{public}s",
+        pid, appRecord->GetBundleName().c_str());
     appRecord->SetProcessCacheBlocked(true);
     appRecord->SetTerminating();
     appRecord->SetPrepareExit();
+    TAG_LOGD(AAFwkTag::APPMGR, "SetProcessPrepareExit done, pid:%{public}d", pid);
 }
 
 void AppMgrServiceInner::SetTerminateTimeOutFlag(const sptr<IRemoteObject> token)
@@ -12645,6 +13362,10 @@ void AppMgrServiceInner::PostPreloadAttachTimeoutTask(std::shared_ptr<AppRunning
 void AppMgrServiceInner::HandleRenderAttachTimeout(int64_t pid)
 {
     TAG_LOGW(AAFwkTag::APPMGR,"Render process attach timeout, pid: %{public}" PRId64 "", pid);
+    {
+        std::lock_guard<ffrt::mutex> lock(pendingRenderRecordMapLock_);
+        pendingRenderRecordMap_.erase(pid);
+    }
     CHECK_POINTER_AND_RETURN_LOG(appRunningManager_, "appRunningManager_ is null");
     auto appRecord = appRunningManager_->GetAppRunningRecordByRenderPid(pid);
     CHECK_POINTER_AND_RETURN_LOG(appRecord, "appRecord is null");
@@ -12722,6 +13443,28 @@ void AppMgrServiceInner::HandleForegroundAbilityDied(
 int32_t AppMgrServiceInner::GetAllAbilityInfos(const int32_t pid, std::vector<AppExecFwk::AbilityStateData> &infos)
 {
     return appQueryHelper_.GetAllAbilityInfos(pid, infos);
+}
+
+int32_t AppMgrServiceInner::NotifyChildProcessState(int32_t pid, int32_t state)
+{
+    TAG_LOGD(AAFwkTag::APPMGR, "NotifyChildProcessState called, pid: %{public}d, state: %{public}d", pid, state);
+#ifdef SUPPORT_CHILD_PROCESS
+    int32_t uid = 0;
+    if (!appQueryHelper_.QueryIsSelfChildrenProcesses(pid, uid)) {
+        TAG_LOGE(AAFwkTag::APPMGR,
+            "child process does not exist, or is not created by the caller main process, pid: %{public}d", pid);
+        return AAFwk::ERR_CHECK_CHILD_PROCESS_FAILED;
+    }
+    auto callingPid = IPCSkeleton::GetCallingPid();
+    auto callingUid = IPCSkeleton::GetCallingUid();
+    if (state != CHILD_PROCESS_STATE_ACTIVE && state != CHILD_PROCESS_STATE_INACTIVE) {
+        return ERR_INVALID_VALUE;
+    } 
+    return DelayedSingleton<ChildProcessStateObserverManager>::GetInstance()->OnChildProcessStateChanged(
+        pid, uid, callingPid, callingUid, state);
+#else
+    return AAFwk::ERR_CHECK_CHILD_PROCESS_FAILED;
+#endif
 }
 
 int32_t AppMgrServiceInner::EnableDelayedProcessExit(int32_t pid, bool enabled)
@@ -12982,5 +13725,71 @@ void AppMgrServiceInner::ClearHyperSnapError(int32_t uid)
     forkFromSnapshotErrorMap_.erase(uid);
 }
 
+std::shared_ptr<LaunchServiceManager> AppMgrServiceInner::GetLaunchServiceManager()
+{
+    std::lock_guard<std::mutex> lock(launchServiceManagerMutex_);
+    if (launchServiceManager_ == nullptr) {
+        launchServiceManager_ = std::make_shared<LaunchServiceManager>(weak_from_this());
+    }
+    return launchServiceManager_;
+}
+
+int32_t AppMgrServiceInner::RegisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor, int32_t callerUid)
+{
+    return GetLaunchServiceManager()->RegisterDaemon(descriptor, callerUid);
+}
+
+int32_t AppMgrServiceInner::UnregisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor, int32_t callerUid)
+{
+    return GetLaunchServiceManager()->UnregisterDaemon(descriptor, callerUid);
+}
+
+int32_t AppMgrServiceInner::StartDaemon(const AAFwk::LaunchServiceDescriptor &descriptor, int32_t callerUid)
+{
+    return GetLaunchServiceManager()->StartDaemon(descriptor, callerUid);
+}
+
+int32_t AppMgrServiceInner::StopDaemon(const AAFwk::LaunchServiceDescriptor &descriptor, int32_t callerUid)
+{
+    return GetLaunchServiceManager()->StopDaemon(descriptor, callerUid);
+}
+
+int32_t AppMgrServiceInner::GetLaunchServiceInformation(const AbilityRuntime::LaunchServiceDescriptor &descriptor,
+    AbilityRuntime::LaunchServiceInformation &information, int32_t callerUid)
+{
+    return GetLaunchServiceManager()->GetLaunchServiceInformation(descriptor, information, callerUid);
+}
+
+int32_t AppMgrServiceInner::GetAllRegisteredInformation(
+    std::vector<AbilityRuntime::LaunchServiceInformation> &informations, int32_t userId, int32_t callerUserId)
+{
+    return GetLaunchServiceManager()->GetAllRegisteredInformation(informations, userId, callerUserId);
+}
+
+void AppMgrServiceInner::SetLaunchServicesEnabled(const std::string &bundleName, int32_t userId, int32_t appIndex,
+    const std::vector<uint8_t> &token, bool enable, int32_t callerUid, std::function<void(int32_t)> completion)
+{
+    GetLaunchServiceManager()->SetLaunchServicesEnabled(
+        bundleName, userId, appIndex, token, enable, callerUid, std::move(completion));
+}
+
+void AppMgrServiceInner::StartLaunchServicesAfterBoot()
+{
+    std::call_once(launchServicesBootFlag_, [this]() {
+        GetLaunchServiceManager()->StartLaunchServices("", Constants::ALL_USERID, Constants::INITIAL_APP_INDEX, true);
+    });
+}
+
+int32_t AppMgrServiceInner::RegisterLaunchServiceObserver(
+    const sptr<AbilityRuntime::ILaunchServiceObserver> &observer, int32_t callerUid)
+{
+    return GetLaunchServiceManager()->RegisterLaunchServiceObserver(observer, callerUid);
+}
+
+int32_t AppMgrServiceInner::UnregisterLaunchServiceObserver(
+    const sptr<AbilityRuntime::ILaunchServiceObserver> &observer)
+{
+    return GetLaunchServiceManager()->UnregisterLaunchServiceObserver(observer);
+}
 } // namespace AppExecFwk
 }  // namespace OHOS

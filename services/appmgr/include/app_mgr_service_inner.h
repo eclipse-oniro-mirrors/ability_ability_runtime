@@ -16,10 +16,13 @@
 #ifndef OHOS_ABILITY_RUNTIME_APP_MGR_SERVICE_INNER_H
 #define OHOS_ABILITY_RUNTIME_APP_MGR_SERVICE_INNER_H
 
+#include <atomic>
+#include <functional>
 #include <list>
 #include <map>
 #include <mutex>
 #include <regex>
+#include <shared_mutex>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -34,6 +37,8 @@
 #include "app_debug_listener_interface.h"
 #include "app_debug_manager.h"
 #include "app_foreground_state_observer_interface.h"
+#include "process_lifecycle_observer_interface.h"
+#include "focused_application_observer_interface.h"
 #include "app_malloc_info.h"
 #include "app_mgr_constants.h"
 #include "app_mgr_event.h"
@@ -59,6 +64,7 @@
 #endif // SUPPORT_CHILD_PROCESS
 #include "configuration_policy.h"
 #include "cpp/mutex.h"
+#include "daemon_service_info.h"
 #include "event_report.h"
 #include "exit_resident_process_manager.h"
 #include "fault_data.h"
@@ -66,7 +72,9 @@
 #include "fork_image_info.h"
 #include "hisysevent_report.h"
 #include "iapp_state_callback.h"
+#include "i_task_state_callback.h"
 #include "iapplication_state_observer.h"
+#include "ichild_process_state_observer.h"
 #include "iconfiguration_observer.h"
 #include "image_error_handler_interface.h"
 #include "image_process_state_observer_interface.h"
@@ -75,6 +83,8 @@
 #include "istart_specified_ability_response.h"
 #include "kia_interceptor_interface.h"
 #include "kill_process_config.h"
+#include "launch_service_info.h"
+#include "launch_service_observer.h"
 #include "process_memory_state.h"
 #include "process_options.h"
 #include "process_util.h"
@@ -106,6 +116,7 @@ class WindowPidVisibilityInfo;
 class FocusChangeInfo;
 }
 namespace AppExecFwk {
+struct AppfreezeAppInfo;
 using OHOS::AAFwk::Want;
 using AAFwk::FdGuard;
 using ImageError = IImageErrorHandler::ImageError;
@@ -123,6 +134,8 @@ inline int32_t GetUserIdByUid(int32_t uid)
 // for child process isolation
 constexpr int32_t START_ID_FOR_CHILD_PROCESS_ISOLATION = 110000;
 constexpr int32_t END_ID_FOR_CHILD_PROCESS_ISOLATION = 119999;
+
+class LaunchServiceManager;
 
 class AppMgrServiceInner : public std::enable_shared_from_this<AppMgrServiceInner> {
 public:
@@ -226,6 +239,14 @@ public:
         bool isFromScreenOffBackground = false, const UiAbilityLastCallerInfo &callerInfo = {});
 
     /**
+     * NotifyGamePrelaunchForeground, report that a game prelaunched to the foreground lifecycle
+     * is started to the foreground display again while its ability state keeps foreground.
+     *
+     * @param token, the unique identification to the ability.
+     */
+    virtual void NotifyGamePrelaunchForeground(const sptr<IRemoteObject> &token);
+
+    /**
      * UpdateExtensionState, call UpdateExtensionState() through the proxy object, update the extension status.
      *
      * @param token, the unique identification to update the extension.
@@ -252,6 +273,15 @@ public:
      * @return
      */
     virtual void RegisterAppStateCallback(const sptr<IAppStateCallback> &callback);
+
+    /**
+     * RegisterTaskStateCallback, register the task state callback so that
+     * TaskManagerService can notify task-finished events downstream.
+     *
+     * @param callback, the task state callback to register.
+     */
+    virtual void RegisterTaskStateCallback(const sptr<ITaskStateCallback> &callback);
+
     void RemoveDeadAppStateCallback(const wptr<IRemoteObject> &remote);
 
     /**
@@ -418,7 +448,7 @@ public:
      *
      * @return ERR_OK, return back success, others fail.
      */
-    virtual int32_t KillApplication(const std::string &bundleName, bool clearPageStack = false, int32_t appIndex = -1,
+    virtual int32_t KillApplication(const std::string &bundleName, bool clearPageStack = false, int32_t appIndex = 0,
         const std::string &reason = "KillApplication", int32_t userId = -1);
 
     /**
@@ -430,7 +460,7 @@ public:
      * @return ERR_OK, return back success, others fail.
      */
     virtual int32_t ForceKillApplication(const std::string &bundleName, const int userId = -1,
-        int appIndex = -1);
+        int appIndex = 0);
 
     /**
      * KillApplicationWithUserId, force kill the application.
@@ -441,7 +471,7 @@ public:
      * @return ERR_OK, return back success, others fail.
      */
     virtual int32_t KillApplicationWithUserId(const std::string &bundleName, const int userId = -1,
-        const int appIndex = -1);
+        const int appIndex = 0);
 
     /**
      * KillProcessesByAccessTokenId.
@@ -499,6 +529,20 @@ public:
      */
     virtual int32_t KillApplicationByUserId(const std::string &bundleName, int32_t appCloneIndex, int userId,
         const bool clearPageStack = false, const std::string& reason = "KillApplicationByUserId");
+
+    /**
+     * Safely kills the application identified by bundle name, app clone index, and user ID. If the application
+     * is protected by an MDM keep-alive configuration, its processes are not killed.
+     *
+     * @param bundleName, bundle name in Application record.
+     * @param appCloneIndex the app clone id.
+     * @param userId, user ID.
+     * @param  reason, caller function name.
+     *
+     * @return ERR_OK, return back success, others fail.
+     */
+    virtual int32_t KillApplicationByUserIdSafely(const std::string &bundleName, int32_t appCloneIndex, int userId,
+        const bool clearPageStack = false, const std::string& reason = "KillApplicationByUserIdSafely");
 
     /**
      * update process rss and pss value.
@@ -924,6 +968,18 @@ public:
         taskHandler_ = taskHandler;
     }
 
+    void SetLaunchServiceTaskHandler(const std::shared_ptr<AAFwk::TaskHandlerWrap> &handler)
+    {
+        std::lock_guard<std::mutex> lock(launchServiceTaskMutex_);
+        launchServiceTaskHandler_ = handler;
+    }
+
+    std::shared_ptr<AAFwk::TaskHandlerWrap> GetLaunchServiceTaskHandler() const
+    {
+        std::lock_guard<std::mutex> lock(launchServiceTaskMutex_);
+        return launchServiceTaskHandler_.lock();
+    }
+
     void SetEventHandler(const std::shared_ptr<AMSEventHandler> &eventHandler)
     {
         eventHandler_ = eventHandler;
@@ -1053,6 +1109,19 @@ public:
     int32_t GetForegroundApplications(std::vector<AppStateData> &list);
 
     /**
+     * Collect the tokens of the abilities of the given process that are in the foreground
+     * ability state. Ability-level state is used deliberately: the application-level
+     * foreground flag can diverge from the per-ability state. Internal state read with NO
+     * IPC-facing permission gate: the task manager reconciles the judge while handling a
+     * startTask call from a system app that is not required to hold GET_RUNNING_INFO.
+     *
+     * @param pid, the process id to inspect.
+     * @param tokens, output token addresses of the foreground abilities (empty when none
+     *        or when the process is not found).
+     */
+    void GetForegroundAbilityTokensByPid(pid_t pid, std::vector<uintptr_t> &tokens) const;
+
+    /**
      * Start user test process.
      * @param want, want object.
      * @param observer, test observer remote object.
@@ -1136,6 +1205,9 @@ public:
      * @param pid render process pid.
      */
     void OnRenderProcessExited(pid_t pid);
+
+    void DispatchLaunchServiceProcessExitCleanup(pid_t pid);
+    void OnLaunchServiceProcessExited(pid_t pid);
 
     int VerifyKillProcessPermission(const sptr<IRemoteObject> &token) const;
 
@@ -1230,6 +1302,8 @@ public:
 #ifdef SUPPORT_SCREEN
     void HandleFocused(const sptr<OHOS::Rosen::FocusChangeInfo> &focusChangeInfo);
     void HandleUnfocused(const sptr<OHOS::Rosen::FocusChangeInfo> &focusChangeInfo);
+    void NotifyFocusedApplicationChanged(int32_t focusedUid, int32_t unfocusedUid,
+        uint64_t displayGroupId, const std::shared_ptr<AppRunningRecord> &appRecord);
 
     /**
      * Handle window visibility changed.
@@ -1385,7 +1459,7 @@ public:
      *
      * @return Is the status change completed.
      */
-    int32_t ChangeAppGcState(pid_t pid, int32_t state, uint64_t tid = 0);
+    int32_t ChangeAppGcState(pid_t pid, int32_t state, uint64_t tid = 0, bool ipcPrioTrans = false);
 
     /**
      * @brief Register app debug listener.
@@ -1507,6 +1581,11 @@ public:
      */
     int32_t UnregisterAppForegroundStateObserver(const sptr<IAppForegroundStateObserver> &observer);
 
+    int32_t RegisterProcessLifecycleObserver(const sptr<IProcessLifecycleObserver> &observer);
+    int32_t UnregisterProcessLifecycleObserver(const sptr<IProcessLifecycleObserver> &observer);
+    int32_t RegisterFocusedApplicationObserver(const sptr<IFocusedApplicationObserver> &observer);
+    int32_t UnregisterFocusedApplicationObserver(const sptr<IFocusedApplicationObserver> &observer);
+
 #ifdef SUPPORT_CHILD_PROCESS
     /**
      * Start child process, called by ChildProcessManager.
@@ -1604,6 +1683,13 @@ public:
      * @return Returns true is final application process, others return false.
      */
     bool IsFinalAppProcessByBundleName(const std::string &bundleName);
+
+    /**
+     * Query whether the calling process is doing snapshot initialization.
+     * @return Returns true if the calling process is doing snapshot initialization,
+     *         false otherwise (completed, failed, or not a template process).
+     */
+    bool IsHyperSnapInitializing();
 
     /**
      * @brief Notify memory size state changed: LOW_MEMORY, MEMORY_RECOVERY, REQUIRE_BIG_MEMORY, NO_REQUIRE_BIG_MEMORY.
@@ -1879,19 +1965,62 @@ public:
      */
     int32_t GetAllAbilityInfos(const int32_t pid, std::vector<AppExecFwk::AbilityStateData> &infos);
 
+    /**
+     * Notify the state change of a child process.
+     *
+     * @param pid The pid of the child process whose state has changed.
+     * @param state The new state of the child process.
+     * @return ERR_OK on success, server error code otherwise;
+     *         ERROR_SERVICE_NOT_CONNECTED when the service is unavailable.
+     */
+    int32_t NotifyChildProcessState(int32_t pid, int32_t state);
+
     int32_t EnableDelayedProcessExit(int32_t pid, bool enabled);
     
     void CancelDelayedExitTask(int32_t pid);
 
+    int32_t RegisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor, int32_t callerUid);
+    int32_t UnregisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor, int32_t callerUid);
+    int32_t StartDaemon(const AAFwk::LaunchServiceDescriptor &descriptor, int32_t callerUid);
+    int32_t StopDaemon(const AAFwk::LaunchServiceDescriptor &descriptor, int32_t callerUid);
+    int32_t GetLaunchServiceInformation(const AbilityRuntime::LaunchServiceDescriptor &descriptor,
+        AbilityRuntime::LaunchServiceInformation &information, int32_t callerUid);
+    int32_t GetAllRegisteredInformation(
+        std::vector<AbilityRuntime::LaunchServiceInformation> &informations, int32_t userId, int32_t callerUserId);
+    void SetLaunchServicesEnabled(const std::string &bundleName, int32_t userId, int32_t appIndex,
+        const std::vector<uint8_t> &token, bool enable, int32_t callerUid, std::function<void(int32_t)> completion);
+
+    void StartLaunchServicesAfterBoot();
+
+    int32_t RegisterLaunchServiceObserver(
+        const sptr<AbilityRuntime::ILaunchServiceObserver> &observer, int32_t callerUid);
+    int32_t UnregisterLaunchServiceObserver(const sptr<AbilityRuntime::ILaunchServiceObserver> &observer);
+
     int32_t CheckAppProvisionType(
         const std::string &bundleName, int32_t callerUid, int32_t appCloneIndex, int32_t userId);
+    
+    /**
+     * Async query memmgr whether the process is available for reuse.
+     * If memmgr is unreachable, tolerate and return true (backward compatible).
+     *
+     * @param appRecord Current app running record.
+     * @return true if process is available or memmgr unreachable; false if being killed.
+     */
+    bool CheckProcessAvailable(const std::shared_ptr<AppRunningRecord> &appRecord);
 
 private:
     int32_t ForceKillApplicationInner(const std::string &bundleName, const int userId = -1,
-        const int appIndex = -1);
+        const int appIndex = 0);
     
     int32_t KillApplicationWithUserIdInner(const std::string &bundleName, const int userId = -1,
-        const int appIndex = -1);
+        const int appIndex = 0);
+
+    int32_t KillApplicationByUserIdImpl(
+        const std::string &bundleName, int32_t appCloneIndex, int32_t userId,
+        const bool clearPageStack, const std::string& reason, bool checkMDM, bool checkCollaborator);
+
+    int32_t GetCollaboratorTypeForKill(
+        const std::string &bundleName, int32_t &appCloneIndex, int32_t userId, int32_t &collaboratorType);
 
     std::string FaultTypeToString(FaultDataType type);
 
@@ -2240,6 +2369,10 @@ private:
     void ReportUIExtensionProcColdStartToRss(const std::shared_ptr<AbilityInfo>& abilityInfo,
         const std::shared_ptr<AAFwk::Want>& want, bool isPreloadUIExtension);
 
+    void ReportPromotePriorityToRss(const std::shared_ptr<AppRunningRecord>& appRecord,
+        const std::shared_ptr<AbilityInfo>& abilityInfo, const std::shared_ptr<ApplicationInfo>& appInfo,
+        const std::shared_ptr<AbilityRuntime::LoadParam>& loadParam);
+
 private:
     /**
      * ClearUpApplicationData, clear the application data.
@@ -2300,9 +2433,6 @@ private:
 
     void SetOverlayInfo(const std::string& bundleName, const int32_t userId, AppSpawnStartMsg& startMsg);
     void SetAppEnvInfo(const BundleInfo &bundleInfo, AppSpawnStartMsg& startMsg);
-
-    void TimeoutNotifyApp(int32_t pid, int32_t uid, const std::string& bundleName, const std::string& processName,
-        const FaultData &faultData, int32_t recordId);
 
     void AppRecoveryNotifyApp(int32_t pid, const std::string& bundleName,
         FaultDataType faultType, const std::string& markers, int32_t recordId);
@@ -2393,6 +2523,7 @@ private:
 
     void SetAtomicServiceInfo(BundleType bundleType, AppSpawnStartMsg &startMsg);
 
+    void SetAppPermissionInfo(const BundleInfo &bundleInfo, AppSpawnStartMsg &startMsg);
     void SetAppInfo(const BundleInfo &bundleInfo, AppSpawnStartMsg &startMsg);
 
     void SetStartMsgCustomSandboxFlag(AppSpawnStartMsg &startMsg, uint32_t accessTokenId);
@@ -2430,6 +2561,17 @@ private:
      */
     void NotifyAppStatusByCallerUid(const std::string &bundleName, const int32_t tokenId, const int32_t userId,
         const int32_t callerUid, const int32_t targetUid, const std::string &eventData);
+
+    /**
+     * Notify the registered app state callbacks that the application data is cleared, so
+     * abilityms removes the recover info and exit reason records and notifies the window
+     * to clear the stack recovery flag.
+     *
+     * @param userId Indicates the user ID of the application whose data is cleared.
+     * @param bundleName Indicates the bundle name of the application.
+     * @param accessTokenId Indicates the access token ID of the application.
+     */
+    void NotifyAppDataCleared(int32_t userId, const std::string &bundleName, uint32_t accessTokenId);
     void UpdateAllProviderConfig(const std::shared_ptr<AppRunningRecord> &appRecord);
     void SendHiSysEvent(int32_t innerEventId, std::shared_ptr<AppRunningRecord> appRecord);
     int FinishUserTestLocked(
@@ -2441,6 +2583,7 @@ private:
     void HandleConfigurationChange(const Configuration &config, const int32_t userId = -1);
     void HandleConfigurationChange(const Configuration &config, const std::set<int32_t> &userIds);
     bool CheckIsThreadInFoundation(pid_t pid);
+    bool ValidateFreezeTargetSnapshot(int32_t pid, int32_t uid, const std::string &bundleName);
     bool CheckAppFault(const std::shared_ptr<AppRunningRecord> &appRecord, const FaultData &faultData);
     int64_t GetAppFaultNotifyLatency(const std::string& marker, int32_t pid, int32_t recordId,
         int64_t receiveTime) const;
@@ -2460,6 +2603,11 @@ private:
     bool IsSceneBoardCall();
     void CheckCleanAbilityByUserRequest(const std::shared_ptr<AppRunningRecord> &appRecord,
         const std::shared_ptr<AbilityRunningRecord> &abilityRecord, const AbilityState state);
+    void CheckCleanAbilityByLowMem(const std::shared_ptr<AppRunningRecord> &appRecord,
+        const std::shared_ptr<AbilityRunningRecord> &abilityRecord, const AbilityState state);
+    void KillProcessesByLowMem();
+    static void HandleMemoryPoolPrepareCallback(const char *key, const char *value, void *context);
+    bool IsLowMem() const;
     int32_t GetPidsByAccessTokenId(const uint32_t accessTokenId, std::vector<pid_t> &pids);
     bool IsIsolateExtensionSandBox(const std::shared_ptr<AbilityInfo> &abilityInfo,
         const HapModuleInfo &hapModuleInfo) const;
@@ -2494,6 +2642,11 @@ private:
         bool abilityPendingBackground = false, bool isInForeground = false);
     int32_t SubmitDfxFaultTask(const FaultData &faultData, const std::string &bundleName,
         const std::shared_ptr<AppRunningRecord> &appRecord, const int32_t pid);
+    int32_t SubmitAppFault(FaultData& faultData, const std::shared_ptr<AppRunningRecord>& appRecord,
+        int32_t pid, int64_t receiveTime);
+    AppfreezeAppInfo GetAppfreezeAppInfo(const std::shared_ptr<AppRunningRecord>& record);
+    __attribute__((visibility("hidden"))) void HandleFaultDisposition(const FaultData& faultData,
+        const std::shared_ptr<AppRunningRecord>& record, bool saTimeout, bool focusFlag);
     void AddAbilityStageForSpecified(std::shared_ptr<AppRunningRecord> appRecord);
     void ReportAbilityStartInfoForSpecified(std::shared_ptr<AppRunningRecord> appRecord,
         const AbilityInfo &abilityInfo);
@@ -2518,11 +2671,16 @@ private:
     void SetKeepAliveAppServiceAndNotify(const std::shared_ptr<AppRunningRecord>& appRecord, bool enable);
     bool GetKeepAliveState(const std::shared_ptr<AppRunningRecord> &appRecord);
     void OnProcessDied(std::shared_ptr<AppRunningRecord> appRecord);
+    friend class LaunchServiceManager;
+    std::shared_ptr<LaunchServiceManager> GetLaunchServiceManager();
     bool IsBlockedByDisposeRules(const std::string &bundleName, int32_t userId,
         int32_t appIndex);
     int32_t PreCheckStartProcess(const std::string &bundleName, int32_t uid, int32_t appIndex);
     void InsertUninstallOrUpgradeUidSet(int32_t uid);
     void RemoveUninstallOrUpgradeUidSet(int32_t uid);
+    void HandleRenderProcessAttachFailed(pid_t pid);
+    void NotifyBrowserFdToRenderProcess(const std::shared_ptr<AppRunningRecord> &appRecord,
+        const std::shared_ptr<RenderRecord> &renderRecord, const sptr<IRenderScheduler> &scheduler);
     bool IsUninstallingOrUpgrading(int32_t uid);
     void SendProcessKillEvent(std::shared_ptr<AppRunningRecord> appRecord);
     void HandleForegroundAbilityDied(const std::vector<sptr<IRemoteObject>>& abilityTokens,
@@ -2563,7 +2721,7 @@ private:
         std::shared_ptr<ApplicationInfo> appInfo, sptr<IRemoteObject> token, const std::string& callerKey,
         int32_t appIndex, const std::string& processName, const std::string& instanceKey,
         const std::string& specifiedProcessFlag, const std::string& customProcessFlag,
-        std::shared_ptr<AppRunningRecord>& appRecord);
+        std::shared_ptr<AppRunningRecord>& appRecord, bool isPrelaunch);
 
     void SnapshotStartReport(int32_t uid, const std::string &bundleName, const std::string &appVersionName,
         int32_t result, const std::string &reason);
@@ -2577,6 +2735,8 @@ private:
     std::shared_ptr<RemoteClientManager> remoteClientManager_;
     std::shared_ptr<AppRunningManager> appRunningManager_;
     std::shared_ptr<AAFwk::TaskHandlerWrap> taskHandler_;
+    mutable std::mutex launchServiceTaskMutex_;
+    std::weak_ptr<AAFwk::TaskHandlerWrap> launchServiceTaskHandler_;
     std::shared_ptr<AAFwk::TaskHandlerWrap> rssTaskHandler_;
     std::shared_ptr<AMSEventHandler> eventHandler_;
     std::shared_ptr<AAFwk::TaskHandlerWrap> dfxTaskHandler_;
@@ -2597,6 +2757,8 @@ private:
 #endif //SUPPORT_SCREEN
     std::atomic<bool> sceneBoardAttachFlag_ = true;
     std::atomic<int32_t> willKillPidsNum_ = 0;
+    static std::atomic<int32_t> memoryPoolValue_;
+    static std::atomic<int64_t> lastLowMemKillTimeMs_;
     std::unordered_map<int32_t, int32_t> lastRenderProcessIsolationIdMap_;
     std::unordered_map<int32_t, int32_t> lastChildProcessIsolationIdMap_;
     mutable std::map<int64_t, std::string> killedProcessMap_;
@@ -2606,7 +2768,11 @@ private:
     std::unordered_set<int32_t> renderProcessIsolationUidSet_;
     std::unordered_set<int32_t> childProcessIsolationUidSet_;
     std::unordered_set<int32_t> uninstallOrUpgradeUidSet_ {};
+    std::mutex launchServiceManagerMutex_;
+    std::once_flag launchServicesBootFlag_;
+    std::shared_ptr<LaunchServiceManager> launchServiceManager_;
     std::unordered_set<std::string> nwebPreloadSet_ {};
+    std::unordered_map<pid_t, std::shared_ptr<RenderRecord>> pendingRenderRecordMap_;
 
     std::vector<AppStateCallbackWithUserId> appStateCallbacks_;
     std::vector<ConfigurationObserverWithUserId> configurationObservers_;
@@ -2639,6 +2805,7 @@ private:
     std::mutex uiExtensionBindReleationsLock_;
     ffrt::mutex uninstallOrUpgradeUidSetLock_;
     ffrt::mutex exitMasterProcessRoleLock_;
+    ffrt::mutex pendingRenderRecordMapLock_;
     std::shared_mutex startProcessLock_;
     bool isInitAppWaitingDebugListExecuted_ = false;
 

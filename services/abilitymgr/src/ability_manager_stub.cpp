@@ -22,6 +22,7 @@
 #include "fd_guard.h"
 #include "hilog_tag_wrapper.h"
 #include "hitrace_meter.h"
+#include "ipc_skeleton.h"
 #include "insight_intent_execute_param.h"
 #include "insight_intent_execute_lite_param.h"
 #include "insight_intent_execute_manager.h"
@@ -33,8 +34,9 @@
 #include "mission_listener_interface.h"
 #include "mission_snapshot.h"
 #include "snapshot.h"
+#include "wm_animation_common.h"
 #ifdef SUPPORT_SCREEN
-#include "pixel_map_bridge.h"
+#include "pixel_map.h"
 #endif //SUPPORT_SCREEN
 #include "ws_common.h"
 
@@ -46,6 +48,7 @@ const std::u16string extensionDescriptor = u"ohos.aafwk.ExtensionManager";
 constexpr int32_t CYCLE_LIMIT = 1000;
 constexpr int32_t INDEX_ONE = 1;
 constexpr int32_t MAX_KILL_PROCESS_PID_COUNT = 100;
+constexpr int32_t SOFTBUS_SERVICE_UID = 1024;
 constexpr int32_t MAX_UPDATE_CONFIG_SIZE = 100;
 constexpr int32_t MAX_WANT_LIST_SIZE = 4;
 constexpr const char* WINDOW_PARAMS_SUGGESTION_SOURCE = "ohos.multiwindow.suggestionSource";
@@ -78,7 +81,7 @@ void AbilityManagerStub::SanitizeWantParams(Want &want)
     }
 
     if (!PermissionVerification::GetInstance()->JudgeCallerIsAllowedToUseSystemAPI()) {
-        TAG_LOGI(AAFwkTag::ABILITYMGR, "third-party want remove multiwindow params");
+        TAG_LOGI(AAFwkTag::ABILITYMGR, "3rd want rm multiwindow");
         want.RemoveParam(WINDOW_PARAMS_SUGGESTION_SOURCE);
         want.RemoveParam(WINDOW_PARAMS_APP_LABEL);
         want.RemoveParam(WINDOW_PARAMS_SOURCE_BUNDLENAME);
@@ -138,6 +141,12 @@ int AbilityManagerStub::OnRemoteRequestInnerSecond(uint32_t code, MessageParcel 
     }
     if (interfaceCode == AbilityManagerInterfaceCode::KILL_PROCESS_WITH_USER_ID) {
         return KillProcessWithUserIdInner(data, reply);
+    }
+    if (interfaceCode == AbilityManagerInterfaceCode::KILL_COLLABORATOR_PROCESS) {
+        return KillCollaboratorProcessInner(data, reply);
+    }
+    if (interfaceCode == AbilityManagerInterfaceCode::FORCE_STOP_PROCESS) {
+        return ForceStopProcessInner(data, reply);
     }
     if (interfaceCode == AbilityManagerInterfaceCode::UNINSTALL_APP) {
         return UninstallAppInner(data, reply);
@@ -245,6 +254,9 @@ int AbilityManagerStub::OnRemoteRequestInnerFourth(uint32_t code, MessageParcel 
     }
     if (interfaceCode == AbilityManagerInterfaceCode::START_ABILITY_FOR_OPTIONS) {
         return StartAbilityForOptionsInner(data, reply);
+    }
+    if (interfaceCode == AbilityManagerInterfaceCode::START_UI_ABILITY_WITH_DISPLAY_ID_PASSTHROUGH) {
+        return StartUIAbilityWithDisplayIdPassthroughInner(data, reply);
     }
     if (interfaceCode == AbilityManagerInterfaceCode::START_SYNC_MISSIONS) {
         return StartSyncRemoteMissionsInner(data, reply);
@@ -386,17 +398,17 @@ int AbilityManagerStub::OnRemoteRequestInnerSeventh(uint32_t code, MessageParcel
     if (interfaceCode == AbilityManagerInterfaceCode::SEND_LOCAL_PENDING_WANT_SENDER) {
         return SendLocalWantSenderInner(data, reply);
     }
-    if (interfaceCode == AbilityManagerInterfaceCode::START_SELF_UI_ABILITY_IN_CURRENT_PROCESS) {
-        return StartSelfUIAbilityInCurrentProcessInner(data, reply);
-    }
-    if (interfaceCode == AbilityManagerInterfaceCode::EXECUTE_INTENT_FOR_DISTRIBUTED) {
-        return ExecuteIntentForDistributedInner(data, reply);
-    }
     if (interfaceCode == AbilityManagerInterfaceCode::START_SELF_UI_ABILITY_BY_APP_CONTEXT) {
         return StartSelfUIAbilityByAppContextInner(data, reply);
     }
     if (interfaceCode == AbilityManagerInterfaceCode::START_SELF_UI_ABILITY_IN_CHILD_PROCESS) {
         return StartSelfUIAbilityInChildProcessInner(data, reply);
+    }
+    if (interfaceCode == AbilityManagerInterfaceCode::START_SELF_UI_ABILITY_IN_CURRENT_PROCESS) {
+        return StartSelfUIAbilityInCurrentProcessInner(data, reply);
+    }
+    if (interfaceCode == AbilityManagerInterfaceCode::EXECUTE_INTENT_FOR_DISTRIBUTED) {
+        return ExecuteIntentForDistributedInner(data, reply);
     }
     return ERR_CODE_NOT_EXIST;
 }
@@ -438,6 +450,9 @@ int AbilityManagerStub::OnRemoteRequestInnerEighth(uint32_t code, MessageParcel 
     if (interfaceCode == AbilityManagerInterfaceCode::EXECUTE_INTENT_BY_FUNCTION_CALL) {
         return ExecuteIntentByFunctionCallInner(data, reply);
     }
+    if (interfaceCode == AbilityManagerInterfaceCode::GET_INSIGHT_INTENT_CALLER_BUNDLE_NAME) {
+        return GetInsightIntentCallerBundleNameInner(data, reply);
+    }
     if (interfaceCode == AbilityManagerInterfaceCode::EXECUTE_INTENT_WITH_SPECIFY_TOKEN_ID) {
         return ExecuteUIAbilityForegroundIntentWithSpecifyTokenIdInner(data, reply);
     }
@@ -451,6 +466,12 @@ int AbilityManagerStub::OnRemoteRequestInnerNinth(uint32_t code, MessageParcel &
     MessageParcel &reply, MessageOption &option)
 {
     AbilityManagerInterfaceCode interfaceCode = static_cast<AbilityManagerInterfaceCode>(code);
+    if (interfaceCode == AbilityManagerInterfaceCode::PRE_REGISTER_INTENT_RECORD) {
+        return PreRegisterIntentRecordInner(data, reply);
+    }
+    if (interfaceCode == AbilityManagerInterfaceCode::REMOVE_INTENT_RECORD) {
+        return RemoveIntentRecordInner(data, reply);
+    }
     if (interfaceCode == AbilityManagerInterfaceCode::GET_MISSION_INFOS) {
         return GetMissionInfosInner(data, reply);
     }
@@ -536,6 +557,9 @@ int AbilityManagerStub::OnRemoteRequestInnerEleventh(uint32_t code, MessageParce
     }
     if (interfaceCode == AbilityManagerInterfaceCode::GET_ABILITY_TOKEN) {
         return GetAbilityTokenByCalleeObjInner(data, reply);
+    }
+    if (interfaceCode == AbilityManagerInterfaceCode::GET_PID_BY_CALL_STUB) {
+        return GetPidByCallStubInner(data, reply);
     }
     if (interfaceCode == AbilityManagerInterfaceCode::FORCE_EXIT_APP) {
         return ForceExitAppInner(data, reply);
@@ -667,6 +691,9 @@ int AbilityManagerStub::OnRemoteRequestInnerFourteenth(uint32_t code, MessagePar
     }
     if (interfaceCode == AbilityManagerInterfaceCode::GET_UI_EXTENSION_SESSION_INFO) {
         return GetUIExtensionSessionInfoInner(data, reply);
+    }
+    if (interfaceCode == AbilityManagerInterfaceCode::GET_UI_EXTENSION_HOST_INFO_BY_ID) {
+        return GetUIExtensionRootHostInfoByIdInner(data, reply);
     }
     if (interfaceCode == AbilityManagerInterfaceCode::PRELOAD_UIEXTENSION_ABILITY) {
         return PreloadUIExtensionAbilityInner(data, reply);
@@ -970,6 +997,12 @@ int AbilityManagerStub::OnRemoteRequestInnerTwentyFirst(uint32_t code, MessagePa
     MessageParcel &reply, MessageOption &option)
 {
     AbilityManagerInterfaceCode interfaceCode = static_cast<AbilityManagerInterfaceCode>(code);
+    if (interfaceCode == AbilityManagerInterfaceCode::SET_APP_SERVICE_EXTENSION_KEEP_ALIVE) {
+        return SetAppServiceExtensionKeepAliveInner(data, reply);
+    }
+    if (interfaceCode == AbilityManagerInterfaceCode::GET_APP_SERVICE_EXTENSIONS_KEEP_ALIVE) {
+        return QueryKeepAliveAppServiceExtensionsInner(data, reply);
+    }
     if (interfaceCode == AbilityManagerInterfaceCode::UPDATE_KIOSK_APP_LIST) {
         return UpdateKioskApplicationListInner(data, reply);
     }
@@ -990,12 +1023,6 @@ int AbilityManagerStub::OnRemoteRequestInnerTwentyFirst(uint32_t code, MessagePa
     }
     if (interfaceCode == AbilityManagerInterfaceCode::GET_KIOSK_INFO) {
         return GetKioskStatusInner(data, reply);
-    }
-    if (interfaceCode == AbilityManagerInterfaceCode::SET_APP_SERVICE_EXTENSION_KEEP_ALIVE) {
-        return SetAppServiceExtensionKeepAliveInner(data, reply);
-    }
-    if (interfaceCode == AbilityManagerInterfaceCode::GET_APP_SERVICE_EXTENSIONS_KEEP_ALIVE) {
-        return QueryKeepAliveAppServiceExtensionsInner(data, reply);
     }
     if (interfaceCode == AbilityManagerInterfaceCode::SUSPEND_EXTENSION_ABILITY) {
         return SuspendExtensionAbilityInner(data, reply);
@@ -1064,6 +1091,9 @@ int AbilityManagerStub::OnRemoteRequestInnerTwentySecond(uint32_t code, MessageP
     if (interfaceCode == AbilityManagerInterfaceCode::COMPLETE_GAME_PRELAUNCH) {
         return NotifyCompleteGamePreLaunchInner(data, reply);
     }
+    if (interfaceCode == AbilityManagerInterfaceCode::COMPLETE_GAME_PRELAUNCH_BY_PID) {
+        return NotifyCompleteGamePreLaunchByPidInner(data, reply);
+    }
     if (interfaceCode == AbilityManagerInterfaceCode::SET_GAME_PRELAUNCH_COMPLETE_TIME) {
         return SetGamePreLaunchCompleteTimeInner(data, reply);
     }
@@ -1094,8 +1124,23 @@ int AbilityManagerStub::OnRemoteRequestInnerTwentySecond(uint32_t code, MessageP
     if (interfaceCode == AbilityManagerInterfaceCode::NOTIFY_INSIGHT_INTENT_EXECUTE) {
         return NotifyInsightIntentExecuteInner(data, reply);
     }
+    if (interfaceCode == AbilityManagerInterfaceCode::REGISTER_WILL_INSIGHT_INTENT_EXECUTE_CALLBACK) {
+        return RegisterWillInsightIntentExecuteCallbackInner(data, reply);
+    }
+    if (interfaceCode == AbilityManagerInterfaceCode::UNREGISTER_WILL_INSIGHT_INTENT_EXECUTE_CALLBACK) {
+        return UnregisterWillInsightIntentExecuteCallbackInner(data, reply);
+    }
     if (interfaceCode == AbilityManagerInterfaceCode::QUERY_SKILL_TYPE) {
         return QuerySkillTypeInner(data, reply);
+    }
+    if (interfaceCode == AbilityManagerInterfaceCode::EXTEND_GAME_PRELAUNCH_TIMEOUT) {
+        return ExtendGamePreLaunchTimeoutInner(data, reply);
+    }
+    if (interfaceCode == AbilityManagerInterfaceCode::GET_DYNAMIC_AGENT_CARDS_FOR_MIGRATION) {
+        return GetDynamicAgentCardsForMigrationInner(data, reply);
+    }
+    if (interfaceCode == AbilityManagerInterfaceCode::ATTRIBUTE_SAME_CONNECTION_RECORD_TASK_ID) {
+        return AttributeSameConnectionRecordTaskIDInner(data, reply);
     }
     return ERR_CODE_NOT_EXIST;
 }
@@ -1265,6 +1310,10 @@ int AbilityManagerStub::GetTopAbilityInner(MessageParcel &data, MessageParcel &r
 int AbilityManagerStub::GetElementNameByTokenInner(MessageParcel &data, MessageParcel &reply)
 {
     sptr<IRemoteObject> token = data.ReadRemoteObject();
+    if (!token) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "token null");
+        return ERR_NULL_OBJECT;
+    }
     bool isNeedLocalDeviceId = data.ReadBool();
     AppExecFwk::ElementName result = GetElementNameByToken(token, isNeedLocalDeviceId);
     if (result.GetDeviceID().empty()) {
@@ -1336,17 +1385,18 @@ int AbilityManagerStub::BackToCallerInner(MessageParcel &data, MessageParcel &re
         token = data.ReadRemoteObject();
     }
     int resultCode = data.ReadInt32();
-    Want *resultWant = data.ReadParcelable<Want>();
-    if (resultWant != nullptr) {
-        SanitizeWantParams(*resultWant);
-        resultWant->AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
+    std::unique_ptr<Want> resultWant(data.ReadParcelable<Want>());
+    if (resultWant == nullptr) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "resultWant null");
+        return ERR_INVALID_VALUE;
     }
+    SanitizeWantParams(*resultWant);
+    resultWant->AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
     int64_t callerRequestCode = data.ReadInt64();
-    int32_t result = BackToCallerAbilityWithResult(token, resultCode, resultWant, callerRequestCode);
+    bool isBackToCallerApp = data.ReadBool();
+    int32_t result = BackToCallerAbilityWithResult(token, resultCode, *resultWant, callerRequestCode,
+        isBackToCallerApp);
     reply.WriteInt32(result);
-    if (resultWant != nullptr) {
-        delete resultWant;
-    }
     return NO_ERROR;
 }
 
@@ -1623,6 +1673,69 @@ int AbilityManagerStub::KillProcessWithUserIdInner(MessageParcel &data, MessageP
     return NO_ERROR;
 }
 
+int AbilityManagerStub::KillCollaboratorProcessInner(MessageParcel &data, MessageParcel &reply)
+{
+    int32_t collaboratorType = 0;
+    if (!data.ReadInt32(collaboratorType)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "read collaboratorType failed");
+        return ERR_INVALID_VALUE;
+    }
+    std::u16string bundleNameU16;
+    if (!data.ReadString16(bundleNameU16)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "read bundleName failed");
+        return ERR_INVALID_VALUE;
+    }
+    std::string bundleName = Str16ToStr8(bundleNameU16);
+    int32_t userId = -1;
+    if (!data.ReadInt32(userId)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "read userId failed");
+        return ERR_INVALID_VALUE;
+    }
+    int result = KillCollaboratorProcess(collaboratorType, bundleName, userId);
+    if (!reply.WriteInt32(result)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write result failed");
+        return ERR_INVALID_VALUE;
+    }
+    return NO_ERROR;
+}
+
+int32_t AbilityManagerStub::ForceStopProcessInner(MessageParcel &data, MessageParcel &reply)
+{
+    std::u16string bundleNameU16;
+    if (!data.ReadString16(bundleNameU16)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "read bundleName failed");
+        return ERR_INVALID_VALUE;
+    }
+    std::string bundleName = Str16ToStr8(bundleNameU16);
+    std::u16string reasonU16;
+    if (!data.ReadString16(reasonU16)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "read reason failed");
+        return ERR_INVALID_VALUE;
+    }
+    std::string reason = Str16ToStr8(reasonU16);
+    int32_t userId = -1;
+    if (!data.ReadInt32(userId)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "read userId failed");
+        return ERR_INVALID_VALUE;
+    }
+    int32_t exitReason = 0;
+    if (!data.ReadInt32(exitReason)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "read exitReason failed");
+        return ERR_INVALID_VALUE;
+    }
+    int32_t recordPid = -1;
+    if (!data.ReadInt32(recordPid)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "read recordPid failed");
+        return ERR_INVALID_VALUE;
+    }
+    int32_t result = ForceStopProcess(bundleName, reason, userId, exitReason, recordPid);
+    if (!reply.WriteInt32(result)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write result failed");
+        return ERR_INVALID_VALUE;
+    }
+    return NO_ERROR;
+}
+
 int AbilityManagerStub::UninstallAppInner(MessageParcel &data, MessageParcel &reply)
 {
     std::string bundleName = Str16ToStr8(data.ReadString16());
@@ -1840,7 +1953,8 @@ int AbilityManagerStub::ChangeAbilityVisibilityInner(MessageParcel &data, Messag
     }
 
     bool isShow = data.ReadBool();
-    int result = ChangeAbilityVisibility(token, isShow);
+    std::shared_ptr<Rosen::WindowShowParams> params(data.ReadParcelable<Rosen::WindowShowParams>());
+    int result = ChangeAbilityVisibility(token, isShow, params);
     if (!reply.WriteInt32(result)) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "fail");
         return ERR_NATIVE_IPC_PARCEL_FAILED;
@@ -2263,6 +2377,37 @@ int AbilityManagerStub::StartAbilityForOptionsInner(MessageParcel &data, Message
     return NO_ERROR;
 }
 
+int AbilityManagerStub::StartUIAbilityWithDisplayIdPassthroughInner(MessageParcel &data, MessageParcel &reply)
+{
+    if (IPCSkeleton::GetCallingUid() != SOFTBUS_SERVICE_UID) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "not softbus_service call, uid:%{public}d", IPCSkeleton::GetCallingUid());
+        return ERR_PERMISSION_DENIED;
+    }
+    std::shared_ptr<Want> want(data.ReadParcelable<Want>());
+    if (want == nullptr) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "want null");
+        return ERR_INVALID_VALUE;
+    }
+    SanitizeWantParams(*want);
+    want->AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
+    StartOptions *startOptions = data.ReadParcelable<StartOptions>();
+    if (startOptions == nullptr) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "startOptions null");
+        return ERR_INVALID_VALUE;
+    }
+    ProcessOptions::SanitizeSystemFields(startOptions->processOptions);
+    sptr<IRemoteObject> callerToken = nullptr;
+    if (data.ReadBool()) {
+        callerToken = data.ReadRemoteObject();
+    }
+    int32_t userId = data.ReadInt32();
+    int requestCode = data.ReadInt32();
+    int32_t result = StartUIAbilityWithDisplayIdPassthrough(*want, *startOptions, callerToken, userId, requestCode);
+    reply.WriteInt32(result);
+    delete startOptions;
+    return NO_ERROR;
+}
+
 int AbilityManagerStub::CloseUIAbilityBySCBInner(MessageParcel &data, MessageParcel &reply)
 {
     sptr<SessionInfo> sessionInfo = nullptr;
@@ -2479,7 +2624,7 @@ int AbilityManagerStub::GetPendingRequestWantInner(MessageParcel &data, MessageP
 
     std::shared_ptr<Want> want(data.ReadParcelable<Want>());
     if (!want) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "read wanr parcel failed");
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "read want parcelable failed");
         return ERR_INVALID_VALUE;
     }
     SanitizeWantParams(*want);
@@ -2504,7 +2649,7 @@ int AbilityManagerStub::GetPendingRequestWantFromProxyInner(MessageParcel &data,
 
     std::shared_ptr<Want> want(data.ReadParcelable<Want>());
     if (!want) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "read wanr parcel failed");
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "read want parcelable failed");
         return ERR_INVALID_VALUE;
     }
     SanitizeWantParams(*want);
@@ -2917,9 +3062,11 @@ int AbilityManagerStub::StartAbilityForPrelaunchInner(MessageParcel &data, Messa
     SanitizeWantParams(*want);
     want->AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
     int32_t frameNum = data.ReadInt32();
+    int32_t userId = data.ReadInt32();
     sptr<IAbilityConnection> connect = nullptr;
     bool hasConnect = data.ReadBool();
-    TAG_LOGD(AAFwkTag::ABILITYMGR, "StartAbilityForPrelaunchInner hasConnect:%{public}d", hasConnect ? 1 : 0);
+    TAG_LOGD(AAFwkTag::ABILITYMGR, "StartAbilityForPrelaunchInner hasConnect:%{public}d, userId:%{public}d",
+        hasConnect ? 1 : 0, userId);
     if (hasConnect) {
         auto remoteObj = data.ReadRemoteObject();
         if (remoteObj != nullptr) {
@@ -2928,7 +3075,7 @@ int AbilityManagerStub::StartAbilityForPrelaunchInner(MessageParcel &data, Messa
             TAG_LOGW(AAFwkTag::ABILITYMGR, "hasConnect=true but ReadRemoteObject returned null");
         }
     }
-    int32_t result = StartAbilityForPrelaunch(*want, frameNum, connect);
+    int32_t result = StartAbilityForPrelaunch(*want, frameNum, userId, connect);
 
     TAG_LOGD(AAFwkTag::ABILITYMGR, "resolve call ability ret = %{public}d", result);
     reply.WriteInt32(result);
@@ -2946,6 +3093,7 @@ int AbilityManagerStub::StartUIAbilityBySCBInner(MessageParcel &data, MessagePar
     }
     if (sessionInfo != nullptr) {
         sessionInfo->want.AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
+        SanitizeWantParams(sessionInfo->want);
     }
     std::unique_ptr<AbilityRuntime::StartParamsBySCB> params(data.ReadParcelable<AbilityRuntime::StartParamsBySCB>());
     if (params == nullptr) {
@@ -3522,14 +3670,11 @@ int AbilityManagerStub::UpdateMissionSnapShotFromWMSInner(MessageParcel &data, M
         return ERR_NULL_OBJECT;
     }
 #ifdef SUPPORT_SCREEN
-    auto &bridge = PixelMapBridge::GetInstance();
-    Media::PixelMap *rawPtr = bridge.ReadPixelMapFromParcel(&data);
-    if (rawPtr == nullptr) {
+    std::shared_ptr<Media::PixelMap> pixelMap(data.ReadParcelable<Media::PixelMap>());
+    if (pixelMap == nullptr) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "null pixelMap");
         return ERR_NULL_OBJECT;
     }
-    std::shared_ptr<Media::PixelMap> pixelMap(rawPtr,
-        [&bridge](Media::PixelMap *p) { bridge.DestroyPixelMap(p); });
     UpdateMissionSnapShot(token, pixelMap);
 #endif // SUPPORT_SCREEN
     return NO_ERROR;
@@ -3651,6 +3796,22 @@ int AbilityManagerStub::GetAbilityTokenByCalleeObjInner(MessageParcel &data, Mes
     sptr<IRemoteObject> result;
     GetAbilityTokenByCalleeObj(callStub, result);
     reply.WriteRemoteObject(result);
+    return NO_ERROR;
+}
+
+int AbilityManagerStub::GetPidByCallStubInner(MessageParcel &data, MessageParcel &reply)
+{
+    sptr<IRemoteObject> callStub = data.ReadRemoteObject();
+    if (!callStub) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "read call stub fail");
+        return ERR_NULL_OBJECT;
+    }
+    int32_t pid = 0;
+    int32_t result = GetPidByCallStub(callStub, pid);
+    reply.WriteInt32(result);
+    if (result == ERR_OK) {
+        reply.WriteInt32(pid);
+    }
     return NO_ERROR;
 }
 
@@ -3791,14 +3952,11 @@ int AbilityManagerStub::SetMissionIconInner(MessageParcel &data, MessageParcel &
         return ERR_NULL_OBJECT;
     }
 
-    auto &bridge = PixelMapBridge::GetInstance();
-    Media::PixelMap *rawIconPtr = bridge.ReadPixelMapFromParcel(&data);
-    if (!rawIconPtr) {
+    std::shared_ptr<Media::PixelMap> icon(data.ReadParcelable<Media::PixelMap>());
+    if (!icon) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "read icon fail");
         return ERR_NULL_OBJECT;
     }
-    std::shared_ptr<Media::PixelMap> icon(rawIconPtr,
-        [&bridge](Media::PixelMap *p) { bridge.DestroyPixelMap(p); });
 
     int result = SetMissionIcon(token, icon);
     if (!reply.WriteInt32(result)) {
@@ -4416,12 +4574,40 @@ int32_t AbilityManagerStub::NotifyCompleteGamePreLaunchInner(MessageParcel &data
     }
     return NO_ERROR;
 }
+ 
+int32_t AbilityManagerStub::NotifyCompleteGamePreLaunchByPidInner(MessageParcel &data, MessageParcel &reply)
+{
+    TAG_LOGD(AAFwkTag::ABILITYMGR, "called");
+    int32_t pid = data.ReadInt32();
+    if (pid <= 0) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "invalid pid: %{public}d", pid);
+        return ERR_INVALID_VALUE;
+    }
+    int32_t result = NotifyCompleteGamePreLaunchByPid(pid);
+    if (!reply.WriteInt32(result)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write result fail");
+        return ERR_INVALID_VALUE;
+    }
+    return NO_ERROR;
+}
 
 int32_t AbilityManagerStub::SetGamePreLaunchCompleteTimeInner(MessageParcel &data, MessageParcel &reply)
 {
     int32_t userId = data.ReadInt32();
     int64_t completeTime = data.ReadInt64();
     ErrCode result = SetGamePreLaunchCompleteTime(userId, completeTime);
+    if (!reply.WriteInt32(result)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write result fail");
+        return ERR_INVALID_VALUE;
+    }
+    return NO_ERROR;
+}
+
+int32_t AbilityManagerStub::ExtendGamePreLaunchTimeoutInner(MessageParcel &data, MessageParcel &reply)
+{
+    int32_t pid = data.ReadInt32();
+    int64_t extendTime = data.ReadInt64();
+    ErrCode result = ExtendGamePreLaunchTimeout(pid, extendTime);
     if (!reply.WriteInt32(result)) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "write result fail");
         return ERR_INVALID_VALUE;
@@ -4535,6 +4721,16 @@ int32_t AbilityManagerStub::ExecuteIntentInner(MessageParcel &data, MessageParce
         TAG_LOGE(AAFwkTag::ABILITYMGR, "param null");
         return ERR_INVALID_VALUE;
     }
+    if (data.GetReadableBytes() > 0) {
+        bool hasCallerAbilityToken = data.ReadBool();
+        if (hasCallerAbilityToken) {
+            param->callerAbilityToken_ = data.ReadRemoteObject();
+            if (param->callerAbilityToken_ == nullptr) {
+                TAG_LOGE(AAFwkTag::ABILITYMGR, "null callerAbilityToken");
+                return ERR_INVALID_VALUE;
+            }
+        }
+    }
     auto result = ExecuteIntent(key, callerToken, *param);
     if (!reply.WriteInt32(result)) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "write result fail");
@@ -4597,6 +4793,45 @@ int32_t AbilityManagerStub::ExecuteIntentByFunctionCallInner(MessageParcel &data
         TAG_LOGE(AAFwkTag::ABILITYMGR, "null callerToken");
         return ERR_INVALID_VALUE;
     }
+    std::unique_ptr<FunctionCallExecuteParam> param(data.ReadParcelable<FunctionCallExecuteParam>());
+    if (param == nullptr) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "param null");
+        return ERR_INVALID_VALUE;
+    }
+    if (param->bundleName.empty()) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "bundleName empty");
+        return ERR_INVALID_VALUE;
+    }
+    if (param->intentName.empty()) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "intentName empty");
+        return ERR_INVALID_VALUE;
+    }
+    auto result = ExecuteIntentByFunctionCall(key, callerToken, *param);
+    if (!reply.WriteInt32(result)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write result fail");
+        return ERR_INVALID_VALUE;
+    }
+    return NO_ERROR;
+}
+
+int32_t AbilityManagerStub::GetInsightIntentCallerBundleNameInner(MessageParcel &data, MessageParcel &reply)
+{
+    int32_t intentId = data.ReadInt32();
+    std::string callerBundleName;
+    int32_t result = GetInsightIntentCallerBundleName(intentId, callerBundleName);
+    if (!reply.WriteInt32(result)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write result fail");
+        return ERR_INVALID_VALUE;
+    }
+    if (!reply.WriteString(callerBundleName)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write caller bundle name fail");
+        return ERR_INVALID_VALUE;
+    }
+    return NO_ERROR;
+}
+
+int32_t AbilityManagerStub::PreRegisterIntentRecordInner(MessageParcel &data, MessageParcel &reply)
+{
     std::string bundleName = data.ReadString();
     if (bundleName.empty()) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "bundleName empty");
@@ -4607,12 +4842,23 @@ int32_t AbilityManagerStub::ExecuteIntentByFunctionCallInner(MessageParcel &data
         TAG_LOGE(AAFwkTag::ABILITYMGR, "intentName empty");
         return ERR_INVALID_VALUE;
     }
-    std::unique_ptr<WantParams> wantParam(data.ReadParcelable<WantParams>());
-    if (wantParam == nullptr) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "wantParam null");
+    int32_t intentId = 0;
+    int32_t result = PreRegisterIntentRecord(bundleName, intentName, intentId);
+    if (!reply.WriteInt32(result)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write result fail");
         return ERR_INVALID_VALUE;
     }
-    auto result = ExecuteIntentByFunctionCall(key, callerToken, bundleName, intentName, *wantParam);
+    if (!reply.WriteInt32(intentId)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write intentId fail");
+        return ERR_INVALID_VALUE;
+    }
+    return NO_ERROR;
+}
+
+int32_t AbilityManagerStub::RemoveIntentRecordInner(MessageParcel &data, MessageParcel &reply)
+{
+    int32_t intentId = data.ReadInt32();
+    auto result = RemoveIntentRecord(intentId);
     if (!reply.WriteInt32(result)) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "write result fail");
         return ERR_INVALID_VALUE;
@@ -4779,7 +5025,8 @@ int32_t AbilityManagerStub::StartAbilityOnlyUIAbilityInner(MessageParcel &data, 
     }
     callerToken = data.ReadRemoteObject();
     uint32_t specifyTokenId = data.ReadUint32();
-    int32_t result = StartAbilityOnlyUIAbility(*want, callerToken, specifyTokenId);
+    int32_t userId = data.ReadInt32();
+    int32_t result = StartAbilityOnlyUIAbility(*want, callerToken, specifyTokenId, userId);
     reply.WriteInt32(result);
     return NO_ERROR;
 }
@@ -5071,6 +5318,34 @@ int32_t AbilityManagerStub::GetUIExtensionSessionInfoInner(MessageParcel &data, 
     return NO_ERROR;
 }
 
+int32_t AbilityManagerStub::GetUIExtensionRootHostInfoByIdInner(MessageParcel &data, MessageParcel &reply)
+{
+    int32_t abilityRecordId = data.ReadInt32();
+    UIExtensionHostInfo hostInfo;
+    auto result = GetUIExtensionRootHostInfoById(abilityRecordId, hostInfo);
+    if (!reply.WriteParcelable(&hostInfo)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write ui extension host info fail");
+        return ERR_INVALID_VALUE;
+    }
+
+    if (!reply.WriteInt32(result)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write result fail");
+        return ERR_INVALID_VALUE;
+    }
+
+    if (!reply.WriteInt32(hostInfo.persistentId_)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write persistentId fail");
+        return ERR_INVALID_VALUE;
+    }
+
+    if (!reply.WriteString(hostInfo.moduleName)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write moduleName fail");
+        return ERR_INVALID_VALUE;
+    }
+
+    return NO_ERROR;
+}
+
 int32_t AbilityManagerStub::OpenAtomicServiceInner(MessageParcel &data, MessageParcel &reply)
 {
     std::unique_ptr<Want> want(data.ReadParcelable<Want>());
@@ -5218,8 +5493,8 @@ int32_t AbilityManagerStub::CleanUIAbilityBySCBInner(MessageParcel &data, Messag
     if (sessionInfo != nullptr) {
         sessionInfo->want.AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
     }
-    uint32_t sceneFlag = data.ReadUint32();
     bool isUserRequestedExit = data.ReadBool();
+    uint32_t sceneFlag = data.ReadUint32();
     int32_t result = CleanUIAbilityBySCB(sessionInfo, isUserRequestedExit, sceneFlag);
     reply.WriteInt32(result);
     return NO_ERROR;
@@ -5635,6 +5910,59 @@ int32_t AbilityManagerStub::RevokeDelegatorInner(MessageParcel &data, MessagePar
     return NO_ERROR;
 }
 
+int32_t AbilityManagerStub::GetAllInsightIntentInfoInner(MessageParcel &data, MessageParcel &reply)
+{
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "GetAllInsightIntentInfoInner");
+    auto flag = static_cast<AbilityRuntime::GetInsightIntentFlag>(data.ReadUint32());
+    auto userId = data.ReadInt32();
+    std::vector<InsightIntentInfoForQuery> infos;
+    int32_t result = GetAllInsightIntentInfo(flag, infos, userId);
+    if (!InsightIntentInfoForQuery::MarshallingVector(reply, infos)) {
+        return INNER_ERR;
+    }
+    if (!reply.WriteInt32(result)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "reply write fail");
+        return INNER_ERR;
+    }
+    return NO_ERROR;
+}
+
+int32_t AbilityManagerStub::GetInsightIntentInfoByBundleNameInner(MessageParcel &data, MessageParcel &reply)
+{
+    auto flag = static_cast<AbilityRuntime::GetInsightIntentFlag>(data.ReadUint32());
+    auto bundleName = std::string(data.ReadString());
+    auto userId = data.ReadInt32();
+    std::vector<InsightIntentInfoForQuery> infos;
+    int32_t result = GetInsightIntentInfoByBundleName(flag, bundleName, infos, userId);
+    if (!InsightIntentInfoForQuery::MarshallingVector(reply, infos)) {
+        return INNER_ERR;
+    }
+    if (!reply.WriteInt32(result)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "reply write fail");
+        return INNER_ERR;
+    }
+    return NO_ERROR;
+}
+
+int32_t AbilityManagerStub::GetInsightIntentInfoByIntentNameInner(MessageParcel &data, MessageParcel &reply)
+{
+    auto flag = static_cast<AbilityRuntime::GetInsightIntentFlag>(data.ReadUint32());
+    auto bundleName = std::string(data.ReadString());
+    auto modlueName = std::string(data.ReadString());
+    auto intentName = std::string(data.ReadString());
+    auto userId = data.ReadInt32();
+    InsightIntentInfoForQuery info;
+    int32_t result = GetInsightIntentInfoByIntentName(flag, bundleName, modlueName, intentName, info, userId);
+    if (!reply.WriteParcelable(&info)) {
+        return INNER_ERR;
+    }
+    if (!reply.WriteInt32(result)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "reply write fail");
+        return INNER_ERR;
+    }
+    return NO_ERROR;
+}
+
 int32_t AbilityManagerStub::StartAbilityWithWaitInner(MessageParcel &data, MessageParcel &reply)
 {
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
@@ -5703,59 +6031,6 @@ int32_t AbilityManagerStub::StartUIAbilityWithCallbackInner(MessageParcel &data,
     return NO_ERROR;
 }
 
-int32_t AbilityManagerStub::GetAllInsightIntentInfoInner(MessageParcel &data, MessageParcel &reply)
-{
-    TAG_LOGI(AAFwkTag::ABILITYMGR, "GetAllInsightIntentInfoInner");
-    auto flag = static_cast<AbilityRuntime::GetInsightIntentFlag>(data.ReadUint32());
-    auto userId = data.ReadInt32();
-    std::vector<InsightIntentInfoForQuery> infos;
-    int32_t result = GetAllInsightIntentInfo(flag, infos, userId);
-    if (!InsightIntentInfoForQuery::MarshallingVector(reply, infos)) {
-        return INNER_ERR;
-    }
-    if (!reply.WriteInt32(result)) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "reply write fail");
-        return INNER_ERR;
-    }
-    return NO_ERROR;
-}
-
-int32_t AbilityManagerStub::GetInsightIntentInfoByBundleNameInner(MessageParcel &data, MessageParcel &reply)
-{
-    auto flag = static_cast<AbilityRuntime::GetInsightIntentFlag>(data.ReadUint32());
-    auto bundleName = std::string(data.ReadString());
-    auto userId = data.ReadInt32();
-    std::vector<InsightIntentInfoForQuery> infos;
-    int32_t result = GetInsightIntentInfoByBundleName(flag, bundleName, infos, userId);
-    if (!InsightIntentInfoForQuery::MarshallingVector(reply, infos)) {
-        return INNER_ERR;
-    }
-    if (!reply.WriteInt32(result)) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "reply write fail");
-        return INNER_ERR;
-    }
-    return NO_ERROR;
-}
-
-int32_t AbilityManagerStub::GetInsightIntentInfoByIntentNameInner(MessageParcel &data, MessageParcel &reply)
-{
-    auto flag = static_cast<AbilityRuntime::GetInsightIntentFlag>(data.ReadUint32());
-    auto bundleName = std::string(data.ReadString());
-    auto modlueName = std::string(data.ReadString());
-    auto intentName = std::string(data.ReadString());
-    auto userId = data.ReadInt32();
-    InsightIntentInfoForQuery info;
-    int32_t result = GetInsightIntentInfoByIntentName(flag, bundleName, modlueName, intentName, info, userId);
-    if (!reply.WriteParcelable(&info)) {
-        return INNER_ERR;
-    }
-    if (!reply.WriteInt32(result)) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "reply write fail");
-        return INNER_ERR;
-    }
-    return NO_ERROR;
-}
-
 int32_t AbilityManagerStub::SuspendExtensionAbilityInner(MessageParcel &data, MessageParcel &reply)
 {
     sptr<IAbilityConnection> callback = iface_cast<IAbilityConnection>(data.ReadRemoteObject());
@@ -5793,6 +6068,35 @@ int32_t AbilityManagerStub::RestartSelfAtomicServiceInner(MessageParcel &data, M
     if (!reply.WriteInt32(result)) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "reply write fail");
         return ERR_WRITE_RESULT_CODE_FAILED;
+    }
+    return NO_ERROR;
+}
+
+int AbilityManagerStub::SetAppServiceExtensionKeepAliveInner(MessageParcel &data, MessageParcel &reply)
+{
+    HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    std::string bundleName = data.ReadString();
+    bool flag = data.ReadBool();
+    int32_t result = SetAppServiceExtensionKeepAlive(bundleName, flag);
+    if (!reply.WriteInt32(result)) {
+        return ERR_INVALID_VALUE;
+    }
+    return NO_ERROR;
+}
+
+int AbilityManagerStub::QueryKeepAliveAppServiceExtensionsInner(MessageParcel &data, MessageParcel &reply)
+{
+    HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    std::vector<KeepAliveInfo> list;
+    int32_t result = QueryKeepAliveAppServiceExtensions(list);
+    reply.WriteInt32(list.size());
+    for (auto &it : list) {
+        if (!reply.WriteParcelable(&it)) {
+            return ERR_INVALID_VALUE;
+        }
+    }
+    if (!reply.WriteInt32(result)) {
+        return ERR_INVALID_VALUE;
     }
     return NO_ERROR;
 }
@@ -5869,7 +6173,16 @@ int32_t AbilityManagerStub::GetKioskStatusInner(MessageParcel &data, MessageParc
         return ERR_WRITE_KIOSK_STATUS_FAILED;
     }
 
-    if (!reply.WriteRemoteObject(kioskStatus.kioskToken_)) {
+    // kioskToken_ is optional: WriteRemoteObject(nullptr) always returns false without writing any
+    // byte, so an explicit bool flag is written first to tell the peer whether a binder object
+    // follows. AbilityManagerProxy::GetKioskStatus reads the flag and only calls ReadRemoteObject()
+    // when it is true. Keep this write order (flag, [token], result) in sync with the proxy side.
+    bool hasToken = (kioskStatus.kioskToken_ != nullptr);
+    if (!reply.WriteBool(hasToken)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write has token flag fail");
+        return ERR_WRITE_CALLER_TOKEN_FAILED;
+    }
+    if (hasToken && !reply.WriteRemoteObject(kioskStatus.kioskToken_)) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "write token fail");
         return ERR_WRITE_CALLER_TOKEN_FAILED;
     }
@@ -5883,6 +6196,7 @@ int32_t AbilityManagerStub::GetKioskStatusInner(MessageParcel &data, MessageParc
 
 int32_t AbilityManagerStub::RegisterSAInterceptorInner(MessageParcel &data, MessageParcel &reply)
 {
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "call RegisterSaInterceptorInner");
     auto interceptor = iface_cast<AbilityRuntime::ISAInterceptor>(data.ReadRemoteObject());
     if (interceptor == nullptr) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "interceptor is null.");
@@ -5908,35 +6222,6 @@ int32_t AbilityManagerStub::UnregisterSAInterceptorInner(MessageParcel &data, Me
     if (!reply.WriteInt32(result)) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "Fail to write result.");
         return ERR_WRITE_RESULT_CODE_FAILED;
-    }
-    return NO_ERROR;
-}
-
-int AbilityManagerStub::SetAppServiceExtensionKeepAliveInner(MessageParcel &data, MessageParcel &reply)
-{
-    HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
-    std::string bundleName = data.ReadString();
-    bool flag = data.ReadBool();
-    int32_t result = SetAppServiceExtensionKeepAlive(bundleName, flag);
-    if (!reply.WriteInt32(result)) {
-        return ERR_INVALID_VALUE;
-    }
-    return NO_ERROR;
-}
-
-int AbilityManagerStub::QueryKeepAliveAppServiceExtensionsInner(MessageParcel &data, MessageParcel &reply)
-{
-    HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
-    std::vector<KeepAliveInfo> list;
-    int32_t result = QueryKeepAliveAppServiceExtensions(list);
-    reply.WriteInt32(list.size());
-    for (auto &it : list) {
-        if (!reply.WriteParcelable(&it)) {
-            return ERR_INVALID_VALUE;
-        }
-    }
-    if (!reply.WriteInt32(result)) {
-        return ERR_INVALID_VALUE;
     }
     return NO_ERROR;
 }
@@ -6160,6 +6445,13 @@ int32_t AbilityManagerStub::ExecuteInAppSkillWithTokenIdInner(MessageParcel &dat
     if (data.GetReadableBytes() > 0) {
         request.toolCallId = Str16ToStr8(data.ReadString16());
     }
+    // Tail fields (newer climgr only): absent on old clients, so a short read must not fail.
+    if (data.GetReadableBytes() > 0) {
+        request.taskId = Str16ToStr8(data.ReadString16());
+    }
+    if (data.GetReadableBytes() > 0) {
+        request.callerUid = data.ReadInt32();
+    }
 
     int32_t result = ExecuteInAppSkillWithTokenId(request, callback);
     reply.WriteInt32(result);
@@ -6206,6 +6498,23 @@ int32_t AbilityManagerStub::NotifyInsightIntentExecuteInner(MessageParcel &data,
     TAG_LOGD(AAFwkTag::INTENT, "notify insight intent execute stub");
     uint64_t intentId = data.ReadUint64();
     int32_t ret = NotifyInsightIntentExecute(intentId);
+    reply.WriteInt32(ret);
+    return NO_ERROR;
+}
+
+int32_t AbilityManagerStub::RegisterWillInsightIntentExecuteCallbackInner(MessageParcel &data, MessageParcel &reply)
+{
+    TAG_LOGD(AAFwkTag::INTENT, "register will insight intent execute callback stub");
+    sptr<IRemoteObject> callback = data.ReadRemoteObject();
+    int32_t ret = RegisterWillInsightIntentExecuteCallback(callback);
+    reply.WriteInt32(ret);
+    return NO_ERROR;
+}
+
+int32_t AbilityManagerStub::UnregisterWillInsightIntentExecuteCallbackInner(MessageParcel &data, MessageParcel &reply)
+{
+    TAG_LOGD(AAFwkTag::INTENT, "unregister will insight intent execute callback stub");
+    int32_t ret = UnregisterWillInsightIntentExecuteCallback();
     reply.WriteInt32(ret);
     return NO_ERROR;
 }
@@ -6258,6 +6567,36 @@ int32_t AbilityManagerStub::StartSandboxCloneAbilityInner(MessageParcel &data, M
 
     int32_t result = StartSandboxCloneAbility(*want, *params);
     reply.WriteInt32(result);
+    return NO_ERROR;
+}
+
+int32_t AbilityManagerStub::GetDynamicAgentCardsForMigrationInner(MessageParcel &data, MessageParcel &reply)
+{
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "GetDynamicAgentCardsForMigration stub called");
+    std::string jsonStr;
+    int32_t ret = GetDynamicAgentCardsForMigration(jsonStr);
+    reply.WriteInt32(ret);
+    if (ret == ERR_OK) {
+        reply.WriteString(jsonStr);
+    }
+    return NO_ERROR;
+}
+
+int32_t AbilityManagerStub::AttributeSameConnectionRecordTaskIDInner(MessageParcel &data, MessageParcel &reply)
+{
+    // oneway dispatch: reply is not delivered to the async proxy, but keep the write for uniformity.
+    std::shared_ptr<Want> want(data.ReadParcelable<Want>());
+    if (want == nullptr) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "AttributeTaskForA2AReusedConnectionRecord null want");
+        return ERR_INVALID_VALUE;
+    }
+    sptr<IAbilityConnection> connect = iface_cast<IAbilityConnection>(data.ReadRemoteObject());
+    if (connect == nullptr) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "AttributeTaskForA2AReusedConnectionRecord null connect");
+        return ERR_INVALID_VALUE;
+    }
+    int32_t ret = AttributeTaskForA2AReusedConnectionRecord(*want, connect);
+    reply.WriteInt32(ret);
     return NO_ERROR;
 }
 } // namespace AAFwk

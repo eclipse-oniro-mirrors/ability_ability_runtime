@@ -264,7 +264,7 @@ ErrCode UriPermissionManagerStubImpl::GrantUriPermission(const std::vector<std::
     int32_t& funcResult)
 {
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
-    TAG_LOGI(AAFwkTag::URIPERMMGR, "BundleName:%{public}s, appIndex:%{public}d, flag:%{public}u, uris:%{public}zu",
+    TAG_LOGI(AAFwkTag::URIPERMMGR, "bn:%{public}s,appIdx:%{public}d,fg:%{public}u,uris:%{public}zu",
         targetBundleName.c_str(), appIndex, flag, uriVec.size());
     auto ret = CheckGrantUriPermission(uriVec, flag, targetBundleName, appIndex);
     if (ret != ERR_OK) {
@@ -276,7 +276,7 @@ ErrCode UriPermissionManagerStubImpl::GrantUriPermission(const std::vector<std::
         return WrapErrorCode(ret, funcResult);
     }
     uint32_t targetTokenId = 0;
-    if (appIndex == -1) {
+    if (appIndex == 0) {
         auto bundleMgrHelper = DelayedSingleton<AppExecFwk::BundleMgrHelper>::GetInstance();
         bundleMgrHelper->GetDualModeBundleInfo(targetBundleName, curUserId, appIndex);
     }
@@ -808,7 +808,7 @@ ErrCode UriPermissionManagerStubImpl::GrantUriPermissionPrivileged(const std::ve
         funcResult = ERR_URI_LIST_OUT_OF_RANGE;
         return ERR_URI_LIST_OUT_OF_RANGE;
     }
-    TAG_LOGI(AAFwkTag::URIPERMMGR, "BundleName:%{public}s, appIndex:%{public}d, flag:%{public}u, uris:%{public}zu",
+    TAG_LOGI(AAFwkTag::URIPERMMGR, "bn:%{public}s,appIdx:%{public}d,fg:%{public}u,uris:%{public}zu",
         targetBundleName.c_str(), appIndex, flag, uriVec.size());
     uint32_t callerTokenId = IPCSkeleton::GetCallingTokenID();
     auto checkRes = CheckGrantUriPermissionPrivileged(callerTokenId, flag);
@@ -821,7 +821,7 @@ ErrCode UriPermissionManagerStubImpl::GrantUriPermissionPrivileged(const std::ve
         return WrapErrorCode(userIdRet, funcResult);
     }
     uint32_t targetTokenId = 0;
-    if (appIndex == -1) {
+    if (appIndex == 0) {
         auto bundleMgrHelper = DelayedSingleton<AppExecFwk::BundleMgrHelper>::GetInstance();
         bundleMgrHelper->GetDualModeBundleInfo(targetBundleName, curUserId, appIndex);
     }
@@ -955,7 +955,7 @@ ErrCode UriPermissionManagerStubImpl::GrantUriPermissionWithType(const std::vect
         TAG_LOGE(AAFwkTag::URIPERMMGR, "Not foundation call");
         return WrapErrorCode(CHECK_PERMISSION_FAILED, funcResult);
     }
-    TAG_LOGI(AAFwkTag::URIPERMMGR, "BundleName:%{public}s, appIndex:%{public}d, flag:%{public}u, uris:%{public}zu",
+    TAG_LOGI(AAFwkTag::URIPERMMGR, "bn:%{public}s,appIdx:%{public}d,fg:%{public}u,uris:%{public}zu",
         targetBundleName.c_str(), appIndex, flag, uriVec.size());
     if (uriVec.empty() || uriVec.size() > MAX_URI_COUNT || uriVec.size() != permissionTypes.size()) {
         TAG_LOGE(AAFwkTag::URIPERMMGR, "Out of range: %{public}zu,%{public}zu", uriVec.size(), permissionTypes.size());
@@ -1169,7 +1169,7 @@ int32_t UriPermissionManagerStubImpl::CheckGrantUriPermissionByKeyAsCaller()
     uint32_t callingTokenId = IPCSkeleton::GetCallingTokenID();
     auto permissionName = PermissionConstants::PERMISSION_GRANT_URI_PERMISSION_AS_CALLER;
     if (!PermissionVerification::GetInstance()->VerifyPermissionByTokenId(callingTokenId, permissionName)) {
-        TAG_LOGE(AAFwkTag::URIPERMMGR, "No permission to call");
+        TAG_LOGE(AAFwkTag::URIPERMMGR, "No perm call");
         return CHECK_PERMISSION_FAILED;
     }
     auto ret = CheckCalledBySandBox();
@@ -1438,29 +1438,31 @@ void UriPermissionManagerStubImpl::RevokeMapUriPermission(uint32_t tokenId)
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
     // revoke uri permission record cache of tokenId when application exit
     TAG_LOGD(AAFwkTag::URIPERMMGR, "RevokeMapUriPermission call");
-    std::lock_guard<std::mutex> guard(mutex_);
     std::vector<std::string> uriList;
     int32_t deleteCount = 0;
-    for (auto iter = uriMap_.begin(); iter != uriMap_.end();) {
-        auto& list = iter->second;
-        bool findUriRecord = false;
-        for (auto it = list.begin(); it != list.end();) {
-            if (it->targetTokenId == tokenId) {
-                deleteCount++;
-                it = list.erase(it);
-                findUriRecord = true;
+    {
+        std::lock_guard<std::mutex> guard(mutex_);
+        for (auto iter = uriMap_.begin(); iter != uriMap_.end();) {
+            auto& list = iter->second;
+            bool findUriRecord = false;
+            for (auto it = list.begin(); it != list.end();) {
+                if (it->targetTokenId == tokenId) {
+                    deleteCount++;
+                    it = list.erase(it);
+                    findUriRecord = true;
+                    continue;
+                }
+                it++;
+            }
+            if (findUriRecord) {
+                uriList.emplace_back(iter->first);
+            }
+            if (list.empty()) {
+                iter = uriMap_.erase(iter);
                 continue;
             }
-            it++;
+            ++iter;
         }
-        if (findUriRecord) {
-            uriList.emplace_back(iter->first);
-        }
-        if (list.empty()) {
-            iter = uriMap_.erase(iter);
-            continue;
-        }
-        ++iter;
     }
     if (!uriList.empty()) {
         DeleteShareFile(tokenId, uriList);
@@ -1584,7 +1586,7 @@ ErrCode UriPermissionManagerStubImpl::RevokeUriPermissionManually(const Uri& uri
     int32_t appIndex, int32_t userId, int32_t& funcResult)
 {
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
-    TAG_LOGI(AAFwkTag::URIPERMMGR, "uri:%{private}s, bundleName:%{public}s, appIndex:%{public}d",
+    TAG_LOGI(AAFwkTag::URIPERMMGR, "uri:%{private}s,bn:%{public}s,appIdx:%{public}d",
         uri.ToString().c_str(), bundleName.c_str(), appIndex);
     if (!FUDUtils::IsSystemAppCall() && !FUDUtils::IsBrokerCaller()) {
         TAG_LOGE(AAFwkTag::URIPERMMGR, "not SystemApp call");
@@ -1604,7 +1606,7 @@ ErrCode UriPermissionManagerStubImpl::RevokeUriPermissionManually(const Uri& uri
         return ERR_OK;
     }
     uint32_t targetTokenId = 0;
-    if (appIndex == -1) {
+    if (appIndex == 0) {
         auto bundleMgrHelper = DelayedSingleton<AppExecFwk::BundleMgrHelper>::GetInstance();
         bundleMgrHelper->GetDualModeBundleInfo(bundleName, curUserId, appIndex);
     }
@@ -1690,25 +1692,27 @@ int32_t UriPermissionManagerStubImpl::RevokePolicyUriPermissionManually(uint32_t
 #ifdef ABILITY_RUNTIME_FEATURE_SANDBOXMANAGER
     auto policyInfo = FilePermissionManager::GetPathPolicyInfoFromUri(uri, FLAG_READ_WRITE_URI);
     TAG_LOGD(AAFwkTag::URIPERMMGR, "path is %{private}s.", policyInfo.path.c_str());
-    std::lock_guard<std::mutex> guard(policyMapMutex_);
-    auto searchPathIter = policyMap_.find(policyInfo.path);
-    if (searchPathIter == policyMap_.end()) {
-        TAG_LOGD(AAFwkTag::URIPERMMGR, "Do not found policy info record by path.");
-        return ERR_OK;
-    }
     bool ispolicyVectorByCaller = false;
-    auto &grantPolicyInfoList = searchPathIter->second;
-    for (auto it = grantPolicyInfoList.begin(); it != grantPolicyInfoList.end();) {
-        if ((targetTokenId == it->targetTokenId) &&
-            (callerTokenId == it->targetTokenId || callerTokenId == it->callerTokenId)) {
-            it = grantPolicyInfoList.erase(it);
-            ispolicyVectorByCaller = true;
-            continue;
+    {
+        std::lock_guard<std::mutex> guard(policyMapMutex_);
+        auto searchPathIter = policyMap_.find(policyInfo.path);
+        if (searchPathIter == policyMap_.end()) {
+            TAG_LOGD(AAFwkTag::URIPERMMGR, "Do not found policy info record by path.");
+            return ERR_OK;
         }
-        it++;
-    }
-    if (grantPolicyInfoList.empty()) {
-        policyMap_.erase(searchPathIter);
+        auto &grantPolicyInfoList = searchPathIter->second;
+        for (auto it = grantPolicyInfoList.begin(); it != grantPolicyInfoList.end();) {
+            if ((targetTokenId == it->targetTokenId) &&
+                (callerTokenId == it->targetTokenId || callerTokenId == it->callerTokenId)) {
+                it = grantPolicyInfoList.erase(it);
+                ispolicyVectorByCaller = true;
+                continue;
+            }
+            it++;
+        }
+        if (grantPolicyInfoList.empty()) {
+            policyMap_.erase(searchPathIter);
+        }
     }
     if (ispolicyVectorByCaller) {
         TAG_LOGI(AAFwkTag::URIPERMMGR, "Start to unSetPolicy, path is %{private}s.", policyInfo.path.c_str());
@@ -1811,25 +1815,31 @@ ErrCode UriPermissionManagerStubImpl::ClearPermissionTokenByMap(uint32_t tokenId
 int32_t UriPermissionManagerStubImpl::RevokeFileUriPermission(uint32_t tokenId, int32_t& funcResult)
 {
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
-    std::lock_guard<std::mutex> lock(ptMapMutex_);
-    if (permissionTokenMap_.find(tokenId) == permissionTokenMap_.end()) {
-        TAG_LOGD(AAFwkTag::URIPERMMGR, "permissionTokenMap_ empty");
-        return ERR_OK;
-    }
-    RevokeMapUriPermission(tokenId);
-#ifdef ABILITY_RUNTIME_FEATURE_SANDBOXMANAGER
-    RevokePolicyUriPermission(tokenId);
     uint64_t timeNow = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::high_resolution_clock::now().time_since_epoch()).count());
     TAG_LOGI(AAFwkTag::URIPERMMGR, "clear permission, tokenId: %{public}d, timeNow: %{public}" PRIu64 "",
         tokenId, timeNow);
+    {
+        std::lock_guard<std::mutex> lock(ptMapMutex_);
+        if (permissionTokenMap_.find(tokenId) == permissionTokenMap_.end()) {
+            TAG_LOGD(AAFwkTag::URIPERMMGR, "permissionTokenMap_ empty");
+            return ERR_OK;
+        }
+        permissionTokenMap_.erase(tokenId);
+    }
+    RevokeMapUriPermission(tokenId);
+#ifdef ABILITY_RUNTIME_FEATURE_SANDBOXMANAGER
+    RevokePolicyUriPermission(tokenId);
     auto ret = SandboxManagerKit::UnSetAllPolicyByTokenAsync(tokenId, timeNow);
     if (ret != ERR_OK) {
         TAG_LOGE(AAFwkTag::URIPERMMGR, "UnSetAllPolicyByTokenAsync failed, ret: %{public}d", ret);
+        {
+            std::lock_guard<std::mutex> lock(ptMapMutex_);
+            permissionTokenMap_.insert(tokenId);
+        }
         return WrapErrorCode(ret, funcResult);
     }
 #endif // ABILITY_RUNTIME_FEATURE_SANDBOXMANAGER
-    permissionTokenMap_.erase(tokenId);
     return ERR_OK;
 }
 

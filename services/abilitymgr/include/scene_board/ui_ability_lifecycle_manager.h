@@ -32,6 +32,7 @@
 namespace OHOS {
 namespace Rosen {
 struct PendingSessionActivationConfig;
+struct WindowShowParams;
 }
 namespace AbilityRuntime {
 struct StartSpecifiedParam;
@@ -152,6 +153,15 @@ public:
     int32_t SetGamePreLaunchCompleteTime(int64_t completeTime);
 
     /**
+     * ExtendGamePreLaunchTimeout, reset the game pre-launch foreground countdown.
+     *
+     * @param pid The process ID of the game pre-launch ability to extend.
+     * @param extendTime The extended time in microseconds for the game pre-launch.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    int32_t ExtendGamePreLaunchTimeout(int32_t pid, int64_t extendTime);
+
+    /**
      * Notify SCB to minimize UIAbility
      *
      * @param token ability's token
@@ -181,7 +191,7 @@ public:
     UIAbilityRecordPtr GetUIAbilityRecordBySessionInfo(const sptr<SessionInfo> &sessionInfo);
 
     int32_t BackToCallerAbilityWithResult(std::shared_ptr<AbilityRecord> abilityRecord,
-        int resultCode, const Want *resultWant, int64_t callerRequestCode);
+        int resultCode, const Want &resultWant, int64_t callerRequestCode, bool isBackToCallerApp = false);
 
     int CloseUIAbility(const UIAbilityRecordPtr &abilityRecord,
         int resultCode, const Want *resultWant, bool isClearSession, bool isIndependentRecovery);
@@ -239,6 +249,30 @@ public:
      * @param abilityRecord the died ability
      */
     void OnAbilityDied(UIAbilityRecordPtr abilityRecord);
+
+    /**
+     * @brief Notify the window to use the snapshot when a UIAbility died, if the exit reason
+     *        recorded in the KVStore (written by the kill entry before the kill) shows the
+     *        process was killed by resource/performance control and the KVStore recover info
+     *        of the ability exists. The exit reason is queried without consuming it
+     *        (cleanFlag = false), so the startup consumption of SetLastExitReason keeps working.
+     *        Called on the ability died callback thread before sessionLock_ is acquired,
+     *        because it queries the KVStore and calls the window manager via IPC.
+     *
+     * @param abilityRecord the died ability
+     */
+    void NotifyStackRecoverFromDied(const UIAbilityRecordPtr &abilityRecord);
+
+    /**
+     * @brief Handle the application data cleared event: read the session ids recorded in the
+     *        KVStore recover info of the application, notify the window to clear the stack
+     *        recovery flag of these sessions (isStackRecover = false), then remove the recover
+     *        info and exit reason records, so no stale mark is left after data clearing.
+     *
+     * @param bundleName the bundle name of the application whose data is cleared
+     * @param accessTokenId the access token id of the application
+     */
+    void HandleAppDataCleared(const std::string &bundleName, uint32_t accessTokenId);
 
     /**
      * resolve the call ipc of ability for scheduling oncall.
@@ -352,26 +386,12 @@ public:
     UIAbilityRecordPtr GetAbilityRecordsById(int32_t sessionId) const;
 
     /**
-     * Get check ability number.
+     * Get abilityRecord by session id, sessionLock_ must be held by the caller.
      *
-     * @param bundleName record ability info bundle name.
-     * @param abilityName record ability info ability name.
-     * @param moduleName recode ability info module name.
-     * @return Return find ability number.
+     * @param sessionId the session id.
+     * @return Returns abilityRecord on success, nullptr on failure.
      */
-    int32_t CheckAbilityNumber(
-        const std::string &bundleName, const std::string &abilityName, const std::string &moduleName) const;
-
-    /**
-     * If ability number more then one, send event info.
-     *
-     * @param userId record ability info user id.
-     * @param bundleName record ability info bundle name.
-     * @param abilityName record ability info ability name.
-     * @param moduleName recode ability info module name.
-     */
-    void MoreAbilityNumbersSendEventInfo(
-        int32_t userId, const std::string &bundleName, const std::string &abilityName, const std::string &moduleName);
+    UIAbilityRecordPtr GetAbilityRecordByIdLocked(int32_t sessionId) const;
 
     /**
      * Report grant uri permission event.
@@ -480,7 +500,8 @@ public:
      * @param isShow Whether to show the ability
      * @return ERR_OK if successful, error code otherwise
      */
-    int ChangeAbilityVisibility(sptr<IRemoteObject> token, bool isShow);
+    int ChangeAbilityVisibility(sptr<IRemoteObject> token, bool isShow,
+        const std::shared_ptr<Rosen::WindowShowParams> &params);
 
     /**
      * @brief Change UI ability visibility through SCB
@@ -499,7 +520,19 @@ public:
         int32_t appIndex);
 
     /**
-     * @brief Get ability record by token
+     * @brief Remove a finished task's attribution bookkeeping from every
+     *        record so a reused task id starts with clean bookkeeping and the
+     *        destructor releases no stale handles.
+     *        Acquires sessionLock_ internally; do NOT call while holding sessionLock_.
+     * @param taskId Task id of the finished task
+     * @return Number of removed bookkeeping handles
+     */
+    size_t CleanTaskAttributionsByTaskId(const std::string &taskId);
+
+    /**
+     * @brief Get ability record by token (thread-safe).
+     *        Acquires sessionLock_ internally; do NOT call while holding sessionLock_
+     *        (use GetAbilityRecordByTokenLocked instead).
      * @param token The ability token
      * @return Shared pointer to the ability record, nullptr if not found
      */
@@ -611,6 +644,13 @@ public:
      * @return Returns ERR_OK on success, others on failure.
      */
     int32_t NotifyCompleteGamePreLaunch(const sptr<IRemoteObject> callerToken);
+
+    /**
+     * @brief Complete game prelaunch by pid, clear flag and notify SCB.
+     * @param pid Target game process pid.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    int32_t NotifyCompleteGamePreLaunchByPid(int32_t pid);
 
     ErrCode IsUIAbilityAlreadyExist(const Want &want, const std::string &specifiedFlag,
         int32_t appIndex, const std::string &instanceKey, AppExecFwk::LaunchMode launchMode);
@@ -824,6 +864,38 @@ private:
     bool IsContainsAbilityInner(const sptr<IRemoteObject> &token) const;
 
     /**
+     * @brief Get ability record by token, caller must hold sessionLock_.
+     *        Iterates terminateAbilityList_ and sessionAbilityMap_ without locking.
+     * @param token The ability token
+     * @return Shared pointer to the ability record, nullptr if not found
+     */
+    UIAbilityRecordPtr GetAbilityRecordByTokenLocked(const sptr<IRemoteObject> &token) const;
+
+    /**
+     * @brief Get check ability number, caller must hold sessionLock_.
+     *        Iterates sessionAbilityMap_ without locking.
+     *
+     * @param bundleName record ability info bundle name.
+     * @param abilityName record ability info ability name.
+     * @param moduleName recode ability info module name.
+     * @return Return find ability number.
+     */
+    int32_t CheckAbilityNumber(
+        const std::string &bundleName, const std::string &abilityName, const std::string &moduleName) const;
+
+    /**
+     * @brief If ability number more then one, send event info.
+     *        Caller must hold sessionLock_ (delegates to CheckAbilityNumber).
+     *
+     * @param userId record ability info user id.
+     * @param bundleName record ability info bundle name.
+     * @param abilityName record ability info ability name.
+     * @param moduleName recode ability info module name.
+     */
+    void MoreAbilityNumbersSendEventInfo(
+        int32_t userId, const std::string &bundleName, const std::string &abilityName, const std::string &moduleName);
+
+    /**
      * @brief Check ability properties against request
      * @param abilityRecord The ability record to check
      * @param abilityRequest The ability request to compare
@@ -864,6 +936,15 @@ private:
      * @return ERR_OK if successful, error code otherwise
      */
     int32_t BackToCallerAbilityWithResultLocked(sptr<SessionInfo> currentSessionInfo,
+        std::shared_ptr<AbilityRecord> callerAbilityRecord);
+
+    /**
+     * @brief Return to caller ability with result (locked)
+     * @param currentSessionInfo Current session info
+     * @param callerAbilityRecord The caller ability record
+     * @return ERR_OK if successful, error code otherwise
+     */
+    int32_t BackToCallerAppWithResultLocked(sptr<SessionInfo> currentSessionInfo,
         std::shared_ptr<AbilityRecord> callerAbilityRecord);
 
     // byCall
@@ -1415,6 +1496,16 @@ private:
 
     mutable ffrt::mutex abilitySessionInfoMapLock_;
     std::unordered_map<int32_t, AbilitySessionInfo> abilitySessionInfoMap_;
+
+    /**
+     * Cleanup the game pre-launch extend delayed task handle for the given ability record.
+     *
+     * @param abilityRecordId The record id of the ability.
+     */
+    void CleanupExtendTask(int32_t abilityRecordId);
+
+    ffrt::mutex extendTaskMutex_;
+    std::unordered_map<int32_t, ffrt::task_handle> extendTaskMap_; // for game pre-launch extend delayed task
 };
 }  // namespace AAFwk
 }  // namespace OHOS

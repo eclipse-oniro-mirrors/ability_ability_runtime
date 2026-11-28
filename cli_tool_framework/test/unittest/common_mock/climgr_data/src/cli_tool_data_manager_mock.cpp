@@ -13,20 +13,36 @@
 namespace OHOS {
 namespace CliTool {
 int32_t CliToolDataManagerMock::getToolByNameResult = ERR_TOOL_NOT_EXIST;
+std::string CliToolDataManagerMock::lastQueriedName = "";
 bool CliToolDataManagerMock::toolHasSubCommand = false;
 bool CliToolDataManagerMock::toolIsLockScreenExecEnabled = false;
+bool CliToolDataManagerMock::toolCancelable = false;
+bool CliToolDataManagerMock::subCommandCancelable = false;
+bool CliToolDataManagerMock::toolIsLongRunning = false;
 std::string CliToolDataManagerMock::subCommandName = "build";
 std::vector<std::string> CliToolDataManagerMock::toolPermissions = {};
 std::vector<std::string> CliToolDataManagerMock::subCommandPermissions = {};
+bool CliToolDataManagerMock::subCommandIsLongRunning = false;
+int32_t CliToolDataManagerMock::getAllToolsResult = ERR_OK;
+std::vector<ToolInfo> CliToolDataManagerMock::allTools = {};
+std::string CliToolDataManagerMock::toolVisibility = "private";
 
 void CliToolDataManagerMock::Reset()
 {
     getToolByNameResult = ERR_TOOL_NOT_EXIST;
+    lastQueriedName.clear();
     toolHasSubCommand = false;
     toolIsLockScreenExecEnabled = false;
+    toolCancelable = false;
+    subCommandCancelable = false;
+    toolIsLongRunning = false;
     subCommandName = "build";
     toolPermissions.clear();
     subCommandPermissions.clear();
+    subCommandIsLongRunning = false;
+    getAllToolsResult = ERR_OK;
+    allTools.clear();
+    toolVisibility = "private";
 }
 
 // CliFunctionDataManagerMock
@@ -37,6 +53,8 @@ int32_t CliFunctionDataManagerMock::getAllFunctionsResult = ERR_OK;
 int32_t CliFunctionDataManagerMock::unregisterByNamespaceResult = ERR_OK;
 int32_t CliFunctionDataManagerMock::resetNamespaceFunctionsResult = ERR_OK;
 int32_t CliFunctionDataManagerMock::resetNamespaceFunctionsSuccessCount = 0;
+std::vector<FunctionInfo> CliFunctionDataManagerMock::mockFunctions;
+FunctionInfo CliFunctionDataManagerMock::mockFunctionInfo;
 
 void CliFunctionDataManagerMock::Reset()
 {
@@ -47,6 +65,8 @@ void CliFunctionDataManagerMock::Reset()
     unregisterByNamespaceResult = ERR_OK;
     resetNamespaceFunctionsResult = ERR_OK;
     resetNamespaceFunctionsSuccessCount = 0;
+    mockFunctions.clear();
+    mockFunctionInfo = FunctionInfo();
 }
 
 CliToolDataManager::CliToolDataManager() noexcept = default;
@@ -66,12 +86,19 @@ int32_t CliToolDataManager::EnsureToolsLoaded()
 
 int32_t CliToolDataManager::GetAllTools(std::vector<ToolInfo> &tools)
 {
-    tools.clear();
+    if (CliToolDataManagerMock::getAllToolsResult != ERR_OK) {
+        return CliToolDataManagerMock::getAllToolsResult;
+    }
+    tools = CliToolDataManagerMock::allTools;
     return ERR_OK;
 }
 
-int32_t CliToolDataManager::GetAllToolsRawData(ToolsRawData &)
+int32_t CliToolDataManager::GetAllToolsRawData(ToolsRawData &tools)
 {
+    if (CliToolDataManagerMock::getAllToolsResult != ERR_OK) {
+        return CliToolDataManagerMock::getAllToolsResult;
+    }
+    ToolsRawData::FromToolInfoVec(CliToolDataManagerMock::allTools, tools);
     return ERR_OK;
 }
 
@@ -89,6 +116,7 @@ int32_t CliToolDataManager::JsonArrayToTools(const std::string &, std::vector<To
 
 int32_t CliToolDataManager::GetToolByName(const std::string &name, ToolInfo &toolInfo)
 {
+    CliToolDataManagerMock::lastQueriedName = name;
     if (CliToolDataManagerMock::getToolByNameResult != ERR_OK) {
         return CliToolDataManagerMock::getToolByNameResult;
     }
@@ -101,12 +129,17 @@ int32_t CliToolDataManager::GetToolByName(const std::string &name, ToolInfo &too
     toolInfo.outputSchema = "{}";
     toolInfo.hasSubCommand = CliToolDataManagerMock::toolHasSubCommand;
     toolInfo.isLockScreenExecutionAllowed = CliToolDataManagerMock::toolIsLockScreenExecEnabled;
+    toolInfo.cancelable = CliToolDataManagerMock::toolCancelable;
+    toolInfo.isLongRunning = CliToolDataManagerMock::toolIsLongRunning;
+    toolInfo.visibility = CliToolDataManagerMock::toolVisibility;
     if (toolInfo.hasSubCommand) {
         SubCommandInfo subCommand;
         subCommand.description = "mock subcommand";
         subCommand.requirePermissions = CliToolDataManagerMock::subCommandPermissions;
         subCommand.inputSchema = "{}";
         subCommand.outputSchema = "{}";
+        subCommand.cancelable = CliToolDataManagerMock::subCommandCancelable;
+        subCommand.isLongRunning = CliToolDataManagerMock::subCommandIsLongRunning;
         toolInfo.subcommands[CliToolDataManagerMock::subCommandName] = subCommand;
     }
     return ERR_OK;
@@ -128,8 +161,13 @@ int32_t CliFunctionDataManager::RegisterFunction(const FunctionInfo &)
     return CliFunctionDataManagerMock::registerFunctionResult;
 }
 
-int32_t CliFunctionDataManager::GetFunctionByName(int32_t, const std::string &, const std::string &, FunctionInfo &)
+int32_t CliFunctionDataManager::GetFunctionByName(int32_t, const std::string &, const std::string &,
+    FunctionInfo &function)
 {
+    if (CliFunctionDataManagerMock::getFunctionResult != ERR_OK) {
+        return CliFunctionDataManagerMock::getFunctionResult;
+    }
+    function = CliFunctionDataManagerMock::mockFunctionInfo;
     return CliFunctionDataManagerMock::getFunctionResult;
 }
 
@@ -145,7 +183,7 @@ int32_t CliFunctionDataManager::UnregisterIntentFunctionsByNamespace(int32_t, co
 
 int32_t CliFunctionDataManager::GetAllFunctions(int32_t, std::vector<FunctionInfo> &functions)
 {
-    functions.clear();
+    functions = CliFunctionDataManagerMock::mockFunctions;
     return CliFunctionDataManagerMock::getAllFunctionsResult;
 }
 

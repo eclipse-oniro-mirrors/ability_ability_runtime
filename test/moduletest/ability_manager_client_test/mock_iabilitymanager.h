@@ -77,6 +77,15 @@ public:
     {
         return 0;
     }
+    int StartUIAbilityWithDisplayIdPassthrough(
+        const Want &want,
+        const StartOptions &startOptions,
+        const sptr<IRemoteObject> &callerToken,
+        int32_t userId = DEFAULT_INVAL_VALUE,
+        int requestCode = DEFAULT_INVAL_VALUE) override
+    {
+        return 0;
+    }
     int TerminateAbility(
         const sptr<IRemoteObject> &token, int resultCode, const Want *resultWant = nullptr) override
     {
@@ -295,7 +304,7 @@ public:
         return 0;
     }
     int StartAbilityForPrelaunch(const Want &want, const int32_t frameNum,
-        const sptr<IAbilityConnection> &connect) override
+        int32_t userId, const sptr<IAbilityConnection> &connect) override
     {
         return 0;
     }

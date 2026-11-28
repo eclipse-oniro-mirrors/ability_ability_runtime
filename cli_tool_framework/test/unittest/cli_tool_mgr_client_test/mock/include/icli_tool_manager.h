@@ -56,11 +56,15 @@ public:
     virtual int32_t ResetNamespaceFunctions(int32_t userId, const std::string &functionNamespace,
         const FunctionsRawData &functions, int32_t &successCount) = 0;
     virtual int32_t GetAllFunctions(FunctionsRawData &functions) = 0;
+    virtual int32_t GetPublicFunctions(FunctionsRawData &functions) = 0;
+    virtual int32_t GetPublicFunctionInfo(const std::string &functionNamespace,
+        const std::string &functionName, FunctionInfo &function) = 0;
     virtual int32_t BatchRegisterFunctionsAsync(const FunctionsRawData &functions) = 0;
     virtual int32_t UnregisterIntentFunctionsByNamespaceAsync(int32_t userId,
         const std::string &functionNamespace) = 0;
     virtual int32_t ResetNamespaceFunctionsAsync(int32_t userId, const std::string &functionNamespace,
         const FunctionsRawData &functions) = 0;
+    // Keep in sync with the regenerated interface: taskId rides the serialized options.
     virtual int32_t ExecTool(const ExecToolParam &param, const std::string &eventId,
         const sptr<ICliToolManagerScheduler> &scheduler) = 0;
     virtual int32_t ExecCmd(const ExecCmdParam &param, const std::string &eventId,
@@ -69,6 +73,7 @@ public:
         const sptr<ICliToolManagerScheduler> &scheduler) = 0;
     virtual int32_t UnsubscribeSession(const std::string &sessionId, const std::string &subscriptionId) = 0;
     virtual int32_t ClearSession(const std::string &sessionId) = 0;
+    virtual int32_t CancelSession(const std::string &sessionId, int32_t signal) = 0;
     virtual int32_t QuerySession(const std::string &sessionId, CliSessionInfo &session) = 0;
     virtual int32_t SendMessage(const std::string &sessionId, const std::string &inputText,
         const std::string &eventId, const sptr<ICliToolManagerScheduler> &scheduler) = 0;

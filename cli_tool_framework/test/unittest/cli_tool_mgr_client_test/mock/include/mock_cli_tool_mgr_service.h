@@ -30,6 +30,9 @@ public:
     int32_t ResetNamespaceFunctions(int32_t userId, const std::string &functionNamespace,
         const FunctionsRawData &functions, int32_t &successCount) override;
     int32_t GetAllFunctions(FunctionsRawData &functions) override;
+    int32_t GetPublicFunctions(FunctionsRawData &functions) override;
+    int32_t GetPublicFunctionInfo(const std::string &functionNamespace,
+        const std::string &functionName, FunctionInfo &function) override;
     int32_t BatchRegisterFunctionsAsync(const FunctionsRawData &functions) override;
     int32_t UnregisterIntentFunctionsByNamespaceAsync(int32_t userId,
         const std::string &functionNamespace) override;
@@ -43,6 +46,7 @@ public:
         const sptr<ICliToolManagerScheduler> &scheduler) override;
     int32_t UnsubscribeSession(const std::string &sessionId, const std::string &subscriptionId) override;
     int32_t ClearSession(const std::string &sessionId) override;
+    int32_t CancelSession(const std::string &sessionId, int32_t signal) override;
     int32_t QuerySession(const std::string &sessionId, CliSessionInfo &session) override;
     int32_t SendMessage(const std::string &sessionId, const std::string &inputText,
         const std::string &eventId, const sptr<ICliToolManagerScheduler> &scheduler) override;

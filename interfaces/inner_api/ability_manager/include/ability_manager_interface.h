@@ -41,6 +41,7 @@
 #include "iacquire_share_data_callback_interface.h"
 #include "insight_intent/insight_intent_execute_param.h"
 #include "insight_intent/insight_intent_execute_lite_param.h"
+#include "insight_intent/function_call_execute_param.h"
 #include "insight_intent/insight_intent_execute_result.h"
 #include "skill/skill_execute_param.h"
 #include "skill/skill_execute_result.h"
@@ -48,6 +49,7 @@
 
 #include "insight_intent/insight_intent_info_for_query.h"
 #include "insight_intent/insight_intent_query_param.h"
+#include "insight_intent/insight_intent_execution_info.h"
 #include "iprepare_terminate_callback_interface.h"
 #include "irequest_start_ability_callback.h"
 #include "keep_alive_info.h"
@@ -89,6 +91,10 @@ namespace AbilityRuntime {
 class IStatusBarDelegate;
 }
 
+namespace Rosen {
+struct WindowShowParams;
+}
+
 namespace AAFwk {
 class Snapshot;
 class IMissionListener;
@@ -98,6 +104,7 @@ using KeepAliveInfo = AbilityRuntime::KeepAliveInfo;
 using AutoStartupInfo = AbilityRuntime::AutoStartupInfo;
 using InsightIntentExecuteParam = AppExecFwk::InsightIntentExecuteParam;
 using InsightIntentExecuteLiteParam = AppExecFwk::InsightIntentExecuteLiteParam;
+using FunctionCallExecuteParam = AppExecFwk::FunctionCallExecuteParam;
 using InsightIntentExecuteResult = AppExecFwk::InsightIntentExecuteResult;
 using InsightIntentQueryParam = AppExecFwk::InsightIntentQueryParam;
 using SkillExecuteParam = AppExecFwk::SkillExecuteParam;
@@ -313,6 +320,31 @@ public:
         int requestCode = DEFAULT_INVAL_VALUE) = 0;
 
     /**
+     * Starts a new ability with specific start options, restricted to softbus_service.
+     *
+     * The displayId carried in startOptions is passed through unchanged (no processing).
+     * On the service side the caller uid must be SOFTBUS_SERVICE_UID, otherwise
+     * ERR_PERMISSION_DENIED is returned; the request then reuses the existing
+     * StartAbility(want, startOptions, ...) path (i.e. StartAbilityForOptionInner).
+     *
+     * @param want the want of the ability to start.
+     * @param startOptions Indicates the options used to start (displayId is transparent).
+     * @param callerToken caller ability token.
+     * @param userId Designation User ID.
+     * @param requestCode the resultCode of the ability to start.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    virtual int StartUIAbilityWithDisplayIdPassthrough(
+        const Want &want,
+        const StartOptions &startOptions,
+        const sptr<IRemoteObject> &callerToken,
+        int32_t userId = DEFAULT_INVAL_VALUE,
+        int requestCode = DEFAULT_INVAL_VALUE)
+    {
+        return 0;
+    }
+
+    /**
      * Starts a new ability using the original caller information.
      *
      * @param want the want of the ability to start.
@@ -485,7 +517,8 @@ public:
     virtual int StartAbilityOnlyUIAbility(
         const Want &want,
         const sptr<IRemoteObject> &callerToken,
-        uint32_t specifyTokenId)
+        uint32_t specifyTokenId,
+        int32_t userId = DEFAULT_INVAL_VALUE)
     {
         return 0;
     }
@@ -554,7 +587,8 @@ public:
      * @param isShow The wanted state, show or hide.
      * @return Returns ERR_OK on success, others on failure.
      */
-    virtual int ChangeAbilityVisibility(sptr<IRemoteObject> token, bool isShow)
+    virtual int ChangeAbilityVisibility(sptr<IRemoteObject> token, bool isShow,
+        const std::shared_ptr<Rosen::WindowShowParams> &params)
     {
         return 0;
     }
@@ -667,10 +701,11 @@ public:
      * @param resultCode, the resultCode of the ability to terminate.
      * @param resultWant, the Want of the ability to return.
      * @param callerRequestCode, the requestCode of caller ability.·
+     * @param isBackToCallerApp, whether the request is from backToCallerAppWithResult.
      * @return Returns ERR_OK on success, others on failure.
      */
     virtual int BackToCallerAbilityWithResult(const sptr<IRemoteObject> &token, int resultCode,
-        const Want *resultWant, int64_t callerRequestCode)
+        const Want &resultWant, int64_t callerRequestCode, bool isBackToCallerApp = false)
     {
         return 0;
     };
@@ -1006,18 +1041,54 @@ public:
      * @param bundleName.
      * @return Returns ERR_OK on success, others on failure.
      */
-    virtual int KillProcess(const std::string &bundleName, bool clearPageStack = false, int32_t appIndex = -1,
+    virtual int KillProcess(const std::string &bundleName, bool clearPageStack = false, int32_t appIndex = 0,
         const std::string& reason = "Abilityms::KillProcess") = 0;
 
     /**
      * Kill the process immediately with a specified userId.
      *
      * @param bundleName.
-     * @param userId The user id to kill process for, -1 means use caller's userId.
+     * @param userId The user id to kill process for; -1 (default) means all users of the
+     *        bundle, other values mean only the processes of the specified user.
      * @return Returns ERR_OK on success, others on failure.
      */
     virtual int KillProcessWithUserId(const std::string &bundleName, bool clearPageStack = false,
-        int32_t appIndex = -1, const std::string& reason = "Abilityms::KillProcess", int32_t userId = -1)
+        int32_t appIndex = 0, const std::string& reason = "Abilityms::KillProcess", int32_t userId = -1)
+    {
+        return 0;
+    }
+
+    /**
+     * Kill collaborator process. Validates FOUNDATION_UID on service side.
+     *
+     * @param collaboratorType collaborator type (1=RESERVE, 2=OTHERS).
+     * @param bundleName target bundle name.
+     * @param userId target user id.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    virtual int32_t KillCollaboratorProcess(int32_t collaboratorType,
+        const std::string &bundleName, int32_t userId)
+    {
+        return 0;
+    }
+
+    /**
+     * Force stop the application with a fixed kill id for cli tool, only used by aa force-stop.
+     * The kill id is fixed to REASON_AA_FORCE_STOP on the server side and cannot be forged by callers.
+     * Only shell callers or debug tool callers admitted by IsLocalDebugOtherAppsCall /
+     * IsCustomSandboxCall (developer mode + permission, with the cross-user check when an
+     * explicit target user is given) are admitted; SA calls are not exempt.
+     *
+     * @param bundleName bundle name of the application to force stop.
+     * @param reason kill reason text, recorded to the kill reason of the process record.
+     * @param userId The user id to force stop process for; -1 (default) means all users of
+     *        the bundle, other values mean only the processes of the specified user.
+     * @param exitReason user declared exit reason, invalid value is normalized to REASON_UNKNOWN.
+     * @param recordPid record scope, >0 means only the specified pid, others mean all processes of the bundle.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    virtual int32_t ForceStopProcess(const std::string &bundleName, const std::string &reason, int32_t userId = -1,
+        int32_t exitReason = static_cast<int32_t>(Reason::REASON_UNKNOWN), int32_t recordPid = -1)
     {
         return 0;
     }
@@ -1068,7 +1139,7 @@ public:
      * @return Returns ERR_OK on success, others on failure.
      */
     virtual int32_t UpgradeApp(const std::string &bundleName, const int32_t uid, const std::string &exitMsg,
-        int32_t appIndex = -1)
+        int32_t appIndex = 0)
     {
         return 0;
     }
@@ -1279,15 +1350,16 @@ public:
     };
 
     /**
-     * Start Ability for prelaunch
+     * Start Ability for prelaunch.
      *
      * @param want, Special want for service type's ability.
      * @param frameNum, Special frameNum for remove start window num.
+     * @param userId, Target user id for the prelaunch.
      * @param connect, Optional IAbilityConnection callback for receiving caller object after prelaunch.
      * @return Returns ERR_OK on success, others on failure.
      */
     virtual int StartAbilityForPrelaunch(const Want &want, const int32_t frameNum,
-        const sptr<IAbilityConnection> &connect)
+        int32_t userId, const sptr<IAbilityConnection> &connect)
     {
         return 0;
     };
@@ -1595,6 +1667,19 @@ public:
      * @param callStub The callee object.
      */
     virtual void GetAbilityTokenByCalleeObj(const sptr<IRemoteObject> &callStub, sptr<IRemoteObject> &token) = 0;
+
+    /**
+     * Get the callee process pid by the call stub returned via OnAbilityConnectDone.
+     * RSS process ONLY (RSS_UID check) — all other callers get RESOLVE_CALL_NO_PERMISSIONS.
+     *
+     * @param callStub The callee stub received in OnAbilityConnectDone.
+     * @param pid Output: the callee process pid.
+     * @return ERR_OK on success; RESOLVE_CALL_NO_PERMISSIONS for non-RSS callers;
+     *         ERR_INVALID_VALUE for null callStub;
+     *         ERR_CALL_STUB_NOT_FOUND when no callee record maps to the callStub;
+     *         ERR_CALLEE_PID_INVALID when the callee record exists but pid is invalid.
+     */
+    virtual int32_t GetPidByCallStub(const sptr<IRemoteObject> &callStub, int32_t &pid) { return ERR_INVALID_VALUE; }
 
     /**
      * Called when client complete dump.
@@ -1987,7 +2072,7 @@ public:
      * @param appIndex app clone index. Currently, only appIndex = 0 is supported.
      * @return Returns ERR_OK on success, others on failure.
      */
-    virtual int32_t LaunchGameCustomized(const std::string &bundleName, int32_t userId, int32_t appIndex = -1)
+    virtual int32_t LaunchGameCustomized(const std::string &bundleName, int32_t userId, int32_t appIndex = 0)
     {
         return 0;
     }
@@ -1999,6 +2084,17 @@ public:
      * @return Returns ERR_OK on success, others on failure.
      */
     virtual ErrCode SetGamePreLaunchCompleteTime(int32_t userId, int64_t completeTime)
+    {
+        return ERR_OK;
+    }
+
+    /**
+     * @brief Extend game prelaunch timeout. Resets the game pre-launch foreground countdown.
+     * @param pid Indicates the process ID of the game pre-launch ability to extend.
+     * @param extendTime The extended time in microseconds, must be in range (30s, 4h).
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    virtual ErrCode ExtendGamePreLaunchTimeout(int32_t pid, int64_t extendTime)
     {
         return ERR_OK;
     }
@@ -2058,15 +2154,72 @@ public:
       *
       * @param key The callback key for result notification.
       * @param callerToken The caller ability token.
-      * @param bundleName The target bundle name.
-      * @param intentName The insight intent name.
-      * @param wantParam The execution arguments.
+      * @param param The function-call execution parameters (target bundle/intent,
+      *              business arguments, the caller ability token and the
+      *              pre-registered execute record id).
       * @return Returns ERR_OK on success, others on failure.
       */
     virtual int32_t ExecuteIntentByFunctionCall(uint64_t key, const sptr<IRemoteObject> &callerToken,
-        const std::string &bundleName, const std::string &intentName, const WantParams &wantParam)
+        const FunctionCallExecuteParam &param)
     {
         return 0;
+    }
+
+    /**
+     * @brief Query the caller bundle name of the insight intent execution
+     *        identified by the given intent id.
+     *
+     * The record must be live (PENDING_CONSENT / EXECUTING). Used by the
+     * privacy-center consent path to identify who originated a given agent
+     * invocation. Only system applications and SA are allowed to query.
+     *
+     * @param intentId The insight intent execute id to query.
+     * @param callerBundleName Output caller bundle name of the live record.
+     * @return Returns ERR_OK on success; ERR_CODE_INVALID_ID when the intent id
+     *         does not belong to a live insight intent call; ERR_NOT_SYSTEM_APP
+     *         when the caller is neither a system app nor an SA; INNER_ERR on
+     *         service errors.
+     */
+    virtual ErrCode GetInsightIntentCallerBundleName(int32_t intentId, std::string &callerBundleName)
+    {
+        return ERR_INVALID_VALUE;
+    }
+
+    /**
+     * @brief Remove the pre-registered execute record identified by intentId.
+     *
+     * System apps / SA may remove any record; a third-party caller only the one it
+     * pre-registered (caller token id must match the calling token).
+     *
+     * @param intentId The insight intent execute id to remove.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    virtual int32_t RemoveIntentRecord(int32_t intentId)
+    {
+        return ERR_OK;
+    }
+
+    /**
+     * @brief Authorization pre-check and record pre-registration for the
+     *        invokePublicFunction caller. It runs the third-party gate (exported
+     *        visibility + ACCESS_PUBLIC_FUNCTION) so an unauthorized or
+     *        invisible target fails before the consent dialog is mounted
+     *        (anti-dialog-bombing), then pre-registers an insight-intent execute
+     *        record (PENDING_CONSENT) so the consent dialog can resolve the
+     *        invoking bundle through GetInsightIntentCallerBundleName.
+     *
+     * @param bundleName The target function namespace (target bundle name).
+     * @param intentName The target insight intent (function) name.
+     * @param intentId Output execute record id for the pre-registered invocation;
+     *                 valid (non-zero) only when ERR_OK is returned.
+     * @return Returns ERR_OK on success, INTENT_NOT_EXIST when the target is
+     *         missing or not open to third-party callers, ERR_PERMISSION_DENIED
+     *         when ACCESS_PUBLIC_FUNCTION is absent.
+     */
+    virtual int32_t PreRegisterIntentRecord(const std::string &bundleName, const std::string &intentName,
+        int32_t &intentId)
+    {
+        return ERR_OK;
     }
 
     /**
@@ -2187,6 +2340,17 @@ public:
      */
     virtual int32_t GetUIExtensionRootHostInfo(const sptr<IRemoteObject> token, UIExtensionHostInfo &hostInfo,
         int32_t userId = DEFAULT_INVAL_VALUE)
+    {
+        return 0;
+    }
+
+    /**
+     * @brief Get root host info of a UIExtension by ability record id.
+     * @param abilityRecordId The record id of the UIExtension.
+     * @param hostInfo Output host info.
+     * @return int32_t Returns 0 on success, others on failure.
+     */
+    virtual int32_t GetUIExtensionRootHostInfoById(int32_t abilityRecordId, UIExtensionHostInfo &hostInfo)
     {
         return 0;
     }
@@ -2817,6 +2981,16 @@ public:
     }
 
     /**
+     * @brief Notify complete game prelaunch by pid and clear the flag.
+     * @param pid Indicates the target game process pid.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    virtual int32_t NotifyCompleteGamePreLaunchByPid(int32_t pid)
+    {
+        return ERR_OK;
+    }
+
+    /**
      * Start self UIAbility in child process.
      * @param want Ability want.
      * @param specifiedFlag specified flag.
@@ -2909,7 +3083,7 @@ public:
     }
 
     /**
-     * @brief Set app recovery galg.
+     * @brief Set app recovery flag.
      * @param token Caller ability token.
      * @param flag App recovery flag.
      * @return Returns ERR_OK on success, others on failure.
@@ -2958,6 +3132,37 @@ public:
     }
 
     virtual int32_t NotifyInsightIntentExecute(uint64_t intentId)
+    {
+        return ERR_OK;
+    }
+
+    virtual int32_t RegisterWillInsightIntentExecuteCallback(const sptr<IRemoteObject> &callback)
+    {
+        return ERR_OK;
+    }
+
+    virtual int32_t UnregisterWillInsightIntentExecuteCallback()
+    {
+        return ERR_OK;
+    }
+
+    virtual int32_t GetDynamicAgentCardsForMigration(std::string &jsonStr)
+    {
+        return ERR_OK;
+    }
+
+    /**
+     * @brief Best-effort, oneway attribution of the task id (carried in Want.parameters) onto
+     *        an existing ConnectionRecord that AMS already holds for a reused agent connection.
+     *        Called by AgentManagerService when a client-side connect hit an already-connected
+     *        AgentConnection (so ScheduleConnectAbilityDoneLocked will not fire again). The
+     *        connect argument MUST be the same AgentServiceConnection AMS received on the first
+     *        connect. Failures are logged and do NOT affect the connect result.
+     * @param want Indicates the original connect want (carries taskId / agentId params).
+     * @param connect Indicates the AgentServiceConnection AMS already holds for this connection.
+     * @return Returns ERR_OK on success; others on failure.
+     */
+    virtual int32_t AttributeTaskForA2AReusedConnectionRecord(const Want &want, sptr<IAbilityConnection> connect)
     {
         return ERR_OK;
     }

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021-2025 Huawei Device Co., Ltd.
+ * Copyright (c) 2021-2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -15,8 +15,12 @@
 
 #include "app_mgr_service.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cinttypes>
 #include <cstdlib>
+#include <future>
+#include <mutex>
 #include <nlohmann/json.hpp>
 #include <sys/types.h>
 #include <thread>
@@ -27,7 +31,9 @@
 #include "app_mgr_constants.h"
 #include "app_utils.h"
 #include "application_state_filter.h"
+#include "child_process_state_observer_manager.h"
 #include "datetime_ex.h"
+#include "task_mgr/common.h"
 #include "fd_guard.h"
 #include "freeze_util.h"
 #include "global_constant.h"
@@ -41,10 +47,16 @@
 #include "permission_verification.h"
 #include "system_ability_definition.h"
 #include "task_mgr/task_manager_service.h"
+#include "task_mgr/task_priority_judge.h"
+#include "task_mgr/process_schedule.h"
 #include "accesstoken_kit.h"
 #include "app_mgr_service_const.h"
 #include "app_mgr_service_dump_error_code.h"
+#include "bundle_mgr_helper.h"
+#include "bundle_constants.h"
 #include "cache_process_manager.h"
+#include "launch_service_info.h"
+#include "launch_service_operation_callback.h"
 #include "uri_permission_manager_client.h"
 #include "appfreeze_manager.h"
 
@@ -57,6 +69,8 @@ constexpr const char* OPTION_KEY_DUMP_FFRT = "--ffrt";
 constexpr const char* OPTION_KEY_DUMP_WEB = "--web";
 constexpr const char* OPTION_KEY_DUMP_TASK = "--task";
 constexpr size_t SIZE_ONE = 1;
+constexpr size_t SIZE_TWO = 2;
+constexpr size_t SIZE_THREE = 3;
 constexpr size_t SIZE_FOUR = 4;
 constexpr size_t SIZE_FIVE = 5;
 constexpr size_t INDEX_ONE = 1;
@@ -64,6 +78,12 @@ constexpr size_t INDEX_TWO = 2;
 constexpr size_t INDEX_THREE = 3;
 constexpr size_t INDEX_FOUR = 4;
 const int32_t HIDUMPER_SERVICE_UID = 1212;
+// climgr (SA 186) runs in the aimgr process and is the sole allowed caller of the
+// attribution IPC face; uid 3092 per base/startup/init/services/etc/passwd:183 and
+// cli_tool_framework/etc/profile/aimgr.cfg — keep both in sync.
+const int32_t AIMGR_SERVICE_UID = 3092;
+// Foundation uid: AMS (SA 180) relays climgr-stamped attribution requests here.
+const int32_t FOUNDATION_UID = 5523;
 constexpr int32_t RESOURCE_MANAGER_UID = 1096;
 constexpr const int INDEX_PID = 1;
 constexpr const int INDEX_CMD = 2;
@@ -77,6 +97,9 @@ constexpr const char SIGN_TERMINAL = '\0';
 constexpr int32_t DEFAULT_CONCURRENT_NUMBER = 1;
 constexpr int32_t HIPROFILER_UID = 3063;
 constexpr int32_t REPORT_TEMPLATE_PROCESS_READY_DELAY_TIME = 2000;
+constexpr int32_t LAUNCH_SERVICE_TASK_TIMEOUT_MS = 5000;
+constexpr int32_t MAX_APP_INDEX = 1000;
+constexpr const char *TASK_START_LAUNCH_SERVICES_AFTER_IAM = "StartLaunchServicesAfterIAM";
 
 namespace {
 #define CHECK_CALLER_IS_SYSTEM_APP                                                             \
@@ -107,6 +130,80 @@ constexpr int32_t USER_UID = 2000;
 constexpr const char* HIVIEW_PROCESS_NAME = "hiview";
 constexpr const char* DEBUG_FROM = "ohos.param.debugFrom";
 constexpr const char* DEVELOPER_MODE_STATE = "const.security.developermode.state";
+constexpr const char* LAUNCH_SERVICE_PC_MODE_SWITCH_PARAM = "const.window.support_window_pcmode_switch";
+constexpr const char* LAUNCH_SERVICE_MAIN_MODE_PARAM = "const.sceneboard.mainmode";
+constexpr const char* LAUNCH_SERVICE_PC_MODE_PARAM = "persist.sceneboard.ispcmode";
+constexpr const char* ALLOW_LAUNCH_SERVICE_ON_NON_DUAL_MODE_DEVICE_PARAM =
+    "const.sys.appms.allow_launch_service_on_non_dual_mode_device";
+constexpr const char* SECURE_STATE = "const.secure";
+constexpr const char* DEBUGGABLE_STATE = "const.debuggable";
+
+bool IsDaemonDeviceSupported()
+{
+    if (!system::GetBoolParameter(LAUNCH_SERVICE_PC_MODE_SWITCH_PARAM, false)) {
+        return system::GetBoolParameter(ALLOW_LAUNCH_SERVICE_ON_NON_DUAL_MODE_DEVICE_PARAM, false);
+    }
+    auto mainMode = system::GetParameter(LAUNCH_SERVICE_MAIN_MODE_PARAM, "");
+    return (mainMode == "0" || mainMode == "1") &&
+        system::GetBoolParameter(LAUNCH_SERVICE_PC_MODE_PARAM, false);
+}
+
+bool VerifyRegisterDaemonPermission()
+{
+    auto permissionVerification = AAFwk::PermissionVerification::GetInstance();
+    if (permissionVerification == nullptr) {
+        return false;
+    }
+    const auto callerTokenId = IPCSkeleton::GetCallingTokenID();
+    const char *permission = AAFwk::PermissionConstants::PERMISSION_REGISTER_DAEMON_SERVICE;
+    if (Security::AccessToken::AccessTokenKit::GetTokenTypeFlag(callerTokenId) ==
+        Security::AccessToken::ATokenTypeEnum::TOKEN_HAP) {
+        Security::AccessToken::HapTokenInfo tokenInfo;
+        if (Security::AccessToken::AccessTokenKit::GetHapTokenInfo(callerTokenId, tokenInfo) != ERR_OK) {
+            TAG_LOGE(AAFwkTag::APPMGR, "get daemon caller token info failed");
+            return false;
+        }
+        auto bundleMgrHelper = DelayedSingleton<BundleMgrHelper>::GetInstance();
+        ApplicationInfo appInfo;
+        if (bundleMgrHelper == nullptr ||
+            !IN_PROCESS_CALL(bundleMgrHelper->GetApplicationInfoWithAppIndex(
+                tokenInfo.bundleName, tokenInfo.instIndex, tokenInfo.userID, appInfo))) {
+            TAG_LOGE(AAFwkTag::APPMGR, "get daemon caller application info failed");
+            return false;
+        }
+        if (appInfo.appDistributionType == Constants::APP_DISTRIBUTION_TYPE_ENTERPRISE_MDM) {
+            permission = AAFwk::PermissionConstants::PERMISSION_ENTERPRISE_REGISTER_DAEMON_SERVICE;
+        }
+    }
+    return permissionVerification->VerifyCallingPermission(permission);
+}
+
+bool CheckLaunchServicesEnabledIdentity(const std::string &bundleName, int32_t userId, int32_t appIndex)
+{
+    if (bundleName.empty()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "bundleName must not be empty");
+        return false;
+    }
+    if (userId < 0) {
+        TAG_LOGE(AAFwkTag::APPMGR, "userId must not be negative");
+        return false;
+    }
+    if (appIndex < 0) {
+        TAG_LOGE(AAFwkTag::APPMGR, "appIndex must not be negative");
+        return false;
+    }
+    if (appIndex > MAX_APP_INDEX) {
+        TAG_LOGE(AAFwkTag::APPMGR, "appIndex must not exceed 1000");
+        return false;
+    }
+    return true;
+}
+
+bool IsDebuggableBuild()
+{
+    return !OHOS::system::GetBoolParameter(SECURE_STATE, true) &&
+        OHOS::system::GetBoolParameter(DEBUGGABLE_STATE, false);
+}
 }  // namespace
 
 REGISTER_SYSTEM_ABILITY_BY_ID(AppMgrService, APP_MGR_SERVICE_ID, true);
@@ -150,6 +247,9 @@ void AppMgrService::OnStart()
     if (!AddSystemAbilityListener(URI_PERMISSION_MGR_SERVICE_ID)) {
         TAG_LOGE(AAFwkTag::APPMGR, "failed to add upms listener");
     }
+    if (!AddSystemAbilityListener(SUBSYS_USERIAM_SYS_ABILITY_USERAUTH)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "failed to add IAM listener");
+    }
     TAG_LOGI(AAFwkTag::APPMGR, "start service success");
     PerfProfile::GetInstance().SetAmsLoadEndTime(GetTickCount());
     PerfProfile::GetInstance().Dump();
@@ -161,6 +261,11 @@ void AppMgrService::OnStop()
     appMgrServiceState_.serviceRunningState = ServiceRunningState::STATE_NOT_START;
     eventHandler_.reset();
     taskHandler_.reset();
+    std::shared_ptr<AAFwk::TaskHandlerWrap> launchServiceTaskHandler;
+    {
+        std::lock_guard<std::mutex> lock(launchServiceTaskMutex_);
+        launchServiceTaskHandler.swap(launchServiceTaskHandler_);
+    }
     if (appMgrServiceInner_) {
         appMgrServiceInner_->OnStop();
     }
@@ -172,13 +277,13 @@ void AppMgrService::SetInnerService(const std::shared_ptr<AppMgrServiceInner> &i
     appMgrServiceInner_ = innerService;
 }
 
-int32_t AppMgrService::StartTask(const std::string &taskId, int32_t priority)
+int32_t AppMgrService::StartTask(const std::string &taskId)
 {
     if (!AAFwk::PermissionVerification::GetInstance()->IsSystemAppCall()) {
         TAG_LOGW(AAFwkTag::APPMGR, "caller is not system app, rejected");
         return AAFwk::ERR_NOT_SYSTEM_APP;
     }
-    return TaskManagerService::GetInstance().StartTask(taskId, priority);
+    return TaskManagerService::GetInstance().StartTask(taskId);
 }
 
 int32_t AppMgrService::FinishTask(const std::string &taskId)
@@ -188,6 +293,86 @@ int32_t AppMgrService::FinishTask(const std::string &taskId)
         return AAFwk::ERR_NOT_SYSTEM_APP;
     }
     return TaskManagerService::GetInstance().FinishTask(taskId);
+}
+
+int32_t AppMgrService::AttributeTaskForA2A(const std::string &taskId, uint32_t callerTokenId,
+    pid_t targetPid, int64_t &attributionId)
+{
+    if (!AAFwk::PermissionVerification::GetInstance()->CheckSpecificSystemAbilityAccessPermission(
+        FOUNDATION_PROCESS)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "non-foundation caller");
+        return ERR_PERMISSION_DENIED;
+    }
+    return TaskManagerService::GetInstance().AttributeTaskForA2A(taskId, callerTokenId, targetPid,
+        attributionId);
+}
+
+int32_t AppMgrService::UnregisterTaskForA2A(const std::string &taskId, int64_t attributionId)
+{
+    if (!AAFwk::PermissionVerification::GetInstance()->CheckSpecificSystemAbilityAccessPermission(
+        FOUNDATION_PROCESS)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "non-foundation caller");
+        return ERR_PERMISSION_DENIED;
+    }
+    return TaskManagerService::GetInstance().UnregisterManagedProcess(taskId, attributionId);
+}
+
+namespace {
+bool IsTaskIdSanitized(const std::string &taskId)
+{
+    if (taskId.size() < TASK_ID_MIN_LEN || taskId.size() > TASK_ID_MAX_LEN) {
+        return false;
+    }
+    return std::all_of(taskId.begin(), taskId.end(), [](char c) {
+        return c >= 0x20 && c != 0x7f;
+    });
+}
+
+bool IsTrustedAttributionCaller()
+{
+    // climgr stamps the creator uid itself; foundation (AMS) only relays it.
+    auto callingUid = IPCSkeleton::GetCallingUid();
+    return callingUid == AIMGR_SERVICE_UID || callingUid == FOUNDATION_UID;
+}
+} // namespace
+
+int32_t AppMgrService::RegisterManagedProcess(const std::string &taskId, int32_t pid, int32_t tool,
+    int32_t callerUid, int64_t &attributionId)
+{
+    attributionId = 0;
+    // The native climgr token never carries the system-app flag: gate on the uid alone.
+    if (!IsTrustedAttributionCaller()) {
+        TAG_LOGW(AAFwkTag::APPMGR, "caller is not climgr/foundation process, rejected, calling uid: %{public}d",
+            IPCSkeleton::GetCallingUid());
+        return AAFwk::ERR_NOT_SYSTEM_APP;
+    }
+    if (!IsTaskIdSanitized(taskId) || pid <= 0) {
+        TAG_LOGW(AAFwkTag::APPMGR, "invalid param, taskId size: %{public}zu, pid: %{public}d",
+            taskId.size(), pid);
+        return AAFwk::INVALID_PARAMETERS_ERR;
+    }
+    AttributionRecord attribution;
+    attribution.pid = pid;
+    attribution.tool = static_cast<AttributionTool>(tool);
+    return TaskManagerService::GetInstance().RegisterManagedProcessForCaller(taskId, attribution, callerUid,
+        attributionId);
+}
+
+int32_t AppMgrService::UnregisterManagedProcess(const std::string &taskId, int64_t attributionId,
+    int32_t callerUid)
+{
+    if (!IsTrustedAttributionCaller()) {
+        TAG_LOGW(AAFwkTag::APPMGR, "caller is not climgr/foundation process, rejected, calling uid: %{public}d",
+            IPCSkeleton::GetCallingUid());
+        return AAFwk::ERR_NOT_SYSTEM_APP;
+    }
+    if (!IsTaskIdSanitized(taskId) || attributionId <= 0) {
+        TAG_LOGW(AAFwkTag::APPMGR, "invalid param, taskId size: %{public}zu, "
+            "attributionId: %{public}" PRId64, taskId.size(), attributionId);
+        return AAFwk::INVALID_PARAMETERS_ERR;
+    }
+    return TaskManagerService::GetInstance().UnregisterManagedProcessForCaller(taskId, attributionId,
+        callerUid);
 }
 
 AppMgrServiceState AppMgrService::QueryServiceState()
@@ -206,6 +391,15 @@ ErrCode AppMgrService::Init()
         return ERR_INVALID_OPERATION;
     }
 
+    {
+        std::lock_guard<std::mutex> lock(launchServiceTaskMutex_);
+        launchServiceTaskHandler_ = AAFwk::TaskHandlerWrap::CreateConcurrentQueueHandler(
+            "app_mgr_launch_service_queue", DEFAULT_CONCURRENT_NUMBER, AAFwk::TaskQoS::USER_INTERACTIVE);
+        if (launchServiceTaskHandler_ == nullptr) {
+            return ERR_INVALID_OPERATION;
+        }
+        appMgrServiceInner_->SetLaunchServiceTaskHandler(launchServiceTaskHandler_);
+    }
     taskHandler_ = AAFwk::TaskHandlerWrap::CreateConcurrentQueueHandler("app_mgr_task_queue",
         DEFAULT_CONCURRENT_NUMBER);
     taskHandler_->SetPrintTaskLog(true);
@@ -213,6 +407,18 @@ ErrCode AppMgrService::Init()
     appMgrServiceInner_->SetTaskHandler(taskHandler_);
     appMgrServiceInner_->SetEventHandler(eventHandler_);
     DelayedSingleton<CacheProcessManager>::GetInstance()->SetAppMgr(appMgrServiceInner_);
+    TaskManagerService::GetInstance().SetPidValidator(
+        [appMgrServiceInner = appMgrServiceInner_](pid_t pid) {
+            return appMgrServiceInner->GetAppRunningRecordByPid(pid) != nullptr;
+        });
+    // Reconcile the judge with the caller foreground ability tokens when a pid starts
+    // being tracked. The query is per-pid, ability-level and returns the same token
+    // identity the ability observer reports; it bypasses the IPC-facing permission gates
+    // (the startTask caller is a system app without GET_RUNNING_INFO).
+    TaskPriorityJudge::GetInstance().SetForegroundSeeder(
+        [appMgrServiceInner = appMgrServiceInner_](pid_t pid, std::vector<uintptr_t> &tokens) {
+            appMgrServiceInner->GetForegroundAbilityTokensByPid(pid, tokens);
+        });
     std::function<void()> initAppMgrServiceInnerTask = [appMgrServiceInner = appMgrServiceInner_]() {
         appMgrServiceInner->Init();
     };
@@ -932,11 +1138,21 @@ int AppMgrService::StartUserTestProcess(const AAFwk::Want &want, const sptr<IRem
         TAG_LOGE(AAFwkTag::APPMGR, "not ready");
         return ERR_INVALID_OPERATION;
     }
-    if (!AAFwk::PermissionVerification::GetInstance()->IsShellCall() &&
-        !AAFwk::PermissionVerification::GetInstance()->IsAllowLocalDebugOtherApps(
-            want.GetBoolParam("ohos.param.debugFrom", false))) {
+    auto perm = AAFwk::PermissionVerification::GetInstance();
+    bool isShellCall = perm->IsShellCall();
+    bool isSACall = perm->IsSACall();
+    bool isAllowLocalDebug = perm->IsAllowLocalDebugOtherApps(
+        want.GetBoolParam("ohos.param.debugFrom", false));
+    if (!isShellCall && !isSACall && !isAllowLocalDebug) {
         TAG_LOGE(AAFwkTag::APPMGR, "StartUserTestProcess is not shell call");
         return ERR_INVALID_OPERATION;
+    }
+    if (!isShellCall && !isSACall && isAllowLocalDebug) {
+        int32_t callingUserId = IPCSkeleton::GetCallingUid() / BASE_USER_RANGE;
+        if (callingUserId > 1 && userId != callingUserId) {
+            TAG_LOGE(AAFwkTag::APPMGR, "cross-user StartUserTestProcess not allowed");
+            return ERR_INVALID_OPERATION;
+        }
     }
     std::function<void()> startUserTestProcessFunc = [appMgrServiceInner = appMgrServiceInner_,
         want, observer, bundleInfo, userId]() {
@@ -1045,12 +1261,44 @@ int AppMgrService::ShowHelp(const std::vector<std::u16string>& args, std::string
         .append("dump arkweb info, ARG must be one of (--all | --nweb | ...)\n")
         .append("--task                      ")
         .append("dump agent task manager active tasks\n")
-        .append("--task register <taskId> <pid> <insight|cli|a2a|ability>    ")
-        .append("test hook: attribute a process into the task\n")
-        .append("--task unregister <taskId> <pid>    ")
-        .append("test hook: remove a process from the task\n");
+        .append("--task psched               ")
+        .append("dump process schedule index, effective levels and judge state\n")
+        .append("--task id <taskId>          ")
+        .append("dump the active task with the exact id\n");
+    // On commercial builds the system is not debuggable, so the register/unregister
+    // test hooks are hidden from the help text there.
+    if (IsDebuggableBuild()) {
+        result.append("--task register <taskId> <pid> <insight|cli|a2a|ability>    ")
+            .append("test hook: attribute an entity into the task (debug builds only)\n")
+            .append("--task unregister <taskId> <attributionId>    ")
+            .append("test hook: remove an attribution from the task (debug builds only)\n");
+    }
 
     return ERR_OK;
+}
+
+// Handler of the --task register/unregister test hooks; only reachable on debug builds
+// (the caller in DumpTask gates on IsDebuggableBuild).
+int AppMgrService::DumpTaskHook(const std::string &subCmd, const std::vector<std::u16string>& args,
+    std::string& result)
+{
+    if (subCmd == "register") {
+        if (args.size() != SIZE_FIVE) {
+            result.append("usage: --task register <taskId> <pid> <insight|cli|a2a|ability>\n");
+            return DumpErrorCode::ERR_INVALID_NUM_ARGS_ERROR;
+        }
+        auto ret = TaskManagerService::GetInstance().DumpRegisterManagedProcess(
+            Str16ToStr8(args[INDEX_TWO]), Str16ToStr8(args[INDEX_THREE]),
+            Str16ToStr8(args[INDEX_FOUR]), result);
+        return ret == ERR_OK ? ERR_OK : DumpErrorCode::ERR_INTERNAL_ERROR;
+    }
+    if (args.size() != SIZE_FOUR) {
+        result.append("usage: --task unregister <taskId> <attributionId>\n");
+        return DumpErrorCode::ERR_INVALID_NUM_ARGS_ERROR;
+    }
+    auto ret = TaskManagerService::GetInstance().DumpUnregisterManagedProcess(
+        Str16ToStr8(args[INDEX_TWO]), Str16ToStr8(args[INDEX_THREE]), result);
+    return ret == ERR_OK ? ERR_OK : DumpErrorCode::ERR_INTERNAL_ERROR;
 }
 
 int AppMgrService::DumpTask(const std::vector<std::u16string>& args, std::string& result)
@@ -1065,24 +1313,31 @@ int AppMgrService::DumpTask(const std::vector<std::u16string>& args, std::string
     }
     if (args.size() > SIZE_ONE) {
         std::string subCmd = Str16ToStr8(args[INDEX_ONE]);
-        if (subCmd == "register") {
-            if (args.size() != SIZE_FIVE) {
-                result.append("usage: --task register <taskId> <pid> <insight|cli|a2a|ability>\n");
-                return DumpErrorCode::ERR_INVALID_NUM_ARGS_ERROR;
-            }
-            auto ret = TaskManagerService::GetInstance().DumpRegisterManagedProcess(
-                Str16ToStr8(args[INDEX_TWO]), Str16ToStr8(args[INDEX_THREE]),
-                Str16ToStr8(args[INDEX_FOUR]), result);
-            return ret == ERR_OK ? ERR_OK : DumpErrorCode::ERR_INTERNAL_ERROR;
+        // The register/unregister test hooks exist on debug builds only: commercial
+        // (user) builds bake const.secure=true and const.debuggable=false at build
+        // time and neither value can be flipped at runtime, so on them both
+        // subcommands fall through to the unknown-command error, as if the
+        // commands did not exist at all.
+        if (IsDebuggableBuild() && (subCmd == "register" || subCmd == "unregister")) {
+            return DumpTaskHook(subCmd, args, result);
         }
-        if (subCmd == "unregister") {
-            if (args.size() != SIZE_FOUR) {
-                result.append("usage: --task unregister <taskId> <pid>\n");
+        if (subCmd == "id") {
+            if (args.size() != SIZE_THREE) {
+                result.append("usage: --task id <taskId>\n");
                 return DumpErrorCode::ERR_INVALID_NUM_ARGS_ERROR;
             }
-            auto ret = TaskManagerService::GetInstance().DumpUnregisterManagedProcess(
-                Str16ToStr8(args[INDEX_TWO]), Str16ToStr8(args[INDEX_THREE]), result);
-            return ret == ERR_OK ? ERR_OK : DumpErrorCode::ERR_INTERNAL_ERROR;
+            result.append(TaskManagerService::GetInstance().DumpActiveTasks(
+                Str16ToStr8(args[INDEX_TWO])));
+            return ERR_OK;
+        }
+        if (subCmd == "psched") {
+            if (args.size() != SIZE_TWO) {
+                result.append("usage: --task psched\n");
+                return DumpErrorCode::ERR_INVALID_NUM_ARGS_ERROR;
+            }
+            result.append(ProcessSchedule::GetInstance().DumpSchedule());
+            result.append(TaskPriorityJudge::GetInstance().DumpJudgeState());
+            return ERR_OK;
         }
         result.append("error: unknown task subcommand.\n");
         return DumpErrorCode::ERR_INVALID_CMD_ERROR;
@@ -1768,6 +2023,12 @@ void AppMgrService::OnAddSystemAbility(int32_t systemAbilityId, const std::strin
         TAG_LOGE(AAFwkTag::APPMGR, "not ready");
         return;
     }
+    if (systemAbilityId == SUBSYS_USERIAM_SYS_ABILITY_USERAUTH) {
+        if (ScheduleLaunchServicesAfterIAMReady() != ERR_OK) {
+            TAG_LOGE(AAFwkTag::APPMGR, "failed to schedule launch services after IAM ready");
+        }
+        return;
+    }
     if (systemAbilityId == URI_PERMISSION_MGR_SERVICE_ID) {
         AAFwk::UriPermissionManagerClient::GetInstance().SetUriPermServiceStarted();
     }
@@ -1802,13 +2063,13 @@ void AppMgrService::OnRemoveSystemAbility(int32_t systemAbilityId, const std::st
 #endif
 }
 
-int32_t AppMgrService::ChangeAppGcState(pid_t pid, int32_t state, uint64_t tid)
+int32_t AppMgrService::ChangeAppGcState(pid_t pid, int32_t state, uint64_t tid, bool ipcPrioTrans)
 {
     TAG_LOGD(AAFwkTag::APPMGR, "called");
     if (!appMgrServiceInner_) {
         return ERR_INVALID_VALUE;
     }
-    return appMgrServiceInner_->ChangeAppGcState(pid, state, tid);
+    return appMgrServiceInner_->ChangeAppGcState(pid, state, tid, ipcPrioTrans);
 }
 
 int32_t AppMgrService::NotifyPageShow(const sptr<IRemoteObject> &token, const PageStateData &pageStateData)
@@ -1875,6 +2136,46 @@ int32_t AppMgrService::UnregisterAppForegroundStateObserver(const sptr<IAppForeg
         return ERR_INVALID_OPERATION;
     }
     return appMgrServiceInner_->UnregisterAppForegroundStateObserver(observer);
+}
+
+int32_t AppMgrService::RegisterProcessLifecycleObserver(const sptr<IProcessLifecycleObserver> &observer)
+{
+    TAG_LOGD(AAFwkTag::APPMGR, "called");
+    if (!IsReady()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "not ready");
+        return ERR_INVALID_OPERATION;
+    }
+    return appMgrServiceInner_->RegisterProcessLifecycleObserver(observer);
+}
+
+int32_t AppMgrService::UnregisterProcessLifecycleObserver(const sptr<IProcessLifecycleObserver> &observer)
+{
+    TAG_LOGD(AAFwkTag::APPMGR, "called");
+    if (!IsReady()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "not ready");
+        return ERR_INVALID_OPERATION;
+    }
+    return appMgrServiceInner_->UnregisterProcessLifecycleObserver(observer);
+}
+
+int32_t AppMgrService::RegisterFocusedApplicationObserver(const sptr<IFocusedApplicationObserver> &observer)
+{
+    TAG_LOGD(AAFwkTag::APPMGR, "called");
+    if (!IsReady()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "not ready");
+        return ERR_INVALID_OPERATION;
+    }
+    return appMgrServiceInner_->RegisterFocusedApplicationObserver(observer);
+}
+ 
+int32_t AppMgrService::UnregisterFocusedApplicationObserver(const sptr<IFocusedApplicationObserver> &observer)
+{
+    TAG_LOGD(AAFwkTag::APPMGR, "called");
+    if (!IsReady()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "not ready");
+        return ERR_INVALID_OPERATION;
+    }
+    return appMgrServiceInner_->UnregisterFocusedApplicationObserver(observer);
 }
 
 int32_t AppMgrService::IsApplicationRunning(const std::string &bundleName, bool &isRunning)
@@ -1995,6 +2296,15 @@ bool AppMgrService::IsFinalAppProcess()
     return appMgrServiceInner_->IsFinalAppProcessByBundleName("");
 }
 
+bool AppMgrService::IsHyperSnapInitializing()
+{
+    if (!IsReady()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "not ready");
+        return false;
+    }
+    return appMgrServiceInner_->IsHyperSnapInitializing();
+}
+
 int32_t AppMgrService::RegisterRenderStateObserver(const sptr<IRenderStateObserver> &observer)
 {
     if (!IsReady()) {
@@ -2021,6 +2331,34 @@ int32_t AppMgrService::UnregisterRenderStateObserver(const sptr<IRenderStateObse
         return ERR_PERMISSION_DENIED;
     }
     return appMgrServiceInner_->UnregisterRenderStateObserver(observer);
+}
+
+int32_t AppMgrService::RegisterChildProcessStateObserver(const sptr<IChildProcessStateObserver> &observer)
+{
+    if (!IsReady()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "not ready");
+        return ERR_INVALID_OPERATION;
+    }
+    if (AAFwk::PermissionVerification::GetInstance()->VerifyAppStateObserverPermission() == ERR_PERMISSION_DENIED) {
+        TAG_LOGE(AAFwkTag::APPMGR, "verification failed");
+        return ERR_PERMISSION_DENIED;
+    }
+    return DelayedSingleton<ChildProcessStateObserverManager>::GetInstance()->RegisterChildProcessStateObserver(
+        observer);
+}
+
+int32_t AppMgrService::UnregisterChildProcessStateObserver(const sptr<IChildProcessStateObserver> &observer)
+{
+    if (!IsReady()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "not ready");
+        return ERR_INVALID_OPERATION;
+    }
+    if (AAFwk::PermissionVerification::GetInstance()->VerifyAppStateObserverPermission() == ERR_PERMISSION_DENIED) {
+        TAG_LOGE(AAFwkTag::APPMGR, "verification failed");
+        return ERR_PERMISSION_DENIED;
+    }
+    return DelayedSingleton<ChildProcessStateObserverManager>::GetInstance()->UnregisterChildProcessStateObserver(
+        observer);
 }
 
 int32_t AppMgrService::UpdateRenderState(pid_t renderPid, int32_t state)
@@ -2538,6 +2876,16 @@ int32_t AppMgrService::GetAllAbilityInfos(const int32_t pid, std::vector<AppExec
     return appMgrServiceInner_->GetAllAbilityInfos(pid, infos);
 }
 
+int32_t AppMgrService::NotifyChildProcessState(int32_t pid, int32_t state)
+{
+    HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    if (!IsReady()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Service not ready");
+        return AAFwk::ERR_APP_MGR_SERVICE_NOT_READY;
+    }
+    return appMgrServiceInner_->NotifyChildProcessState(pid, state);
+}
+
 int32_t AppMgrService::EnableDelayedProcessExit(bool enabled)
 {
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
@@ -2561,6 +2909,274 @@ void AppMgrService::CancelDelayedExitTask(int32_t pid)
         return;
     }
     appMgrServiceInner_->CancelDelayedExitTask(pid);
+}
+
+int32_t AppMgrService::RunLaunchServiceTask(
+    const std::function<int32_t(const std::shared_ptr<AppMgrServiceInner> &)> &task)
+{
+    std::shared_ptr<AAFwk::TaskHandlerWrap> handler;
+    {
+        std::lock_guard<std::mutex> lock(launchServiceTaskMutex_);
+        handler = launchServiceTaskHandler_;
+    }
+    auto inner = appMgrServiceInner_;
+    if (handler == nullptr || inner == nullptr) {
+        return AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
+    }
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(LAUNCH_SERVICE_TASK_TIMEOUT_MS);
+    auto promise = std::make_shared<std::promise<int32_t>>();
+    auto future = promise->get_future();
+    auto handle = handler->SubmitTask([inner, task, promise, deadline]() {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            promise->set_value(AAFwk::ERR_LAUNCH_SERVICE_TIMEOUT);
+            return;
+        }
+        promise->set_value(task(inner));
+    });
+    if (!handle) {
+        return AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
+    }
+    if (future.wait_until(deadline) != std::future_status::ready) {
+        handle.Cancel();
+        TAG_LOGW(AAFwkTag::APPMGR, "launch service task timeout");
+        return AAFwk::ERR_LAUNCH_SERVICE_TIMEOUT;
+    }
+    return future.get();
+}
+
+int32_t AppMgrService::RegisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor)
+{
+    if (!IsDaemonDeviceSupported()) {
+        return AAFwk::ERR_CAPABILITY_NOT_SUPPORT;
+    }
+    if (!IsReady() || appMgrServiceInner_ == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Service not ready");
+        return AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
+    }
+    if (!VerifyRegisterDaemonPermission()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "register daemon permission denied");
+        return AAFwk::CHECK_PERMISSION_FAILED;
+    }
+    const int32_t callerUid = IPCSkeleton::GetCallingUid();
+    return RunLaunchServiceTask(
+        [descriptor, callerUid](const auto &inner) { return inner->RegisterDaemon(descriptor, callerUid); });
+}
+
+int32_t AppMgrService::UnregisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor)
+{
+    if (!IsDaemonDeviceSupported()) {
+        return AAFwk::ERR_CAPABILITY_NOT_SUPPORT;
+    }
+    if (!IsReady() || appMgrServiceInner_ == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Service not ready");
+        return AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
+    }
+    if (!VerifyRegisterDaemonPermission()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "unregister daemon permission denied");
+        return AAFwk::CHECK_PERMISSION_FAILED;
+    }
+    const int32_t callerUid = IPCSkeleton::GetCallingUid();
+    return RunLaunchServiceTask(
+        [descriptor, callerUid](const auto &inner) { return inner->UnregisterDaemon(descriptor, callerUid); });
+}
+
+int32_t AppMgrService::StartDaemon(const AAFwk::LaunchServiceDescriptor &descriptor)
+{
+    if (!IsDaemonDeviceSupported()) {
+        return AAFwk::ERR_CAPABILITY_NOT_SUPPORT;
+    }
+    if (!IsReady() || appMgrServiceInner_ == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Service not ready");
+        return AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
+    }
+    auto permissionVerification = AAFwk::PermissionVerification::GetInstance();
+    if (permissionVerification == nullptr ||
+        !permissionVerification->VerifyCallingPermission(AAFwk::PermissionConstants::PERMISSION_USE_DAEMON_SERVICE)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "start daemon permission denied");
+        return AAFwk::CHECK_PERMISSION_FAILED;
+    }
+    const int32_t callerUid = IPCSkeleton::GetCallingUid();
+    return RunLaunchServiceTask(
+        [descriptor, callerUid](const auto &inner) { return inner->StartDaemon(descriptor, callerUid); });
+}
+
+int32_t AppMgrService::StopDaemon(const AAFwk::LaunchServiceDescriptor &descriptor)
+{
+    if (!IsDaemonDeviceSupported()) {
+        return AAFwk::ERR_CAPABILITY_NOT_SUPPORT;
+    }
+    if (!IsReady() || appMgrServiceInner_ == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Service not ready");
+        return AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
+    }
+    auto permissionVerification = AAFwk::PermissionVerification::GetInstance();
+    if (permissionVerification == nullptr ||
+        !permissionVerification->VerifyCallingPermission(AAFwk::PermissionConstants::PERMISSION_USE_DAEMON_SERVICE)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "stop daemon permission denied");
+        return AAFwk::CHECK_PERMISSION_FAILED;
+    }
+    const int32_t callerUid = IPCSkeleton::GetCallingUid();
+    return RunLaunchServiceTask(
+        [descriptor, callerUid](const auto &inner) { return inner->StopDaemon(descriptor, callerUid); });
+}
+
+int32_t AppMgrService::GetLaunchServiceInformation(
+    const AbilityRuntime::LaunchServiceDescriptor &descriptor, AbilityRuntime::LaunchServiceInformation &information)
+{
+    if (!IsDaemonDeviceSupported()) {
+        return AAFwk::ERR_CAPABILITY_NOT_SUPPORT;
+    }
+    auto permissionVerification = AAFwk::PermissionVerification::GetInstance();
+    if (permissionVerification == nullptr ||
+        !permissionVerification->VerifyCallingPermission(AAFwk::PermissionConstants::PERMISSION_USE_DAEMON_SERVICE)) {
+        return AAFwk::CHECK_PERMISSION_FAILED;
+    }
+
+    if (!descriptor.IsValid()) {
+        return ERR_INVALID_VALUE;
+    }
+    AbilityRuntime::LaunchServiceDescriptor targetDescriptor = descriptor;
+    const int32_t callerUid = IPCSkeleton::GetCallingUid();
+    auto result = std::make_shared<AbilityRuntime::LaunchServiceInformation>();
+    auto ret = RunLaunchServiceTask([targetDescriptor, callerUid, result](const auto &inner) {
+        return inner->GetLaunchServiceInformation(targetDescriptor, *result, callerUid);
+    });
+    if (ret == ERR_OK) {
+        information = std::move(*result);
+    }
+    return ret;
+}
+
+int32_t AppMgrService::GetAllRegisteredInformation(
+    int32_t userId, std::vector<AbilityRuntime::LaunchServiceInformation> &informations)
+{
+    if (!IsDaemonDeviceSupported()) {
+        return AAFwk::ERR_CAPABILITY_NOT_SUPPORT;
+    }
+    auto permissionVerification = AAFwk::PermissionVerification::GetInstance();
+    if (permissionVerification == nullptr || !permissionVerification->JudgeCallerIsAllowedToUseSystemAPI()) {
+        return AAFwk::ERR_NOT_SYSTEM_APP;
+    }
+    if (!permissionVerification->VerifyCallingPermission(
+        AAFwk::PermissionConstants::PERMISSION_MANAGE_DAEMON_SERVICE)) {
+        return AAFwk::CHECK_PERMISSION_FAILED;
+    }
+
+    if (userId < 0 && userId != Constants::ALL_USERID) {
+        return ERR_INVALID_VALUE;
+    }
+    const int32_t callerUserId = IPCSkeleton::GetCallingUid() / BASE_USER_RANGE;
+    auto result = std::make_shared<std::vector<AbilityRuntime::LaunchServiceInformation>>();
+    auto ret = RunLaunchServiceTask([userId, callerUserId, result](const auto &inner) {
+        return inner->GetAllRegisteredInformation(*result, userId, callerUserId);
+    });
+    if (ret == ERR_OK) {
+        informations = std::move(*result);
+    }
+    return ret;
+}
+
+int32_t AppMgrService::SetLaunchServicesEnabled(const std::string &bundleName, int32_t userId, int32_t appIndex,
+    const std::vector<uint8_t> &token, bool enable,
+    const sptr<AbilityRuntime::ILaunchServiceOperationCallback> &callback)
+{
+    if (!IsDaemonDeviceSupported()) {
+        return AAFwk::ERR_CAPABILITY_NOT_SUPPORT;
+    }
+    auto permissionVerification = AAFwk::PermissionVerification::GetInstance();
+    if (permissionVerification == nullptr || !permissionVerification->JudgeCallerIsAllowedToUseSystemAPI()) {
+        return AAFwk::ERR_NOT_SYSTEM_APP;
+    }
+    if (!permissionVerification->VerifyCallingPermission(
+        AAFwk::PermissionConstants::PERMISSION_MANAGE_DAEMON_SERVICE)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "set launch services enable permission denied");
+        return AAFwk::CHECK_PERMISSION_FAILED;
+    }
+    if (callback == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "callback must not be null");
+        return ERR_INVALID_VALUE;
+    }
+    if (!CheckLaunchServicesEnabledIdentity(bundleName, userId, appIndex)) {
+        return ERR_INVALID_VALUE;
+    }
+
+    const int32_t callerUid = IPCSkeleton::GetCallingUid();
+    auto inner = appMgrServiceInner_;
+    if (inner == nullptr) {
+        return AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
+    }
+    std::shared_ptr<AAFwk::TaskHandlerWrap> handler;
+    {
+        std::lock_guard<std::mutex> lock(launchServiceTaskMutex_);
+        handler = launchServiceTaskHandler_;
+    }
+    if (handler == nullptr) {
+        return AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
+    }
+    auto handle = handler->SubmitTask([inner, bundleName, userId, appIndex, token, enable, callerUid, callback]() {
+        inner->SetLaunchServicesEnabled(bundleName, userId, appIndex, token, enable, callerUid,
+            [callback](int32_t result) { callback->OnResult(result); });
+    });
+    return handle ? ERR_OK : AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
+}
+
+int32_t AppMgrService::ScheduleLaunchServicesAfterIAMReady()
+{
+    if (!IsReady()) {
+        return AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
+    }
+    std::shared_ptr<AAFwk::TaskHandlerWrap> launchHandler;
+    {
+        std::lock_guard<std::mutex> lock(launchServiceTaskMutex_);
+        launchHandler = launchServiceTaskHandler_;
+    }
+    if (launchHandler == nullptr) {
+        return AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
+    }
+    auto task = [inner = appMgrServiceInner_]() { inner->StartLaunchServicesAfterBoot(); };
+    auto handle = launchHandler->SubmitTask(task,
+        AAFwk::TaskAttribute{
+            .taskName_ = TASK_START_LAUNCH_SERVICES_AFTER_IAM, .taskQos_ = AAFwk::TaskQoS::USER_INTERACTIVE});
+    if (!handle) {
+        TAG_LOGE(AAFwkTag::APPMGR, "submit boot launch service task failed");
+    }
+    return handle ? ERR_OK : AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
+}
+
+int32_t AppMgrService::RegisterLaunchServiceObserver(const sptr<AbilityRuntime::ILaunchServiceObserver> &observer)
+{
+    if (!IsDaemonDeviceSupported()) {
+        return AAFwk::ERR_CAPABILITY_NOT_SUPPORT;
+    }
+    auto permissionVerification = AAFwk::PermissionVerification::GetInstance();
+    if (permissionVerification == nullptr || !permissionVerification->JudgeCallerIsAllowedToUseSystemAPI()) {
+        return AAFwk::ERR_NOT_SYSTEM_APP;
+    }
+    if (!permissionVerification->VerifyCallingPermission(
+        AAFwk::PermissionConstants::PERMISSION_MANAGE_DAEMON_SERVICE)) {
+        return AAFwk::CHECK_PERMISSION_FAILED;
+    }
+
+    const int32_t callerUid = IPCSkeleton::GetCallingUid();
+    return RunLaunchServiceTask(
+        [observer, callerUid](const auto &inner) { return inner->RegisterLaunchServiceObserver(observer, callerUid); });
+}
+
+int32_t AppMgrService::UnregisterLaunchServiceObserver(const sptr<AbilityRuntime::ILaunchServiceObserver> &observer)
+{
+    if (!IsDaemonDeviceSupported()) {
+        return AAFwk::ERR_CAPABILITY_NOT_SUPPORT;
+    }
+    auto permissionVerification = AAFwk::PermissionVerification::GetInstance();
+    if (permissionVerification == nullptr || !permissionVerification->JudgeCallerIsAllowedToUseSystemAPI()) {
+        return AAFwk::ERR_NOT_SYSTEM_APP;
+    }
+    if (!permissionVerification->VerifyCallingPermission(
+        AAFwk::PermissionConstants::PERMISSION_MANAGE_DAEMON_SERVICE)) {
+        return AAFwk::CHECK_PERMISSION_FAILED;
+    }
+    return RunLaunchServiceTask(
+        [observer](const auto &inner) { return inner->UnregisterLaunchServiceObserver(observer); });
 }
 }  // namespace AppExecFwk
 }  // namespace OHOS

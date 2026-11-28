@@ -20,6 +20,7 @@
 #include <limits>
 #include <map>
 #include <set>
+#include <thread>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -212,6 +213,7 @@ void AgentManagerServiceTest::SetUp(void)
     AgentManagerService::GetInstance()->OnStop();
     MyFlag::retVerifyCallingPermission = true;
     MyFlag::retVerifyConnectAgentPermission = true;
+    MyFlag::retVerifyConnectAgentFromBackgroundPermission = false;
     MyFlag::retVerifyGetAgentCardPermission = true;
     MyFlag::retJudgeCallerIsAllowedToUseSystemAPI = true;
     MyFlag::retVerifyModifyAgentCardPermission = true;
@@ -468,10 +470,12 @@ HWTEST_F(AgentManagerServiceTest, OnAddSystemAbility_005, TestSize.Level1)
 {
     AgentManagerService::GetInstance()->OnAddSystemAbility(BUNDLE_MGR_SERVICE_SYS_ABILITY_ID, "123");
     AgentManagerService::GetInstance()->OnAddSystemAbility(SUBSYS_ACCOUNT_SYS_ABILITY_ID_BEGIN, "123");
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
     EXPECT_EQ(MyFlag::backfillPreInstallCardsCallCount, 1);
     // Repeated ready signals must not re-trigger.
     AgentManagerService::GetInstance()->OnAddSystemAbility(BUNDLE_MGR_SERVICE_SYS_ABILITY_ID, "123");
     AgentManagerService::GetInstance()->OnAddSystemAbility(SUBSYS_ACCOUNT_SYS_ABILITY_ID_BEGIN, "123");
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
     EXPECT_EQ(MyFlag::backfillPreInstallCardsCallCount, 1);
 }
 
@@ -1103,6 +1107,31 @@ HWTEST_F(AgentManagerServiceTest, ConnectAgentExtensionAbility_002, TestSize.Lev
     EXPECT_EQ(AgentManagerService::GetInstance()->ConnectAgentExtensionAbility(want, connection),
         AAFwk::NOT_TOP_ABILITY);
     MyFlag::processState = AppExecFwk::AppProcessState::APP_STATE_FOREGROUND;
+}
+
+/**
+* @tc.name  : ConnectAgentExtensionAbility_036
+* @tc.number: ConnectAgentExtensionAbility_036
+* @tc.desc  : Test ConnectAgentExtensionAbility allows background caller with CONNECT_AGENT_FROM_BACKGROUND permission
+*/
+HWTEST_F(AgentManagerServiceTest, ConnectAgentExtensionAbility_036, TestSize.Level1)
+{
+    MyFlag::retVerifyCallingPermission = true;
+    MyFlag::retQueryExtensionAbilityInfos = true;
+    MyFlag::retGetProcessRunningInfoByPid = ERR_OK;
+    MyFlag::processState = AppExecFwk::AppProcessState::APP_STATE_BACKGROUND;
+    MyFlag::retVerifyConnectAgentFromBackgroundPermission = true;
+    MyFlag::retGetAgentCardByAgentId = ERR_OK;
+    MyFlag::agentCardAgentId = "testAgent";
+    MyFlag::retConnectAbilityWithExtensionType = ERR_OK;
+    AAFwk::Want want;
+    want.SetParam(AGENTID_KEY, std::string("testAgent"));
+    want.SetBundle("test.bundle");
+    want.SetElementName("test.bundle", "TestAbility");
+    sptr<MockAbilityConnection> connection = new MockAbilityConnection();
+    EXPECT_EQ(AgentManagerService::GetInstance()->ConnectAgentExtensionAbility(want, connection), ERR_OK);
+    MyFlag::processState = AppExecFwk::AppProcessState::APP_STATE_FOREGROUND;
+    MyFlag::retVerifyConnectAgentFromBackgroundPermission = false;
 }
 
 /**
@@ -5648,6 +5677,59 @@ HWTEST_F(AgentManagerServiceTest, DisconnectForCli_Spoof_ReturnsPermissionDenied
     EXPECT_EQ(AgentManagerService::GetInstance()->DisconnectAgentExtensionAbilityForCli(
         connection, std::string("callerIdentity")), ERR_PERMISSION_DENIED);
     EXPECT_EQ(MyFlag::disconnectAbilityCallCount, 0);
+}
+
+/**
+* @tc.name  : VerifyAgentDisconnectRequests_ShouldRejectWhenPermissionCheckFails
+* @tc.number: VerifyAgentDisconnectRequests_008
+* @tc.desc  : Test VerifyAgentDisconnectRequests returns CHECK_PERMISSION_FAILED when
+*             CheckSpecificSystemAbilityAccessPermission fails.
+*/
+HWTEST_F(AgentManagerServiceTest, VerifyAgentDisconnectRequests_008, TestSize.Level1)
+{
+    auto service = AgentManagerService::GetInstance();
+    MyFlag::retCheckSpecificSystemAbilityAccessPermission = false;
+    auto connection = sptr<MockAbilityConnection>::MakeSptr();
+    AAFwk::Want want;
+    SetAgentVerificationNonceParam(want, 1000000001);
+    std::string callerIdentity;
+    EXPECT_EQ(service->VerifyAgentDisconnectRequests({ want }, connection, callerIdentity),
+        AAFwk::CHECK_PERMISSION_FAILED);
+    EXPECT_TRUE(callerIdentity.empty());
+    MyFlag::retCheckSpecificSystemAbilityAccessPermission = true;
+}
+
+/**
+* @tc.name  : VerifyAgentDisconnectRequests_ShouldRejectNullConnection
+* @tc.number: VerifyAgentDisconnectRequests_009
+* @tc.desc  : Test VerifyAgentDisconnectRequests returns ERR_INVALID_VALUE when connection is nullptr.
+*/
+HWTEST_F(AgentManagerServiceTest, VerifyAgentDisconnectRequests_009, TestSize.Level1)
+{
+    auto service = AgentManagerService::GetInstance();
+    AAFwk::Want want;
+    SetAgentVerificationNonceParam(want, 1000000001);
+    sptr<AAFwk::IAbilityConnection> nullConnection = nullptr;
+    std::string callerIdentity;
+    EXPECT_EQ(service->VerifyAgentDisconnectRequests({ want }, nullConnection, callerIdentity),
+        ERR_INVALID_VALUE);
+    EXPECT_TRUE(callerIdentity.empty());
+}
+
+/**
+* @tc.name  : VerifyAgentDisconnectRequests_ShouldRejectEmptyWants
+* @tc.number: VerifyAgentDisconnectRequests_010
+* @tc.desc  : Test VerifyAgentDisconnectRequests returns ERR_INVALID_VALUE when wants vector is empty.
+*/
+HWTEST_F(AgentManagerServiceTest, VerifyAgentDisconnectRequests_010, TestSize.Level1)
+{
+    auto service = AgentManagerService::GetInstance();
+    auto connection = sptr<MockAbilityConnection>::MakeSptr();
+    std::vector<AAFwk::Want> emptyWants;
+    std::string callerIdentity;
+    EXPECT_EQ(service->VerifyAgentDisconnectRequests(emptyWants, connection, callerIdentity),
+        ERR_INVALID_VALUE);
+    EXPECT_TRUE(callerIdentity.empty());
 }
 
 /**

@@ -48,7 +48,7 @@ void AmsMgrStub::CreateMemberFuncMap() {}
 int AmsMgrStub::OnRemoteRequest(uint32_t code, MessageParcel &data, MessageParcel &reply, MessageOption &option)
 {
     if (code != static_cast<uint32_t>(IAmsMgr::Message::Get_BUNDLE_NAME_BY_PID)) {
-        TAG_LOGI(AAFwkTag::APPMGR, "OnReceived, code: %{public}u, flags: %{public}d", code,
+        TAG_LOGI(AAFwkTag::APPMGR, "Recv,code:%{public}u,flags:%{public}d", code,
             option.GetFlags());
     }
     std::u16string descriptor = AmsMgrStub::GetDescriptor();
@@ -97,10 +97,18 @@ int32_t AmsMgrStub::OnRemoteRequestInnerFirst(uint32_t code, MessageParcel &data
             return HandleUpdateExtensionState(data, reply);
         case static_cast<uint32_t>(IAmsMgr::Message::REGISTER_APP_STATE_CALLBACK):
             return HandleRegisterAppStateCallback(data, reply);
+        case static_cast<uint32_t>(IAmsMgr::Message::REGISTER_TASK_STATE_CALLBACK):
+            return HandleRegisterTaskStateCallback(data, reply);
         case static_cast<uint32_t>(IAmsMgr::Message::KILL_PEOCESS_BY_ABILITY_TOKEN):
             return HandleKillProcessByAbilityToken(data, reply);
         case static_cast<uint32_t>(IAmsMgr::Message::SET_GAME_SA_PRELAUNCH):
             return HandleSetGameSAPrelaunch(data, reply);
+        case static_cast<uint32_t>(IAmsMgr::Message::NOTIFY_GAME_PRELAUNCH_FOREGROUND):
+            return HandleNotifyGamePrelaunchForeground(data, reply);
+        case static_cast<uint32_t>(IAmsMgr::Message::ATTRIBUTE_PROCESS_FOR_ABILITY):
+            return HandleAttributeProcessForAbility(data, reply);
+        case static_cast<uint32_t>(IAmsMgr::Message::UNREGISTER_TASK_ATTRIBUTION):
+            return HandleUnregisterTaskAttribution(data, reply);
         case static_cast<uint32_t>(IAmsMgr::Message::KILL_PROCESSES_BY_USERID):
             return HandleKillProcessesByUserId(data, reply);
         case static_cast<uint32_t>(IAmsMgr::Message::KILL_PROCESS_WITH_ACCOUNT):
@@ -163,6 +171,8 @@ int32_t AmsMgrStub::OnRemoteRequestInnerSecond(uint32_t code, MessageParcel &dat
             return HandleGetWaitingDebugApp(data, reply);
         case static_cast<uint32_t>(IAmsMgr::Message::IS_WAITING_DEBUG_APP):
             return HandleIsWaitingDebugApp(data, reply);
+        case static_cast<uint32_t>(IAmsMgr::Message::KILL_PROCESS_WITH_ACCOUNT_SAFELY):
+            return HandleKillProcessWithAccountSafely(data, reply);
     }
     return AAFwk::ERR_CODE_NOT_EXIST;
 }
@@ -181,6 +191,8 @@ int32_t AmsMgrStub::OnRemoteRequestInnerThird(uint32_t code, MessageParcel &data
             return HandleClearProcessByToken(data, reply);
         case static_cast<uint32_t>(IAmsMgr::Message::KILL_PROCESSES_BY_PIDS):
             return HandleKillProcessesByPids(data, reply);
+        case static_cast<uint32_t>(IAmsMgr::Message::CHECK_PROCESS_AVAILABLE):
+            return HandleCheckProcessAvailable(data, reply);
         case static_cast<uint32_t>(IAmsMgr::Message::ATTACH_PID_TO_PARENT):
             return HandleAttachPidToParent(data, reply);
         case static_cast<uint32_t>(IAmsMgr::Message::IS_MEMORY_SIZE_SUFFICIENT):
@@ -328,12 +340,55 @@ ErrCode AmsMgrStub::HandleRegisterAppStateCallback(MessageParcel &data, MessageP
     return NO_ERROR;
 }
 
+ErrCode AmsMgrStub::HandleRegisterTaskStateCallback(MessageParcel &data, MessageParcel &reply)
+{
+    HITRACE_METER(HITRACE_TAG_APP);
+    sptr<ITaskStateCallback> callback = nullptr;
+    if (data.ReadBool()) {
+        sptr<IRemoteObject> obj = data.ReadRemoteObject();
+        callback = iface_cast<ITaskStateCallback>(obj);
+    }
+    RegisterTaskStateCallback(callback);
+    return NO_ERROR;
+}
+
 ErrCode AmsMgrStub::HandleKillProcessByAbilityToken(MessageParcel &data, MessageParcel &reply)
 {
     HITRACE_METER(HITRACE_TAG_APP);
     sptr<IRemoteObject> token = data.ReadRemoteObject();
 
     KillProcessByAbilityToken(token);
+    return NO_ERROR;
+}
+
+ErrCode AmsMgrStub::HandleAttributeProcessForAbility(MessageParcel &data, MessageParcel &reply)
+{
+    HITRACE_METER(HITRACE_TAG_APP);
+    std::string taskId = data.ReadString();
+    int32_t callerUid = data.ReadInt32();
+    int32_t callerPid = data.ReadInt32();
+    int32_t targetPid = data.ReadInt32();
+
+    int64_t attributionId = 0;
+    ErrCode result = AttributeProcessForAbility(taskId, callerUid, callerPid, targetPid, attributionId);
+    if (!reply.WriteInt32(result) || !reply.WriteInt64(attributionId)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Failed to write result");
+        return ERR_INVALID_VALUE;
+    }
+    return NO_ERROR;
+}
+
+ErrCode AmsMgrStub::HandleUnregisterTaskAttribution(MessageParcel &data, MessageParcel &reply)
+{
+    HITRACE_METER(HITRACE_TAG_APP);
+    std::string taskId = data.ReadString();
+    int64_t attributionId = data.ReadInt64();
+
+    ErrCode result = UnregisterTaskAttribution(taskId, attributionId);
+    if (!reply.WriteInt32(result)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Failed to write result");
+        return ERR_INVALID_VALUE;
+    }
     return NO_ERROR;
 }
 
@@ -348,6 +403,14 @@ ErrCode AmsMgrStub::HandleSetGameSAPrelaunch(MessageParcel &data, MessageParcel 
         TAG_LOGE(AAFwkTag::APPMGR, "Failed to write result");
         return ERR_INVALID_VALUE;
     }
+    return NO_ERROR;
+}
+
+ErrCode AmsMgrStub::HandleNotifyGamePrelaunchForeground(MessageParcel &data, MessageParcel &reply)
+{
+    HITRACE_METER(HITRACE_TAG_APP);
+    sptr<IRemoteObject> token = data.ReadRemoteObject();
+    NotifyGamePrelaunchForeground(token);
     return NO_ERROR;
 }
 
@@ -385,6 +448,18 @@ ErrCode AmsMgrStub::HandleKillProcessesByPids(MessageParcel &data, MessageParcel
     return NO_ERROR;
 }
 
+ErrCode AmsMgrStub::HandleCheckProcessAvailable(MessageParcel &data, MessageParcel &reply)
+{
+    HITRACE_METER(HITRACE_TAG_APP);
+    int32_t pid = data.ReadInt32();
+    bool isAvailable = CheckProcessAvailable(pid);
+    if (!reply.WriteBool(isAvailable)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Write result failed");
+        return ERR_INVALID_VALUE;
+    }
+    return NO_ERROR;
+}
+
 ErrCode AmsMgrStub::HandleAttachPidToParent(MessageParcel &data, MessageParcel &reply)
 {
     HITRACE_METER(HITRACE_TAG_APP);
@@ -413,6 +488,29 @@ ErrCode AmsMgrStub::HandleKillProcessWithAccount(MessageParcel &data, MessagePar
     reply.WriteInt32(result);
 
     TAG_LOGI(AAFwkTag::APPMGR, "end");
+
+    return NO_ERROR;
+}
+
+ErrCode AmsMgrStub::HandleKillProcessWithAccountSafely(MessageParcel &data, MessageParcel &reply)
+{
+    TAG_LOGD(AAFwkTag::APPMGR, "enter");
+
+    HITRACE_METER(HITRACE_TAG_APP);
+
+    std::string bundleName = data.ReadString();
+    int accountId = data.ReadInt32();
+    bool clearPageStack = data.ReadBool();
+    auto appIndex = data.ReadInt32();
+
+    TAG_LOGD(AAFwkTag::APPMGR,
+        "bundleName = %{public}s, accountId = %{public}d, clearPageStack = %{public}d",
+        bundleName.c_str(), accountId, clearPageStack);
+
+    int32_t result = KillProcessWithAccountSafely(bundleName, accountId, clearPageStack, appIndex);
+    reply.WriteInt32(result);
+
+    TAG_LOGD(AAFwkTag::APPMGR, "end");
 
     return NO_ERROR;
 }

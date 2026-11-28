@@ -26,9 +26,11 @@
 #include "extension_ability_info.h"
 #include "global_constant.h"
 #include "hilog_tag_wrapper.h"
+#include "ipc_skeleton.h"
 #include "mock_my_flag.h"
 #include "mock_my_status.h"
 #include "server_constant.h"
+#include "start_ability_context.h"
 #include "start_ability_utils.h"
 #include "want.h"
 
@@ -85,7 +87,7 @@ HWTEST_F(StartAbilityUtilsTest, GetApplicationInfo_001, TestSize.Level1)
     std::string bundleName = "";
     int32_t userId = 0;
     AppExecFwk::ApplicationInfo appInfo;
-    bool ret = StartAbilityUtils::GetApplicationInfo(bundleName, userId, appInfo);
+    bool ret = StartAbilityUtils::GetApplicationInfo(StartAbilityContext{}, bundleName, userId, appInfo);
     EXPECT_FALSE(ret);
 }
 
@@ -99,7 +101,7 @@ HWTEST_F(StartAbilityUtilsTest, GetApplicationInfo_002, TestSize.Level1)
     std::string bundleName = "test";
     int32_t userId = 0;
     AppExecFwk::ApplicationInfo appInfo;
-    bool ret = StartAbilityUtils::GetApplicationInfo(bundleName, userId, appInfo);
+    bool ret = StartAbilityUtils::GetApplicationInfo(StartAbilityContext{}, bundleName, userId, appInfo);
     EXPECT_FALSE(ret);
 }
 
@@ -114,58 +116,8 @@ HWTEST_F(StartAbilityUtilsTest, GetApplicationInfo_003, TestSize.Level1)
     int32_t userId = 0;
     AppExecFwk::ApplicationInfo appInfo;
     AAFwk::MyStatus::GetInstance().retValue_ = true;
-    bool ret = StartAbilityUtils::GetApplicationInfo(bundleName, userId, appInfo);
+    bool ret = StartAbilityUtils::GetApplicationInfo(StartAbilityContext{}, bundleName, userId, appInfo);
     EXPECT_TRUE(ret);
-}
-
-/**
- * @tc.name: CheckAppProvisionMode_004
- * @tc.desc: test class StartAbilityUtil CheckAppProvisionMode function
- * @tc.type: FUNC
- */
-HWTEST_F(StartAbilityUtilsTest, CheckAppProvisionMode_004, TestSize.Level1)
-{
-    Want want;
-    int32_t userId = 1001;
-    StartAbilityUtils::startAbilityInfo = std::make_shared<StartAbilityInfo>();
-    int32_t ret = StartAbilityUtils::CheckAppProvisionMode(want, userId, nullptr);
-    EXPECT_EQ(ret, ERR_NOT_IN_APP_PROVISION_MODE);
-}
-
-/**
- * @tc.name: CheckAppProvisionMode_005
- * @tc.desc: test class StartAbilityUtil CheckAppProvisionMode function
- * @tc.type: FUNC
- */
-HWTEST_F(StartAbilityUtilsTest, CheckAppProvisionMode_005, TestSize.Level1)
-{
-    Want want;
-    int32_t userId = 1001;
-    StartAbilityUtils::startAbilityInfo = std::make_shared<StartAbilityInfo>();
-    StartAbilityUtils::startAbilityInfo->abilityInfo.bundleName = "bundleName";
-    StartAbilityUtils::startAbilityInfo->abilityInfo.name = "name";
-    StartAbilityUtils::startAbilityInfo->status = 1;
-    int32_t ret = StartAbilityUtils::CheckAppProvisionMode(want, userId, nullptr);
-    EXPECT_EQ(ret, StartAbilityUtils::startAbilityInfo->status);
-}
-
-/**
- * @tc.name: CheckAppProvisionMode_006
- * @tc.desc: test class StartAbilityUtil CheckAppProvisionMode function
- * @tc.type: FUNC
- */
-HWTEST_F(StartAbilityUtilsTest, CheckAppProvisionMode_006, TestSize.Level1)
-{
-    std::string bundleName = "testName";
-    Want want;
-    want.SetBundle(bundleName);
-    int32_t userId = 0;
-    StartAbilityUtils::startAbilityInfo = std::make_shared<StartAbilityInfo>();
-    AppExecFwk::ApplicationInfo applicationInfo;
-    applicationInfo.bundleName = bundleName;
-    StartAbilityUtils::startAbilityInfo->abilityInfo.applicationInfo = applicationInfo;
-    auto ret = StartAbilityUtils::CheckAppProvisionMode(want, userId, nullptr);
-    EXPECT_EQ(ret, ERR_NOT_IN_APP_PROVISION_MODE);
 }
 
 /**
@@ -175,36 +127,11 @@ HWTEST_F(StartAbilityUtilsTest, CheckAppProvisionMode_006, TestSize.Level1)
  */
 HWTEST_F(StartAbilityUtilsTest, CheckAppProvisionMode_007, TestSize.Level1)
 {
-    std::string bundleName = "testName";
     Want want;
     want.SetParam("ohos.dlp.params.index", 5);
     int32_t userId = 0;
-    StartAbilityUtils::startAbilityInfo = std::make_shared<StartAbilityInfo>();
-    AppExecFwk::ApplicationInfo applicationInfo;
-    applicationInfo.bundleName = bundleName;
-    StartAbilityUtils::startAbilityInfo->abilityInfo.applicationInfo = applicationInfo;
     auto ret = StartAbilityUtils::CheckAppProvisionMode(want, userId, nullptr);
     EXPECT_EQ(ret, ERR_APP_CLONE_INDEX_INVALID);
-}
-
-/**
- * @tc.name: CheckAppProvisionMode_008
- * @tc.desc: test class StartAbilityUtil CheckAppProvisionMode function
- * @tc.type: FUNC
- */
-HWTEST_F(StartAbilityUtilsTest, CheckAppProvisionMode_008, TestSize.Level1)
-{
-    std::string bundleName = "testName";
-    Want want;
-    want.SetBundle(bundleName);
-    int32_t userId = 0;
-    StartAbilityUtils::startAbilityInfo = std::make_shared<StartAbilityInfo>();
-    AppExecFwk::ApplicationInfo applicationInfo;
-    applicationInfo.bundleName = bundleName;
-    applicationInfo.appProvisionType = AppExecFwk::Constants::APP_PROVISION_TYPE_DEBUG;
-    StartAbilityUtils::startAbilityInfo->abilityInfo.applicationInfo = applicationInfo;
-    auto ret = StartAbilityUtils::CheckAppProvisionMode(want, userId, nullptr);
-    EXPECT_EQ(ret, ERR_OK);
 }
 
 /**
@@ -214,17 +141,12 @@ HWTEST_F(StartAbilityUtilsTest, CheckAppProvisionMode_008, TestSize.Level1)
  */
 HWTEST_F(StartAbilityUtilsTest, CheckAppProvisionMode_009, TestSize.Level1)
 {
-    std::string bundleName = "testName";
     Want want;
     int32_t dlpIndex = 1001;
     want.SetParam("ohos.dlp.params.index", dlpIndex);
     want.SetParam(AAFwk::Want::PARAM_APP_CLONE_INDEX_KEY, 0);
     want.SetParam(AAFwk::Want::DESTINATION_PLUGIN_ABILITY, true);
     int32_t userId = 0;
-    StartAbilityUtils::startAbilityInfo = std::make_shared<StartAbilityInfo>();
-    AppExecFwk::ApplicationInfo applicationInfo;
-    applicationInfo.bundleName = bundleName;
-    StartAbilityUtils::startAbilityInfo->abilityInfo.applicationInfo = applicationInfo;
     auto ret = StartAbilityUtils::CheckAppProvisionMode(want, userId, nullptr);
     EXPECT_EQ(ret, RESOLVE_ABILITY_ERR);
 }
@@ -268,8 +190,9 @@ HWTEST_F(StartAbilityUtilsTest, CreateStartExtensionInfo_003, TestSize.Level1)
     int32_t userId = 0;
     int32_t appIndex = 0;
     int32_t validUserId = 0;
-    StartAbilityUtils::startAbilityInfo = std::make_shared<StartAbilityInfo>();
-    StartAbilityInfoWrap threadLocalInfo(want, validUserId, appIndex, nullptr);
+    StartAbilityContext ctx;
+    ctx.startAbilityInfo = std::make_shared<StartAbilityInfo>();
+    StartAbilityUtils::ResolveAndCacheStartAbilityInfo(ctx, want, validUserId, appIndex, nullptr);
     auto ret = StartAbilityInfo::CreateStartExtensionInfo(want, userId, appIndex);
     ASSERT_NE(ret, nullptr);
 }
@@ -353,50 +276,48 @@ HWTEST_F(StartAbilityUtilsTest, CreateStartExtensionInfo_007, TestSize.Level1)
  */
 HWTEST_F(StartAbilityUtilsTest, SetStartAbilityInfo_001, TestSize.Level1)
 {
-    StartAbilityUtils::startAbilityInfo = nullptr;
+    StartAbilityContext ctx;
     AppExecFwk::AbilityInfo abilityInfo;
-    StartAbilityInfoWrap startAbilityInfoWrap;
-    startAbilityInfoWrap.SetStartAbilityInfo(abilityInfo);
-    ASSERT_NE(StartAbilityUtils::startAbilityInfo, nullptr);
+    StartAbilityUtils::SetStartAbilityInfo(ctx, abilityInfo);
+    ASSERT_NE(ctx.startAbilityInfo, nullptr);
 
-    StartAbilityUtils::startAbilityInfo = std::make_shared<StartAbilityInfo>();
+    ctx.startAbilityInfo = std::make_shared<StartAbilityInfo>();
     abilityInfo.name = "abilityName";
-    startAbilityInfoWrap.SetStartAbilityInfo(abilityInfo);
-    auto abilityName = StartAbilityUtils::startAbilityInfo->abilityInfo.name;
+    StartAbilityUtils::SetStartAbilityInfo(ctx, abilityInfo);
+    auto abilityName = ctx.startAbilityInfo->abilityInfo.name;
     EXPECT_NE(abilityName, abilityInfo.name);
 }
 
 /**
- * @tc.name: StartAbilityInfoWrap_001
- * @tc.desc: test class StartAbilityUtil StartAbilityInfoWrap constructor
+ * @tc.name: ResolveAndCacheStartAbilityInfo_001
+ * @tc.desc: test ResolveAndCacheStartAbilityInfo sets isWantWithAppCloneIndex when want has app clone index
  * @tc.type: FUNC
  */
-HWTEST_F(StartAbilityUtilsTest, StartAbilityInfoWrap_001, TestSize.Level1)
+HWTEST_F(StartAbilityUtilsTest, ResolveAndCacheStartAbilityInfo_001, TestSize.Level1)
 {
     Want want;
-    int32_t userId = 0;
+    want.SetParam(AAFwk::Want::PARAM_APP_CLONE_INDEX_KEY, 0);
     int32_t appIndex = 0;
     int32_t validUserId = 0;
-    StartAbilityUtils::startSpecifiedBySCB = true;
-    StartAbilityInfoWrap threadLocalInfo(want, validUserId, appIndex, nullptr);
-    EXPECT_TRUE(StartAbilityUtils::isWantWithAppCloneIndex);
-    StartAbilityUtils::startSpecifiedBySCB = false;
+    StartAbilityContext ctx;
+    StartAbilityUtils::ResolveAndCacheStartAbilityInfo(ctx, want, validUserId, appIndex, nullptr, false);
+    EXPECT_TRUE(ctx.isWantWithAppCloneIndex);
 }
 
 /**
- * @tc.name: StartAbilityInfoWrap_002
- * @tc.desc: test class StartAbilityUtil StartAbilityInfoWrap constructor
+ * @tc.name: ResolveAndCacheStartAbilityInfo_002
+ * @tc.desc: test ResolveAndCacheStartAbilityInfo does not set isWantWithAppCloneIndex when want lacks app clone index
  * @tc.type: FUNC
  */
-HWTEST_F(StartAbilityUtilsTest, StartAbilityInfoWrap_002, TestSize.Level1)
+HWTEST_F(StartAbilityUtilsTest, ResolveAndCacheStartAbilityInfo_002, TestSize.Level1)
 {
     Want want;
     int32_t userId = 0;
     int32_t appIndex = 0;
     int32_t validUserId = 0;
-    StartAbilityUtils::startSpecifiedBySCB = false;
-    StartAbilityInfoWrap threadLocalInfo(want, validUserId, appIndex, nullptr);
-    EXPECT_FALSE(StartAbilityUtils::isWantWithAppCloneIndex);
+    StartAbilityContext ctx;
+    StartAbilityUtils::ResolveAndCacheStartAbilityInfo(ctx, want, validUserId, appIndex, nullptr, false);
+    EXPECT_FALSE(ctx.isWantWithAppCloneIndex);
 }
 
 /**
@@ -1193,6 +1114,53 @@ HWTEST_F(StartAbilityUtilsTest, RemoveAtomicServiceShareRouterIfNeeded_009, Test
     EXPECT_TRUE(want.HasParameter(Want::ATOMIC_SERVICE_SHARE_ROUTER));
     AAFwk::MyFlag::retVerifyAccessTokenId_ = 0;
     TAG_LOGI(AAFwkTag::TEST, "StartAbilityUtilsTest RemoveAtomicServiceShareRouterIfNeeded_009 end");
+}
+
+/**
+ * @tc.name: GetVouchedCallerTokenId_001
+ * @tc.desc: non-AsCaller start must use the proven IPC identity, ignoring the forgeable Want param
+ * @tc.type: FUNC
+ */
+HWTEST_F(StartAbilityUtilsTest, GetVouchedCallerTokenId_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "StartAbilityUtilsTest GetVouchedCallerTokenId_001 start");
+    Want want;
+    // caller token forged by the client to borrow another token's permissions
+    want.SetParam(Want::PARAM_RESV_CALLER_TOKEN, 987654321);
+
+    uint32_t tokenId = StartAbilityUtils::GetVouchedCallerTokenId(want, false);
+
+    EXPECT_EQ(tokenId, IPCSkeleton::GetCallingTokenID());
+    TAG_LOGI(AAFwkTag::TEST, "StartAbilityUtilsTest GetVouchedCallerTokenId_001 end");
+}
+
+/**
+ * @tc.name: GetVouchedCallerTokenId_002
+ * @tc.desc: AsCaller start keeps the server-vouched Want param (rewritten by UpdateAsCallerSourceInfo)
+ * @tc.type: FUNC
+ */
+HWTEST_F(StartAbilityUtilsTest, GetVouchedCallerTokenId_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "StartAbilityUtilsTest GetVouchedCallerTokenId_002 start");
+    Want want;
+    want.SetParam(Want::PARAM_RESV_CALLER_TOKEN, 5678);
+
+    EXPECT_EQ(StartAbilityUtils::GetVouchedCallerTokenId(want, true), 5678u);
+    TAG_LOGI(AAFwkTag::TEST, "StartAbilityUtilsTest GetVouchedCallerTokenId_002 end");
+}
+
+/**
+ * @tc.name: GetVouchedCallerTokenId_003
+ * @tc.desc: AsCaller start without the vouched param falls back to 0
+ * @tc.type: FUNC
+ */
+HWTEST_F(StartAbilityUtilsTest, GetVouchedCallerTokenId_003, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "StartAbilityUtilsTest GetVouchedCallerTokenId_003 start");
+    Want want;
+
+    EXPECT_EQ(StartAbilityUtils::GetVouchedCallerTokenId(want, true), 0u);
+    TAG_LOGI(AAFwkTag::TEST, "StartAbilityUtilsTest GetVouchedCallerTokenId_003 end");
 }
 }  // namespace AAFwk
 }  // namespace OHOS

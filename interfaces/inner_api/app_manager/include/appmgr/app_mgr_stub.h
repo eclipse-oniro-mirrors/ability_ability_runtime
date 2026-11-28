@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021-2024 Huawei Device Co., Ltd.
+ * Copyright (c) 2021-2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -160,6 +160,12 @@ private:
     int32_t HandleUnregisterAppRunningStatusListener(MessageParcel &data, MessageParcel &reply);
     int32_t HandleRegisterAppForegroundStateObserver(MessageParcel &data, MessageParcel &reply);
     int32_t HandleUnregisterAppForegroundStateObserver(MessageParcel &data, MessageParcel &reply);
+
+    int32_t HandleRegisterProcessLifecycleObserver(MessageParcel &data, MessageParcel &reply);
+    int32_t HandleUnregisterProcessLifecycleObserver(MessageParcel &data, MessageParcel &reply);
+
+    int32_t HandleRegisterFocusedApplicationObserver(MessageParcel &data, MessageParcel &reply);
+    int32_t HandleUnregisterFocusedApplicationObserver(MessageParcel &data, MessageParcel &reply);
     int32_t HandleIsApplicationRunning(MessageParcel &data, MessageParcel &reply);
 #ifdef SUPPORT_CHILD_PROCESS
     int32_t HandleStartChildProcess(MessageParcel &data, MessageParcel &reply);
@@ -169,10 +175,13 @@ private:
 #endif // SUPPORT_CHILD_PROCESS
     int32_t HandleClearUpApplicationDataBySelf(MessageParcel &data, MessageParcel &reply);
     int32_t HandleIsFinalAppProcess(MessageParcel &data, MessageParcel &reply);
+    int32_t HandleIsHyperSnapInitializing(MessageParcel &data, MessageParcel &reply);
     int32_t HandleRegisterRenderStateObserver(MessageParcel &data, MessageParcel &reply);
+    int32_t HandleRegisterChildProcessStateObserver(MessageParcel &data, MessageParcel &reply);
     int32_t HandleRegisterKiaInterceptor(MessageParcel &data, MessageParcel &reply);
     int32_t HandleCheckIsKiaProcess(MessageParcel &data, MessageParcel &reply);
     int32_t HandleUnregisterRenderStateObserver(MessageParcel &data, MessageParcel &reply);
+    int32_t HandleUnregisterChildProcessStateObserver(MessageParcel &data, MessageParcel &reply);
     int32_t HandleUpdateRenderState(MessageParcel &data, MessageParcel &reply);
     int32_t HandleSignRestartAppFlag(MessageParcel &data, MessageParcel &reply);
     int32_t HandleSignRestartProcess(MessageParcel &data, MessageParcel &reply);
@@ -216,6 +225,7 @@ private:
         MessageParcel &reply, MessageOption &option);
     int32_t OnRemoteRequestInnerEighth(uint32_t code, MessageParcel &data,
         MessageParcel &reply, MessageOption &option);
+    int32_t OnRemoteRequestLaunchService(uint32_t code, MessageParcel &data, MessageParcel &reply);
     int32_t OnRemoteRequestInnerNinth(uint32_t code, MessageParcel &data,
         MessageParcel &reply, MessageOption &option);
     int32_t HandleGetSupportedProcessCachePids(MessageParcel &data, MessageParcel &reply);
@@ -233,10 +243,24 @@ private:
     int32_t HandleSetProcessPrepareExit(MessageParcel &data, MessageParcel &reply);
     int32_t HandleSetTerminateTimeOutFlag(MessageParcel &data, MessageParcel &reply);
     int32_t HandleGetAllAbilityInfos(MessageParcel &data, MessageParcel &reply);
+    int32_t HandleNotifyChildProcessState(MessageParcel &data, MessageParcel &reply);
     int32_t HandleEnableDelayedProcessExit(MessageParcel &data, MessageParcel &reply);
     int32_t HandleCancelDelayedExitTask(MessageParcel &data, MessageParcel &reply);
+    int32_t HandleRegisterDaemon(MessageParcel &data, MessageParcel &reply);
+    int32_t HandleUnregisterDaemon(MessageParcel &data, MessageParcel &reply);
+    int32_t HandleStartDaemon(MessageParcel &data, MessageParcel &reply);
+    int32_t HandleStopDaemon(MessageParcel &data, MessageParcel &reply);
+    int32_t HandleGetLaunchServiceInformation(MessageParcel &data, MessageParcel &reply);
+    int32_t HandleGetAllRegisteredInformation(MessageParcel &data, MessageParcel &reply);
+    int32_t HandleSetLaunchServicesEnabled(MessageParcel &data, MessageParcel &reply);
+    int32_t HandleRegisterLaunchServiceObserver(MessageParcel &data, MessageParcel &reply);
+    int32_t HandleUnregisterLaunchServiceObserver(MessageParcel &data, MessageParcel &reply);
     int32_t HandleStartTask(MessageParcel &data, MessageParcel &reply);
     int32_t HandleFinishTask(MessageParcel &data, MessageParcel &reply);
+    int32_t HandleAttributeTaskForA2A(MessageParcel &data, MessageParcel &reply);
+    int32_t HandleUnregisterTaskForA2A(MessageParcel &data, MessageParcel &reply);
+    int32_t HandleRegisterManagedProcess(MessageParcel &data, MessageParcel &reply);
+    int32_t HandleUnregisterManagedProcess(MessageParcel &data, MessageParcel &reply);
     DISALLOW_COPY_AND_MOVE(AppMgrStub);
 };
 }  // namespace AppExecFwk

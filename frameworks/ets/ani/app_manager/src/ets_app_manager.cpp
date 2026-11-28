@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025 Huawei Device Co., Ltd.
+ * Copyright (c) 2025-2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -15,7 +15,10 @@
 
 #include "ets_app_manager.h"
 
+#include <algorithm>
 #include <atomic>
+#include <map>
+#include <vector>
 
 #include "ability_business_error.h"
 #include "ability_manager_client.h"
@@ -26,6 +29,9 @@
 #include "app_mgr_interface.h"
 #include "ets_ability_first_frame_state_observer.h"
 #include "ets_app_foreground_state_observer.h"
+#ifdef SUPPORT_SCREEN
+#include "ets_focused_application_observer.h"
+#endif
 #include "ets_app_manager_utils.h"
 #include "ets_app_state_observer.h"
 #include "ani_common_app_state_filter.h"
@@ -68,6 +74,9 @@ static const char *OFF_SIGNATURE_ABILITY_FIRST_FRAME_STATE
     = "C{std.core.String}C{application.AbilityFirstFrameStateObserver.AbilityFirstFrameStateObserver}:";
 static const char *OFF_SIGNATURE_APP_FOREGROUND_STATE
     = "C{std.core.String}C{application.AppForegroundStateObserver.AppForegroundStateObserver}:";
+static const char *ON_SIGNATURE_FOCUSED_APPLICATION =
+    "C{application.FocusedApplicationObserver.FocusedApplicationObserver}:i";
+static const char *OFF_SIGNATURE_FOCUSED_APPLICATION = "i:";
 constexpr const char *BUNDLE_NAME_CHECK_SIG = "C{std.core.String}:";
 constexpr const char *CLEAR_UP_APPLICATION_DATA_SIG = "C{std.core.String}C{utils.AbilityUtils.AsyncCallbackWrapper}:";
 constexpr const char *GET_KEEP_ALIVE_APP_SERVICE_EXTENSION_SIG = "C{utils.AbilityUtils.AsyncCallbackWrapper}:";
@@ -77,6 +86,39 @@ constexpr const char *CLEAR_UP_APP_DATA_SIG = "C{utils.AbilityUtils.AsyncCallbac
     "C{std.core.String}C{std.core.Int}:";
 constexpr const char *TERMINATION_SIG = "iC{utils.AbilityUtils.AsyncCallbackWrapper}:";
 constexpr const char *IS_APP_RUNNING_SIG = "C{std.core.String}C{utils.AbilityUtils.AsyncCallbackWrapper}:";
+
+struct ObserverFilterKey {
+    std::vector<std::string> bundleNameList;
+    uint32_t callbacks = 0;
+    uint32_t bundleTypes = 0;
+    uint32_t appStateTypes = 0;
+    uint32_t processStateTypes = 0;
+    uint32_t abilityStateTypes = 0;
+    bool isUsingFilter = false;
+
+    bool operator<(const ObserverFilterKey& other) const
+    {
+        if (isUsingFilter != other.isUsingFilter) {
+            return isUsingFilter < other.isUsingFilter;
+        }
+        if (callbacks != other.callbacks) {
+            return callbacks < other.callbacks;
+        }
+        if (bundleTypes != other.bundleTypes) {
+            return bundleTypes < other.bundleTypes;
+        }
+        if (appStateTypes != other.appStateTypes) {
+            return appStateTypes < other.appStateTypes;
+        }
+        if (processStateTypes != other.processStateTypes) {
+            return processStateTypes < other.processStateTypes;
+        }
+        if (abilityStateTypes != other.abilityStateTypes) {
+            return abilityStateTypes < other.abilityStateTypes;
+        }
+        return bundleNameList < other.bundleNameList;
+    }
+};
 } // namespace
 
 class EtsAppManager final {
@@ -98,6 +140,8 @@ public:
     static void NativeKillProcessWithAccountSync(ani_env *env, ani_string aniBundleName, ani_int aniAccountId,
         ani_object callback);
     static void NativeKillProcessWithAccount(ani_env *env, ani_object callback, ani_string aniBundleName,
+        ani_int aniAccountId, ani_boolean clearPageStack, ani_object aniAppIndex);
+    static void NativeKillProcessWithAccountSafely(ani_env *env, ani_object callback, ani_string aniBundleName,
         ani_int aniAccountId, ani_boolean clearPageStack, ani_object aniAppIndex);
     static void NativeGetProcessMemoryByPid(ani_env *env, ani_int aniPid, ani_object callback);
     static void GetRunningProcessInformationByBundleType(
@@ -121,6 +165,8 @@ public:
     static void OffApplicationStateCheck(ani_env *env, ani_int etsObserverId);
     static void OnOnAppForegroundState(ani_env *env, ani_string type, ani_object observer);
     static void OnOffAppForegroundState(ani_env *env, ani_string type, ani_object observer);
+    static ani_int OnOnFocusedApplicationChanged(ani_env *env, ani_object observer);
+    static void OnOffFocusedApplicationChanged(ani_env *env, ani_int observerId);
     static void OnOnAbilityFirstFrameState(
         ani_env *env, ani_string type, ani_object aniObserver, ani_object aniBundleName);
     static void OnOffAbilityFirstFrameState(ani_env *env, ani_string type, ani_object aniObserver);
@@ -143,23 +189,34 @@ private:
         ani_object observer, const ani_object &etsAppStateFilter, OHOS::AppExecFwk::AppStateFilter &appStateFilter);
     static ani_int OnOnApplicationStateInner(
         ani_env *env, ani_string type, ani_object observer, ani_object aniBundleNameList);
+    static bool GetAppIndex(ani_env *env, ani_object aniAppIndex, int32_t &appIndex);
     static void KillProcessesByBundleNameInner(ani_env *env, ani_object callback, ani_string etsBundleName,
         ani_boolean clearPageStack, ani_object etsAppIndex);
     static void KillProcessWithAccountInner(ani_env *env, ani_object callback, ani_string aniBundleName,
-        ani_int aniAccountId, ani_boolean clearPageStack, ani_object aniAppIndex);
+        ani_int aniAccountId, ani_boolean clearPageStack, ani_object aniAppIndex, bool safely);
     static void OnOnAbilityFirstFrameStateInner(ani_env *env, ani_object aniObserver, const std::string &strBundleName);
     static void OnOffInner(ani_env *env, ani_int etsObserverId, ani_object callback);
     static int32_t GetObserverId();
     static std::atomic<int32_t> serialNumber_;
-    static sptr<AbilityRuntime::EtsAppStateObserver> appStateObserver_;
+    static std::map<ObserverFilterKey, sptr<AbilityRuntime::EtsAppStateObserver>> observersByKey_;
+    static std::map<int32_t, ObserverFilterKey> observerIdToKey_;
     static sptr<OHOS::AbilityRuntime::ETSAppForegroundStateObserver> observerForeground_;
+#ifdef SUPPORT_SCREEN
+    static sptr<AbilityRuntime::ETSFocusedApplicationObserver> observerFocusedApp_;
+#endif
     static std::mutex appStateObserverLock_;
+    static std::mutex observerForegroundLock_;
 };
 
 std::atomic<int32_t> EtsAppManager::serialNumber_(0);
-sptr<AbilityRuntime::EtsAppStateObserver> EtsAppManager::appStateObserver_ = nullptr;
+std::map<ObserverFilterKey, sptr<AbilityRuntime::EtsAppStateObserver>> EtsAppManager::observersByKey_;
+std::map<int32_t, ObserverFilterKey> EtsAppManager::observerIdToKey_;
 sptr<OHOS::AbilityRuntime::ETSAppForegroundStateObserver> EtsAppManager::observerForeground_ = nullptr;
+#ifdef SUPPORT_SCREEN
+sptr<AbilityRuntime::ETSFocusedApplicationObserver> EtsAppManager::observerFocusedApp_ = nullptr;
+#endif
 std::mutex EtsAppManager::appStateObserverLock_;
+std::mutex EtsAppManager::observerForegroundLock_;
 
 sptr<AppExecFwk::IAppMgr> EtsAppManager::GetAppManagerInstance()
 {
@@ -219,7 +276,7 @@ void EtsAppManager::PreloadApplication(ani_env *env, ani_object callback, ani_st
     }
 
     ani_status status = ANI_OK;
-    int32_t appIndex = -1;
+    int32_t appIndex = 0;
     ani_boolean isUndefined = false;
     if ((status = env->Reference_IsUndefined(aniAppIndex, &isUndefined)) != ANI_OK) {
         TAG_LOGE(AAFwkTag::APPMGR, "Failed to check undefined status : %{public}d", status);
@@ -539,31 +596,51 @@ ani_int EtsAppManager::OnOnApplicationStateInner(ani_env *env, ani_string type, 
             AbilityErrorCode::ERROR_CODE_INNER), "", GetInnerErrorMsg(AbilityInnerErrorMsg::OPERATION_FAILED)));
         return ANI_ERROR;
     }
+    std::sort(bundleNameList.begin(), bundleNameList.end());
+    bundleNameList.erase(std::unique(bundleNameList.begin(), bundleNameList.end()), bundleNameList.end());
+
+    OHOS::AppExecFwk::AppStateFilter defaultFilter = OHOS::AppExecFwk::AppStateFilter();
+    ObserverFilterKey key;
+    key.bundleNameList = bundleNameList;
+    key.callbacks = static_cast<uint32_t>(defaultFilter.callbacks);
+    key.bundleTypes = static_cast<uint32_t>(defaultFilter.bundleTypes);
+    key.appStateTypes = static_cast<uint32_t>(defaultFilter.appStateTypes);
+    key.processStateTypes = static_cast<uint32_t>(defaultFilter.processStateTypes);
+    key.abilityStateTypes = static_cast<uint32_t>(defaultFilter.abilityStateTypes);
+    key.isUsingFilter = false;
+
+    int32_t observerId = GetObserverId();
+    int32_t ret = ERR_OK;
     {
         std::lock_guard<std::mutex> lock(appStateObserverLock_);
-        if (appStateObserver_ == nullptr) {
-            appStateObserver_ = new (std::nothrow) EtsAppStateObserver(aniVM);
-            if (appStateObserver_ == nullptr) {
-                TAG_LOGE(AAFwkTag::UI_EXT, "create appStateObserver_ failed");
+        auto it = observersByKey_.find(key);
+        if (it == observersByKey_.end()) {
+            sptr<AbilityRuntime::EtsAppStateObserver> observerObj = new (std::nothrow) EtsAppStateObserver(aniVM);
+            if (observerObj == nullptr) {
+                TAG_LOGE(AAFwkTag::UI_EXT, "create observer failed");
                 EtsErrorUtil::ThrowError(env, EtsErrorUtil::CreateErrorByNativeErr(env,
                     static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER), "",
                     GetInnerErrorMsg(AbilityInnerErrorMsg::MEMORY_ALLOC_FAILED)));
                 return ANI_ERROR;
             }
+            ret = appManager->RegisterApplicationStateObserver(observerObj, bundleNameList);
+            TAG_LOGD(AAFwkTag::APPMGR, "err:%{public}d", ret);
+            if (ret == ERR_OK) {
+                observerObj->AddEtsObserverObject(env, observerId, observer);
+                observersByKey_[key] = observerObj;
+                observerIdToKey_[observerId] = key;
+            }
+        } else {
+            it->second->AddEtsObserverObject(env, observerId, observer);
+            observerIdToKey_[observerId] = key;
         }
     }
-    if (appStateObserver_->GetEtsObserverMapSize() == 0) {
-        int32_t ret = appManager->RegisterApplicationStateObserver(appStateObserver_, bundleNameList);
-        TAG_LOGD(AAFwkTag::APPMGR, "err:%{public}d", ret);
-        if (ret != ERR_OK) {
-            EtsErrorUtil::ThrowError(env,
-                EtsErrorUtil::CreateErrorByNativeErr(env, static_cast<int32_t>(ret), "",
-                    GetInnerErrorMsg(AbilityInnerErrorMsg::REGISTER_OBSERVER_FAILED)));
-            return ANI_ERROR;
-        }
+    if (ret != ERR_OK) {
+        EtsErrorUtil::ThrowError(env,
+            EtsErrorUtil::CreateErrorByNativeErr(env, static_cast<int32_t>(ret), "",
+                GetInnerErrorMsg(AbilityInnerErrorMsg::REGISTER_OBSERVER_FAILED)));
+        return ANI_ERROR;
     }
-    int32_t observerId = GetObserverId();
-    appStateObserver_->AddEtsObserverObject(env, observerId, observer);
     TAG_LOGD(AAFwkTag::APPMGR, "OnOnApplicationStateInner end");
     return observerId;
 }
@@ -638,32 +715,50 @@ ani_int EtsAppManager::OnOnApplicationStateWithAppStateFilter(ani_env *env, ani_
             AbilityErrorCode::ERROR_CODE_INNER), "", GetInnerErrorMsg(AbilityInnerErrorMsg::OPERATION_FAILED)));
         return ANI_ERROR;
     }
+    std::vector<std::string> bundleNameList;
+    ObserverFilterKey key;
+    key.bundleNameList = bundleNameList;
+    key.callbacks = static_cast<uint32_t>(appStateFilter.callbacks);
+    key.bundleTypes = static_cast<uint32_t>(appStateFilter.bundleTypes);
+    key.appStateTypes = static_cast<uint32_t>(appStateFilter.appStateTypes);
+    key.processStateTypes = static_cast<uint32_t>(appStateFilter.processStateTypes);
+    key.abilityStateTypes = static_cast<uint32_t>(appStateFilter.abilityStateTypes);
+    key.isUsingFilter = true;
+
+    int32_t observerId = GetObserverId();
+    int32_t ret = ERR_OK;
     {
         std::lock_guard<std::mutex> lock(appStateObserverLock_);
-        if (appStateObserver_ == nullptr) {
-            appStateObserver_ = new (std::nothrow) EtsAppStateObserver(aniVM);
-            if (appStateObserver_ == nullptr) {
-                TAG_LOGE(AAFwkTag::UI_EXT, "create appStateObserver_ failed");
+        auto it = observersByKey_.find(key);
+        if (it == observersByKey_.end()) {
+            sptr<AbilityRuntime::EtsAppStateObserver> observerObj = new (std::nothrow) EtsAppStateObserver(aniVM);
+            if (observerObj == nullptr) {
+                TAG_LOGE(AAFwkTag::UI_EXT, "create observer failed");
                 EtsErrorUtil::ThrowError(env, EtsErrorUtil::CreateErrorByNativeErr(env,
                     static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER), "",
                     GetInnerErrorMsg(AbilityInnerErrorMsg::MEMORY_ALLOC_FAILED)));
                 return ANI_ERROR;
             }
+            ret = appManager->RegisterApplicationStateObserverWithFilter(
+                observerObj, bundleNameList, appStateFilter, true);
+            TAG_LOGD(AAFwkTag::APPMGR, "err:%{public}d", ret);
+            if (ret == ERR_OK) {
+                observerObj->AddEtsObserverObject(env, observerId, observer);
+                observersByKey_[key] = observerObj;
+                observerIdToKey_[observerId] = key;
+            }
+        } else {
+            it->second->AddEtsObserverObject(env, observerId, observer);
+            observerIdToKey_[observerId] = key;
         }
     }
-    std::vector<std::string> bundleNameList;
-    int32_t ret = appManager->RegisterApplicationStateObserverWithFilter(
-        appStateObserver_, bundleNameList, appStateFilter, true);
-    TAG_LOGD(AAFwkTag::APPMGR, "err:%{public}d", ret);
-    if (ret == ERR_OK) {
-        int32_t observerId = GetObserverId();
-        appStateObserver_->AddEtsObserverObject(env, observerId, observer);
-        TAG_LOGD(AAFwkTag::APPMGR, "OnOnApplicationStateInner end");
-        return observerId;
-    }
-    EtsErrorUtil::ThrowError(env, EtsErrorUtil::CreateErrorByNativeErr(env, static_cast<int32_t>(ret), "",
+    if (ret != ERR_OK) {
+        EtsErrorUtil::ThrowError(env, EtsErrorUtil::CreateErrorByNativeErr(env, static_cast<int32_t>(ret), "",
             GetInnerErrorMsg(AbilityInnerErrorMsg::REGISTER_OBSERVER_FAILED)));
-    return ANI_ERROR;
+        return ANI_ERROR;
+    }
+    TAG_LOGD(AAFwkTag::APPMGR, "OnOnApplicationStateWithAppStateFilter end");
+    return observerId;
 }
 
 void EtsAppManager::OffApplicationStateCheck(ani_env *env, ani_int etsObserverId)
@@ -673,15 +768,22 @@ void EtsAppManager::OffApplicationStateCheck(ani_env *env, ani_int etsObserverId
         TAG_LOGE(AAFwkTag::APPMGR, "null env");
         return;
     }
-    if (appStateObserver_ == nullptr) {
-        TAG_LOGE(AAFwkTag::APPMGR, "null observer");
-        AbilityRuntime::EtsErrorUtil::ThrowInvalidParamError(env, "observer is nullptr, please register first.");
-        return;
-    }
     int32_t observerId = static_cast<int32_t>(etsObserverId);
-    if (!appStateObserver_->FindObserverByObserverId(observerId)) {
-        TAG_LOGE(AAFwkTag::APPMGR, "not find observer:%{public}d", static_cast<int32_t>(observerId));
-        AbilityRuntime::EtsErrorUtil::ThrowInvalidParamError(env, "not find observerId.");
+    bool isExist = false;
+    {
+        std::lock_guard<std::mutex> lock(appStateObserverLock_);
+        auto keyIt = observerIdToKey_.find(observerId);
+        if (keyIt != observerIdToKey_.end()) {
+            auto obsIt = observersByKey_.find(keyIt->second);
+            if (obsIt != observersByKey_.end() && obsIt->second != nullptr) {
+                isExist = obsIt->second->FindObserverByObserverId(observerId);
+            }
+        }
+    }
+    if (!isExist) {
+        TAG_LOGE(AAFwkTag::APPMGR, "not find observer:%{public}d", observerId);
+        AbilityRuntime::EtsErrorUtil::ThrowInvalidParamError(env,
+            "observer not exist, please register first.");
         return;
     }
 }
@@ -706,13 +808,6 @@ void EtsAppManager::OnOff(ani_env *env, ani_string type, ani_int etsObserverId, 
         return;
     }
     TAG_LOGD(AAFwkTag::APPMGR, "observerId:%{public}d", etsObserverId);
-    if (appStateObserver_ == nullptr) {
-        TAG_LOGE(AAFwkTag::APPMGR, "null observer");
-        AppExecFwk::AsyncCallback(env, callback,
-            AbilityRuntime::EtsErrorUtil::CreateInvalidParamError(
-                env, "observer is nullptr, please register first."), nullptr);
-        return;
-    }
     OnOffInner(env, etsObserverId, callback);
 }
 
@@ -727,33 +822,63 @@ void EtsAppManager::OnOffInner(ani_env *env, ani_int etsObserverId, ani_object c
         return;
     }
     int32_t observerId = static_cast<int32_t>(etsObserverId);
-    if (!appStateObserver_->FindObserverByObserverId(observerId)) {
-        TAG_LOGE(AAFwkTag::APPMGR, "not find observer:%{public}d", static_cast<int32_t>(observerId));
-        AppExecFwk::AsyncCallback(env, callback,
-            AbilityRuntime::EtsErrorUtil::CreateInvalidParamError(
-                env, "not find observerId."), nullptr);
-        return;
-    }
-    if (!appStateObserver_->RemoveEtsObserverObject(observerId)) {
-        TAG_LOGE(AAFwkTag::APPMGR, "OnOff RemoveEtsObserverObject err:");
-        AppExecFwk::AsyncCallback(env, callback,
-            AbilityRuntime::EtsErrorUtil::CreateError(env,
-                static_cast<AbilityRuntime::AbilityErrorCode>(AbilityRuntime::AbilityErrorCode::ERROR_CODE_INNER)),
-            nullptr);
-        return;
+    sptr<AbilityRuntime::EtsAppStateObserver> observerObj = nullptr;
+    bool needUnregister = false;
+    {
+        std::lock_guard<std::mutex> lock(appStateObserverLock_);
+        auto keyIt = observerIdToKey_.find(observerId);
+        if (keyIt == observerIdToKey_.end()) {
+            TAG_LOGE(AAFwkTag::APPMGR, "not find observer:%{public}d", observerId);
+            AppExecFwk::AsyncCallback(env, callback,
+                AbilityRuntime::EtsErrorUtil::CreateInvalidParamError(
+                    env, "not find observerId."), nullptr);
+            return;
+        }
+        ObserverFilterKey key = keyIt->second;
+        auto obsIt = observersByKey_.find(key);
+        if (obsIt == observersByKey_.end() || obsIt->second == nullptr) {
+            TAG_LOGE(AAFwkTag::APPMGR, "not find observer:%{public}d", observerId);
+            AppExecFwk::AsyncCallback(env, callback,
+                AbilityRuntime::EtsErrorUtil::CreateInvalidParamError(
+                    env, "not find observerId."), nullptr);
+            return;
+        }
+        observerObj = obsIt->second;
+        if (!observerObj->FindObserverByObserverId(observerId)) {
+            TAG_LOGE(AAFwkTag::APPMGR, "not find observer:%{public}d", observerId);
+            AppExecFwk::AsyncCallback(env, callback,
+                AbilityRuntime::EtsErrorUtil::CreateInvalidParamError(
+                    env, "not find observerId."), nullptr);
+            return;
+        }
+        if (!observerObj->RemoveEtsObserverObject(observerId)) {
+            TAG_LOGE(AAFwkTag::APPMGR, "OnOff RemoveEtsObserverObject err:");
+            AppExecFwk::AsyncCallback(env, callback,
+                AbilityRuntime::EtsErrorUtil::CreateError(env,
+                    static_cast<AbilityRuntime::AbilityErrorCode>(
+                        AbilityRuntime::AbilityErrorCode::ERROR_CODE_INNER)),
+                nullptr);
+            return;
+        }
+        observerIdToKey_.erase(observerId);
+        if (observerObj->GetEtsObserverMapSize() == 0) {
+            observersByKey_.erase(key);
+            needUnregister = true;
+        }
     }
     int32_t ret = 0;
-    if (appStateObserver_->GetEtsObserverMapSize() == 0) {
+    if (needUnregister) {
         sptr<AppExecFwk::IAppMgr> appMgr = GetAppManagerInstance();
         if (appMgr == nullptr) {
             TAG_LOGE(AAFwkTag::APPMGR, "appManager null ptr");
             AppExecFwk::AsyncCallback(env, callback,
                 AbilityRuntime::EtsErrorUtil::CreateError(env,
-                    static_cast<AbilityRuntime::AbilityErrorCode>(AbilityRuntime::AbilityErrorCode::ERROR_CODE_INNER)),
+                    static_cast<AbilityRuntime::AbilityErrorCode>(
+                        AbilityRuntime::AbilityErrorCode::ERROR_CODE_INNER)),
                 nullptr);
             return;
         }
-        ret = appMgr->UnregisterApplicationStateObserver(appStateObserver_);
+        ret = appMgr->UnregisterApplicationStateObserver(observerObj);
         if (ret != 0) {
             TAG_LOGE(AAFwkTag::APPMGR, "OnOff err:%{public}d", ret);
         }
@@ -911,7 +1036,7 @@ void EtsAppManager::KillProcessesByBundleNameInner(ani_env *env, ani_object call
                 env, "Parse param bundleName failed, must be a string."), nullptr);
         return;
     }
-    int32_t appIndex = -1;
+    int32_t appIndex = 0;
     ani_status status = ANI_OK;
     ani_boolean isUndefined = false;
     if ((status = env->Reference_IsUndefined(etsAppIndex, &isUndefined)) != ANI_OK) {
@@ -947,7 +1072,7 @@ void EtsAppManager::NativeKillProcessWithAccountSync(ani_env *env, ani_string an
     ani_ref undefined = nullptr;
     env->GetUndefined(&undefined);
     KillProcessWithAccountInner(env, callback, aniBundleName, aniAccountId,
-        false, static_cast<ani_object>(undefined));
+        false, static_cast<ani_object>(undefined), false);
 }
 
 void EtsAppManager::NativeKillProcessWithAccount(ani_env *env, ani_object callback, ani_string aniBundleName,
@@ -962,11 +1087,45 @@ void EtsAppManager::NativeKillProcessWithAccount(ani_env *env, ani_object callba
         return;
     }
     KillProcessWithAccountInner(env, callback, aniBundleName, aniAccountId,
-        clearPageStack, aniAppIndex);
+        clearPageStack, aniAppIndex, false);
+}
+
+void EtsAppManager::NativeKillProcessWithAccountSafely(ani_env *env, ani_object callback,
+    ani_string aniBundleName, ani_int aniAccountId, ani_boolean clearPageStack, ani_object aniAppIndex)
+{
+    if (env == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "env null ptr");
+        return;
+    }
+    if (callback == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "callback null ptr");
+        return;
+    }
+    KillProcessWithAccountInner(env, callback, aniBundleName, aniAccountId,
+        clearPageStack, aniAppIndex, true);
+}
+
+bool EtsAppManager::GetAppIndex(ani_env *env, ani_object aniAppIndex, int32_t &appIndex)
+{
+    ani_boolean isUndefined = false;
+    ani_status status = env->Reference_IsUndefined(aniAppIndex, &isUndefined);
+    if (status != ANI_OK) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Failed to check undefined status : %{public}d", status);
+        return false;
+    }
+    if (isUndefined) {
+        return true;
+    }
+    status = env->Object_CallMethodByName_Int(aniAppIndex, "toInt", nullptr, &appIndex);
+    if (status != ANI_OK) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Object_CallMethodByName_Int status : %{public}d", status);
+        return false;
+    }
+    return true;
 }
 
 void EtsAppManager::KillProcessWithAccountInner(ani_env *env, ani_object callback, ani_string aniBundleName,
-    ani_int aniAccountId, ani_boolean clearPageStack, ani_object aniAppIndex)
+    ani_int aniAccountId, ani_boolean clearPageStack, ani_object aniAppIndex, bool safely)
 {
     TAG_LOGD(AAFwkTag::APPMGR, "KillProcessWithAccountInner called");
     if (env == nullptr) {
@@ -994,22 +1153,19 @@ void EtsAppManager::KillProcessWithAccountInner(ani_env *env, ani_object callbac
         return;
     }
     TAG_LOGD(AAFwkTag::APPMGR, "KillProcessWithAccount accountId:%{public}d", aniAccountId);
-    int32_t appIndex = -1;
-    ani_status status = ANI_OK;
-    ani_boolean isUndefined = false;
-    if ((status = env->Reference_IsUndefined(aniAppIndex, &isUndefined)) != ANI_OK) {
-        TAG_LOGE(AAFwkTag::APPMGR, "Failed to check undefined status : %{public}d", status);
+    int32_t appIndex = 0;
+    if (!GetAppIndex(env, aniAppIndex, appIndex)) {
         return;
     }
-    if (!isUndefined) {
-        if ((status = env->Object_CallMethodByName_Int(aniAppIndex,
-            "toInt", nullptr, &appIndex)) != ANI_OK) {
-            TAG_LOGE(AAFwkTag::APPMGR, "Object_CallMethodByName_Int status : %{public}d", status);
-            return;
-        }
-        TAG_LOGD(AAFwkTag::APPMGR, "stsAppIndex: %{public}d", appIndex);
+    TAG_LOGD(AAFwkTag::APPMGR, "appIndex: %{public}d", appIndex);
+    int32_t ret = 0;
+    if (safely) {
+        ret = appMgr->GetAmsMgr()->KillProcessWithAccountSafely(
+            bundleName, aniAccountId, clearPageStack, appIndex);
+    } else {
+        ret = appMgr->GetAmsMgr()->KillProcessWithAccount(
+            bundleName, aniAccountId, clearPageStack, appIndex);
     }
-    auto ret = appMgr->GetAmsMgr()->KillProcessWithAccount(bundleName, aniAccountId, clearPageStack, appIndex);
     TAG_LOGD(AAFwkTag::APPMGR, "KillProcessWithAccount ret: %{public}d", ret);
     AppExecFwk::AsyncCallback(env, callback,
         AbilityRuntime::EtsErrorUtil::CreateErrorByNativeErr(env, static_cast<int32_t>(ret)), nullptr);
@@ -1497,25 +1653,28 @@ void EtsAppManager::OnOnAppForegroundState(ani_env *env, ani_string type, ani_ob
         return;
     }
     //Create Observer
-    if (observerForeground_ == nullptr) {
-        observerForeground_ = new (std::nothrow) ETSAppForegroundStateObserver(aniVM);
-    }
-    if (observerForeground_ == nullptr) {
-        TAG_LOGE(AAFwkTag::APPMGR, "null appMgr or observer");
-        EtsErrorUtil::ThrowError(env, EtsErrorUtil::CreateErrorByNativeErr(env, static_cast<int32_t>(
-            AbilityErrorCode::ERROR_CODE_INNER), "", GetInnerErrorMsg(AbilityInnerErrorMsg::MEMORY_ALLOC_FAILED)));
-        return;
-    }
-    if (observerForeground_->IsEmpty()) {
-        int32_t ret = appMgr->RegisterAppForegroundStateObserver(observerForeground_);
-        TAG_LOGD(AAFwkTag::APPMGR, "RegisterAppForegroundStateObserver ret: %{public}d", ret);
-        if (ret != NO_ERROR) {
-            EtsErrorUtil::ThrowError(env, EtsErrorUtil::CreateErrorByNativeErr(env, static_cast<int32_t>(ret), "",
-                    GetInnerErrorMsg(AbilityInnerErrorMsg::REGISTER_OBSERVER_FAILED)));
+    {
+        std::lock_guard<std::mutex> fgLock(observerForegroundLock_);
+        if (observerForeground_ == nullptr) {
+            observerForeground_ = new (std::nothrow) ETSAppForegroundStateObserver(aniVM);
+        }
+        if (observerForeground_ == nullptr) {
+            TAG_LOGE(AAFwkTag::APPMGR, "null appMgr or observer");
+            EtsErrorUtil::ThrowError(env, EtsErrorUtil::CreateErrorByNativeErr(env, static_cast<int32_t>(
+                AbilityErrorCode::ERROR_CODE_INNER), "", GetInnerErrorMsg(AbilityInnerErrorMsg::MEMORY_ALLOC_FAILED)));
             return;
         }
+        if (observerForeground_->IsEmpty()) {
+            int32_t ret = appMgr->RegisterAppForegroundStateObserver(observerForeground_);
+            TAG_LOGD(AAFwkTag::APPMGR, "RegisterAppForegroundStateObserver ret: %{public}d", ret);
+            if (ret != NO_ERROR) {
+                EtsErrorUtil::ThrowError(env, EtsErrorUtil::CreateErrorByNativeErr(env, static_cast<int32_t>(ret), "",
+                        GetInnerErrorMsg(AbilityInnerErrorMsg::REGISTER_OBSERVER_FAILED)));
+                return;
+            }
+        }
+        observerForeground_->AddEtsObserverObject(observer);
     }
-    observerForeground_->AddEtsObserverObject(observer);
     TAG_LOGD(AAFwkTag::APPMGR, "OnOnAppForegroundState end");
 }
 
@@ -1592,33 +1751,145 @@ void EtsAppManager::OnOffAppForegroundState(ani_env *env, ani_string type, ani_o
             AbilityErrorCode::ERROR_CODE_INNER), "", GetInnerErrorMsg(AbilityInnerErrorMsg::SERVICE_UNAVAILABLE)));
         return;
     }
-    if (observerForeground_ == nullptr) {
-        TAG_LOGE(AAFwkTag::APPMGR, "null observer");
-        EtsErrorUtil::ThrowError(env, EtsErrorUtil::CreateErrorByNativeErr(env, static_cast<int32_t>(
-            AbilityErrorCode::ERROR_CODE_INNER), "", GetInnerErrorMsg(AbilityInnerErrorMsg::OPERATION_FAILED)));
-        return;
-    }
     ani_status status = ANI_OK;
     ani_boolean isUndefined = false;
     if ((status = env->Reference_IsUndefined(observer, &isUndefined)) != ANI_OK) {
         TAG_LOGE(AAFwkTag::APPMGR, "Failed to check undefined status : %{public}d", status);
         return;
     }
-    if (isUndefined) {
-        TAG_LOGI(AAFwkTag::APPMGR, "SubEvent op=off_all kit=AbilityKit event=appForegroundState");
-        observerForeground_->RemoveAllEtsObserverObjects();
-    } else {
-        observerForeground_->RemoveEtsObserverObject(observer);
-    }
-    if (observerForeground_->IsEmpty()) {
-        int32_t ret = appMgr->UnregisterAppForegroundStateObserver(observerForeground_);
-        TAG_LOGD(AAFwkTag::APPMGR, "ret: %{public}d.", ret);
-        if (ret != NO_ERROR) {
-            EtsErrorUtil::ThrowError(env, EtsErrorUtil::CreateErrorByNativeErr(env, static_cast<int32_t>(ret), "",
-            GetInnerErrorMsg(AbilityInnerErrorMsg::UNREGISTER_OBSERVER_FAILED)));
+    {
+        std::lock_guard<std::mutex> fgLock(observerForegroundLock_);
+        if (observerForeground_ == nullptr) {
+            TAG_LOGE(AAFwkTag::APPMGR, "null observer");
+            EtsErrorUtil::ThrowError(env, EtsErrorUtil::CreateErrorByNativeErr(env, static_cast<int32_t>(
+                AbilityErrorCode::ERROR_CODE_INNER), "", GetInnerErrorMsg(AbilityInnerErrorMsg::OPERATION_FAILED)));
+            return;
+        }
+        if (isUndefined) {
+            TAG_LOGI(AAFwkTag::APPMGR, "SubEvent op=off_all kit=AbilityKit event=appForegroundState");
+            observerForeground_->RemoveAllEtsObserverObjects();
+        } else {
+            observerForeground_->RemoveEtsObserverObject(observer);
+        }
+        if (observerForeground_->IsEmpty()) {
+            int32_t ret = appMgr->UnregisterAppForegroundStateObserver(observerForeground_);
+            TAG_LOGD(AAFwkTag::APPMGR, "ret: %{public}d.", ret);
+            if (ret != NO_ERROR) {
+                EtsErrorUtil::ThrowError(env, EtsErrorUtil::CreateErrorByNativeErr(env, static_cast<int32_t>(ret), "",
+                GetInnerErrorMsg(AbilityInnerErrorMsg::UNREGISTER_OBSERVER_FAILED)));
+            }
         }
     }
     TAG_LOGD(AAFwkTag::APPMGR, "OnOffAppForegroundState end");
+}
+
+ani_int EtsAppManager::OnOnFocusedApplicationChanged(ani_env *env, ani_object observer)
+{
+#ifdef SUPPORT_SCREEN
+    TAG_LOGD(AAFwkTag::APPMGR, "OnOnFocusedApplicationChanged called");
+    if (env == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "env null ptr");
+        return 0;
+    }
+    ani_vm *aniVM = nullptr;
+    if (env->GetVM(&aniVM) != ANI_OK || aniVM == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "get aniVM failed");
+        EtsErrorUtil::ThrowError(env, EtsErrorUtil::CreateErrorByNativeErr(env,
+            static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER), "",
+            GetInnerErrorMsg(AbilityInnerErrorMsg::OPERATION_FAILED)));
+        return 0;
+    }
+    sptr<AppExecFwk::IAppMgr> appMgr = GetAppManagerInstance();
+    if (appMgr == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "appManager null ptr");
+        EtsErrorUtil::ThrowError(env, EtsErrorUtil::CreateErrorByNativeErr(env,
+            static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER), "",
+            GetInnerErrorMsg(AbilityInnerErrorMsg::SERVICE_UNAVAILABLE)));
+        return 0;
+    }
+    std::lock_guard<std::mutex> lock(appStateObserverLock_);
+    if (observerFocusedApp_ == nullptr) {
+        observerFocusedApp_ = new (std::nothrow) ETSFocusedApplicationObserver(aniVM);
+    }
+    if (observerFocusedApp_ == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "null observerFocusedApp_");
+        EtsErrorUtil::ThrowError(env, EtsErrorUtil::CreateErrorByNativeErr(env,
+            static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER), "",
+            GetInnerErrorMsg(AbilityInnerErrorMsg::MEMORY_ALLOC_FAILED)));
+        return 0;
+    }
+    if (observerFocusedApp_->IsEmpty()) {
+        int32_t ret = appMgr->RegisterFocusedApplicationObserver(observerFocusedApp_);
+        if (ret != NO_ERROR) {
+            TAG_LOGE(AAFwkTag::APPMGR, "err: %{public}d", ret);
+            EtsErrorUtil::ThrowError(env, EtsErrorUtil::CreateErrorByNativeErr(env,
+                static_cast<int32_t>(ret), "",
+                GetInnerErrorMsg(AbilityInnerErrorMsg::REGISTER_OBSERVER_FAILED)));
+            return 0;
+        }
+    }
+    int32_t observerId = GetObserverId();
+    observerFocusedApp_->AddEtsObserverObject(env, observerId, observer);
+    TAG_LOGI(AAFwkTag::APPMGR, "observerId: %{public}d", observerId);
+    return static_cast<ani_int>(observerId);
+#else
+    TAG_LOGE(AAFwkTag::APPMGR, "not support");
+    EtsErrorUtil::ThrowError(env, EtsErrorUtil::CreateErrorByNativeErr(env,
+        static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER), "",
+        GetInnerErrorMsg(AbilityInnerErrorMsg::OPERATION_FAILED)));
+    return 0;
+#endif
+}
+
+void EtsAppManager::OnOffFocusedApplicationChanged(ani_env *env, ani_int observerId)
+{
+#ifdef SUPPORT_SCREEN
+    TAG_LOGD(AAFwkTag::APPMGR, "OnOffFocusedApplicationChanged called");
+    if (env == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "env null ptr");
+        return;
+    }
+    sptr<AppExecFwk::IAppMgr> appMgr = GetAppManagerInstance();
+    if (appMgr == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "appManager null ptr");
+        EtsErrorUtil::ThrowError(env, EtsErrorUtil::CreateErrorByNativeErr(env,
+            static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER), "",
+            GetInnerErrorMsg(AbilityInnerErrorMsg::SERVICE_UNAVAILABLE)));
+        return;
+    }
+    std::lock_guard<std::mutex> lock(appStateObserverLock_);
+    if (observerFocusedApp_ == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "null observerFocusedApp_");
+        EtsErrorUtil::ThrowError(env, EtsErrorUtil::CreateErrorByNativeErr(env,
+            static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_OBSERVER_NOT_FOUND), "",
+            GetInnerErrorMsg(AbilityInnerErrorMsg::UNREGISTER_OBSERVER_FAILED)));
+        return;
+    }
+    int32_t id = static_cast<int32_t>(observerId);
+    bool isExist = observerFocusedApp_->RemoveEtsObserverObjectById(id);
+    if (!isExist) {
+        TAG_LOGE(AAFwkTag::APPMGR, "observerId not exist: %{public}d", id);
+        EtsErrorUtil::ThrowError(env, EtsErrorUtil::CreateErrorByNativeErr(env,
+            static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_OBSERVER_NOT_FOUND), "",
+            GetInnerErrorMsg(AbilityInnerErrorMsg::UNREGISTER_OBSERVER_FAILED)));
+        return;
+    }
+    if (observerFocusedApp_->IsEmpty()) {
+        int32_t ret = appMgr->UnregisterFocusedApplicationObserver(observerFocusedApp_);
+        if (ret != NO_ERROR) {
+            TAG_LOGE(AAFwkTag::APPMGR, "err: %{public}d.", ret);
+            EtsErrorUtil::ThrowError(env, EtsErrorUtil::CreateErrorByNativeErr(env,
+                static_cast<int32_t>(ret), "",
+                GetInnerErrorMsg(AbilityInnerErrorMsg::UNREGISTER_OBSERVER_FAILED)));
+        }
+    }
+    TAG_LOGD(AAFwkTag::APPMGR, "OnOffFocusedApplicationChanged end");
+#else
+    TAG_LOGE(AAFwkTag::APPMGR, "not support");
+    EtsErrorUtil::ThrowError(env, EtsErrorUtil::CreateErrorByNativeErr(env,
+        static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER), "",
+        GetInnerErrorMsg(AbilityInnerErrorMsg::OPERATION_FAILED)));
+#endif
 }
 
 void EtsAppManager::ClearUpApplicationDataCheck(ani_env *env, ani_string aniBundleName)
@@ -1962,6 +2233,8 @@ void EtsAppManagerRegistryInit(ani_env *env)
             reinterpret_cast<void *>(EtsAppManager::NativeKillProcessWithAccountSync)},
         ani_native_function {"nativeKillProcessWithAccount", nullptr,
             reinterpret_cast<void *>(EtsAppManager::NativeKillProcessWithAccount)},
+        ani_native_function {"nativeKillProcessWithAccountSafely", nullptr,
+            reinterpret_cast<void *>(EtsAppManager::NativeKillProcessWithAccountSafely)},
         ani_native_function {"nativeGetProcessMemoryByPid", nullptr,
             reinterpret_cast<void *>(EtsAppManager::NativeGetProcessMemoryByPid)},
         ani_native_function {"nativeGetRunningProcessInformationByBundleType", nullptr,
@@ -1982,6 +2255,10 @@ void EtsAppManagerRegistryInit(ani_env *env)
             reinterpret_cast<void *>(EtsAppManager::OnOnAppForegroundState)},
         ani_native_function {"nativeOffAppForeGroundState", OFF_SIGNATURE_APP_FOREGROUND_STATE,
             reinterpret_cast<void *>(EtsAppManager::OnOffAppForegroundState)},
+        ani_native_function {"nativeOnFocusedApplicationChanged", ON_SIGNATURE_FOCUSED_APPLICATION,
+            reinterpret_cast<void *>(EtsAppManager::OnOnFocusedApplicationChanged)},
+        ani_native_function {"nativeOffFocusedApplicationChanged", OFF_SIGNATURE_FOCUSED_APPLICATION,
+            reinterpret_cast<void *>(EtsAppManager::OnOffFocusedApplicationChanged)},
         ani_native_function {"nativeOnAbilityFirstFrameState", ON_SIGNATURE_ABILITY_FIRST_FRAME_STATE,
             reinterpret_cast<void *>(EtsAppManager::OnOnAbilityFirstFrameState)},
         ani_native_function {"nativeOffAbilityFirstFrameState", OFF_SIGNATURE_ABILITY_FIRST_FRAME_STATE,

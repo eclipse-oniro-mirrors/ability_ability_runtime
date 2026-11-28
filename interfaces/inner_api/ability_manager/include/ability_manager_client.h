@@ -393,6 +393,27 @@ public:
         int32_t userId = DEFAULT_INVAL_VALUE);
 
     /**
+     * Start an ability with start options through the softbus_service-restricted path.
+     *
+     * The server verifies the caller uid is SOFTBUS_SERVICE_UID; the displayId carried
+     * in startOptions is passed through unchanged and the existing StartAbilityForOption path
+     * is reused. Intended for softbus_service only.
+     *
+     * @param want The want of the ability to start.
+     * @param startOptions The options used to start (displayId is transparent).
+     * @param callerToken Token of the calling ability; may be nullptr for SA callers.
+     * @param requestCode Request code propagated to the target; DEFAULT_INVAL_VALUE means none.
+     * @param userId Target user id; DEFAULT_INVAL_VALUE means the caller's current user.
+     * @return ERR_OK on success; ERR_PERMISSION_DENIED for non-softbus callers; start errors.
+     */
+    ErrCode StartUIAbilityWithDisplayIdPassthrough(
+        const Want &want,
+        const StartOptions &startOptions,
+        sptr<IRemoteObject> callerToken,
+        int requestCode = DEFAULT_INVAL_VALUE,
+        int32_t userId = DEFAULT_INVAL_VALUE);
+
+    /**
      * Start an ability attributing the call to the ORIGINAL caller identified by
      * asCallerSourceToken (used when a middleman app re-starts on behalf of its caller, e.g.
      * cross-device continuation). System-app callers only. The caller info (uid/pid/tokenId) in
@@ -573,7 +594,8 @@ public:
     ErrCode StartAbilityOnlyUIAbility(
         const Want &want,
         sptr<IRemoteObject> callerToken,
-        uint32_t specifyTokenId);
+        uint32_t specifyTokenId,
+        int32_t userId = DEFAULT_INVAL_VALUE);
 
     /**
      * Start a UIAbility and receive an asynchronous result callback. IMPORTANT: the callback is
@@ -672,7 +694,8 @@ public:
      * @return ERR_OK on success; ERR_CAPABILITY_NOT_SUPPORT when unsupported;
      *         ERR_INVALID_VALUE when the manager cannot be resolved.
      */
-    ErrCode ChangeAbilityVisibility(sptr<IRemoteObject> token, bool isShow);
+    ErrCode ChangeAbilityVisibility(sptr<IRemoteObject> token, bool isShow,
+        const std::shared_ptr<Rosen::WindowShowParams> &params);
 
     /**
      * Change a UIAbility's visibility at SCB's request (window hide from the window manager).
@@ -769,20 +792,21 @@ public:
     ErrCode StartSelf(sptr<IRemoteObject> token);
 
     /**
-     * Return the result to the CALLER ability and finish (terminateSelfWithResult for FA/
-     * delegated scenarios). The callerRequestCode (int64) identifies the caller's outstanding
+     * Return the result to the CALLER ability without terminating the current ability.
+     * The callerRequestCode (int64) identifies the caller's outstanding
      * request. The ability record must exist; the caller must have started this ability for
      * result, otherwise the result is dropped with an error.
      *
      * @param token The token of the ability returning the result.
      * @param resultCode Result code delivered to the caller.
-     * @param resultWant Result data delivered to the caller; may be nullptr.
+     * @param resultWant Result data delivered to the caller.
      * @param callerRequestCode The request code under which the caller awaits the result.
+     * @param isBackToCallerApp Whether the request is from backToCallerAppWithResult.
      * @return ERR_OK on success; ERR_INVALID_VALUE for unknown token; error when no caller
      *         request matches.
      */
     ErrCode BackToCallerAbilityWithResult(const sptr<IRemoteObject> &token, int resultCode,
-        const Want *resultWant, int64_t callerRequestCode);
+        const Want &resultWant, int64_t callerRequestCode, bool isBackToCallerApp = false);
 
     /**
      * Terminate a UIServiceExtensionAbility. SceneBoard callers ONLY (ERR_WRONG_INTERFACE_CALL
@@ -1200,7 +1224,7 @@ public:
      *         GET_BUNDLE_INFO_FAILED when the bundle cannot be resolved;
      *         KILL_PROCESS_KEEP_ALIVE for persistent apps; KILL_PROCESS_FAILED on failure.
      */
-    ErrCode KillProcess(const std::string &bundleName, bool clearPageStack = false, int32_t appIndex = -1,
+    ErrCode KillProcess(const std::string &bundleName, bool clearPageStack = false, int32_t appIndex = 0,
         const std::string& reason = "Abilityms::KillProcess");
 
     /**
@@ -1210,13 +1234,47 @@ public:
      * @param clearPageStack true to also clear mission/page-stack records of the app.
      * @param appIndex Clone application index; 0 means the base application.
      * @param reason Kill reason string recorded in exit statistics.
-     * @param userId The user id to kill process for, -1 means use caller's userId.
+     * @param userId The user id to kill process for; -1 (default) means all users of the
+     *        bundle, other values mean only the processes of the specified user.
      * @return ERR_OK on success; ERR_PERMISSION_DENIED without permission;
      *         GET_BUNDLE_INFO_FAILED when the bundle cannot be resolved;
      *         KILL_PROCESS_KEEP_ALIVE for persistent apps; KILL_PROCESS_FAILED on failure.
      */
-    ErrCode KillProcessWithUserId(const std::string &bundleName, bool clearPageStack = false, int32_t appIndex = -1,
+    ErrCode KillProcessWithUserId(const std::string &bundleName, bool clearPageStack = false, int32_t appIndex = 0,
         const std::string& reason = "Abilityms::KillProcess", int32_t userId = -1);
+
+    /**
+     * Kill collaborator process. Delegates to AbilityManagerService which validates FOUNDATION_UID.
+     *
+     * @param collaboratorType collaborator type (1=RESERVE, 2=OTHERS).
+     * @param bundleName Bundle name of the application to kill.
+     * @param userId The user id to kill process for.
+     * @return ERR_OK on success; ERR_PERMISSION_DENIED if not foundation call;
+     *         KILL_PROCESS_FAILED on failure.
+     */
+    ErrCode KillCollaboratorProcess(int32_t collaboratorType,
+        const std::string &bundleName, int32_t userId);
+
+    /**
+     * Force stop the application with a fixed kill id for cli tool, only used by aa force-stop.
+     * The kill id is fixed to REASON_AA_FORCE_STOP on the server side and cannot be forged by callers.
+     * Only shell callers or debug tool callers admitted by IsLocalDebugOtherAppsCall /
+     * IsCustomSandboxCall (developer mode + permission, with the cross-user check when an
+     * explicit target user is given) are admitted; SA calls are not exempt.
+     *
+     * @param bundleName Bundle name of the application to force stop.
+     * @param reason Kill reason string recorded in exit statistics.
+     * @param userId The user id to force stop process for; -1 (default) means all users of
+     *        the bundle, other values mean only the processes of the specified user.
+     * @param exitReason User declared exit reason, invalid value is normalized to REASON_UNKNOWN.
+     * @param recordPid Record scope, >0 means only the specified pid, others mean all processes of the bundle.
+     * @return ERR_OK on success; ERR_PERMISSION_DENIED without permission;
+     *         ERR_INVALID_VALUE when bundleName is empty;
+     *         GET_BUNDLE_INFO_FAILED when the bundle cannot be resolved;
+     *         KILL_PROCESS_KEEP_ALIVE for persistent apps; KILL_PROCESS_FAILED on failure.
+     */
+    ErrCode ForceStopProcess(const std::string &bundleName, const std::string &reason, int32_t userId = -1,
+        int32_t exitReason = static_cast<int32_t>(Reason::REASON_UNKNOWN), int32_t recordPid = -1);
 
     #ifdef ABILITY_COMMAND_FOR_TEST
     /**
@@ -1606,14 +1664,16 @@ public:
      *
      * @param want The want of the ability to prelaunch (explicit element required).
      * @param frameNum Frame number used to remove the start window; 0 means not specified.
+     * @param userId Target user id for the prelaunch.
      * @param connect Optional IAbilityConnection callback; when non-null, OnAbilityConnectDone
      *        is called after prelaunch completes to return the caller object.
      * @return ERR_OK on success; RESOLVE_CALL_NO_PERMISSIONS for non-RSS callers;
-     *         ERR_INVALID_VALUE for implicit want / SCB disabled; RESOLVE_CALL_ABILITY_TYPE_ERR /
-     *         RESOLVE_CALL_ABILITY_VERSION_ERR for unsupported targets; interceptor errors.
+     *         ERR_INVALID_VALUE for implicit want / SCB disabled; CHECK_PERMISSION_FAILED for
+     *         DLP-index wants or a failed cross-user account check;
+     *         RESOLVE_CALL_ABILITY_TYPE_ERR / RESOLVE_CALL_ABILITY_VERSION_ERR for unsupported targets;
      */
     ErrCode StartAbilityForPrelaunch(const Want &want, const int32_t frameNum = 0,
-        const sptr<IAbilityConnection> &connect = nullptr);
+        int32_t userId = DEFAULT_INVAL_VALUE, const sptr<IAbilityConnection> &connect = nullptr);
 
     /**
      * Start a sandbox-clone instance of an application (CLI-tool driven sandbox scenario).
@@ -1651,6 +1711,19 @@ public:
      * @param token Output: the owning ability token, or nullptr if not found.
      */
     void GetAbilityTokenByCalleeObj(sptr<IRemoteObject> callStub, sptr<IRemoteObject> &token);
+
+    /**
+     * Get the callee process pid by the call stub returned via OnAbilityConnectDone.
+     * RSS process ONLY (RSS_UID check) — all other callers get RESOLVE_CALL_NO_PERMISSIONS.
+     *
+     * @param callStub The callee stub received in OnAbilityConnectDone.
+     * @param pid Output: the callee process pid.
+     * @return ERR_OK on success; RESOLVE_CALL_NO_PERMISSIONS for non-RSS callers;
+     *         ERR_INVALID_VALUE for null callStub;
+     *         ERR_CALL_STUB_NOT_FOUND when no callee record maps to the callStub;
+     *         ERR_CALLEE_PID_INVALID when the callee record exists but pid is invalid.
+     */
+    ErrCode GetPidByCallStub(sptr<IRemoteObject> callStub, int32_t &pid);
 
     /**
      * Release a call established by StartAbilityByCall: disconnect the connection and, when the
@@ -1887,7 +1960,7 @@ public:
      * @param appIndex App clone index; only appIndex = 0 is supported.
      * @return Returns ERR_OK on success; CHECK_PERMISSION_FAILED for others.
      */
-    ErrCode LaunchGameCustomized(const std::string &bundleName, int32_t userId, int32_t appIndex = -1);
+    ErrCode LaunchGameCustomized(const std::string &bundleName, int32_t userId, int32_t appIndex = 0);
     
     /**
      * @brief Report the pre-launch completion time (ms) of a game.
@@ -1899,6 +1972,15 @@ public:
      *         when the AMS proxy is unavailable.
      */
     ErrCode SetGamePreLaunchCompleteTime(int32_t userId, int64_t completeTime);
+
+    /**
+     * @brief Extend game prelaunch timeout (reset the pre-launch foreground countdown).
+     * Internal: only game SA (GAME_SA_UID) may call.
+     * @param pid Process ID of the game pre-launch ability to extend.
+     * @param extendTime Extended time in microseconds, must be in range (30s, 4h).
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    ErrCode ExtendGamePreLaunchTimeout(int32_t pid, int64_t extendTime);
 
     /**
      * @brief Query whether a UIAbility's onPrepareToTerminate allows termination.
@@ -2059,7 +2141,7 @@ public:
      * @param token Ability token.
      * @return Returns ERR_OK on success, others on failure.
      */
-    ErrCode DelegatorDoAbilityBackground(sptr<IRemoteObject> token, int32_t userId = -1);
+    ErrCode DelegatorDoAbilityBackground(sptr<IRemoteObject> token);
 
     /**
      * @brief Report ability foreground transition (internal, called by ability
@@ -2430,6 +2512,17 @@ public:
     bool IsAbilityControllerStart(const Want &want);
 
     /**
+     * @brief Query the caller bundle name of the insight intent execution
+     * identified by the given intent id. Restricted to system applications / SA.
+     * @param intentId The insight intent execute id to query.
+     * @param callerBundleName Output caller bundle name of the live record.
+     * @return Returns ERR_OK on success; ERR_CODE_INVALID_ID when the intent id
+     *         does not map to a live execute record; ERR_NOT_SYSTEM_APP for
+     *         non-system / non-SA callers; INNER_ERR on IPC/service errors.
+     */
+    ErrCode GetInsightIntentCallerBundleName(int32_t intentId, std::string &callerBundleName);
+
+    /**
      * @brief Open a file by uri through the registered reserve-type collaborator
      * (application collocation file access). Requires a collaborator registered;
      * returns -1 otherwise. Internal use.
@@ -2551,6 +2644,14 @@ public:
      */
     ErrCode GetUIExtensionRootHostInfo(const sptr<IRemoteObject> token, UIExtensionHostInfo &hostInfo,
         int32_t userId = DEFAULT_INVAL_VALUE);
+
+    /**
+     * @brief Get root host info of a UIExtension by ability record id. SA only.
+     * @param abilityRecordId The record id of the UIExtension (AbilityRecord::recordId_).
+     * @param hostInfo Output root host info.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    ErrCode GetUIExtensionRootHostInfoById(int32_t abilityRecordId, UIExtensionHostInfo &hostInfo);
 
     /**
      * @brief Get session info of a UIExtension. SA or SCB only.
@@ -2945,7 +3046,9 @@ public:
 
     /**
      * @brief Register a start-interceptor SA (ability start rule interception).
-     * Internal: only specific partner uids (PENG_LAI_UID / TASKMGR_UID) allowed;
+     * Internal: allowed callers are partner UIDs (PENG_LAI_UID / TASKMGR_UID /
+     * ERECT_SAFE_UID / GAME_SA_UID, kept until the SAs obtain the permission)
+     * or SA callers holding ohos.permission.REGISTER_SA_INTERCEPTOR;
      * others get CHECK_PERMISSION_FAILED.
      * @param interceptor The SA interceptor.
      * @return Returns ERR_OK on success, others on failure.
@@ -2953,7 +3056,10 @@ public:
     ErrCode RegisterSAInterceptor(sptr<AbilityRuntime::ISAInterceptor> interceptor);
 
     /**
-     * @brief Unregister a start-interceptor SA. TASKMGR_UID only.
+     * @brief Unregister a start-interceptor SA.
+     * Internal: allowed callers are partner UIDs (TASKMGR_UID / GAME_SA_UID, kept
+     * until the SAs obtain the permission) or SA callers holding
+     * ohos.permission.REGISTER_SA_INTERCEPTOR; others get CHECK_PERMISSION_FAILED.
      * @param interceptor The interceptor remote object to remove.
      * @return Returns ERR_OK on success; CHECK_PERMISSION_FAILED otherwise.
      */
@@ -3043,6 +3149,14 @@ public:
      * @return Returns ERR_OK on success, others on failure.
      */
     ErrCode NotifyCompleteGamePreLaunch(const sptr<IRemoteObject> callerToken);
+
+    /**
+     * @brief Notify that game pre-launch is complete and clear the prelaunch
+     * flag. SCB must be enabled.
+     * @param pid The target game process pid.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    ErrCode NotifyCompleteGamePreLaunchByPid(int32_t pid);
 
     /**
      * @brief Start a self-bundle UIAbility in a new child process attached to
@@ -3172,6 +3286,24 @@ public:
      * @return Returns ERR_OK on success, others on failure.
      */
     ErrCode NotifyInsightIntentExecute(uint64_t intentId);
+
+    ErrCode GetDynamicAgentCardsForMigration(std::string &jsonStr);
+
+    ErrCode RegisterWillInsightIntentExecuteCallback(const sptr<IRemoteObject> &callback);
+
+    ErrCode UnregisterWillInsightIntentExecuteCallback();
+
+    /**
+     * @brief Best-effort attribution of the task id onto an existing ConnectionRecord
+     *        after a reused Agent-to-Agent (A2A) connect. The connect MUST be the
+     *        AgentServiceConnection that AbilityManagerService (AMS) already holds.
+     *        This is an oneway IPC: the caller does not wait for a reply, so failure
+     *        is logged and never blocks the connect result.
+     * @param want Indicates the original connect want (carries agentId / taskId params).
+     * @param connect Indicates the AgentServiceConnection AMS already holds for this connection.
+     * @return Returns ERR_OK on success; others on local/proxy failure.
+     */
+    ErrCode AttributeTaskForA2AReusedConnectionRecord(const Want &want, sptr<IAbilityConnection> connect);
 
     /**
      * @brief Query the type of a configured skill (e.g. UI ability vs service

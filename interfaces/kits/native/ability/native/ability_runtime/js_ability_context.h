@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021-2025 Huawei Device Co., Ltd.
+ * Copyright (c) 2021-2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -59,6 +59,7 @@ public:
     static napi_value TerminateSelf(napi_env env, napi_callback_info info);
     static napi_value TerminateSelfWithResult(napi_env env, napi_callback_info info);
     static napi_value BackToCallerAbilityWithResult(napi_env env, napi_callback_info info);
+    static napi_value BackToCallerAppWithResult(napi_env env, napi_callback_info info);
     static napi_value RestoreWindowStage(napi_env env, napi_callback_info info);
     static napi_value RequestDialogService(napi_env env, napi_callback_info info);
     static napi_value IsTerminating(napi_env env, napi_callback_info info);
@@ -131,6 +132,7 @@ private:
     napi_value OnStopExtensionAbilityWithAccount(napi_env env, NapiCallbackInfo& info);
     napi_value OnTerminateSelfWithResult(napi_env env, NapiCallbackInfo& info);
     napi_value OnBackToCallerAbilityWithResult(napi_env env, NapiCallbackInfo& info);
+    napi_value OnBackToCallerAppWithResult(napi_env env, NapiCallbackInfo& info);
     napi_value OnConnectAbility(napi_env env, NapiCallbackInfo& info);
     napi_value OnConnectAbilityWithAccount(napi_env env, NapiCallbackInfo& info);
     napi_value OnDisconnectAbility(napi_env env, NapiCallbackInfo& info);
@@ -151,7 +153,8 @@ private:
     napi_value OnRequestModalUIExtensionWithAccount(napi_env env, NapiCallbackInfo& info);
     napi_value OnShowAbility(napi_env env, NapiCallbackInfo& info);
     napi_value OnHideAbility(napi_env env, NapiCallbackInfo& info);
-    napi_value ChangeAbilityVisibility(napi_env env, NapiCallbackInfo& info, bool isShow);
+    napi_value ChangeAbilityVisibility(napi_env env, NapiCallbackInfo& info, bool isShow,
+        const std::shared_ptr<Rosen::WindowShowParams> &params);
     napi_value OnMoveAbilityToBackground(napi_env env, NapiCallbackInfo& info);
     napi_value OnSetRestoreEnabled(napi_env env, NapiCallbackInfo& info);
     bool CreateOpenLinkTask(const napi_env &env, const napi_value &lastParam, AAFwk::Want &want,

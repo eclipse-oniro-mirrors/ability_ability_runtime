@@ -23,6 +23,7 @@ constexpr const char* PERMISSION_ACCESS_DLP = "ohos.permission.ACCESS_DLP_FILE";
 constexpr const char* PERMISSION_CLEAN_APPLICATION_DATA = "ohos.permission.CLEAN_APPLICATION_DATA";
 constexpr const char* PERMISSION_CLEAN_BACKGROUND_PROCESSES = "ohos.permission.CLEAN_BACKGROUND_PROCESSES";
 constexpr const char* PERMISSION_CONNECT_AGENT = "ohos.permission.CONNECT_AGENT";
+constexpr const char* PERMISSION_CONNECT_AGENT_FROM_BACKGROUND = "ohos.permission.CONNECT_AGENT_FROM_BACKGROUND";
 constexpr const char* PERMISSION_START_SYSTEM_DIALOG = "ohos.permission.START_SYSTEM_DIALOG";
 constexpr const char* PERMISSION_GET_RUNNING_INFO = "ohos.permission.GET_RUNNING_INFO";
 constexpr const char* PERMISSION_INTERACT_ACROSS_LOCAL_ACCOUNTS = "ohos.permission.INTERACT_ACROSS_LOCAL_ACCOUNTS";
@@ -58,6 +59,7 @@ constexpr const char* PERMISSION_EXEMPT_AS_TARGET = "ohos.permission.EXEMPT_AS_T
 constexpr const char* PERMISSION_PREPARE_TERMINATE = "ohos.permission.PREPARE_APP_TERMINATE";
 constexpr const char* PERMISSION_START_RECENT_ABILITY = "ohos.permission.START_RECENT_ABILITY";
 constexpr const char* PERMISSION_MANAGE_APP_BOOT = "ohos.permission.MANAGE_APP_BOOT";
+constexpr const char* PERMISSION_ALLOW_DIRECT_BOOT = "ohos.permission.ALLOW_DIRECT_BOOT";
 constexpr const char* PERMISSION_START_ABILITY_WITH_ANIMATION = "ohos.permission.START_ABILITY_WITH_ANIMATION";
 constexpr const char* PERMISSION_MANAGE_APP_BOOT_INTERNAL = "ohos.permission.MANAGE_APP_BOOT_INTERNAL";
 constexpr const char* PERMISSION_CONNECT_UI_EXTENSION_ABILITY = "ohos.permission.CONNECT_UI_EXTENSION_ABILITY";
@@ -84,17 +86,30 @@ constexpr const char* PERMISSION_FUSION_ACCESS = "ohos.permission.ACCESS_AMS_FRO
 constexpr const char* PERMISSION_CUSTOM_SANDBOX = "ohos.permission.CUSTOM_SANDBOX";
 constexpr const char* PERMISSION_FILE_ACCESS_PERSIST = "ohos.permission.FILE_ACCESS_PERSIST";
 constexpr const char* PERMISSION_SUPPORT_APP_SERVICE_EXTENSION = "ohos.permission.SUPPORT_APP_SERVICE_EXTENSION";
+constexpr const char* PERMISSION_SUPPORT_APP_SERVICE_EXTENSION_ADVANCED =
+    "ohos.permission.SUPPORT_APP_SERVICE_EXTENSION_ADVANCED";
 constexpr const char* PERMISSION_MANAGE_EDM_POLICY = "ohos.permission.MANAGE_EDM_POLICY";
 constexpr const char* PERMISSION_SWITCH_KIOSK_MODE = "ohos.permission.SWITCH_KIOSK_MODE";
 constexpr const char* PERMISSION_TRIGGER_LOCAL_WANTAGENT = "ohos.permission.TRIGGER_LOCAL_WANTAGENT";
 constexpr const char* PERMISSION_GET_EDM_CONFIG = "ohos.permission.GET_EDM_CONFIG";
 constexpr const char* PERMISSION_ALL_DEBUG = "ohos.permission.kernel.ALLOW_DEBUG";
+constexpr const char* PERMISSION_START_ABILITY_TO_PAGE = "ohos.permission.START_ABILITY_TO_PAGE";
 constexpr const char* PERMISSION_GET_AGENT_CARD = "ohos.permission.GET_AGENT_CARD";
 constexpr const char* PERMISSION_MODIFY_AGENT_CARD = "ohos.permission.MODIFY_AGENT_CARD";
-constexpr const char* PERMISSION_START_ABILITY_TO_PAGE = "ohos.permission.START_ABILITY_TO_PAGE";
+constexpr const char *PERMISSION_REGISTER_DAEMON_SERVICE = "ohos.permission.REGISTER_DAEMON_SERVICE";
+constexpr const char *PERMISSION_ENTERPRISE_REGISTER_DAEMON_SERVICE =
+    "ohos.permission.ENTERPRISE_REGISTER_DAEMON_SERVICE";
+constexpr const char *PERMISSION_USE_DAEMON_SERVICE = "ohos.permission.USE_DAEMON_SERVICE";
+constexpr const char *PERMISSION_MANAGE_DAEMON_SERVICE = "ohos.permission.MANAGE_DAEMON_SERVICE";
 constexpr const char* PERMISSION_CONTINUATION_NOTIFY = "ohos.permission.CONTINUATION_NOTIFY";
 constexpr const char* PERMISSION_EXECUTE_DISTRIBUTED_INTENT = "ohos.permission.EXECUTE_DISTRIBUTED_INTENT";
+constexpr const char* PERMISSION_EXECUTE_INSIGHT_INTENT = "ohos.permission.EXECUTE_INSIGHT_INTENT";
+constexpr const char* PERMISSION_ACCESS_PUBLIC_FUNCTION = "ohos.permission.ACCESS_PUBLIC_FUNCTION";
 constexpr const char* PERMISSION_ALLOW_USE_BM = "ohos.permission.ALLOW_USE_BM";
+constexpr const char* PERMISSION_SA_INTERCEPTOR = "ohos.permission.REGISTER_SA_INTERCEPTOR";
+constexpr const char* PERMISSION_PROMOTE_BACKGROUND_PROCESS_PRIORITY =
+    "ohos.permission.PROMOTE_BACKGROUND_PROCESS_PRIORITY";
+constexpr const char* PERMISSION_SUPPORT_HIGH_PRIORITY_STARTUP = "ohos.permission.SUPPORT_HIGH_PRIORITY_STARTUP";
 } // namespace PermissionConstants
 } // namespace AAFwk
 } // namespace OHOS

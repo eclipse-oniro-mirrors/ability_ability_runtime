@@ -158,10 +158,10 @@ abilityms_files = [
 
   #utils
   "${ability_runtime_services_path}/abilitymgr/src/utils/ability_event_util.cpp",
+  "${ability_runtime_services_path}/abilitymgr/src/agent_extension/agent_card_migration_helper.cpp",
   "${ability_runtime_services_path}/abilitymgr/src/utils/agent_ability_util.cpp",
   "${ability_runtime_services_path}/abilitymgr/src/utils/agent_caller_identity_util.cpp",
   "${ability_runtime_services_path}/abilitymgr/src/utils/ability_permission_util.cpp",
-  "${ability_runtime_services_path}/abilitymgr/src/utils/app_mgr_util.cpp",
   "${ability_runtime_services_path}/abilitymgr/src/utils/dms_util.cpp",
   "${ability_runtime_services_path}/abilitymgr/src/utils/dump_utils.cpp",
   "${ability_runtime_services_path}/abilitymgr/src/utils/extension_permissions_util.cpp",
@@ -172,6 +172,7 @@ abilityms_files = [
   "${ability_runtime_services_path}/abilitymgr/src/utils/multi_app_utils.cpp",
   "${ability_runtime_services_path}/abilitymgr/src/utils/multi_instance_utils.cpp",
   "${ability_runtime_services_path}/abilitymgr/src/utils/oe_extension_utils.cpp",
+  "${ability_runtime_services_path}/abilitymgr/src/utils/security_audit_report.cpp",
   "${ability_runtime_services_path}/abilitymgr/src/utils/start_ability_utils.cpp",
   "${ability_runtime_services_path}/abilitymgr/src/utils/start_options_utils.cpp",
   "${ability_runtime_services_path}/abilitymgr/src/utils/hidden_start_utils.cpp",

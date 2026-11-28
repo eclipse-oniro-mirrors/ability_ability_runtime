@@ -133,6 +133,7 @@ int32_t AppExitReasonDataManager::SetAppExitReason(const std::string &bundleName
         TAG_LOGW(AAFwkTag::ABILITYMGR, "invalid value");
         return ERR_INVALID_VALUE;
     }
+    TAG_LOGD(AAFwkTag::ABILITYMGR, "bundleName: %{public}s, tokenId: %{private}u", bundleName.c_str(), accessTokenId);
     std::string keyStr = std::to_string(accessTokenId);
     {
         std::lock_guard lock(kvStorePtrMutex_);
@@ -145,7 +146,42 @@ int32_t AppExitReasonDataManager::SetAppExitReason(const std::string &bundleName
     DistributedKv::Key key(keyStr);
     DistributedKv::Value value = ConvertAppExitReasonInfoToValue(abilityList, exitReason, processInfo, withKillMsg);
     PutAsync(key, value);
-    TAG_LOGI(AAFwkTag::ABILITYMGR, "bundleName: %{public}s, tokenId: %{private}u", bundleName.c_str(), accessTokenId);
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "set reason info: %{public}s", value.ToString().c_str());
+    return ERR_OK;
+}
+
+int32_t AppExitReasonDataManager::UpdateAppKillId(const std::string &bundleName, uint32_t accessTokenId,
+    const std::vector<std::string> &abilityList, int32_t killId)
+{
+    HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    AAFwk::RecordCostTimeUtil timeRecord("UpdateAppKillId");
+    if (bundleName.empty() || accessTokenId == Security::AccessToken::INVALID_TOKENID) {
+        TAG_LOGW(AAFwkTag::ABILITYMGR, "invalid value");
+        return ERR_INVALID_VALUE;
+    }
+    // kill-id-only record of THIS force stop event, inserted with a minimal field set
+    // {reason: REASON_NORMAL, kill_id, ability_list, pid: -1, uid: -1} — the same
+    // lastExitReason the app reads pre-change (REASON_NORMAL via the signal-death path),
+    // with the new killReason obtainable on its next launch; every other field is left
+    // absent so the read side falls back to its initialization defaults (empty exit msg,
+    // zero timestamp/rss/pss, default process state), matching the pre-change baseline
+    DistributedKv::Key key(std::to_string(accessTokenId));
+    nlohmann::json jsonObject = nlohmann::json::object();
+    {
+        std::lock_guard lock(kvStorePtrMutex_);
+        if (!CheckKvStore()) {
+            TAG_LOGE(AAFwkTag::ABILITYMGR, "null kvStore");
+            return ERR_NO_INIT;
+        }
+    }
+    jsonObject[JSON_KEY_REASON] = static_cast<int32_t>(AAFwk::Reason::REASON_NORMAL);
+    jsonObject[JSON_KEY_KILL_ID] = killId;
+    jsonObject[JSON_KEY_ABILITY_LIST] = abilityList;
+    jsonObject[JSON_KEY_PID] = -1;
+    jsonObject[JSON_KEY_UID] = -1;
+    PutAsync(key, DistributedKv::Value(jsonObject.dump()));
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "bundleName: %{public}s, tokenId: %{private}u, killId: %{public}d",
+        bundleName.c_str(), accessTokenId, killId);
     return ERR_OK;
 }
 
@@ -164,7 +200,8 @@ int32_t AppExitReasonDataManager::DeleteAppExitReason(const std::string &bundleN
     return DeleteAppExitReason(bundleName, accessTokenId);
 }
 
-int32_t AppExitReasonDataManager::DeleteAppExitReason(const std::string &bundleName, uint32_t accessTokenId)
+int32_t AppExitReasonDataManager::DeleteAppExitReason(const std::string &bundleName, uint32_t accessTokenId,
+    int32_t uid)
 {
     auto accessTokenIdStr = std::to_string(accessTokenId);
     if (bundleName.empty() || accessTokenId == Security::AccessToken::INVALID_TOKENID) {
@@ -315,7 +352,6 @@ int32_t AppExitReasonDataManager::RecordSignalReason(int32_t pid, int32_t uid, i
         TAG_LOGE(AAFwkTag::ABILITYMGR, "not found, pid: %{public}d, uid: %{public}d", pid, uid);
         return AAFwk::ERR_GET_EXIT_INFO_FAILED;
     }
-    auto ret = 0;
     AAFwk::ExitReason exitReason = {};
     exitReason.reason = AAFwk::REASON_NORMAL;
     exitReason.subReason = signal;
@@ -326,13 +362,12 @@ int32_t AppExitReasonDataManager::RecordSignalReason(int32_t pid, int32_t uid, i
             return 0;
         }
     }
-    ret = SetAppExitReason(cacheInfo.bundleName, accessTokenId, cacheInfo.abilityNames, exitReason,
-        cacheInfo.exitInfo, false);
-    if (ret != 0) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "SetAppExitReason failed, ret: %{public}d", ret);
-        return AAFwk::ERR_RECORD_SIGNAL_REASON_FAILED;
+    if (cacheInfo.abilityNames.empty()) {
+        TAG_LOGI(AAFwkTag::ABILITYMGR, "empty abilityNames");
+        return 0;
     }
-    return ret;
+    return SetAppExitReason(cacheInfo.bundleName, accessTokenId, cacheInfo.abilityNames, exitReason,
+        cacheInfo.exitInfo, false);
 }
 
 DistributedKv::Value AppExitReasonDataManager::ConvertAppExitReasonInfoToValue(
@@ -797,6 +832,40 @@ int32_t AppExitReasonDataManager::GetAbilityRecoverInfo(
     if (pos != recoverInfoList.end()) {
         hasRecoverInfo = true;
         TAG_LOGI(AAFwkTag::ABILITYMGR, "GetAbilityRecoverInfo hasRecoverInfo found info");
+    }
+    return ERR_OK;
+}
+
+int32_t AppExitReasonDataManager::GetRecoverSessionIdsByTokenId(uint32_t tokenId,
+    std::vector<int32_t> &sessionIds)
+{
+    AAFwk::RecordCostTimeUtil timeRecord("GetRecoverSessionIdsByTokenId");
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "tokenId: %{private}u", tokenId);
+    {
+        std::lock_guard lock(kvStorePtrMutex_);
+        if (!CheckKvStore()) {
+            TAG_LOGE(AAFwkTag::ABILITYMGR, "null kvStore");
+            return ERR_NO_INIT;
+        }
+    }
+
+    DistributedKv::Key key = GetAbilityRecoverInfoKey(tokenId);
+    DistributedKv::Value value;
+    DistributedKv::Status status;
+    {
+        std::lock_guard lock(kvStorePtrMutex_);
+        status = kvStorePtr_->Get(key, value);
+    }
+    if (status != DistributedKv::Status::SUCCESS) {
+        TAG_LOGW(AAFwkTag::ABILITYMGR, "failed:%{public}d", status);
+        return ERR_INVALID_VALUE;
+    }
+
+    std::vector<std::string> recoverInfoList;
+    std::vector<int> sessionIdList;
+    ConvertAbilityRecoverInfoFromValue(value, recoverInfoList, sessionIdList);
+    for (auto sessionId : sessionIdList) {
+        sessionIds.emplace_back(sessionId);
     }
     return ERR_OK;
 }

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2022-2025 Huawei Device Co., Ltd.
+ * Copyright (c) 2022-2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -35,6 +35,9 @@ enum class AbilityErrorCode {
 
     // capability not support.
     ERROR_CODE_CAPABILITY_NOT_SUPPORT = 801,
+
+    // capability not supported on emulator.
+    ERROR_CODE_EMULATOR_NOT_SUPPORTED = 804,
 
     // common inner error.
     ERROR_CODE_INNER = 16000050,
@@ -212,6 +215,24 @@ enum class AbilityErrorCode {
     // the target has not been started yet.
     ERROR_CODE_TARGET_NOT_STARTED = 16000201,
 
+    // the specified launch service does not exist.
+    ERROR_CODE_LAUNCH_SERVICE_NOT_FOUND = 16000211,
+
+    // the launch service is already registered.
+    ERROR_CODE_LAUNCH_SERVICE_ALREADY_REGISTERED = 16000212,
+
+    // the launch service is disabled.
+    ERROR_CODE_LAUNCH_SERVICE_DISABLED = 16000213,
+
+    // the launch service is not running.
+    ERROR_CODE_LAUNCH_SERVICE_NOT_RUNNING = 16000214,
+
+    // The approval request for the launch service was rejected.
+    ERROR_CODE_LAUNCH_SERVICE_APPROVAL_REJECTED = 16000215,
+
+    // The specified ID is invalid.
+    ERROR_CODE_LAUNCH_SERVICE_INVALID_ID = 16000216,
+
     // The context is not UIAbilityContext.
     ERROR_CODE_NOT_UI_ABILITY_CONTEXT = 16000086,
 
@@ -245,6 +266,9 @@ enum class AbilityErrorCode {
 
     // The caller is not main thread
     ERROR_CODE_MAIN_THREAD = 16000205,
+
+    // The target application is not authorized for startup before the first unlock.
+    ERROR_CODE_APP_NOT_AUTHORIZED_FOR_DIRECT_BOOT = 16000207,
 
     // Setting permissions for resident processes
     ERROR_CODE_NO_RESIDENT_PERMISSION = 16200006,
@@ -281,6 +305,9 @@ enum class AbilityErrorCode {
 
     // can not change keep alive status
     ERROR_CODE_CHANGE_KEEP_ALIVE = 16000203,
+
+    // The target process is protected by an MDM application and cannot be terminated.
+    ERROR_CODE_KILL_PROCESS_KEEP_ALIVE = 16000210,
 
     ERROR_CODE_KIOSK_MODE_NOT_IN_WHITELIST = 16000110,
 
@@ -340,6 +367,9 @@ enum class AbilityErrorCode {
     // Failed to parse configuration file.
     ERROR_CODE_EVICT_CONFIG_PARSE_ERROR = 16000164,
 
+    // The number of registered focused application observers for the current application has reached the upper limit.
+    ERROR_CODE_REGISTERED_FOCUS_OBSERVER_EXCEED_LIMIT = 16000165,
+
     // target bundle is not in u1
     ERROR_CODE_NO_U1 = 16000204,
 
@@ -378,15 +408,6 @@ enum class AbilityInnerErrorMsg {
     GET_PROCESS_INFO_FAILED,
     SET_PROCESS_CACHE_FAILED,
     UI_ABILITY_OBJ_NULL,
-    CONNECTION_NOT_FOUND,
-    SEND_DATA_FAILED,
-    LOAD_CONTENT_FAILED,
-    SET_WINDOW_BACKGROUND_COLOR_FAILED,
-    SET_WINDOW_PRIVACY_MODE_FAILED,
-    CREATE_MODAL_UI_EXTENSION_FAILED,
-    TRANSFER_ABILITY_RESULT_FAILED,
-    INVALID_SESSION,
-    UI_SERVICE_PROXY_NOT_FOUND,
     QUERY_KEEP_ALIVE_BUNDLES_FAILED,
     TERMINATE_MISSION_FAILED,
     SET_KEEP_ALIVE_FAILED,
@@ -399,6 +420,15 @@ enum class AbilityInnerErrorMsg {
     ACQUIRE_SHARE_DATA_FAILED,
     GET_DIALOG_SESSION_INFO_FAILED,
     SEND_DIALOG_RESULT_FAILED,
+    CONNECTION_NOT_FOUND,
+    SEND_DATA_FAILED,
+    LOAD_CONTENT_FAILED,
+    SET_WINDOW_BACKGROUND_COLOR_FAILED,
+    SET_WINDOW_PRIVACY_MODE_FAILED,
+    CREATE_MODAL_UI_EXTENSION_FAILED,
+    TRANSFER_ABILITY_RESULT_FAILED,
+    INVALID_SESSION,
+    UI_SERVICE_PROXY_NOT_FOUND,
 };
 
 enum class AgentManagerErrorOperation {

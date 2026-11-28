@@ -134,6 +134,15 @@ public:
      * @return Returns ERR_OK on success, others on failure.
      */
     int32_t SetGamePreLaunchCompleteTime(int64_t completeTime);
+
+    /**
+     * ExtendGamePreLaunchTimeout, reset the game pre-launch foreground countdown.
+     *
+     * @param pid The process ID of the game pre-launch ability to extend.
+     * @param extendTime The extended time in microseconds for the game pre-launch.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    int32_t ExtendGamePreLaunchTimeout(int32_t pid, int64_t extendTime);
     
     /**
      * @brief Cancel game prelaunch and kill the game process.
@@ -148,6 +157,13 @@ public:
      * @return Returns ERR_OK on success, others on failure.
      */
     int32_t NotifyCompleteGamePreLaunch(const sptr<IRemoteObject> callerToken);
+
+    /**
+     * @brief Complete game SA prelaunch by pid
+     * @param pid Pid of the game SA prelaunch process
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    int32_t NotifyCompleteGamePreLaunchByPid(int32_t pid);
 
     /**
      * MinimizeUIAbility, minimize the special ability by scb.
@@ -168,7 +184,7 @@ public:
     UIAbilityRecordPtr GetUIAbilityRecordBySessionInfo(const sptr<SessionInfo> &sessionInfo);
 
     int32_t BackToCallerAbilityWithResult(std::shared_ptr<AbilityRecord> abilityRecord,
-        int resultCode, const Want *resultWant, int64_t callerRequestCode);
+        int resultCode, const Want &resultWant, int64_t callerRequestCode, bool isBackToCallerApp = false);
 
     /**
      * CloseUIAbility, close the special ability by scb.
@@ -220,6 +236,8 @@ public:
      * @param requestId The request ID used as the map key.
      */
     void RemoveAbilitySessionInfo(int32_t requestId);
+
+    size_t CleanTaskAttributionsByTaskId(const std::string &taskId);
 
     /**
      * @brief handle time out event
@@ -410,7 +428,8 @@ public:
 
     int32_t TryPrepareTerminateByPids(const std::vector<int32_t>& pids, bool clear);
 
-    int ChangeAbilityVisibility(sptr<IRemoteObject> token, bool isShow);
+    int ChangeAbilityVisibility(sptr<IRemoteObject> token, bool isShow,
+        const std::shared_ptr<Rosen::WindowShowParams> &params);
 
     int ChangeUIAbilityVisibilityBySCB(sptr<SessionInfo> sessionInfo, bool isShow);
 
@@ -442,6 +461,8 @@ public:
     int32_t RevokeDelegator(sptr<IRemoteObject> token);
 
     bool IsBundleStarting(pid_t pid);
+
+    void HandleAppDataCleared(const std::string &bundleName, uint32_t accessTokenId);
 
     void RecordPidKilling(pid_t pid, const std::string &reason, bool isKillPrecedeStart);
 

@@ -1463,6 +1463,132 @@ HWTEST_F(AbilityManagerClientBranchThirdTest, DisplayInfoTest_0100, TestSize.Lev
 }
 
 /**
+ * @tc.name: AddKioskApplicationList_0100
+ * @tc.desc: Test AddKioskApplicationList with proxy not connected
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerClientBranchThirdTest, AddKioskApplicationList_0100, TestSize.Level1)
+{
+    client_->proxy_ = nullptr;
+    EXPECT_CALL(*mockSystemAbility_, GetSystemAbility(testing::_)).WillRepeatedly(Return(nullptr));
+
+    std::vector<std::string> appList = {"com.ohos.test1"};
+    auto ret = client_->AddKioskApplicationList(appList);
+    EXPECT_EQ(ret, ABILITY_SERVICE_NOT_CONNECTED);
+}
+
+/**
+ * @tc.name: AddKioskApplicationList_0200
+ * @tc.desc: Test AddKioskApplicationList with proxy connected and arguments forwarded
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerClientBranchThirdTest, AddKioskApplicationList_0200, TestSize.Level1)
+{
+    client_->proxy_ = mock_;
+    std::vector<std::string> appList = {"com.ohos.test1", "com.ohos.test2"};
+    EXPECT_CALL(*mock_, AddKioskApplicationList(appList))
+        .Times(1)
+        .WillOnce(Return(ERR_OK));
+    auto ret = client_->AddKioskApplicationList(appList);
+    EXPECT_EQ(ret, ERR_OK);
+}
+
+/**
+ * @tc.name: AddKioskApplicationList_0300
+ * @tc.desc: Test AddKioskApplicationList propagates downstream error code
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerClientBranchThirdTest, AddKioskApplicationList_0300, TestSize.Level1)
+{
+    client_->proxy_ = mock_;
+    std::vector<std::string> appList = {"com.ohos.test1"};
+    EXPECT_CALL(*mock_, AddKioskApplicationList(testing::_))
+        .Times(1)
+        .WillOnce(Return(CHECK_PERMISSION_FAILED));
+    auto ret = client_->AddKioskApplicationList(appList);
+    EXPECT_EQ(ret, CHECK_PERMISSION_FAILED);
+}
+
+/**
+ * @tc.name: AddKioskApplicationList_0400
+ * @tc.desc: Test AddKioskApplicationList forwards an empty appList boundary input
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerClientBranchThirdTest, AddKioskApplicationList_0400, TestSize.Level1)
+{
+    client_->proxy_ = mock_;
+    std::vector<std::string> appList;
+    EXPECT_CALL(*mock_, AddKioskApplicationList(appList))
+        .Times(1)
+        .WillOnce(Return(ERR_OK));
+    auto ret = client_->AddKioskApplicationList(appList);
+    EXPECT_EQ(ret, ERR_OK);
+}
+
+/**
+ * @tc.name: DeleteKioskApplicationList_0100
+ * @tc.desc: Test DeleteKioskApplicationList with proxy not connected
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerClientBranchThirdTest, DeleteKioskApplicationList_0100, TestSize.Level1)
+{
+    client_->proxy_ = nullptr;
+    EXPECT_CALL(*mockSystemAbility_, GetSystemAbility(testing::_)).WillRepeatedly(Return(nullptr));
+
+    std::vector<std::string> appList = {"com.ohos.test1"};
+    auto ret = client_->DeleteKioskApplicationList(appList);
+    EXPECT_EQ(ret, ABILITY_SERVICE_NOT_CONNECTED);
+}
+
+/**
+ * @tc.name: DeleteKioskApplicationList_0200
+ * @tc.desc: Test DeleteKioskApplicationList with proxy connected and arguments forwarded
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerClientBranchThirdTest, DeleteKioskApplicationList_0200, TestSize.Level1)
+{
+    client_->proxy_ = mock_;
+    std::vector<std::string> appList = {"com.ohos.test1", "com.ohos.test2"};
+    EXPECT_CALL(*mock_, DeleteKioskApplicationList(appList))
+        .Times(1)
+        .WillOnce(Return(ERR_OK));
+    auto ret = client_->DeleteKioskApplicationList(appList);
+    EXPECT_EQ(ret, ERR_OK);
+}
+
+/**
+ * @tc.name: DeleteKioskApplicationList_0300
+ * @tc.desc: Test DeleteKioskApplicationList propagates downstream error code
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerClientBranchThirdTest, DeleteKioskApplicationList_0300, TestSize.Level1)
+{
+    client_->proxy_ = mock_;
+    std::vector<std::string> appList = {"com.ohos.test1"};
+    EXPECT_CALL(*mock_, DeleteKioskApplicationList(testing::_))
+        .Times(1)
+        .WillOnce(Return(CHECK_PERMISSION_FAILED));
+    auto ret = client_->DeleteKioskApplicationList(appList);
+    EXPECT_EQ(ret, CHECK_PERMISSION_FAILED);
+}
+
+/**
+ * @tc.name: DeleteKioskApplicationList_0400
+ * @tc.desc: Test DeleteKioskApplicationList forwards an empty appList which clears the whole list
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerClientBranchThirdTest, DeleteKioskApplicationList_0400, TestSize.Level1)
+{
+    client_->proxy_ = mock_;
+    std::vector<std::string> appList;
+    EXPECT_CALL(*mock_, DeleteKioskApplicationList(appList))
+        .Times(1)
+        .WillOnce(Return(ERR_OK));
+    auto ret = client_->DeleteKioskApplicationList(appList);
+    EXPECT_EQ(ret, ERR_OK);
+}
+
+/**
  * @tc.name: ExecuteSkillDone_0100
  * @tc.desc: Test ExecuteSkillDone with proxy not connected
  * @tc.type: FUNC
@@ -1600,6 +1726,58 @@ HWTEST_F(AbilityManagerClientBranchThirdTest, NotifySkillFunctionInvoked_0100, T
     sptr<IRemoteObject> token = sptr<MockAbilityToken>::MakeSptr();
     auto ret = client_->NotifySkillFunctionInvoked(token, "requestCode");
     EXPECT_EQ(ret, ABILITY_SERVICE_NOT_CONNECTED);
+}
+
+/**
+ * @tc.name: GetDynamicAgentCardsForMigration_0100
+ * @tc.desc: Test GetDynamicAgentCardsForMigration with proxy not connected
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerClientBranchThirdTest, GetDynamicAgentCardsForMigration_0100, TestSize.Level1)
+{
+    client_->proxy_ = nullptr;
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(testing::Return(false));
+    EXPECT_CALL(*mockSystemAbility_, GetSystemAbility(testing::_)).WillRepeatedly(Return(nullptr));
+    SystemAbilityManagerClient::GetInstance().systemAbilityManager_ = mockSystemAbility_;
+
+    std::string jsonStr;
+    auto ret = client_->GetDynamicAgentCardsForMigration(jsonStr);
+    EXPECT_EQ(ret, ABILITY_SERVICE_NOT_CONNECTED);
+}
+
+/**
+ * @tc.name: GetDynamicAgentCardsForMigration_0200
+ * @tc.desc: Test GetDynamicAgentCardsForMigration with proxy connected and output returned
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerClientBranchThirdTest, GetDynamicAgentCardsForMigration_0200, TestSize.Level1)
+{
+    client_->proxy_ = mock_;
+    std::string jsonStr;
+    std::string mockJsonStr = "{\"dynamicAgentCards\":[]}";
+    EXPECT_CALL(*mock_, GetDynamicAgentCardsForMigration(_))
+        .Times(1)
+        .WillOnce(testing::DoAll(testing::SetArgReferee<0>(mockJsonStr), testing::Return(ERR_OK)));
+    auto ret = client_->GetDynamicAgentCardsForMigration(jsonStr);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(jsonStr, mockJsonStr);
+}
+
+/**
+ * @tc.name: GetDynamicAgentCardsForMigration_0300
+ * @tc.desc: Test GetDynamicAgentCardsForMigration with proxy returns error
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerClientBranchThirdTest, GetDynamicAgentCardsForMigration_0300, TestSize.Level1)
+{
+    client_->proxy_ = mock_;
+    std::string jsonStr;
+    EXPECT_CALL(*mock_, GetDynamicAgentCardsForMigration(_))
+        .Times(1)
+        .WillOnce(Return(ERR_INVALID_VALUE));
+    auto ret = client_->GetDynamicAgentCardsForMigration(jsonStr);
+    EXPECT_EQ(ret, ERR_INVALID_VALUE);
 }
 
 }  // namespace AAFwk

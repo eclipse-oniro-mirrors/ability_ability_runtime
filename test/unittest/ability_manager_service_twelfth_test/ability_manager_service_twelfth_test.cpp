@@ -41,6 +41,8 @@
 #include "mock_parameters.h"
 #include "mock_scene_board_judgement.h"
 #include "mock_test_object.h"
+#include "global_constant.h"
+#include "server_constant.h"
 
 using namespace testing;
 using namespace testing::ext;
@@ -2364,7 +2366,7 @@ HWTEST_F(AbilityManagerServiceTwelfthTest, GetDisplayIdByAccount_006, TestSize.L
     EXPECT_TRUE(abilityMs_ != nullptr);
 
     // 分支: accountId=0, callerUser=0=userId → VerifyAccountPermission returns ERR_OK
-    // SetForegroundUserId(0, 5) → GetDisplayIdByForegroundUserId returns true
+    // SetForegroundUserId(0, 5, DEFAULT_INVAL_VALUE, nullptr) → GetDisplayIdByForegroundUserId returns true
     MyFlag::flag_ = 0;
     int32_t accountId = 0;
     uint64_t displayId = 0;
@@ -2649,6 +2651,302 @@ HWTEST_F(AbilityManagerServiceTwelfthTest, RequestModalUIExtensionWithAccount_01
  * Feature: AbilityManagerService
  * Function: StartAbilityForPrelaunch
  * SubFunction: NA
+ * FunctionPoints: StartAbilityForPrelaunch with an explicit userId still rejects callers
+ *                 other than RSS
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_WithUserId_UidDenied_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_WithUserId_UidDenied_001 "
+        "start");
+    IPCSkeleton::SetCallingUid(FOUNDATION_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(true));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    Want want;
+    want.SetElementName("com.test.bundle", "MainAbility");
+    // only RSS (uid 1096) is allowed to trigger prelaunch, the userId entry keeps the same gate
+    EXPECT_EQ(abilityMs_->StartAbilityForPrelaunch(want, 5, TEST_USER_ID, nullptr),
+        RESOLVE_CALL_NO_PERMISSIONS);
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_WithUserId_UidDenied_001 "
+        "end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: StartAbilityForPrelaunch with an explicit userId rejects prelaunch when
+ *                 SceneBoard is disabled
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_WithUserId_SceneBoardDisabled_001,
+    TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest "
+        "StartAbilityForPrelaunch_WithUserId_SceneBoardDisabled_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(false));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    Want want;
+    want.SetElementName("com.test.bundle", "MainAbility");
+    EXPECT_EQ(abilityMs_->StartAbilityForPrelaunch(want, 5, TEST_USER_ID, nullptr), ERR_INVALID_VALUE);
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest "
+        "StartAbilityForPrelaunch_WithUserId_SceneBoardDisabled_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: StartAbilityForPrelaunch with an explicit userId does not support implicit start
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_WithUserId_Implicit_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_WithUserId_Implicit_001 "
+        "start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(true));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    Want want; // empty abilityName + bundle -> implicit start
+    EXPECT_EQ(abilityMs_->StartAbilityForPrelaunch(want, 5, TEST_USER_ID, nullptr), ERR_INVALID_VALUE);
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_WithUserId_Implicit_001 "
+        "end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: StartAbilityForPrelaunch without the userId keeps the original behavior
+ *                 exactly (oriValidUserId = GetValidUserId(DEFAULT_INVAL_VALUE)): no account
+ *                 gate, identical result and want state as passing DEFAULT_INVAL_VALUE
+ *                 explicitly
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_WithUserId_DefaultUserId_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest "
+        "StartAbilityForPrelaunch_WithUserId_DefaultUserId_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(true));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    // the default userId keeps the legacy path: no account gate even without the
+    // cross-user permission
+    MyFlag::flag_ = CHECK_PERMISSION_FAILED;
+    Want wantDefault;
+    wantDefault.SetElementName("com.test.bundle", "MainAbility");
+    int retDefault = abilityMs_->StartAbilityForPrelaunch(wantDefault, 5, DEFAULT_INVAL_VALUE, nullptr);
+    EXPECT_NE(retDefault, CHECK_PERMISSION_FAILED);
+    // passing DEFAULT_INVAL_VALUE explicitly must be fully equivalent to not passing the
+    // userId: same return value and same want state (the caller-derived user derivation)
+    Want wantExplicit;
+    wantExplicit.SetElementName("com.test.bundle", "MainAbility");
+    int retExplicit = abilityMs_->StartAbilityForPrelaunch(wantExplicit, 5, DEFAULT_INVAL_VALUE, nullptr);
+    EXPECT_EQ(retExplicit, retDefault);
+    EXPECT_EQ(wantExplicit.HasParameter(Want::PARAM_APP_CLONE_INDEX_KEY),
+        wantDefault.HasParameter(Want::PARAM_APP_CLONE_INDEX_KEY));
+    if (wantExplicit.HasParameter(Want::PARAM_APP_CLONE_INDEX_KEY)) {
+        EXPECT_EQ(wantExplicit.GetIntParam(Want::PARAM_APP_CLONE_INDEX_KEY, -1),
+            wantDefault.GetIntParam(Want::PARAM_APP_CLONE_INDEX_KEY, -1));
+    }
+    MyFlag::flag_ = 1;
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest "
+        "StartAbilityForPrelaunch_WithUserId_DefaultUserId_001 end");
+}
+
+#ifdef ENABLE_CLONE_FOR_ACCOUNT
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: StartAbilityForPrelaunch denies a non-foreground explicit userId without
+ *                 INTERACT_ACROSS_LOCAL_ACCOUNTS (acceptance: mockSA without cross-user
+ *                 permission cannot start across users)
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_WithUserId_CrossUserNoPerm_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest "
+        "StartAbilityForPrelaunch_WithUserId_CrossUserNoPerm_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(true));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    // TEST_USER_ID is not a foreground user (displayIdMap_ untouched), so the account
+    // permission gate applies and the mockSA grants no INTERACT_ACROSS_LOCAL_ACCOUNTS
+    MyFlag::flag_ = CHECK_PERMISSION_FAILED;
+    Want want;
+    want.SetElementName("com.test.bundle", "MainAbility");
+    EXPECT_EQ(abilityMs_->StartAbilityForPrelaunch(want, 5, TEST_USER_ID, nullptr),
+        CHECK_PERMISSION_FAILED);
+    MyFlag::flag_ = 1;
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest "
+        "StartAbilityForPrelaunch_WithUserId_CrossUserNoPerm_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: StartAbilityForPrelaunch passes the account gate when RSS holds
+ *                 INTERACT_ACROSS_LOCAL_ACCOUNTS for a non-foreground explicit userId
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_WithUserId_CrossUserWithPerm_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest "
+        "StartAbilityForPrelaunch_WithUserId_CrossUserWithPerm_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(true));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    // mockSA holds the cross-user permission: the gate must pass and the flow proceeds
+    // (the later resolve fails in the UT environment, but never with CHECK_PERMISSION_FAILED)
+    MyFlag::flag_ = 0;
+    Want want;
+    want.SetElementName("com.test.bundle", "MainAbility");
+    EXPECT_NE(abilityMs_->StartAbilityForPrelaunch(want, 5, TEST_USER_ID, nullptr),
+        CHECK_PERMISSION_FAILED);
+    MyFlag::flag_ = 1;
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest "
+        "StartAbilityForPrelaunch_WithUserId_CrossUserWithPerm_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: StartAbilityForPrelaunch exempts a foreground userId from the cross-user
+ *                 permission
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_WithUserId_ForegroundUser_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest "
+        "StartAbilityForPrelaunch_WithUserId_ForegroundUser_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(true));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    // a foreground user (any display) is exempt from the cross-user permission: the gate
+    // must pass even though the mockSA grants no INTERACT_ACROSS_LOCAL_ACCOUNTS
+    MyFlag::flag_ = CHECK_PERMISSION_FAILED;
+    AbilityRuntime::UserController::GetInstance().SetForegroundUserId(TEST_USER_ID,
+        AbilityRuntime::ServerConstant::DEFAULT_DISPLAY_ID);
+    Want want;
+    want.SetElementName("com.test.bundle", "MainAbility");
+    EXPECT_NE(abilityMs_->StartAbilityForPrelaunch(want, 5, TEST_USER_ID, nullptr),
+        CHECK_PERMISSION_FAILED);
+    // restore the shared UserController state to keep tests isolated
+    AbilityRuntime::UserController::GetInstance().ClearUserId(TEST_USER_ID);
+    MyFlag::flag_ = 1;
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest "
+        "StartAbilityForPrelaunch_WithUserId_ForegroundUser_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: StartAbilityForPrelaunch normalizes an explicit userId of 0 ("current
+ *                 user") to the caller-derived default, skipping the account gate
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_WithUserId_U0Normalized_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest "
+        "StartAbilityForPrelaunch_WithUserId_U0Normalized_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(true));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    // 0 means "the current user" (same convention as the StartAbilityByCall paths), so the
+    // account gate must not apply even without the cross-user permission
+    MyFlag::flag_ = CHECK_PERMISSION_FAILED;
+    Want want;
+    want.SetElementName("com.test.bundle", "MainAbility");
+    EXPECT_NE(abilityMs_->StartAbilityForPrelaunch(want, 5, 0, nullptr), CHECK_PERMISSION_FAILED);
+    MyFlag::flag_ = 1;
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest "
+        "StartAbilityForPrelaunch_WithUserId_U0Normalized_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: On clone-for-account (car) products the prelaunch with an explicit userId
+ *                 resolves the enabled appIndex of that user from the bundle manager: the
+ *                 caller-supplied clone index is reset and a failed enabled-info query
+ *                 aborts the prelaunch
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_WithUserId_CarCloneIndex_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest "
+        "StartAbilityForPrelaunch_WithUserId_CarCloneIndex_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(true));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    // mockSA holds the cross-user permission so the account gate passes
+    MyFlag::flag_ = 0;
+    Want want;
+    want.SetElementName("com.test.bundle", "MainAbility");
+    // a caller-supplied index is not trusted on car products: ProcessAppIndex strips it and
+    // re-resolves the enabled instance for the target user (bundle manager is unreachable in
+    // the UT environment, so the prelaunch aborts with RESOLVE_ABILITY_ERR)
+    want.SetParam(Want::PARAM_APP_CLONE_INDEX_KEY, 2);
+    EXPECT_EQ(abilityMs_->StartAbilityForPrelaunch(want, 5, TEST_USER_ID, nullptr),
+        RESOLVE_ABILITY_ERR);
+    EXPECT_FALSE(want.HasParameter(Want::PARAM_APP_CLONE_INDEX_KEY));
+    MyFlag::flag_ = 1;
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest "
+        "StartAbilityForPrelaunch_WithUserId_CarCloneIndex_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: On clone-for-account (car) products a DLP want is rejected by the shared
+ *                 prelaunch boundary guard even after the account gate passes: DLP instances
+ *                 must never be preloaded without authorization
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_WithUserId_CarDlpIndexRejected_001,
+    TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest "
+        "StartAbilityForPrelaunch_WithUserId_CarDlpIndexRejected_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(true));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    // mockSA holds the cross-user permission so the account gate passes: the DLP want must
+    // still be rejected by the shared boundary guard, not by the account check
+    MyFlag::flag_ = 0;
+    Want want;
+    want.SetElementName("com.test.bundle", "MainAbility");
+    want.SetParam(OHOS::AbilityRuntime::ServerConstant::DLP_INDEX,
+        OHOS::AbilityRuntime::GlobalConstant::MIN_PC_TABLET_DLP_INDEX);
+    EXPECT_EQ(abilityMs_->StartAbilityForPrelaunch(want, 5, TEST_USER_ID, nullptr),
+        CHECK_PERMISSION_FAILED);
+    MyFlag::flag_ = 1;
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest "
+        "StartAbilityForPrelaunch_WithUserId_CarDlpIndexRejected_001 end");
+}
+#endif
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
  * FunctionPoints: StartAbilityForPrelaunch validation branches (implicit / clone)
  */
 HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_Implicit_001, TestSize.Level1)
@@ -2660,13 +2958,19 @@ HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_Implicit_001
     auto abilityMs_ = std::make_shared<AbilityManagerService>();
     EXPECT_TRUE(abilityMs_ != nullptr);
     Want want; // empty abilityName + bundle -> implicit start
-    EXPECT_EQ(abilityMs_->StartAbilityForPrelaunch(want, 5, nullptr), ERR_INVALID_VALUE);
+    EXPECT_EQ(abilityMs_->StartAbilityForPrelaunch(want, 5, DEFAULT_INVAL_VALUE, nullptr), ERR_INVALID_VALUE);
     TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_Implicit_001 end");
 }
 
-HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_CloneForceZero_001, TestSize.Level1)
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: StartAbilityForPrelaunch app clone index handling (non-car branch)
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_CloneIndexPreserved_001, TestSize.Level1)
 {
-    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_CloneForceZero_001 start");
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_CloneIndexPreserved_001 start");
     IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
     EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
         .WillRepeatedly(Return(true));
@@ -2675,10 +2979,588 @@ HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_CloneForceZe
     Want want;
     want.SetElementName("com.test.bundle", "MainAbility");
     want.SetParam(Want::PARAM_APP_CLONE_INDEX_KEY, 2);
-    abilityMs_->StartAbilityForPrelaunch(want, 5, nullptr);
-    // non-car (#else): a specified appIndex is forced to the base instance (0)
+    abilityMs_->StartAbilityForPrelaunch(want, 5, DEFAULT_INVAL_VALUE, nullptr);
+    // non-car (#else): a specified valid appIndex is preserved for app clone prelaunch
+    EXPECT_EQ(want.GetIntParam(Want::PARAM_APP_CLONE_INDEX_KEY, -1), 2);
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_CloneIndexPreserved_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: StartAbilityForPrelaunch rejects an invalid app clone index (non-car branch)
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_InvalidCloneIndex_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_InvalidCloneIndex_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(true));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    Want want;
+    want.SetElementName("com.test.bundle", "MainAbility");
+    // -5 is neither a valid clone index (1..1000 / PC tablet range) nor 0 / PC_TABLET_INDEX
+    want.SetParam(Want::PARAM_APP_CLONE_INDEX_KEY, -5);
+    EXPECT_EQ(abilityMs_->StartAbilityForPrelaunch(want, 5, DEFAULT_INVAL_VALUE, nullptr), ERR_APP_CLONE_INDEX_INVALID);
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_InvalidCloneIndex_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: StartAbilityForPrelaunch does not force an app clone index when none is set (non-car branch)
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_NoCloneIndex_Default_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_NoCloneIndex_Default_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(true));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    Want want;
+    want.SetElementName("com.test.bundle", "MainAbility");
+    abilityMs_->StartAbilityForPrelaunch(want, 5, DEFAULT_INVAL_VALUE, nullptr);
+    // non-car (#else): no index param is set, prelaunch must not force an index onto the want.
+    // When the device reports an app-clone preference for the bundle, ResolveTargetAppCloneIndex
+    // legitimately writes the preferred instance index by design, so the environment-independent
+    // invariant is: any index present must be a legitimate instance index (main instance 0 /
+    // PC tablet index / valid clone range), never a forced invalid value.
+    if (want.HasParameter(Want::PARAM_APP_CLONE_INDEX_KEY)) {
+        int32_t resolvedIndex = want.GetIntParam(Want::PARAM_APP_CLONE_INDEX_KEY, -1);
+        EXPECT_TRUE(resolvedIndex == 0 ||
+            resolvedIndex == OHOS::AbilityRuntime::GlobalConstant::PC_TABLET_INDEX ||
+            OHOS::AbilityRuntime::GlobalConstant::IsAppCloneIndex(resolvedIndex))
+            << "prelaunch forced an illegitimate clone index: " << resolvedIndex;
+    }
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_NoCloneIndex_Default_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: StartAbilityForPrelaunch rejects callers other than RSS
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_PermissionDenied_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_PermissionDenied_001 start");
+    IPCSkeleton::SetCallingUid(FOUNDATION_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(true));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    Want want;
+    want.SetElementName("com.test.bundle", "MainAbility");
+    // only RSS (uid 1096) is allowed to trigger prelaunch
+    EXPECT_EQ(abilityMs_->StartAbilityForPrelaunch(want, 5, DEFAULT_INVAL_VALUE, nullptr), RESOLVE_CALL_NO_PERMISSIONS);
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_PermissionDenied_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: StartAbilityForPrelaunch rejects prelaunch when SceneBoard is disabled
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_SceneBoardDisabled_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_SceneBoardDisabled_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(false));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    Want want;
+    want.SetElementName("com.test.bundle", "MainAbility");
+    EXPECT_EQ(abilityMs_->StartAbilityForPrelaunch(want, 5, DEFAULT_INVAL_VALUE, nullptr), ERR_INVALID_VALUE);
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_SceneBoardDisabled_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: StartAbilityForPrelaunch does not support implicit start with empty bundle
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_EmptyBundle_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_EmptyBundle_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(true));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    Want want;
+    // abilityName is set but bundle is empty, still treated as implicit start
+    want.SetElementName("", "MainAbility");
+    EXPECT_EQ(abilityMs_->StartAbilityForPrelaunch(want, 5, DEFAULT_INVAL_VALUE, nullptr), ERR_INVALID_VALUE);
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_EmptyBundle_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: StartAbilityForPrelaunch propagates CheckMultiInstanceAndAppClone rejection (instance key)
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_InstanceKeyRejected_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_InstanceKeyRejected_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(true));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    Want want;
+    want.SetElementName("com.test.bundle", "MainAbility");
+    want.SetParam(Want::APP_INSTANCE_KEY, std::string("prelaunch_instance"));
+    // multi-instance support is disabled on UT products, the instance key is rejected
+    // and the rejection is propagated by the prelaunch entry
+    EXPECT_EQ(abilityMs_->StartAbilityForPrelaunch(want, 5, DEFAULT_INVAL_VALUE, nullptr),
+        ERR_MULTI_INSTANCE_NOT_SUPPORTED);
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_InstanceKeyRejected_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: StartAbilityForPrelaunch propagates CheckMultiInstanceAndAppClone rejection (create instance)
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_CreateInstanceRejected_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_CreateInstanceRejected_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(true));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    Want want;
+    want.SetElementName("com.test.bundle", "MainAbility");
+    want.SetParam(Want::CREATE_APP_INSTANCE_KEY, true);
+    // creating a new app instance is rejected with multi-instance support disabled
+    EXPECT_EQ(abilityMs_->StartAbilityForPrelaunch(want, 5, DEFAULT_INVAL_VALUE, nullptr),
+        ERR_MULTI_INSTANCE_NOT_SUPPORTED);
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_CreateInstanceRejected_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: StartAbilityForPrelaunch keeps an explicit main-instance index (0)
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_MainInstanceIndexPreserved_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_MainInstanceIndexPreserved_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(true));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    Want want;
+    want.SetElementName("com.test.bundle", "MainAbility");
+    // explicit main-instance index is a valid selector and must be preserved
+    want.SetParam(Want::PARAM_APP_CLONE_INDEX_KEY, 0);
+    abilityMs_->StartAbilityForPrelaunch(want, 5, DEFAULT_INVAL_VALUE, nullptr);
     EXPECT_EQ(want.GetIntParam(Want::PARAM_APP_CLONE_INDEX_KEY, -1), 0);
-    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_CloneForceZero_001 end");
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_MainInstanceIndexPreserved_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: StartAbilityForPrelaunch keeps an explicit PC tablet index (10000)
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_PcTabletIndexPreserved_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_PcTabletIndexPreserved_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(true));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    Want want;
+    want.SetElementName("com.test.bundle", "MainAbility");
+    // PC tablet mode index is a valid selector and must be preserved
+    want.SetParam(Want::PARAM_APP_CLONE_INDEX_KEY,
+        OHOS::AbilityRuntime::GlobalConstant::PC_TABLET_INDEX);
+    abilityMs_->StartAbilityForPrelaunch(want, 5, DEFAULT_INVAL_VALUE, nullptr);
+    EXPECT_EQ(want.GetIntParam(Want::PARAM_APP_CLONE_INDEX_KEY, -1),
+        OHOS::AbilityRuntime::GlobalConstant::PC_TABLET_INDEX);
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_PcTabletIndexPreserved_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: StartAbilityForPrelaunch keeps a valid PC tablet clone index (10001)
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_PcCloneIndexPreserved_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_PcCloneIndexPreserved_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(true));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    Want want;
+    want.SetElementName("com.test.bundle", "MainAbility");
+    // 10001 is the first valid PC tablet clone index (10001..11000)
+    want.SetParam(Want::PARAM_APP_CLONE_INDEX_KEY,
+        OHOS::AbilityRuntime::GlobalConstant::MIN_PC_TABLET_CLONE_INDEX);
+    abilityMs_->StartAbilityForPrelaunch(want, 5, DEFAULT_INVAL_VALUE, nullptr);
+    EXPECT_EQ(want.GetIntParam(Want::PARAM_APP_CLONE_INDEX_KEY, -1),
+        OHOS::AbilityRuntime::GlobalConstant::MIN_PC_TABLET_CLONE_INDEX);
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_PcCloneIndexPreserved_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: StartAbilityForPrelaunch rejects clone indexes outside the valid ranges
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_InvalidCloneIndex_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_InvalidCloneIndex_002 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(true));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    // 1001 is just above the max phone clone index (1..1000)
+    Want want;
+    want.SetElementName("com.test.bundle", "MainAbility");
+    want.SetParam(Want::PARAM_APP_CLONE_INDEX_KEY, 1001);
+    EXPECT_EQ(abilityMs_->StartAbilityForPrelaunch(want, 5, DEFAULT_INVAL_VALUE, nullptr), ERR_APP_CLONE_INDEX_INVALID);
+    // 11001 is just above the max PC tablet clone index (10001..11000)
+    Want wantTwo;
+    wantTwo.SetElementName("com.test.bundle", "MainAbility");
+    wantTwo.SetParam(Want::PARAM_APP_CLONE_INDEX_KEY, 11001);
+    EXPECT_EQ(abilityMs_->StartAbilityForPrelaunch(wantTwo, 5, DEFAULT_INVAL_VALUE, nullptr),
+        ERR_APP_CLONE_INDEX_INVALID);
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_InvalidCloneIndex_002 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: StartAbilityForPrelaunch rejects an invalid DLP index selector
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_InvalidDlpIndex_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_InvalidDlpIndex_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(true));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    Want want;
+    want.SetElementName("com.test.bundle", "MainAbility");
+    // a negative DLP index is not a valid DLP selector, rejected by the prelaunch DLP guard
+    want.SetParam(OHOS::AbilityRuntime::ServerConstant::DLP_INDEX, -1);
+    EXPECT_EQ(abilityMs_->StartAbilityForPrelaunch(want, 5, DEFAULT_INVAL_VALUE, nullptr), CHECK_PERMISSION_FAILED);
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_InvalidDlpIndex_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: StartAbilityForPrelaunch rejects DLP wants: DLP instances are out of prelaunch scope
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_DlpIndexRejected_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_DlpIndexRejected_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(true));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    Want want;
+    want.SetElementName("com.test.bundle", "MainAbility");
+    // 11001 is a valid PC tablet DLP index: it passes GetAppIndex validation, but DLP instances
+    // are out of the prelaunch scope and must be rejected with a permission failure, never preloaded.
+    want.SetParam(OHOS::AbilityRuntime::ServerConstant::DLP_INDEX,
+        OHOS::AbilityRuntime::GlobalConstant::MIN_PC_TABLET_DLP_INDEX);
+    EXPECT_EQ(abilityMs_->StartAbilityForPrelaunch(want, 5, DEFAULT_INVAL_VALUE, nullptr), CHECK_PERMISSION_FAILED);
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_DlpIndexRejected_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: StartAbilityForPrelaunch does not support implicit start with an empty ability name
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_EmptyAbilityName_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_EmptyAbilityName_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(true));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    Want want;
+    // bundle is set but abilityName is empty, still treated as implicit start
+    want.SetElementName("com.test.bundle", "");
+    EXPECT_EQ(abilityMs_->StartAbilityForPrelaunch(want, 5, DEFAULT_INVAL_VALUE, nullptr), ERR_INVALID_VALUE);
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_EmptyAbilityName_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: StartAbilityForPrelaunch keeps phone clone index boundary values (1 / max)
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_PhoneCloneIndexBoundary_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_PhoneCloneIndexBoundary_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(true));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    Want want;
+    want.SetElementName("com.test.bundle", "MainAbility");
+    // 1 is the minimum valid phone clone index (1..1000)
+    want.SetParam(Want::PARAM_APP_CLONE_INDEX_KEY, 1);
+    abilityMs_->StartAbilityForPrelaunch(want, 5, DEFAULT_INVAL_VALUE, nullptr);
+    EXPECT_EQ(want.GetIntParam(Want::PARAM_APP_CLONE_INDEX_KEY, -1), 1);
+    Want wantTwo;
+    wantTwo.SetElementName("com.test.bundle", "MainAbility");
+    // 1000 (MAX_APP_CLONE_INDEX) is the maximum valid phone clone index
+    wantTwo.SetParam(Want::PARAM_APP_CLONE_INDEX_KEY,
+        OHOS::AbilityRuntime::GlobalConstant::MAX_APP_CLONE_INDEX);
+    abilityMs_->StartAbilityForPrelaunch(wantTwo, 5, DEFAULT_INVAL_VALUE, nullptr);
+    EXPECT_EQ(wantTwo.GetIntParam(Want::PARAM_APP_CLONE_INDEX_KEY, -1),
+        OHOS::AbilityRuntime::GlobalConstant::MAX_APP_CLONE_INDEX);
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_PhoneCloneIndexBoundary_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: StartAbilityForPrelaunch keeps the max PC tablet clone index (11000)
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_PcCloneIndexBoundary_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_PcCloneIndexBoundary_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(true));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    Want want;
+    want.SetElementName("com.test.bundle", "MainAbility");
+    // 11000 (MAX_PC_TABLET_CLONE_INDEX) is the maximum valid PC tablet clone index (10001..11000)
+    want.SetParam(Want::PARAM_APP_CLONE_INDEX_KEY,
+        OHOS::AbilityRuntime::GlobalConstant::MAX_PC_TABLET_CLONE_INDEX);
+    abilityMs_->StartAbilityForPrelaunch(want, 5, DEFAULT_INVAL_VALUE, nullptr);
+    EXPECT_EQ(want.GetIntParam(Want::PARAM_APP_CLONE_INDEX_KEY, -1),
+        OHOS::AbilityRuntime::GlobalConstant::MAX_PC_TABLET_CLONE_INDEX);
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_PcCloneIndexBoundary_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: StartAbilityForPrelaunch rejects sandbox-clone / AI-agent indexes via the clone key
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_SandboxCloneIndexRejected_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_SandboxCloneIndexRejected_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(true));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    Want want;
+    want.SetElementName("com.test.bundle", "MainAbility");
+    // 2000 belongs to the sandbox clone range (2000..3000), not a valid prelaunch clone selector
+    want.SetParam(Want::PARAM_APP_CLONE_INDEX_KEY,
+        OHOS::AbilityRuntime::GlobalConstant::MIN_SANDBOX_CLONE_INDEX);
+    EXPECT_EQ(abilityMs_->StartAbilityForPrelaunch(want, 5, DEFAULT_INVAL_VALUE, nullptr), ERR_APP_CLONE_INDEX_INVALID);
+    Want wantTwo;
+    wantTwo.SetElementName("com.test.bundle", "MainAbility");
+    // 12000 belongs to the AI agent sandbox range (12000..13000), not a valid prelaunch clone selector
+    wantTwo.SetParam(Want::PARAM_APP_CLONE_INDEX_KEY,
+        OHOS::AbilityRuntime::GlobalConstant::MIN_PC_TABLET_AI_AGENT_INDEX);
+    EXPECT_EQ(abilityMs_->StartAbilityForPrelaunch(wantTwo, 5, DEFAULT_INVAL_VALUE, nullptr),
+        ERR_APP_CLONE_INDEX_INVALID);
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_SandboxCloneIndexRejected_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: StartAbilityForPrelaunch DLP selector boundary values (0 invalid / 11999 rejected)
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_DlpSelectorBoundary_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_DlpSelectorBoundary_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(true));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    Want want;
+    want.SetElementName("com.test.bundle", "MainAbility");
+    // 0 is the main-instance value, but as a DLP selector it is not a valid DLP index
+    want.SetParam(OHOS::AbilityRuntime::ServerConstant::DLP_INDEX, 0);
+    EXPECT_EQ(abilityMs_->StartAbilityForPrelaunch(want, 5, DEFAULT_INVAL_VALUE, nullptr), CHECK_PERMISSION_FAILED);
+    Want wantTwo;
+    wantTwo.SetElementName("com.test.bundle", "MainAbility");
+    // 11999 (MAX_PC_TABLET_DLP_INDEX) is a valid DLP selector: passes validation,
+    // then rejected as out of prelaunch scope
+    wantTwo.SetParam(OHOS::AbilityRuntime::ServerConstant::DLP_INDEX,
+        OHOS::AbilityRuntime::GlobalConstant::MAX_PC_TABLET_DLP_INDEX);
+    EXPECT_EQ(abilityMs_->StartAbilityForPrelaunch(wantTwo, 5, DEFAULT_INVAL_VALUE, nullptr), CHECK_PERMISSION_FAILED);
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_DlpSelectorBoundary_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: StartAbilityForPrelaunch DLP selector takes precedence over the clone index
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_DlpPrecedenceOverCloneIndex_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_DlpPrecedenceOverCloneIndex_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(true));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    // both selectors present: GetAppIndex validates DLP_INDEX first (DLP takes precedence)
+    Want want;
+    want.SetElementName("com.test.bundle", "MainAbility");
+    want.SetParam(Want::PARAM_APP_CLONE_INDEX_KEY, 2);
+    want.SetParam(OHOS::AbilityRuntime::ServerConstant::DLP_INDEX,
+        OHOS::AbilityRuntime::GlobalConstant::MIN_PC_TABLET_DLP_INDEX);
+    EXPECT_EQ(abilityMs_->StartAbilityForPrelaunch(want, 5, DEFAULT_INVAL_VALUE, nullptr), CHECK_PERMISSION_FAILED);
+    Want wantTwo;
+    wantTwo.SetElementName("com.test.bundle", "MainAbility");
+    // an invalid DLP selector shadows a valid clone index: index validation is never reached
+    wantTwo.SetParam(Want::PARAM_APP_CLONE_INDEX_KEY, 2);
+    wantTwo.SetParam(OHOS::AbilityRuntime::ServerConstant::DLP_INDEX, 0);
+    EXPECT_EQ(abilityMs_->StartAbilityForPrelaunch(wantTwo, 5, DEFAULT_INVAL_VALUE, nullptr), CHECK_PERMISSION_FAILED);
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_DlpPrecedenceOverCloneIndex_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: StartAbilityForPrelaunch rejects instance key and create-instance set together
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_InstanceKeyAndCreatingRejected_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_InstanceKeyAndCreatingRejected_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(true));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    Want want;
+    want.SetElementName("com.test.bundle", "MainAbility");
+    want.SetParam(Want::APP_INSTANCE_KEY, std::string("prelaunch_instance"));
+    want.SetParam(Want::CREATE_APP_INSTANCE_KEY, true);
+    // both multi-instance selectors set together: still rejected with multi-instance unsupported
+    EXPECT_EQ(abilityMs_->StartAbilityForPrelaunch(want, 5, DEFAULT_INVAL_VALUE, nullptr),
+        ERR_MULTI_INSTANCE_NOT_SUPPORTED);
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_InstanceKeyAndCreatingRejected_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: a valid clone index does not bypass the instance key rejection
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_InstanceKeyWithCloneIndexRejected_001,
+    TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_InstanceKeyWithCloneIndexRejected_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(true));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    Want want;
+    want.SetElementName("com.test.bundle", "MainAbility");
+    // a valid clone selector together with an instance key: the instance key rejection wins
+    want.SetParam(Want::PARAM_APP_CLONE_INDEX_KEY, 2);
+    want.SetParam(Want::APP_INSTANCE_KEY, std::string("prelaunch_instance"));
+    EXPECT_EQ(abilityMs_->StartAbilityForPrelaunch(want, 5, DEFAULT_INVAL_VALUE, nullptr),
+        ERR_MULTI_INSTANCE_NOT_SUPPORTED);
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_InstanceKeyWithCloneIndexRejected_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForPrelaunch
+ * SubFunction: NA
+ * FunctionPoints: an explicitly empty instance key is equivalent to an absent key
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_EmptyInstanceKeyNotRejected_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_EmptyInstanceKeyNotRejected_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(Return(true));
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_TRUE(abilityMs_ != nullptr);
+    Want want;
+    want.SetElementName("com.test.bundle", "MainAbility");
+    // an explicitly empty instance key is treated as an absent key by the multi-instance check:
+    // it must not be rejected as a multi-instance request (environment-independent assertion)
+    want.SetParam(Want::APP_INSTANCE_KEY, std::string(""));
+    EXPECT_NE(abilityMs_->StartAbilityForPrelaunch(want, 5, DEFAULT_INVAL_VALUE, nullptr),
+        ERR_MULTI_INSTANCE_NOT_SUPPORTED);
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_EmptyInstanceKeyNotRejected_001 end");
 }
 
 namespace {
@@ -2716,7 +3598,7 @@ HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_AfterCheck_S
     abilityRequest.abilityInfo.bundleName = "com.test.bundle";
     abilityRequest.abilityInfo.name = "MainAbility";
     auto eventInfo = std::make_shared<EventInfo>();
-    EXPECT_EQ(abilityMs_->ExecutePrelaunchInterceptors(abilityRequest, 100, eventInfo), ERR_OK);
+    EXPECT_EQ(abilityMs_->ExecutePrelaunchInterceptors(abilityRequest, 100, 0, eventInfo), ERR_OK);
     TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_AfterCheck_Success_001 end");
 }
 
@@ -2734,7 +3616,8 @@ HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_AfterCheck_N
     // interceptorExecuter_ left null (no Init/OnStart)
     AbilityRequest abilityRequest;
     auto eventInfo = std::make_shared<EventInfo>();
-    EXPECT_EQ(abilityMs_->ExecutePrelaunchInterceptors(abilityRequest, 100, eventInfo), ERR_NULL_INTERCEPTOR_EXECUTER);
+    EXPECT_EQ(abilityMs_->ExecutePrelaunchInterceptors(abilityRequest, 100, 0, eventInfo),
+        ERR_NULL_INTERCEPTOR_EXECUTER);
     TAG_LOGI(AAFwkTag::TEST, "StartAbilityForPrelaunch_AfterCheck_NullExecuter_001 end");
 }
 
@@ -2758,7 +3641,7 @@ HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_AfterCheck_D
     abilityRequest.abilityInfo.name = "MainAbility";
     auto eventInfo = std::make_shared<EventInfo>();
     // deny without redirect -> reports START_ABILITY_ERROR fault event and returns the error
-    EXPECT_EQ(abilityMs_->ExecutePrelaunchInterceptors(abilityRequest, 100, eventInfo), deny);
+    EXPECT_EQ(abilityMs_->ExecutePrelaunchInterceptors(abilityRequest, 100, 0, eventInfo), deny);
     TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_AfterCheck_Deny_001 end");
 }
 
@@ -2782,10 +3665,33 @@ HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_AfterCheck_R
     abilityRequest.abilityInfo.bundleName = "com.test.bundle";
     abilityRequest.abilityInfo.name = "MainAbility";
     auto eventInfo = std::make_shared<EventInfo>();
-    EXPECT_EQ(abilityMs_->ExecutePrelaunchInterceptors(abilityRequest, 100, eventInfo), deny);
+    EXPECT_EQ(abilityMs_->ExecutePrelaunchInterceptors(abilityRequest, 100, 0, eventInfo), deny);
     // redirect marker must be stripped so it never leaks into the dispatched request
     EXPECT_FALSE(abilityRequest.want.GetBoolParam("queryWantFromErms", false));
     TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest StartAbilityForPrelaunch_AfterCheck_Redirect_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: ExecutePrelaunchInterceptors
+ * SubFunction: NA
+ * FunctionPoints: afterCheck deny with null eventInfo must not dereference it
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_AfterCheck_Deny_NullEventInfo_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "StartAbilityForPrelaunch_AfterCheck_Deny_NullEventInfo_001 start");
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs_, nullptr);
+    abilityMs_->interceptorExecuter_ = std::make_shared<AbilityInterceptorExecuter>();
+    // a non-redirect afterCheck failure must abort without dereferencing a null eventInfo.
+    const ErrCode deny = ERR_ECOLOGICAL_CONTROL_STATUS;
+    abilityMs_->interceptorExecuter_->AddInterceptor("Mock", std::make_shared<MockAfterCheckInterceptor>(deny));
+    AbilityRequest abilityRequest;
+    abilityRequest.abilityInfo.bundleName = "com.test.bundle";
+    abilityRequest.abilityInfo.name = "MainAbility";
+    // null eventInfo: the deny path skips the fault-event report and still returns the error
+    EXPECT_EQ(abilityMs_->ExecutePrelaunchInterceptors(abilityRequest, 100, 0, nullptr), deny);
+    TAG_LOGI(AAFwkTag::TEST, "StartAbilityForPrelaunch_AfterCheck_Deny_NullEventInfo_001 end");
 }
 
 namespace {
@@ -2841,7 +3747,7 @@ HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_WithConnect_
     ASSERT_NE(connect, nullptr);
     Want want;
     want.SetElementName("com.test.bundle", "MainAbility");
-    auto result = abilityMs_->StartAbilityForPrelaunch(want, 0, connect);
+    auto result = abilityMs_->StartAbilityForPrelaunch(want, 0, DEFAULT_INVAL_VALUE, connect);
     EXPECT_NE(result, ERR_OK);
     EXPECT_EQ(connect->GetConnectDoneCount(), 0);
     EXPECT_EQ(connect->GetDisconnectDoneCount(), 0);
@@ -2864,7 +3770,7 @@ HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_NullConnect_
     ASSERT_NE(abilityMs_, nullptr);
     Want want;
     want.SetElementName("com.test.bundle", "MainAbility");
-    auto result = abilityMs_->StartAbilityForPrelaunch(want, 5, nullptr);
+    auto result = abilityMs_->StartAbilityForPrelaunch(want, 5, DEFAULT_INVAL_VALUE, nullptr);
     EXPECT_NE(result, ERR_OK);
     TAG_LOGI(AAFwkTag::TEST, "StartAbilityForPrelaunch_NullConnect_001 end, result=%{public}d", result);
 }
@@ -2884,7 +3790,7 @@ HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_WithConnect_
     sptr<TrackableConnection> connect = new TrackableConnection();
     Want want;
     want.SetElementName("com.test.bundle", "MainAbility");
-    EXPECT_EQ(abilityMs_->StartAbilityForPrelaunch(want, 0, connect), RESOLVE_CALL_NO_PERMISSIONS);
+    EXPECT_EQ(abilityMs_->StartAbilityForPrelaunch(want, 0, DEFAULT_INVAL_VALUE, connect), RESOLVE_CALL_NO_PERMISSIONS);
     EXPECT_EQ(connect->GetConnectDoneCount(), 0);
     EXPECT_EQ(connect->GetDisconnectDoneCount(), 0);
     TAG_LOGI(AAFwkTag::TEST, "StartAbilityForPrelaunch_WithConnect_Permission_001 end");
@@ -2906,10 +3812,142 @@ HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_WithConnect_
     ASSERT_NE(abilityMs_, nullptr);
     sptr<TrackableConnection> connect = new TrackableConnection();
     Want want;
-    EXPECT_EQ(abilityMs_->StartAbilityForPrelaunch(want, 0, connect), ERR_INVALID_VALUE);
+    EXPECT_EQ(abilityMs_->StartAbilityForPrelaunch(want, 0, DEFAULT_INVAL_VALUE, connect), ERR_INVALID_VALUE);
     EXPECT_EQ(connect->GetConnectDoneCount(), 0);
     EXPECT_EQ(connect->GetDisconnectDoneCount(), 0);
     TAG_LOGI(AAFwkTag::TEST, "StartAbilityForPrelaunch_WithConnect_Implicit_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: ExecutePrelaunchInterceptors
+ * SubFunction: NA
+ * FunctionPoints: afterCheck success path must also strip the ERMS redirect marker
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, StartAbilityForPrelaunch_AfterCheck_Success_StripRedirect_001,
+    TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "StartAbilityForPrelaunch_AfterCheck_Success_StripRedirect_001 start");
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs_, nullptr);
+    abilityMs_->interceptorExecuter_ = std::make_shared<AbilityInterceptorExecuter>();
+    // interceptor succeeds but leaves a redirect marker: success path strips it as well
+    abilityMs_->interceptorExecuter_->AddInterceptor("Mock",
+        std::make_shared<MockAfterCheckInterceptor>(ERR_OK, true /*setRedirect*/));
+    AbilityRequest abilityRequest;
+    abilityRequest.want.SetElementName("com.test.bundle", "MainAbility");
+    abilityRequest.abilityInfo.bundleName = "com.test.bundle";
+    abilityRequest.abilityInfo.name = "MainAbility";
+    auto eventInfo = std::make_shared<EventInfo>();
+    EXPECT_EQ(abilityMs_->ExecutePrelaunchInterceptors(abilityRequest, 100, 0, eventInfo), ERR_OK);
+    // redirect marker must be stripped so it never leaks into the dispatched request
+    EXPECT_FALSE(abilityRequest.want.GetBoolParam("queryWantFromErms", false));
+    TAG_LOGI(AAFwkTag::TEST, "StartAbilityForPrelaunch_AfterCheck_Success_StripRedirect_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: GetPidByCallStub
+ * SubFunction: NA
+ * FunctionPoints: GetPidByCallStub rejects callers other than RSS
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, GetPidByCallStub_PermissionDenied_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest GetPidByCallStub_PermissionDenied_001 start");
+    IPCSkeleton::SetCallingUid(FOUNDATION_UID);
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs_, nullptr);
+    sptr<IRemoteObject> callStub = MockToken(AbilityType::PAGE);
+    int32_t pid = 0;
+    EXPECT_EQ(abilityMs_->GetPidByCallStub(callStub, pid), RESOLVE_CALL_NO_PERMISSIONS);
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest GetPidByCallStub_PermissionDenied_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: GetPidByCallStub
+ * SubFunction: NA
+ * FunctionPoints: GetPidByCallStub rejects null callStub
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, GetPidByCallStub_NullCallStub_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest GetPidByCallStub_NullCallStub_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs_, nullptr);
+    sptr<IRemoteObject> callStub = nullptr;
+    int32_t pid = 0;
+    EXPECT_EQ(abilityMs_->GetPidByCallStub(callStub, pid), ERR_INVALID_VALUE);
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest GetPidByCallStub_NullCallStub_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: GetPidByCallStub
+ * SubFunction: NA
+ * FunctionPoints: GetPidByCallStub returns not found when callStub is unknown
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, GetPidByCallStub_NotFound_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest GetPidByCallStub_NotFound_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs_, nullptr);
+    sptr<IRemoteObject> callStub = MockToken(AbilityType::PAGE);
+    int32_t pid = 0;
+    EXPECT_EQ(abilityMs_->GetPidByCallStub(callStub, pid), ERR_CALL_STUB_NOT_FOUND);
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest GetPidByCallStub_NotFound_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: GetPidByCallStub
+ * SubFunction: NA
+ * FunctionPoints: GetPidByCallStub returns ERR_CALLEE_PID_INVALID when callee record exists but pid is invalid
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, GetPidByCallStub_InvalidPid_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest GetPidByCallStub_InvalidPid_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs_, nullptr);
+    auto record = MockAbilityRecord(AbilityType::PAGE);
+    ASSERT_NE(record, nullptr);
+    sptr<Token> token = record->GetToken();
+    ASSERT_NE(token, nullptr);
+    sptr<IRemoteObject> callStub = MockToken(AbilityType::DATA);
+    ASSERT_NE(callStub, nullptr);
+    abilityMs_->callStubTokenMap_[callStub] = token;
+    int32_t pid = 0;
+    EXPECT_EQ(abilityMs_->GetPidByCallStub(callStub, pid), ERR_CALLEE_PID_INVALID);
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest GetPidByCallStub_InvalidPid_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: GetPidByCallStub
+ * SubFunction: NA
+ * FunctionPoints: GetPidByCallStub returns ERR_OK with correct pid when callStub maps to a valid callee record
+ */
+HWTEST_F(AbilityManagerServiceTwelfthTest, GetPidByCallStub_Success_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest GetPidByCallStub_Success_001 start");
+    IPCSkeleton::SetCallingUid(RESOURCE_SCHEDULE_UID);
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs_, nullptr);
+    auto record = MockAbilityRecord(AbilityType::PAGE);
+    ASSERT_NE(record, nullptr);
+    const int32_t expectedPid = 4321;
+    record->SetPid(expectedPid);
+    sptr<Token> token = record->GetToken();
+    ASSERT_NE(token, nullptr);
+    sptr<IRemoteObject> callStub = MockToken(AbilityType::DATA);
+    ASSERT_NE(callStub, nullptr);
+    abilityMs_->callStubTokenMap_[callStub] = token;
+    int32_t pid = 0;
+    EXPECT_EQ(abilityMs_->GetPidByCallStub(callStub, pid), ERR_OK);
+    EXPECT_EQ(pid, expectedPid);
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceTwelfthTest GetPidByCallStub_Success_001 end");
 }
 } // namespace AAFwk
 } // namespace OHOS

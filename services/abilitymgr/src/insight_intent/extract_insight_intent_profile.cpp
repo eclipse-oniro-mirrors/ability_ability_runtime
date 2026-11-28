@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025 Huawei Device Co., Ltd.
+ * Copyright (c) 2025-2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -46,6 +46,7 @@ const std::string INSIGHT_INTENT_SCHEMA = "schema";
 const std::string INSIGHT_INTENT_ICON = "icon";
 const std::string INSIGHT_INTENT_LLM_DESCRIPTION = "llmDescription";
 const std::string INSIGHT_INTENT_KEYWORDS = "keywords";
+const std::string INSIGHT_INTENT_PERMISSIONS = "permissions";
 const std::string INSIGHT_INTENT_PARAMETERS = "parameters";
 const std::string INSIGHT_INTENT_URI = "uri";
 const std::string INSIGHT_INTENT_PARAM_MAPPING = "paramMappings";
@@ -73,6 +74,7 @@ const std::string INSIGHT_INTENT_ENTITY_PARENT_CLASS_NAME = "parentClassName";
 const std::string INSIGHT_INTENT_ENTITY_PARAMETERS = "parameters";
 const std::string INSIGHT_INTENT_ARKTS_MODE = "arkTSMode";
 const std::string INSIGHT_INTENT_ENTITY_SUPPORTED_QUERY_PROPERTIES = "supportedQueryProperties";
+const std::string INSIGHT_INTENT_EXPORTED = "exported";
 
 enum DecoratorType {
     DECORATOR_LINK = 0,
@@ -102,6 +104,47 @@ const std::map<std::string, ExecuteMode> executeModeMap = {
     {"uiextension", ExecuteMode::UI_EXTENSION_ABILITY},
     {"serviceextension", ExecuteMode::SERVICE_EXTENSION_ABILITY}
 };
+
+bool SetJsonFieldIfNotEmpty(nlohmann::json &jsonObject, const std::string &key, const std::string &value,
+    const std::string &logMsg)
+{
+    if (value.empty()) {
+        return true;
+    }
+    nlohmann::json parsed;
+    if (!SafeParse(value, parsed)) {
+        TAG_LOGE(AAFwkTag::INTENT, "%{public}s", logMsg.c_str());
+        return false;
+    }
+    jsonObject[key] = parsed;
+    return true;
+}
+
+constexpr size_t MAX_PERMISSION_COUNT = 64;
+constexpr const char *PERMISSION_PREFIX = "ohos.permission.";
+
+bool IsValidPermissions(const std::vector<std::string> &permissions)
+{
+    if (permissions.size() > MAX_PERMISSION_COUNT) {
+        TAG_LOGE(AAFwkTag::INTENT, "permissions count exceeds limit: %{public}zu", permissions.size());
+        return false;
+    }
+    for (const auto &permission : permissions) {
+        if (permission.empty() || permission.rfind(PERMISSION_PREFIX, 0) != 0) {
+            TAG_LOGE(AAFwkTag::INTENT, "invalid permission name in profile");
+            return false;
+        }
+    }
+    return true;
+}
+
+const std::string EXECUTE_MODE_UI_EXTENSION = "uiextension";
+
+bool IsUIExtensionIntent(const ExtractInsightIntentProfileInfo &insightIntent)
+{
+    return std::find(insightIntent.executeMode.begin(), insightIntent.executeMode.end(),
+        EXECUTE_MODE_UI_EXTENSION) != insightIntent.executeMode.end();
+}
 } // namespace
 
 void from_json(const nlohmann::json &jsonObject, LinkIntentParamProfileMapping &paramMapping)
@@ -277,6 +320,17 @@ void from_json(const nlohmann::json &jsonObject, ExtractInsightIntentProfileInfo
         false,
         g_extraParseResult,
         ArrayType::STRING);
+    AppExecFwk::GetValueIfFindKey<std::vector<std::string>>(jsonObject,
+        jsonObjectEnd,
+        INSIGHT_INTENT_PERMISSIONS,
+        insightIntentInfo.permissions,
+        JsonType::ARRAY,
+        false,
+        g_extraParseResult,
+        ArrayType::STRING);
+    if (!IsValidPermissions(insightIntentInfo.permissions)) {
+        g_extraParseResult = ERR_INVALID_VALUE;
+    }
     AppExecFwk::BMSJsonUtil::GetStrValueIfFindKey(jsonObject,
         jsonObjectEnd,
         INSIGHT_INTENT_EXAMPLE,
@@ -376,6 +430,15 @@ void from_json(const nlohmann::json &jsonObject, ExtractInsightIntentProfileInfo
         false,
         g_extraParseResult);
 
+    if (jsonObject.find(INSIGHT_INTENT_EXPORTED) != jsonObjectEnd) {
+        const auto &exportedJson = jsonObject.at(INSIGHT_INTENT_EXPORTED);
+        if (!exportedJson.is_boolean()) {
+            TAG_LOGW(AAFwkTag::INTENT, "type error: exported not bool, fallback to false");
+        } else {
+            insightIntentInfo.exported = exportedJson.get<bool>();
+        }
+    }
+
     if (jsonObject.find(INSIGHT_INTENT_PARAMETERS) != jsonObjectEnd) {
         if (jsonObject.at(INSIGHT_INTENT_PARAMETERS).is_object()) {
             insightIntentInfo.parameters = SafeDump(jsonObject[INSIGHT_INTENT_PARAMETERS]);
@@ -461,6 +524,7 @@ void to_json(nlohmann::json& jsonObject, const ExtractInsightIntentProfileInfo& 
         {INSIGHT_INTENT_ICON, info.icon},
         {INSIGHT_INTENT_LLM_DESCRIPTION, info.llmDescription},
         {INSIGHT_INTENT_KEYWORDS, info.keywords},
+        {INSIGHT_INTENT_PERMISSIONS, info.permissions},
         {INSIGHT_INTENT_EXAMPLE, info.example},
         {INSIGHT_INTENT_URI, info.uri},
         {INSIGHT_INTENT_PARAM_MAPPING, info.paramMapping},
@@ -475,27 +539,15 @@ void to_json(nlohmann::json& jsonObject, const ExtractInsightIntentProfileInfo& 
         {INSIGHT_INTENT_FUNCTION_PARAMS, info.functionParams},
         {INSIGHT_INTENT_FORM_NAME, info.formName},
         {INSIGHT_INTENT_ENTITES, info.entities},
-        {INSIGHT_INTENT_ARKTS_MODE, info.arkTSMode}
+        {INSIGHT_INTENT_ARKTS_MODE, info.arkTSMode},
+        {INSIGHT_INTENT_EXPORTED, info.exported}
     };
 
-    if (!info.parameters.empty()) {
-        nlohmann::json parameters;
-        if (!SafeParse(info.parameters, parameters)) {
-            TAG_LOGE(AAFwkTag::INTENT, "discarded parameters");
-            return;
-        }
-
-        jsonObject[INSIGHT_INTENT_PARAMETERS] = parameters;
+    if (!SetJsonFieldIfNotEmpty(jsonObject, INSIGHT_INTENT_PARAMETERS, info.parameters, "discarded parameters")) {
+        return;
     }
-
-    if (!info.result.empty()) {
-        nlohmann::json result;
-        if (!SafeParse(info.result, result)) {
-            TAG_LOGE(AAFwkTag::INTENT, "discarded result");
-            return;
-        }
-
-        jsonObject[INSIGHT_INTENT_RESULT] = result;
+    if (!SetJsonFieldIfNotEmpty(jsonObject, INSIGHT_INTENT_RESULT, info.result, "discarded result")) {
+        return;
     }
 }
 
@@ -725,8 +777,13 @@ bool ExtractInsightIntentProfile::ProfileInfoFormat(const ExtractInsightIntentPr
     info.example = insightIntent.example;
     info.result = insightIntent.result;
     info.keywords.assign(insightIntent.keywords.begin(), insightIntent.keywords.end());
+    info.permissions.assign(insightIntent.permissions.begin(), insightIntent.permissions.end());
     info.arkTSMode = insightIntent.arkTSMode;
     info.entities = insightIntent.entities;
+    DecoratorType decoratorType = StringToEnum(insightIntent.decoratorType);
+    if (decoratorType != DecoratorType::DECORATOR_FORM && !IsUIExtensionIntent(insightIntent)) {
+        info.exported = insightIntent.exported;
+    }
     TAG_LOGD(AAFwkTag::INTENT, "entities size: %{public}zu", info.entities.size());
     for (auto iter = info.entities.begin(); iter != info.entities.end(); iter++) {
         TAG_LOGD(AAFwkTag::INTENT, "entity decoratorFile: %{public}s, className: %{public}s, "

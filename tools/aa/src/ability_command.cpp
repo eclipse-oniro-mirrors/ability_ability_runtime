@@ -26,21 +26,17 @@
 #include "ability_start_with_wait_observer.h"
 #include "ability_start_with_wait_observer_utils.h"
 #include "ability_tool_convert_util.h"
-#include "accesstoken_kit.h"
 #include "app_mgr_client.h"
 #include "event_report.h"
-#include "token_setproc.h"
 #include "hilog_tag_wrapper.h"
 #include "iservice_registry.h"
 #include "mission_snapshot.h"
 #include "bool_wrapper.h"
 #include "parameters.h"
-#include "permission_constants.h"
 #include "sa_mgr_client.h"
 #include "system_ability_definition.h"
 #include "test_observer.h"
 #include "app_mem_info.h"
-#include "xcollie/process_kill_reason.h"
 
 using namespace OHOS::AppExecFwk;
 
@@ -468,33 +464,9 @@ ErrCode AbilityManagerShellCommand::init()
     return AbilityManagerClient::GetInstance()->Connect();
 }
 
-bool AbilityManagerShellCommand::IsShellCall() const
-{
-    auto selfTokenId = GetSelfTokenID();
-    auto tokenType = Security::AccessToken::AccessTokenKit::GetTokenTypeFlag(
-        static_cast<Security::AccessToken::AccessTokenID>(selfTokenId));
-    return tokenType == Security::AccessToken::ATokenTypeEnum::TOKEN_SHELL;
-}
-
-bool AbilityManagerShellCommand::IsLocalDebugOtherAppsCall() const
-{
-    if (!system::GetBoolParameter(DEVELOPERMODE_STATE, false)) {
-        return false;
-    }
-    auto selfTokenId = GetSelfTokenID();
-    return Security::AccessToken::AccessTokenKit::VerifyAccessToken(
-        static_cast<Security::AccessToken::AccessTokenID>(selfTokenId),
-        AAFwk::PermissionConstants::PERMISSION_LOCAL_DEBUG_OTHER_APPS) ==
-        Security::AccessToken::PermissionState::PERMISSION_GRANTED;
-}
 
 ErrCode AbilityManagerShellCommand::RunAsHelpCommand()
 {
-    if (!IsShellCall() && !IsLocalDebugOtherAppsCall()) {
-        resultReceiver_.append("error: permission denied. aa help requires shell identity or "
-            "developer mode with LOCAL_DEBUG_OTHER_APPS permission.\n");
-        return OHOS::ERR_PERMISSION_DENIED;
-    }
     resultReceiver_.append(HELP_MSG);
 
     return OHOS::ERR_OK;
@@ -855,16 +827,9 @@ ErrCode AbilityManagerShellCommand::RunAsForceStop()
 
     TAG_LOGI(AAFwkTag::AA_TOOL, "pid %{public}d, reason %{public}s, userId %{public}d", pid, inputReason.c_str(),
         userId);
-    if (pid > 0 && reason != Reason::REASON_UNKNOWN) {
-        ExitReason exitReason = {reason, "aa force-stop"};
-        exitReason.killId = HiviewDFX::ProcessKillReason::KillEventId::REASON_AA_FORCE_STOP;
-        if (AbilityManagerClient::GetInstance()->RecordProcessExitReason(pid, exitReason) != ERR_OK) {
-            TAG_LOGE(AAFwkTag::AA_TOOL, "bundle %{public}s save reason %{public}d failed", bundleName.c_str(), reason);
-        }
-    }
-
-    ErrCode result = OHOS::ERR_OK;
-    result = AbilityManagerClient::GetInstance()->KillProcessWithUserId(bundleName, false, 0, inputReason, userId);
+    int32_t recordPid = pid > 0 ? static_cast<int32_t>(pid) : -1;
+    ErrCode result = AbilityManagerClient::GetInstance()->ForceStopProcess(bundleName, inputReason, userId,
+        static_cast<int32_t>(reason), recordPid);
     if (result == OHOS::ERR_OK) {
         TAG_LOGI(AAFwkTag::AA_TOOL, "%{public}s", STRING_FORCE_STOP_OK.c_str());
         resultReceiver_ = STRING_FORCE_STOP_OK + "\n";

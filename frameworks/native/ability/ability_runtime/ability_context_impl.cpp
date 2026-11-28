@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021-2025 Huawei Device Co., Ltd.
+ * Copyright (c) 2021-2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -21,6 +21,7 @@
 
 #include "ability_business_error.h"
 #include "ability_manager_client.h"
+#include "ability_stage_context.h"
 #include "app_utils.h"
 #include "application_configuration_manager.h"
 #include "configuration_convertor.h"
@@ -206,6 +207,9 @@ ErrCode AbilityContextImpl::StartAbility(const AAFwk::Want& want, int requestCod
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
     TAG_LOGD(AAFwkTag::CONTEXT, "called");
     ErrCode err = AAFwk::AbilityManagerClient::GetInstance()->StartAbility(want, token_, requestCode);
+    if (err == AAFwk::START_ABILITY_WAITING && !Rosen::SceneBoardJudgement::IsSceneBoardEnabled()) {
+        return ERR_OK;
+    }
     if (err != ERR_OK) {
         TAG_LOGE(AAFwkTag::CONTEXT, "ret=%{public}d", err);
     }
@@ -217,6 +221,9 @@ ErrCode AbilityContextImpl::StartAbilityAsCaller(const AAFwk::Want &want, int re
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
     TAG_LOGD(AAFwkTag::CONTEXT, "called");
     ErrCode err = AAFwk::AbilityManagerClient::GetInstance()->StartAbilityAsCaller(want, token_, nullptr, requestCode);
+    if (err == AAFwk::START_ABILITY_WAITING && !Rosen::SceneBoardJudgement::IsSceneBoardEnabled()) {
+        return ERR_OK;
+    }
     if (err != ERR_OK) {
         TAG_LOGE(AAFwkTag::CONTEXT, "ret=%{public}d", err);
     }
@@ -228,6 +235,9 @@ ErrCode AbilityContextImpl::StartAbilityWithAccount(const AAFwk::Want& want, int
     TAG_LOGD(AAFwkTag::CONTEXT, "called");
     (const_cast<Want &>(want)).SetParam(START_ABILITY_TYPE, true);
     ErrCode err = AAFwk::AbilityManagerClient::GetInstance()->StartAbility(want, token_, requestCode, accountId);
+    if (err == AAFwk::START_ABILITY_WAITING && !Rosen::SceneBoardJudgement::IsSceneBoardEnabled()) {
+        return ERR_OK;
+    }
     if (err != ERR_OK) {
         TAG_LOGE(AAFwkTag::CONTEXT, "ret=%{public}d", err);
     }
@@ -240,6 +250,9 @@ ErrCode AbilityContextImpl::StartAbility(const AAFwk::Want& want, const AAFwk::S
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
     TAG_LOGD(AAFwkTag::CONTEXT, "called");
     ErrCode err = AAFwk::AbilityManagerClient::GetInstance()->StartAbility(want, startOptions, token_, requestCode);
+    if (err == AAFwk::START_ABILITY_WAITING && !Rosen::SceneBoardJudgement::IsSceneBoardEnabled()) {
+        return ERR_OK;
+    }
     if (err != ERR_OK) {
         TAG_LOGE(AAFwkTag::CONTEXT, "ret=%{public}d", err);
     }
@@ -253,6 +266,9 @@ ErrCode AbilityContextImpl::StartAbilityAsCaller(const AAFwk::Want &want, const 
     TAG_LOGD(AAFwkTag::CONTEXT, "called");
     ErrCode err = AAFwk::AbilityManagerClient::GetInstance()->StartAbilityAsCaller(want,
         startOptions, token_, nullptr, requestCode);
+    if (err == AAFwk::START_ABILITY_WAITING && !Rosen::SceneBoardJudgement::IsSceneBoardEnabled()) {
+        return ERR_OK;
+    }
     if (err != ERR_OK) {
         TAG_LOGE(AAFwkTag::CONTEXT, "ret=%{public}d", err);
     }
@@ -267,6 +283,9 @@ ErrCode AbilityContextImpl::StartAbilityWithAccount(
     (const_cast<Want &>(want)).SetParam(START_ABILITY_TYPE, true);
     ErrCode err = AAFwk::AbilityManagerClient::GetInstance()->StartAbility(
         want, startOptions, token_, requestCode, accountId);
+    if (err == AAFwk::START_ABILITY_WAITING && !Rosen::SceneBoardJudgement::IsSceneBoardEnabled()) {
+        return ERR_OK;
+    }
     if (err != ERR_OK) {
         TAG_LOGE(AAFwkTag::CONTEXT, "ret=%{public}d", err);
     }
@@ -444,12 +463,13 @@ ErrCode AbilityContextImpl::TerminateAbilityWithResult(const AAFwk::Want& want, 
 #endif
 }
 
-ErrCode AbilityContextImpl::BackToCallerAbilityWithResult(const AAFwk::Want& want, int resultCode, int64_t requestCode)
+ErrCode AbilityContextImpl::BackToCallerAbilityWithResult(const AAFwk::Want& want, int resultCode, int64_t requestCode,
+    bool isBackToCallerApp)
 {
     ErrCode err = AAFwk::AbilityManagerClient::GetInstance()->BackToCallerAbilityWithResult(
-        token_, resultCode, &want, requestCode);
+        token_, resultCode, want, requestCode, isBackToCallerApp);
     TAG_LOGI(AAFwkTag::CONTEXT, "ret:%{public}d", err);
-    return static_cast<int32_t>(err);
+    return err;
 }
 
 void AbilityContextImpl::SetWeakSessionToken(const wptr<IRemoteObject>& sessionToken)
@@ -660,6 +680,21 @@ std::shared_ptr<Context> AbilityContextImpl::CreateModuleContext(const std::stri
     const std::string& moduleName)
 {
     return stageContext_ ? stageContext_->CreateModuleContext(bundleName, moduleName) : nullptr;
+}
+
+std::shared_ptr<Context> AbilityContextImpl::CreateModuleContext(const std::string& moduleName,
+    std::shared_ptr<Context> inputContext)
+{
+    if (stageContext_ == nullptr) {
+        TAG_LOGE(AAFwkTag::CONTEXT, "stageContext null");
+        return nullptr;
+    }
+    auto abilityStageContext = Context::ConvertTo<AbilityStageContext>(stageContext_);
+    if (abilityStageContext == nullptr) {
+        TAG_LOGE(AAFwkTag::CONTEXT, "stageContext null");
+        return nullptr;
+    }
+    return abilityStageContext->CreateModuleContext(moduleName, inputContext);
 }
 
 std::shared_ptr<Global::Resource::ResourceManager> AbilityContextImpl::CreateModuleResourceManager(
@@ -1040,7 +1075,7 @@ ErrCode AbilityContextImpl::SetMissionContinueState(const AAFwk::ContinueState &
     auto abilityCallback = abilityCallback_.lock();
     if (abilityCallback) {
         abilityCallback->SetContinueState(static_cast<int32_t>(state));
-        TAG_LOGI(AAFwkTag::CONTEXT, "SetContinueState, state: %{public}d.", state);
+        TAG_LOGI(AAFwkTag::CONTEXT, "state: %{public}d", state);
     }
     return ERR_OK;
 }
@@ -1386,9 +1421,10 @@ ErrCode AbilityContextImpl::RequestModalUIExtension(const AAFwk::Want& want)
     return err;
 }
 
-ErrCode AbilityContextImpl::ChangeAbilityVisibility(bool isShow)
+ErrCode AbilityContextImpl::ChangeAbilityVisibility(
+    bool isShow, const std::shared_ptr<Rosen::WindowShowParams> &params)
 {
-    ErrCode err = AAFwk::AbilityManagerClient::GetInstance()->ChangeAbilityVisibility(token_, isShow);
+    ErrCode err = AAFwk::AbilityManagerClient::GetInstance()->ChangeAbilityVisibility(token_, isShow, params);
     if (err != ERR_OK) {
         TAG_LOGE(AAFwkTag::CONTEXT, "failed %{public}d", err);
     }

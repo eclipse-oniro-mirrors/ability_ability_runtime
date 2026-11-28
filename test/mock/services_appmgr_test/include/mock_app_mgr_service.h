@@ -130,6 +130,7 @@ public:
     MOCK_METHOD2(UpdateRenderState, int32_t(pid_t renderPid, int32_t state));
 
     MOCK_METHOD0(IsFinalAppProcess, bool());
+    MOCK_METHOD0(IsHyperSnapInitializing, bool());
     MOCK_METHOD1(SetSupportedProcessCacheSelf, int32_t(bool isSupport));
     MOCK_METHOD2(IsProcessCacheSupported, int32_t(int32_t pid, bool &isSupported));
     MOCK_METHOD2(IsChildProcessSupported, int32_t(bool isNative, bool &isSupported));
@@ -155,8 +156,13 @@ public:
     MOCK_METHOD2(GetAllAbilityInfos, int32_t(const int32_t pid, std::vector<AppExecFwk::AbilityStateData> &infos));
     MOCK_METHOD1(EnableDelayedProcessExit, int32_t(bool enabled));
     MOCK_METHOD1(CancelDelayedExitTask, void(int32_t pid));
-    MOCK_METHOD2(StartTask, int32_t(const std::string &taskId, int32_t priority));
+    MOCK_METHOD1(StartTask, int32_t(const std::string &taskId));
     MOCK_METHOD1(FinishTask, int32_t(const std::string &taskId));
+    MOCK_METHOD5(RegisterManagedProcess,
+        int32_t(const std::string &taskId, int32_t pid, int32_t tool, int32_t callerUid,
+            int64_t &attributionId));
+    MOCK_METHOD3(UnregisterManagedProcess,
+        int32_t(const std::string &taskId, int64_t attributionId, int32_t callerUid));
     MOCK_METHOD2(DumpMem, int32_t(MemDumpInfo &info, sptr<IMemDumpCallback> callback));
     MOCK_METHOD2(ReportDumpMemResult, int32_t(sptr<IMemDumpCallback>, const std::string&));
     MOCK_METHOD1(DumpJsHandleMap, int32_t(OHOS::AppExecFwk::JsHandleMapInfo &));
@@ -284,7 +290,7 @@ public:
         return;
     }
 
-    virtual int32_t ChangeAppGcState(pid_t pid, int32_t state, uint64_t tid = 0)
+    virtual int32_t ChangeAppGcState(pid_t pid, int32_t state, uint64_t tid = 0, bool ipcPrio = false)
     {
         return 0;
     }

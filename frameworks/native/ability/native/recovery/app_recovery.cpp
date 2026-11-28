@@ -277,6 +277,22 @@ void AppRecovery::SetRestartWant(std::shared_ptr<AAFwk::Want> want)
     want_ = want;
 }
 
+// Weak declaration: resolved at runtime from appkit_native (loaded later).
+// The symbol is a C++ free function whose mangled name contains
+// "ApplicationDataManager", matched by libappkit_native.map's wildcard.
+bool ApplicationDataManagerHasOnErrorCallback() __attribute__((weak));
+
+static bool CheckHasOnErrorCallback()
+{
+    if (&ApplicationDataManagerHasOnErrorCallback == nullptr) {
+        TAG_LOGI(AAFwkTag::RECOVERY, "ApplicationDataManagerHasOnErrorCallback weak symbol is null");
+        return false;
+    }
+    bool result = ApplicationDataManagerHasOnErrorCallback();
+    TAG_LOGI(AAFwkTag::RECOVERY, "CheckHasOnErrorCallback result:%{public}d", result);
+    return result;
+}
+
 bool AppRecovery::ScheduleRecoverApp(StateReason reason)
 {
     TAG_LOGI(AAFwkTag::RECOVERY, "scheduleRecoverApp  begin");
@@ -287,6 +303,15 @@ bool AppRecovery::ScheduleRecoverApp(StateReason reason)
     
     if (!isEnable_) {
         if (OHOS::system::GetParameter("const.dfx.sub_health_recovery.enable", "") == "true") {
+            if (reason != StateReason::APP_FREEZE && CheckHasOnErrorCallback()) {
+                TAG_LOGI(AAFwkTag::RECOVERY,
+                    "app has error handler, skip sub_health_recovery for reason:%{public}d",
+                    static_cast<int>(reason));
+                return false;
+            }
+            TAG_LOGI(AAFwkTag::RECOVERY,
+                "DoRecoverMainApp for reason:%{public}d, isEnable_:%{public}d",
+                static_cast<int>(reason), static_cast<int>(isEnable_));
             return DoRecoverMainApp(reason);
         }
         return false;
@@ -328,12 +353,22 @@ bool AppRecovery::ScheduleRecoverApp(StateReason reason)
 
 bool AppRecovery::TryRecoverApp(StateReason reason)
 {
+    // A single crash may be reported through more than one error callback, which would otherwise
+    // save state and request recovery multiple times. Only the first request is handled.
+    if (recovering_.exchange(true)) {
+        TAG_LOGW(AAFwkTag::RECOVERY, "recovery already in progress, ignore duplicate request");
+        return true;
+    }
     if (isEnable_) {
         ScheduleSaveAppState(reason);
         DisallowCrossThreadExecutionInRecovery();
         PersistAppState();
     }
-    return ScheduleRecoverApp(reason);
+    bool ret = ScheduleRecoverApp(reason);
+    if (!ret) {
+        recovering_.store(false);
+    }
+    return ret;
 }
 
 void AppRecovery::DoRecoverApp(StateReason reason)
@@ -495,7 +530,7 @@ void AppRecovery::DeleteInValidMissionFiles()
     }
 
     std::string fileDir = context->GetFilesDir();
-    TAG_LOGI(AAFwkTag::RECOVERY, "fileDir: %{public}s", fileDir.c_str());
+    TAG_LOGI(AAFwkTag::RECOVERY, "fd:%{public}s", fileDir.c_str());
     if (fileDir.empty() || !OHOS::FileExists(fileDir)) {
         TAG_LOGD(AAFwkTag::RECOVERY, "empty fileDir or not exist fileDir");
         return;

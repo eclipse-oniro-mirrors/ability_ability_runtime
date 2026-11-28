@@ -21,7 +21,10 @@
 #include "ani_common_ability_result.h"
 #include "ani_common_configuration.h"
 #include "ani_common_start_options.h"
+#include "ani_common_util.h"
+#include "ani_window_animation_utils.h"
 #include "ani_common_want.h"
+#include "wm_animation_common.h"
 #include "ani_enum_convert.h"
 #include "ani_task.h"
 #include "remote_object_taihe_ani.h"
@@ -514,6 +517,18 @@ void EtsAbilityContext::BackToCallerAbilityWithResult(ani_env *env, ani_object a
         return;
     }
     etsContext->OnBackToCallerAbilityWithResult(env, aniObj, abilityResultObj, requestCodeObj, callBackObj);
+}
+
+void EtsAbilityContext::BackToCallerAppWithResult(ani_env *env, ani_object aniObj,
+    ani_object abilityResultObj, ani_string requestCodeObj, ani_object callBackObj)
+{
+    TAG_LOGD(AAFwkTag::CONTEXT, "BackToCallerAppWithResult called");
+    auto etsContext = GetEtsAbilityContext(env, aniObj);
+    if (etsContext == nullptr) {
+        TAG_LOGE(AAFwkTag::CONTEXT, "null etsContext");
+        return;
+    }
+    etsContext->OnBackToCallerAppWithResult(env, aniObj, abilityResultObj, requestCodeObj, callBackObj);
 }
 
 void EtsAbilityContext::SetMissionLabel(ani_env *env, ani_object aniObj, ani_string labelObj,
@@ -1536,6 +1551,52 @@ void EtsAbilityContext::OnBackToCallerAbilityWithResult(ani_env *env, ani_object
     AppExecFwk::AsyncCallback(env, callBackObj, errorObject, nullptr);
 }
 
+void EtsAbilityContext::OnBackToCallerAppWithResult(ani_env *env, ani_object aniObj,
+    ani_object abilityResultObj, ani_string requestCodeObj, ani_object callBackObj)
+{
+    TAG_LOGD(AAFwkTag::CONTEXT, "OnBackToCallerAppWithResult call");
+    if (env == nullptr) {
+        TAG_LOGE(AAFwkTag::CONTEXT, "null env");
+        return;
+    }
+    ani_object errorObject = nullptr;
+    AAFwk::Want want;
+    int resultCode = 0;
+    if (!OHOS::AppExecFwk::UnWrapAbilityResult(env, abilityResultObj, resultCode, want)) {
+        TAG_LOGE(AAFwkTag::CONTEXT, "UnWrapAbilityResult failed");
+        errorObject = EtsErrorUtil::CreateInvalidParamError(env, "Failed to parse abilityResult.");
+        AppExecFwk::AsyncCallback(env, callBackObj, errorObject, nullptr);
+        return;
+    }
+    std::string requestCodeStr;
+    if (!AppExecFwk::GetStdString(env, requestCodeObj, requestCodeStr)) {
+        TAG_LOGE(AAFwkTag::CONTEXT, "Failed to parse requestCode");
+        errorObject = EtsErrorUtil::CreateInvalidParamError(env, "Failed to parse requestCode.");
+        AppExecFwk::AsyncCallback(env, callBackObj, errorObject, nullptr);
+        return;
+    }
+    auto requestCode = RequestCodeFromStringToInt64(requestCodeStr);
+    if (requestCode == 0 && requestCodeStr != "0") {
+        TAG_LOGE(AAFwkTag::CONTEXT, "invalid requestCode");
+        errorObject = EtsErrorUtil::CreateInvalidParamError(env, "Failed to parse requestCode.");
+        AppExecFwk::AsyncCallback(env, callBackObj, errorObject, nullptr);
+        return;
+    }
+    auto context = context_.lock();
+    if (context == nullptr) {
+        TAG_LOGE(AAFwkTag::CONTEXT, "null context");
+        AppExecFwk::AsyncCallback(env, callBackObj,
+            EtsErrorUtil::CreateErrorByNativeErr(env,
+            static_cast<int32_t>(AAFwk::ERR_INVALID_CONTEXT)), nullptr);
+        return;
+    }
+
+    ErrCode ret = ERR_OK;
+    ret = context->BackToCallerAbilityWithResult(want, resultCode, requestCode, true);
+    errorObject = EtsErrorUtil::CreateErrorByNativeErr(env, static_cast<int32_t>(ret));
+    AppExecFwk::AsyncCallback(env, callBackObj, errorObject, nullptr);
+}
+
 void EtsAbilityContext::OnSetMissionLabel(ani_env *env, ani_object aniObj, ani_string labelObj,
     ani_object callbackObj)
 {
@@ -2375,7 +2436,52 @@ void EtsAbilityContext::NativeChangeAbilityVisibility(ani_env *env, ani_object a
         return;
     }
     bool showFlag = static_cast<bool>(isShow);
-    ErrCode errCode = context->ChangeAbilityVisibility(showFlag);
+    ErrCode errCode = context->ChangeAbilityVisibility(showFlag, nullptr);
+    if (errCode != ERR_OK) {
+        TAG_LOGE(AAFwkTag::CONTEXT, "failed, errCode: %{public}d", errCode);
+        AppExecFwk::AsyncCallback(env, callbackObj, EtsErrorUtil::CreateErrorByNativeErr(env, errCode), nullptr);
+        return;
+    }
+    AppExecFwk::AsyncCallback(env, callbackObj, EtsErrorUtil::CreateErrorByNativeErr(env, ERR_OK), nullptr);
+}
+
+void EtsAbilityContext::NativeChangeAbilityVisibilityWithParams(ani_env *env, ani_object aniObj,
+    ani_boolean isShow, ani_object paramsObj, ani_object callbackObj)
+{
+    TAG_LOGD(AAFwkTag::CONTEXT, "ChangeAbilityVisibilityWithParams");
+    if (env == nullptr) {
+        TAG_LOGE(AAFwkTag::CONTEXT, "null env");
+        return;
+    }
+    auto etsContext = EtsAbilityContext::GetEtsAbilityContext(env, aniObj);
+    if (etsContext == nullptr) {
+        TAG_LOGE(AAFwkTag::CONTEXT, "null etsContext");
+        return;
+    }
+    auto context = etsContext->context_.lock();
+    if (context == nullptr) {
+        TAG_LOGE(AAFwkTag::CONTEXT, "null context");
+        AppExecFwk::AsyncCallback(env, callbackObj,
+            EtsErrorUtil::CreateError(env, AbilityErrorCode::ERROR_CODE_INVALID_CONTEXT), nullptr);
+        return;
+    }
+    bool showFlag = static_cast<bool>(isShow);
+    std::shared_ptr<Rosen::WindowShowParams> params;
+    ani_ref windowShowParamsRef = nullptr;
+    if (!AppExecFwk::GetFieldRefByName(env, paramsObj, "windowShowParams", windowShowParamsRef)) {
+        AppExecFwk::AsyncCallback(env, callbackObj,
+            EtsErrorUtil::CreateError(env, AbilityErrorCode::ERROR_CODE_INVALID_PARAM), nullptr);
+        return;
+    }
+    Rosen::WindowShowParams paramsTmp;
+    if (!Rosen::ConvertWindowShowParamsFromAniValue(
+        env, static_cast<ani_object>(windowShowParamsRef), paramsTmp)) {
+        AppExecFwk::AsyncCallback(env, callbackObj,
+            EtsErrorUtil::CreateError(env, AbilityErrorCode::ERROR_CODE_INVALID_PARAM), nullptr);
+        return;
+    }
+    params = std::make_shared<Rosen::WindowShowParams>(paramsTmp);
+    ErrCode errCode = context->ChangeAbilityVisibility(showFlag, params);
     if (errCode != ERR_OK) {
         TAG_LOGE(AAFwkTag::CONTEXT, "failed, errCode: %{public}d", errCode);
         AppExecFwk::AsyncCallback(env, callbackObj, EtsErrorUtil::CreateErrorByNativeErr(env, errCode), nullptr);
@@ -3185,6 +3291,9 @@ bool BindNativeMethods(ani_env *env, ani_class &cls)
             ani_native_function { "nativeBackToCallerAbilityWithResult",
                 "C{ability.abilityResult.AbilityResult}C{std.core.String}C{utils.AbilityUtils.AsyncCallbackWrapper}:",
                 reinterpret_cast<void*>(EtsAbilityContext::BackToCallerAbilityWithResult) },
+            ani_native_function { "nativeBackToCallerAppWithResult",
+                "C{ability.abilityResult.AbilityResult}C{std.core.String}C{utils.AbilityUtils.AsyncCallbackWrapper}:",
+                reinterpret_cast<void*>(EtsAbilityContext::BackToCallerAppWithResult) },
             ani_native_function { "nativeSetMissionLabel",
                 "C{std.core.String}C{utils.AbilityUtils.AsyncCallbackWrapper}:",
                 reinterpret_cast<void *>(EtsAbilityContext::SetMissionLabel) },
@@ -3199,6 +3308,13 @@ bool BindNativeMethods(ani_env *env, ani_class &cls)
                 reinterpret_cast<void *>(EtsAbilityContext::StartAbilityByType) },
             ani_native_function { "nativeOpenAtomicService", SIGNATURE_OPEN_ATOMIC_SERVICE,
                 reinterpret_cast<void *>(EtsAbilityContext::OpenAtomicService) },
+            ani_native_function { "nativeStartSelfUIAbilityInCurrentProcessSync",
+                "C{@ohos.app.ability.Want.Want}C{std.core.String}C{utils.AbilityUtils.AsyncCallbackWrapper}:",
+                reinterpret_cast<void *>(EtsAbilityContext::StartSelfUIAbilityInCurrentProcess) },
+            ani_native_function { "nativeStartSelfUIAbilityInCurrentProcessSync",
+                "C{@ohos.app.ability.Want.Want}C{std.core.String}C{@ohos.app.ability.StartOptions.StartOptions}C{utils."
+                "AbilityUtils.AsyncCallbackWrapper}:",
+                reinterpret_cast<void *>(EtsAbilityContext::StartSelfUIAbilityInCurrentProcessWithOptions) },
             ani_native_function { "nativeOpenAtomicServiceCheck", ":",
                 reinterpret_cast<void *>(EtsAbilityContext::OpenAtomicServiceCheck) },
             ani_native_function{"nativeConnectUIServiceExtensionAbility", SIGNATURE_CONNECT_UI_SERVICE_EXTENSION,
@@ -3214,13 +3330,6 @@ bool BindNativeMethods(ani_env *env, ani_class &cls)
                 reinterpret_cast<void*>(EtsAbilityContext::DisconnectUIServiceExtensionCheck)},
             ani_native_function { "nativeRequestDialogService", SIGNATURE_REQUEST_DIALOG_SERVICE,
                 reinterpret_cast<void*>(EtsAbilityContext::RequestDialogService) },
-            ani_native_function { "nativeStartSelfUIAbilityInCurrentProcessSync",
-                "C{@ohos.app.ability.Want.Want}C{std.core.String}C{utils.AbilityUtils.AsyncCallbackWrapper}:",
-                reinterpret_cast<void *>(EtsAbilityContext::StartSelfUIAbilityInCurrentProcess) },
-            ani_native_function { "nativeStartSelfUIAbilityInCurrentProcessSync",
-                "C{@ohos.app.ability.Want.Want}C{std.core.String}C{@ohos.app.ability.StartOptions.StartOptions}C{utils."
-                "AbilityUtils.AsyncCallbackWrapper}:",
-                reinterpret_cast<void *>(EtsAbilityContext::StartSelfUIAbilityInCurrentProcessWithOptions) },
             ani_native_function { "nativeStartSelfUIAbilityInChildProcessSync",
                 "C{@ohos.app.ability.Want.Want}C{std.core.String}C{utils.AbilityUtils.AsyncCallbackWrapper}:",
                 reinterpret_cast<void *>(EtsAbilityContext::StartSelfUIAbilityInChildProcess) },
@@ -3240,6 +3349,9 @@ bool BindNativeMethods(ani_env *env, ani_class &cls)
                 reinterpret_cast<void*>(EtsAbilityContext::StartServiceExtensionAbilityWithAccount) },
             ani_native_function { "nativeChangeAbilityVisibility", "zC{utils.AbilityUtils.AsyncCallbackWrapper}:",
                 reinterpret_cast<void*>(EtsAbilityContext::NativeChangeAbilityVisibility) },
+            ani_native_function { "nativeChangeAbilityVisibility",
+                "zC{@ohos.app.ability.ShowParams.ShowParams}C{utils.AbilityUtils.AsyncCallbackWrapper}:",
+                reinterpret_cast<void*>(EtsAbilityContext::NativeChangeAbilityVisibilityWithParams) },
             ani_native_function { "nativeConnectAppServiceExtensionAbility", SIGNATURE_CONNECT_SERVICE_EXTENSION,
                 reinterpret_cast<void *>(EtsAbilityContext::ConnectAppServiceExtensionAbility) },
             ani_native_function { "nativeDisconnectAppServiceExtensionAbility", SIGNATURE_DISCONNECT_SERVICE_EXTENSION,

@@ -392,7 +392,7 @@ public:
     }
 
     int StartAbilityForPrelaunch(const Want &want, const int32_t frameNum,
-        const sptr<IAbilityConnection> &connect) override
+        int32_t userId, const sptr<IAbilityConnection> &connect) override
     {
         return 0;
     }
@@ -471,6 +471,7 @@ public:
     MOCK_METHOD2(DetachAppDebug, int32_t(const std::string &bundleName, bool isDebugFromLocal));
     MOCK_METHOD3(ExecuteIntent, int32_t(uint64_t key, const sptr<IRemoteObject> &callerToken,
         const InsightIntentExecuteParam &param));
+    MOCK_METHOD2(GetInsightIntentCallerBundleName, ErrCode(int32_t intentId, std::string &callerBundleName));
     MOCK_METHOD4(ExecuteUIAbilityForegroundIntentWithSpecifyTokenId,
     int32_t(const Want &want, const sptr<IRemoteObject> &callerAbilityToken,
         const InsightIntentExecuteLiteParam &param, uint64_t specifiedFullTokenId));
@@ -481,6 +482,7 @@ public:
     MOCK_METHOD1(StartSelf, int(sptr<IRemoteObject> token));
     MOCK_METHOD3(StartSelfUIAbilityInChildProcess, ErrCode(const Want &, const std::string &, sptr<IRemoteObject>));
     MOCK_METHOD2(StartSandboxCloneAbility, int32_t(const Want&, const SandboxCloneParams&));
+    MOCK_METHOD5(BackToCallerAbilityWithResult, int(const sptr<IRemoteObject> &, int, const Want &, int64_t, bool));
 };
 }  // namespace AAFwk
 }  // namespace OHOS

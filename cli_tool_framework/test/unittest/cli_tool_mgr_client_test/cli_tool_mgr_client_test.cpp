@@ -17,6 +17,7 @@
 #include "cli_error_code.h"
 #include "mock_cli_tool_mgr_client_flag.h"
 #include "mock_cli_tool_mgr_service.h"
+#include "message_parcel.h"
 
 using namespace testing::ext;
 
@@ -360,6 +361,48 @@ HWTEST_F(CliToolMGRClientTest, SendMessage_0100, TestSize.Level1)
 }
 
 /**
+ * @tc.name: CancelSession_0100
+ * @tc.desc: Test CancelSession forwards sessionId and signal to the service proxy
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolMGRClientTest, CancelSession_0100, TestSize.Level1)
+{
+    SetMockService();
+    EXPECT_EQ(CliToolMGRClient::GetInstance().CancelSession("cancel_session", 2), ERR_OK);
+    EXPECT_EQ(CliToolMgrClientFlag::lastCancelSessionId, "cancel_session");
+    EXPECT_EQ(CliToolMgrClientFlag::lastCancelSignal, 2);
+
+    EXPECT_EQ(CliToolMGRClient::GetInstance().CancelSession("cancel_session", 15), ERR_OK);
+    EXPECT_EQ(CliToolMgrClientFlag::lastCancelSessionId, "cancel_session");
+    EXPECT_EQ(CliToolMgrClientFlag::lastCancelSignal, 15);
+}
+
+/**
+ * @tc.name: CancelSession_0200
+ * @tc.desc: Test CancelSession propagates the service return code
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolMGRClientTest, CancelSession_0200, TestSize.Level1)
+{
+    SetMockService();
+    CliToolMgrClientFlag::retCancelSession = ERR_INVALID_VALUE;
+    EXPECT_EQ(CliToolMGRClient::GetInstance().CancelSession("cancel_session", 2), ERR_INVALID_VALUE);
+    EXPECT_EQ(CliToolMgrClientFlag::lastCancelSignal, 2);
+}
+
+/**
+ * @tc.name: CancelSession_0300
+ * @tc.desc: Test CancelSession reports service-unavailable when the proxy is null
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolMGRClientTest, CancelSession_0300, TestSize.Level1)
+{
+    EXPECT_EQ(CliToolMGRClient::GetInstance().CancelSession("cancel_session", 2),
+        GET_CLI_TOOL_MGR_SERVICE_FAILED);
+    EXPECT_TRUE(CliToolMgrClientFlag::lastCancelSessionId.empty());
+}
+
+/**
  * @tc.name: BatchQueryPermission_0100
  * @tc.desc: Test batch query permission success and failure forwarding
  * @tc.type: FUNC
@@ -671,6 +714,109 @@ HWTEST_F(CliToolMGRClientTest, FunctionInterfaces_0300, TestSize.Level1)
     EXPECT_EQ(CliToolMGRClient::GetInstance().UnregisterFunction(0, "null_ns", "null_function"),
         GET_CLI_TOOL_MGR_SERVICE_FAILED);
     EXPECT_EQ(CliToolMGRClient::GetInstance().UnregisterIntentFunctionsByNamespace(0, "null_ns"),
+        GET_CLI_TOOL_MGR_SERVICE_FAILED);
+}
+
+/**
+ * @tc.name: GetPublicFunctions_001
+ * @tc.desc: Test GetPublicFunctions success path
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolMGRClientTest, GetPublicFunctions_001, TestSize.Level1)
+{
+    SetMockService();
+
+    FunctionInfo func;
+    func.functionName = "public_func";
+    func.functionNamespace = "public_ns";
+    func.userId = 0;
+    func.visible = true;
+    CliToolMgrClientFlag::functionInfos.clear();
+    CliToolMgrClientFlag::functionInfos.push_back(func);
+
+    std::vector<FunctionInfo> functions;
+    EXPECT_EQ(CliToolMGRClient::GetInstance().GetPublicFunctions(functions), ERR_OK);
+    ASSERT_EQ(functions.size(), 1u);
+    EXPECT_EQ(functions[0].functionName, "public_func");
+}
+
+/**
+ * @tc.name: GetPublicFunctions_002
+ * @tc.desc: Test GetPublicFunctions error path
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolMGRClientTest, GetPublicFunctions_002, TestSize.Level1)
+{
+    SetMockService();
+    CliToolMgrClientFlag::retGetPublicFunctions = ERR_INVALID_VALUE;
+
+    std::vector<FunctionInfo> functions;
+    EXPECT_EQ(CliToolMGRClient::GetInstance().GetPublicFunctions(functions), ERR_INVALID_VALUE);
+}
+
+/**
+ * @tc.name: GetPublicFunctions_003
+ * @tc.desc: Test GetPublicFunctions with null proxy
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolMGRClientTest, GetPublicFunctions_003, TestSize.Level1)
+{
+    CliToolMgrClientFlag::nullSystemAbility = true;
+
+    std::vector<FunctionInfo> functions;
+    EXPECT_EQ(CliToolMGRClient::GetInstance().GetPublicFunctions(functions), GET_CLI_TOOL_MGR_SERVICE_FAILED);
+}
+
+/**
+ * @tc.name: GetPublicFunctionInfo_001
+ * @tc.desc: Test GetPublicFunctionInfo success path
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolMGRClientTest, GetPublicFunctionInfo_001, TestSize.Level1)
+{
+    SetMockService();
+
+    FunctionInfo func;
+    func.functionName = "public_func";
+    func.functionNamespace = "public_ns";
+    func.functionType = FunctionType::INTENT_FUNCTION;
+    func.userId = 0;
+    func.visible = true;
+    CliToolMgrClientFlag::functionInfos.clear();
+    CliToolMgrClientFlag::functionInfos.push_back(func);
+
+    FunctionInfo retrieved;
+    EXPECT_EQ(CliToolMGRClient::GetInstance().GetPublicFunctionInfo("public_ns", "public_func", retrieved),
+        ERR_OK);
+    EXPECT_EQ(retrieved.functionName, "public_func");
+}
+
+/**
+ * @tc.name: GetPublicFunctionInfo_002
+ * @tc.desc: Test GetPublicFunctionInfo error path
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolMGRClientTest, GetPublicFunctionInfo_002, TestSize.Level1)
+{
+    SetMockService();
+    CliToolMgrClientFlag::retGetPublicFunctionInfo = ERR_INVALID_VALUE;
+
+    FunctionInfo retrieved;
+    EXPECT_EQ(CliToolMGRClient::GetInstance().GetPublicFunctionInfo("error_ns", "error_function", retrieved),
+        ERR_INVALID_VALUE);
+}
+
+/**
+ * @tc.name: GetPublicFunctionInfo_003
+ * @tc.desc: Test GetPublicFunctionInfo with null proxy
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolMGRClientTest, GetPublicFunctionInfo_003, TestSize.Level1)
+{
+    CliToolMgrClientFlag::nullSystemAbility = true;
+
+    FunctionInfo retrieved;
+    EXPECT_EQ(CliToolMGRClient::GetInstance().GetPublicFunctionInfo("null_ns", "null_function", retrieved),
         GET_CLI_TOOL_MGR_SERVICE_FAILED);
 }
 
@@ -1254,6 +1400,120 @@ HWTEST_F(CliToolMGRClientTest, Hook_AfterInvokeFunction_NullProxy_0400, TestSize
     EXPECT_EQ(CliToolMGRClient::GetInstance().AfterInvokeFunction(wrap),
         GET_CLI_TOOL_MGR_SERVICE_FAILED);
     EXPECT_EQ(CliToolMgrClientFlag::afterInvokeFunctionCount, 0);
+}
+
+/**
+ * @tc.name: ExecTool_TaskIdPassThrough_0100
+ * @tc.desc: A carried taskId rides the serialized options through the
+ *           generated proxy/stub chain and reaches the service override
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolMGRClientTest, ExecTool_TaskIdPassThrough_0100, TestSize.Level1)
+{
+    SetMockService();
+    ExecToolParam param;
+    param.toolName = "ohos-tool";
+    param.options.taskId = "task_abc-123";
+
+    EXPECT_EQ(CliToolMGRClient::GetInstance().ExecTool(param,
+        [](int32_t code, const CliSessionInfo &) {}), ERR_OK);
+    EXPECT_EQ(CliToolMgrClientFlag::lastTaskId, "task_abc-123");
+}
+
+/**
+ * @tc.name: ExecTool_TaskIdPassThrough_0200
+ * @tc.desc: A not-carried taskId travels as an empty serialized field
+ *           (behavior-identical: empty = not provided)
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolMGRClientTest, ExecTool_TaskIdPassThrough_0200, TestSize.Level1)
+{
+    SetMockService();
+    ExecToolParam param;
+    param.toolName = "ohos-tool";
+
+    EXPECT_EQ(CliToolMGRClient::GetInstance().ExecTool(param,
+        [](int32_t code, const CliSessionInfo &) {}), ERR_OK);
+    EXPECT_TRUE(CliToolMgrClientFlag::lastTaskId.empty());
+}
+
+/**
+ * @tc.name: ExecCmd_TaskIdPassThrough_0100
+ * @tc.desc: A carried taskId rides the serialized options of ExecCmd
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolMGRClientTest, ExecCmd_TaskIdPassThrough_0100, TestSize.Level1)
+{
+    SetMockService();
+    ExecCmdParam param;
+    param.cmd = "echo test_cmd";
+    param.execCmdOptions.timeout = 30;
+    param.execCmdOptions.taskId = "task_cmd-456";
+    auto sessionCallback = std::make_shared<MockSessionCallback>();
+
+    EXPECT_EQ(CliToolMGRClient::GetInstance().ExecCmd(param,
+        [](int32_t code, const CliSessionInfo &) {}, sessionCallback), ERR_OK);
+    EXPECT_EQ(CliToolMgrClientFlag::lastTaskId, "task_cmd-456");
+}
+
+/**
+ * @tc.name: ExecCmd_TaskIdPassThrough_0200
+ * @tc.desc: A not-carried ExecCmd taskId travels as an empty serialized field
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolMGRClientTest, ExecCmd_TaskIdPassThrough_0200, TestSize.Level1)
+{
+    SetMockService();
+    ExecCmdParam param;
+    param.cmd = "echo test_cmd";
+    param.execCmdOptions.timeout = 30;
+    auto sessionCallback = std::make_shared<MockSessionCallback>();
+
+    EXPECT_EQ(CliToolMGRClient::GetInstance().ExecCmd(param,
+        [](int32_t code, const CliSessionInfo &) {}, sessionCallback), ERR_OK);
+    EXPECT_TRUE(CliToolMgrClientFlag::lastTaskId.empty());
+}
+
+/**
+ * @tc.name: ExecCmd_MixedDeploy_NewWriteOldRead_0100
+ * @tc.desc: New-format ExecCmdOptions parcel (taskId tail) read with the
+ *           pre-taskId field order: all fields aligned, taskId tail left unread
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolMGRClientTest, ExecCmd_MixedDeploy_NewWriteOldRead_0100, TestSize.Level1)
+{
+    ExecCmdOptions options;
+    options.workDir = "/data";
+    options.challenge = "chal";
+    options.taskId = "task_mixed-789";
+    MessageParcel data;
+    ASSERT_TRUE(options.Marshalling(data));
+
+    std::string workDir;
+    std::string env;
+    std::string policy;
+    bool background = true;
+    int64_t yieldMs = 0;
+    int64_t timeout = 0;
+    bool isShellCommand = false;
+    std::string challenge;
+    std::string toolCallId;
+    std::string dmSessionId;
+    ASSERT_TRUE(data.ReadString(workDir));
+    ASSERT_TRUE(data.ReadString(env));
+    ASSERT_TRUE(data.ReadString(policy));
+    ASSERT_TRUE(data.ReadBool(background));
+    ASSERT_TRUE(data.ReadInt64(yieldMs));
+    ASSERT_TRUE(data.ReadInt64(timeout));
+    ASSERT_TRUE(data.ReadBool(isShellCommand));
+    ASSERT_TRUE(data.ReadString(challenge));
+    ASSERT_TRUE(data.ReadString(toolCallId));
+    ASSERT_TRUE(data.ReadString(dmSessionId));
+    EXPECT_EQ(workDir, "/data");
+    EXPECT_EQ(challenge, "chal");
+    std::string leftover;
+    EXPECT_TRUE(data.ReadString(leftover));
+    EXPECT_EQ(leftover, "task_mixed-789");
 }
 } // namespace CliTool
 } // namespace OHOS

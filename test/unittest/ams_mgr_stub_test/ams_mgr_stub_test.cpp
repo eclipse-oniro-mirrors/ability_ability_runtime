@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2022-2023 Huawei Device Co., Ltd.
+ * Copyright (c) 2022-2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -700,6 +700,143 @@ HWTEST_F(AmsMgrStubTest, HandleSetGameSAPrelaunch_004, TestSize.Level1)
         static_cast<uint32_t>(IAmsMgr::Message::SET_GAME_SA_PRELAUNCH), data, reply, option);
     EXPECT_EQ(result, NO_ERROR);
     TAG_LOGI(AAFwkTag::TEST, "HandleSetGameSAPrelaunch_004 end.");
+}
+
+/**
+ * @tc.name: HandleNotifyGamePrelaunchForeground_001
+ * @tc.desc: HandleNotifyGamePrelaunchForeground with valid token.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AmsMgrStubTest, HandleNotifyGamePrelaunchForeground_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "HandleNotifyGamePrelaunchForeground_001 start.");
+    EXPECT_NE(mockAmsMgrScheduler_, nullptr);
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option;
+    WriteInterfaceToken(data);
+
+    sptr<IRemoteObject> token = new (std::nothrow) MockAbilityToken();
+    EXPECT_NE(token, nullptr);
+    data.WriteRemoteObject(token);
+
+    EXPECT_CALL(*mockAmsMgrScheduler_, NotifyGamePrelaunchForeground(_)).Times(1);
+    auto result = mockAmsMgrScheduler_->OnRemoteRequest(
+        static_cast<uint32_t>(IAmsMgr::Message::NOTIFY_GAME_PRELAUNCH_FOREGROUND), data, reply, option);
+    EXPECT_EQ(result, NO_ERROR);
+    TAG_LOGI(AAFwkTag::TEST, "HandleNotifyGamePrelaunchForeground_001 end.");
+}
+
+/**
+ * @tc.name: HandleNotifyGamePrelaunchForeground_002
+ * @tc.desc: HandleNotifyGamePrelaunchForeground with null token.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AmsMgrStubTest, HandleNotifyGamePrelaunchForeground_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "HandleNotifyGamePrelaunchForeground_002 start.");
+    EXPECT_NE(mockAmsMgrScheduler_, nullptr);
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option;
+    WriteInterfaceToken(data);
+
+    sptr<IRemoteObject> token = nullptr;
+    data.WriteRemoteObject(token);
+
+    EXPECT_CALL(*mockAmsMgrScheduler_, NotifyGamePrelaunchForeground(_)).Times(1);
+    auto result = mockAmsMgrScheduler_->OnRemoteRequest(
+        static_cast<uint32_t>(IAmsMgr::Message::NOTIFY_GAME_PRELAUNCH_FOREGROUND), data, reply, option);
+    EXPECT_EQ(result, NO_ERROR);
+    TAG_LOGI(AAFwkTag::TEST, "HandleNotifyGamePrelaunchForeground_002 end.");
+}
+
+/**
+ * @tc.name: HandleAttributeProcessForAbility_001
+ * @tc.desc: HandleAttributeProcessForAbility dispatches params and writes back the handle.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AmsMgrStubTest, HandleAttributeProcessForAbility_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "HandleAttributeProcessForAbility_001 start.");
+    EXPECT_NE(mockAmsMgrScheduler_, nullptr);
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option;
+    WriteInterfaceToken(data);
+
+    const std::string taskId = "task-stub-ut";
+    data.WriteString(taskId);
+    data.WriteInt32(100);  // callerUid
+    data.WriteInt32(200);  // callerPid
+    data.WriteInt32(300);  // targetPid
+
+    const int64_t serverHandle = 42;
+    EXPECT_CALL(*mockAmsMgrScheduler_, AttributeProcessForAbility(taskId, 100, 200, 300, _))
+        .Times(1)
+        .WillOnce(DoAll(SetArgReferee<4>(serverHandle), Return(NO_ERROR)));
+    auto result = mockAmsMgrScheduler_->OnRemoteRequest(
+        static_cast<uint32_t>(IAmsMgr::Message::ATTRIBUTE_PROCESS_FOR_ABILITY), data, reply, option);
+    EXPECT_EQ(result, NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), NO_ERROR);
+    EXPECT_EQ(reply.ReadInt64(), serverHandle);
+    TAG_LOGI(AAFwkTag::TEST, "HandleAttributeProcessForAbility_001 end.");
+}
+
+/**
+ * @tc.name: HandleUnregisterTaskAttribution_001
+ * @tc.desc: HandleUnregisterTaskAttribution dispatches params and returns the result code.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AmsMgrStubTest, HandleUnregisterTaskAttribution_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "HandleUnregisterTaskAttribution_001 start.");
+    EXPECT_NE(mockAmsMgrScheduler_, nullptr);
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option;
+    WriteInterfaceToken(data);
+
+    const std::string taskId = "task-stub-ut";
+    const int64_t attributionId = 42;
+    data.WriteString(taskId);
+    data.WriteInt64(attributionId);
+
+    EXPECT_CALL(*mockAmsMgrScheduler_, UnregisterTaskAttribution(taskId, attributionId))
+        .Times(1)
+        .WillOnce(Return(ERR_INVALID_VALUE));
+    auto result = mockAmsMgrScheduler_->OnRemoteRequest(
+        static_cast<uint32_t>(IAmsMgr::Message::UNREGISTER_TASK_ATTRIBUTION), data, reply, option);
+    EXPECT_EQ(result, NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), ERR_INVALID_VALUE);
+    TAG_LOGI(AAFwkTag::TEST, "HandleUnregisterTaskAttribution_001 end.");
+}
+
+/**
+ * @tc.name: HandleKillProcessWithAccountSafely_0100
+ * @tc.desc: Deserialize safe-kill arguments and write the MDM-protected result to the reply.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AmsMgrStubTest, HandleKillProcessWithAccountSafely_0100, TestSize.Level1)
+{
+    ASSERT_NE(mockAmsMgrScheduler_, nullptr);
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option;
+    WriteInterfaceToken(data);
+    data.WriteString("com.example.protected");
+    data.WriteInt32(100);
+    data.WriteBool(true);
+    data.WriteInt32(3);
+    EXPECT_CALL(*mockAmsMgrScheduler_, KillProcessWithAccountSafely(
+        "com.example.protected", 100, true, 3))
+        .WillOnce(Return(AAFwk::ERR_KILL_PROCESS_MDM_PROTECTED));
+
+    int32_t ret = mockAmsMgrScheduler_->OnRemoteRequest(
+        static_cast<uint32_t>(IAmsMgr::Message::KILL_PROCESS_WITH_ACCOUNT_SAFELY), data, reply, option);
+
+    EXPECT_EQ(ret, NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), AAFwk::ERR_KILL_PROCESS_MDM_PROTECTED);
 }
 }  // namespace AppExecFwk
 }  // namespace OHOS

@@ -28,6 +28,7 @@
 #include "appmgr/app_mgr_client.h"
 #include "appmgr/app_state_callback_host.h"
 #include "appmgr/start_specified_ability_response_stub.h"
+#include "appmgr/task_state_callback_host.h"
 #include "bundle_info.h"
 #include "fault_data.h"
 #include "iremote_object.h"
@@ -164,6 +165,17 @@ public:
      * @param bundleName Bundle name of the exited application.
      */
     virtual void RecordAppExitSignalReason(int32_t pid, int32_t uid, int32_t signal, std::string &bundleName) {}
+
+    /**
+     * @brief Notify abilityms the application data is cleared, so the recover info and exit
+     *        reason records of the application are removed and the window is notified to clear
+     *        the stack recovery flag.
+     *
+     * @param userId userId Designation User ID.
+     * @param bundleName app bundleName.
+     * @param accessTokenId app accessTokenId.
+     */
+    virtual void NotifyAppDataCleared(int32_t userId, const std::string &bundleName, uint32_t accessTokenId) {}
 };
 
 class StartSpecifiedAbilityResponse : public AppExecFwk::StartSpecifiedAbilityResponseStub {
@@ -210,6 +222,21 @@ public:
      * @param userId The user id
      */
     virtual void OnStartSpecifiedFailed(int32_t requestId, int32_t userId) override;
+};
+
+/**
+ * @class TaskStateCallbackImpl
+ * TaskStateCallbackImpl implements TaskStateCallbackHost (IPC stub) on the
+ * abilitymgr side. It receives the OnTaskFinished IPC from TaskManagerService
+ * (appmgr) and calls AbilityManagerService directly via DelayedSingleton,
+ * following the same pattern as StartSpecifiedAbilityResponse.
+ */
+class TaskStateCallbackImpl : public AppExecFwk::TaskStateCallbackHost {
+public:
+    TaskStateCallbackImpl() = default;
+    virtual ~TaskStateCallbackImpl() = default;
+
+    void OnTaskFinished(const std::string &taskId, int32_t userId) override;
 };
 
 /**
@@ -288,6 +315,16 @@ public:
     void UpdateAbilityState(const sptr<IRemoteObject> &token, const AppExecFwk::AbilityState state);
 
     /**
+     * Notify that a game prelaunched to the foreground lifecycle is started to the foreground
+     * display again, for example the user clicks the icon to launch the preloaded game, through
+     * the dedicated game prelaunch foreground channel to the app manager service. The state
+     * change is reported to the registered observers, only once per game prelaunch.
+     *
+     * @param token, the unique identification to the ability.
+     */
+    void NotifyGamePrelaunchForeground(const sptr<IRemoteObject> &token);
+
+    /**
      * UpdateExtensionState, call UpdateExtensionState() through the proxy object, update the extension status.
      *
      * @param token, the unique identification to update the extension.
@@ -314,6 +351,54 @@ public:
     int32_t SetGameSAPrelaunch(const sptr<IRemoteObject> &token, bool isGameSAPrelaunch);
 
     /**
+     * AttributeProcessForAbility, report task attribution for a start-ability call
+     * (target process already exists) through the app manager service.
+     *
+     * @param taskId, the attribution key of the task.
+     * @param callerUid, the uid of the start caller (system stamped).
+     * @param callerPid, the pid of the start caller (system stamped).
+     * @param targetPid, the pid of the target process.
+     * @param attributionId, the server-assigned handle of the created attribution.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    int32_t AttributeProcessForAbility(const std::string &taskId, int32_t callerUid, int32_t callerPid,
+        int32_t targetPid, int64_t &attributionId);
+
+    /**
+     * UnregisterTaskAttribution, remove an attribution by its handle; called
+     * when the attributed ability dies unexpectedly.
+     *
+     * @param taskId, the attribution key of the task.
+     * @param attributionId, the handle returned by AttributeProcessForAbility.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    int32_t UnregisterTaskAttribution(const std::string &taskId, int64_t attributionId);
+
+    /**
+     * RegisterManagedProcess, attribute a skill-launched process to a task by key;
+     * forwarded to appmgr over its IPC face.
+     *
+     * @param taskId, the attribution key of the task.
+     * @param pid, the pid of the process to attribute.
+     * @param tool, the AttributionTool wire value of the attribution.
+     * @param callerUid, the forensic creator uid; non-positive is rejected (no anchor).
+     * @param attributionId, outputs the server-assigned handle (> 0) on success.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    int32_t RegisterManagedProcess(const std::string &taskId, int32_t pid, int32_t tool,
+        int32_t callerUid, int64_t &attributionId);
+
+    /**
+     * UnregisterManagedProcess, remove a skill-path attribution by its handle.
+     *
+     * @param taskId, the attribution key of the task.
+     * @param attributionId, the handle returned by RegisterManagedProcess.
+     * @param callerUid, the forensic creator uid; non-positive is rejected (no anchor).
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    int32_t UnregisterManagedProcess(const std::string &taskId, int64_t attributionId, int32_t callerUid);
+
+    /**
      * KillProcessesByUserId, call KillProcessesByUserId() through proxy object,
      * kill the process by user id.
      * Send appSpawn uninstall debug hap message.
@@ -335,6 +420,8 @@ public:
      */
     int32_t KillProcessesByPids(const std::vector<int32_t> &pids,
         const std::string &reason = "KillProcessesByPids", bool subProcess = false, bool isKillPrecedeStart = false);
+
+    bool CheckProcessAvailable(int32_t pid);
 
     /**
      * Set child and parent relationship
@@ -362,7 +449,7 @@ public:
      *
      * @param bundleName.
      */
-    int KillApplication(const std::string &bundleName, bool clearPageStack = false, int32_t appIndex = -1,
+    int KillApplication(const std::string &bundleName, bool clearPageStack = false, int32_t appIndex = 0,
         const std::string &reason = "KillApplication", int32_t userId = -1);
 
     /**
@@ -374,7 +461,7 @@ public:
      * @return ERR_OK, return back success, others fail.
      */
     int ForceKillApplication(const std::string &bundleName, const int userId = -1,
-        const int appIndex = -1);
+        const int appIndex = 0);
 
     /**
      * KillApplicationWithUserId, kill designated user application.
@@ -384,7 +471,7 @@ public:
      * @param  appIndex, appIndex.
      * @return ERR_OK, return back success, others fail.
      */
-    int KillApplicationWithUserId(const std::string &bundleName, const int userId = -1, const int appIndex = -1);
+    int KillApplicationWithUserId(const std::string &bundleName, const int userId = -1, const int appIndex = 0);
 
     /**
      * KillProcessesByAccessTokenId.
@@ -830,12 +917,24 @@ protected:
      */
     virtual void RecordAppExitSignalReason(int32_t pid, int32_t uid, int32_t signal, std::string &bundleName) override;
 
+    /**
+     * @brief Notify abilityms the application data is cleared, so the recover info and exit
+     *        reason records of the application are removed and the window is notified to clear
+     *        the stack recovery flag.
+     * @param userId userId Designation User ID.
+     * @param bundleName app bundleName.
+     * @param accessTokenId app accessTokenId.
+     */
+    virtual void NotifyAppDataCleared(int32_t userId, const std::string &bundleName,
+        uint32_t accessTokenId) override;
+
 private:
     bool isInit_  {false};
     AppAbilityState appAbilityState_ = AppAbilityState::ABILITY_STATE_UNDEFINED;
     std::weak_ptr<AppStateCallback> callback_;
     std::unique_ptr<AppExecFwk::AppMgrClient> appMgrClient_;
     sptr<StartSpecifiedAbilityResponse> startSpecifiedAbilityResponse_;
+    sptr<TaskStateCallbackImpl> taskStateCallback_;
     std::mutex lock_;
 };
 }  // namespace AAFwk

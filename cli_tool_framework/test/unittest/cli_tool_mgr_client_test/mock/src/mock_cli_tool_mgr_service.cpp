@@ -25,11 +25,14 @@ int32_t CliToolMgrClientFlag::retResetNamespaceFunctionsAsync = ERR_OK;
 int32_t CliToolMgrClientFlag::retGetFunctionInfo = ERR_OK;
 int32_t CliToolMgrClientFlag::retUnregisterFunction = ERR_OK;
 int32_t CliToolMgrClientFlag::retGetAllFunctions = ERR_OK;
+int32_t CliToolMgrClientFlag::retGetPublicFunctions = ERR_OK;
+int32_t CliToolMgrClientFlag::retGetPublicFunctionInfo = ERR_OK;
 int32_t CliToolMgrClientFlag::retExecTool = ERR_OK;
 int32_t CliToolMgrClientFlag::retExecCmd = ERR_OK;
 int32_t CliToolMgrClientFlag::retSubscribeSession = ERR_OK;
 int32_t CliToolMgrClientFlag::retUnsubscribeSession = ERR_OK;
 int32_t CliToolMgrClientFlag::retClearSession = ERR_OK;
+int32_t CliToolMgrClientFlag::retCancelSession = ERR_OK;
 int32_t CliToolMgrClientFlag::retQuerySession = ERR_OK;
 int32_t CliToolMgrClientFlag::retSendMessage = ERR_OK;
 int32_t CliToolMgrClientFlag::retBatchQueryPermission = ERR_OK;
@@ -55,6 +58,9 @@ bool CliToolMgrClientFlag::devModeEnabled = false;
 sptr<IRemoteObject> CliToolMgrClientFlag::cliToolMgr = nullptr;
 std::string CliToolMgrClientFlag::lastEventId;
 std::string CliToolMgrClientFlag::lastSubscriptionId;
+std::string CliToolMgrClientFlag::lastTaskId;
+std::string CliToolMgrClientFlag::lastCancelSessionId;
+int32_t CliToolMgrClientFlag::lastCancelSignal = 0;
 std::vector<ToolInfo> CliToolMgrClientFlag::toolInfos;
 std::vector<FunctionInfo> CliToolMgrClientFlag::functionInfos;
 std::vector<ToolSummary> CliToolMgrClientFlag::summaries;
@@ -77,11 +83,14 @@ void CliToolMgrClientFlag::Reset()
     retGetFunctionInfo = ERR_OK;
     retUnregisterFunction = ERR_OK;
     retGetAllFunctions = ERR_OK;
+    retGetPublicFunctions = ERR_OK;
+    retGetPublicFunctionInfo = ERR_OK;
     retExecTool = ERR_OK;
     retExecCmd = ERR_OK;
     retSubscribeSession = ERR_OK;
     retUnsubscribeSession = ERR_OK;
     retClearSession = ERR_OK;
+    retCancelSession = ERR_OK;
     retQuerySession = ERR_OK;
     retSendMessage = ERR_OK;
     retBatchQueryPermission = ERR_OK;
@@ -107,6 +116,9 @@ void CliToolMgrClientFlag::Reset()
     cliToolMgr = nullptr;
     lastEventId.clear();
     lastSubscriptionId.clear();
+    lastTaskId.clear();
+    lastCancelSessionId.clear();
+    lastCancelSignal = 0;
     toolInfos.clear();
     functionInfos.clear();
     summaries.clear();
@@ -198,6 +210,21 @@ int32_t MockCliToolMgrService::GetAllFunctions(FunctionsRawData &functions)
     return CliToolMgrClientFlag::retGetAllFunctions;
 }
 
+int32_t MockCliToolMgrService::GetPublicFunctions(FunctionsRawData &functions)
+{
+    FunctionsRawData::FromFunctionInfoVec(CliToolMgrClientFlag::functionInfos, functions);
+    return CliToolMgrClientFlag::retGetPublicFunctions;
+}
+
+int32_t MockCliToolMgrService::GetPublicFunctionInfo(const std::string &,
+    const std::string &, FunctionInfo &function)
+{
+    if (!CliToolMgrClientFlag::functionInfos.empty()) {
+        function = CliToolMgrClientFlag::functionInfos.front();
+    }
+    return CliToolMgrClientFlag::retGetPublicFunctionInfo;
+}
+
 int32_t MockCliToolMgrService::BatchRegisterFunctionsAsync(const FunctionsRawData &functions)
 {
     std::vector<FunctionInfo> functionList;
@@ -224,17 +251,19 @@ int32_t MockCliToolMgrService::ResetNamespaceFunctionsAsync(int32_t, const std::
     return CliToolMgrClientFlag::retResetNamespaceFunctions;
 }
 
-int32_t MockCliToolMgrService::ExecTool(const ExecToolParam &, const std::string &eventId,
+int32_t MockCliToolMgrService::ExecTool(const ExecToolParam &param, const std::string &eventId,
     const sptr<ICliToolManagerScheduler> &)
 {
     CliToolMgrClientFlag::lastEventId = eventId;
+    CliToolMgrClientFlag::lastTaskId = param.options.taskId;
     return CliToolMgrClientFlag::retExecTool;
 }
 
-int32_t MockCliToolMgrService::ExecCmd(const ExecCmdParam &, const std::string &eventId,
+int32_t MockCliToolMgrService::ExecCmd(const ExecCmdParam &param, const std::string &eventId,
     const sptr<ICliToolManagerScheduler> &, const std::string &)
 {
     CliToolMgrClientFlag::lastEventId = eventId;
+    CliToolMgrClientFlag::lastTaskId = param.execCmdOptions.taskId;
     return CliToolMgrClientFlag::retExecCmd;
 }
 
@@ -253,6 +282,13 @@ int32_t MockCliToolMgrService::UnsubscribeSession(const std::string &, const std
 int32_t MockCliToolMgrService::ClearSession(const std::string &)
 {
     return CliToolMgrClientFlag::retClearSession;
+}
+
+int32_t MockCliToolMgrService::CancelSession(const std::string &sessionId, int32_t signal)
+{
+    CliToolMgrClientFlag::lastCancelSessionId = sessionId;
+    CliToolMgrClientFlag::lastCancelSignal = signal;
+    return CliToolMgrClientFlag::retCancelSession;
 }
 
 int32_t MockCliToolMgrService::QuerySession(const std::string &, CliSessionInfo &session)

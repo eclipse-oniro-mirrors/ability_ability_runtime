@@ -22,6 +22,8 @@
 
 #include "ability_info.h"
 #include "ability_manager_errors.h"
+#include "process_options.h"
+#include "start_ability_context.h"
 #include "start_options.h"
 #include "want.h"
 
@@ -36,6 +38,10 @@ struct AbilityInterceptorParam {
     bool isVisible = false;     // DisposedRule/EcologicalRule: "is this a visible start?"
     sptr<IRemoteObject> callerToken = nullptr;
     std::shared_ptr<AppExecFwk::AbilityInfo> abilityInfo;  // resolved target abilityInfo passed to the interceptor
+    StartAbilityContext startAbilityCtx;  // start-ability request-scoped context (default-constructed = absent)
+    bool isDirectBootStartup = false;
+    bool isPrelaunch = false; // true when launched via StartAbilityForPrelaunch
+    bool isGamePrelaunch = false; // true when launched as game SA prelaunch
 
     // Per-interceptor contexts, accessed via GetContext<T>()
     struct EcologicalCtx {
@@ -70,6 +76,20 @@ struct AbilityInterceptorParam {
         }
         return nullptr;
     }
+
+    bool IsPreloadStartAbility() const
+    {
+        if (isPrelaunch) {
+            return true;
+        }
+        if (isGamePrelaunch) {
+            return true;
+        }
+        const auto *dispCtx = GetContext<DisposedCtx>();
+        const StartOptions *startOptions = dispCtx ? dispCtx->startOptions : nullptr;
+        return (startOptions == nullptr || startOptions->processOptions == nullptr) ?
+            false : startOptions->processOptions->isPreloadStart;
+    }
 };
 
 // Fluent builder: setters mutate an internal AbilityInterceptorParam directly, Build() moves it out.
@@ -103,6 +123,26 @@ public:
     InterceptorParamBuilder &AbilityInfo(const std::shared_ptr<AppExecFwk::AbilityInfo> &abilityInfo)
     {
         param_.abilityInfo = abilityInfo;
+        return *this;
+    }
+    InterceptorParamBuilder &StartAbilityCtx(const StartAbilityContext &ctx)
+    {
+        param_.startAbilityCtx = ctx;
+        return *this;
+    }
+    InterceptorParamBuilder &DirectBootStartup(bool isDirectBootStartup)
+    {
+        param_.isDirectBootStartup = isDirectBootStartup;
+        return *this;
+    }
+    InterceptorParamBuilder &Prelaunch(bool isPrelaunch)
+    {
+        param_.isPrelaunch = isPrelaunch;
+        return *this;
+    }
+    InterceptorParamBuilder &GamePrelaunch(bool isGamePrelaunch)
+    {
+        param_.isGamePrelaunch = isGamePrelaunch;
         return *this;
     }
 

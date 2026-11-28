@@ -35,6 +35,7 @@
 #include "mission_snapshot.h"
 #include "snapshot.h"
 #include "sandbox_clone_params.h"
+#include "wm_animation_common.h"
 
 using namespace testing::ext;
 using namespace testing;
@@ -134,6 +135,96 @@ HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_002, TestSize.Level1)
 
     EXPECT_EQ(static_cast<uint32_t>(AbilityManagerInterfaceCode::START_ABILITY), mock_->code_);
     EXPECT_NE(res, NO_ERROR);
+}
+
+/*
+ * Feature: AbilityManagerProxy
+ * Function: StartUIAbilityWithDisplayIdPassthrough
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerProxy StartUIAbilityWithDisplayIdPassthrough
+ * EnvConditions: NA
+ * CaseDescription: Verify the proxy marshals the softbus passthrough request with a null callerToken
+ *                 (WriteBool(false) branch) and sends START_UI_ABILITY_WITH_DISPLAY_ID_PASSTHROUGH.
+ */
+HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_StartUIAbilityWithDisplayIdPassthrough_001, TestSize.Level1)
+{
+    EXPECT_CALL(*mock_, SendRequest(_, _, _, _))
+        .Times(1)
+        .WillOnce(Invoke(mock_.GetRefPtr(), &AbilityManagerStubMock::InvokeSendRequest));
+    const Want want;
+    StartOptions startOptions;
+    sptr<IRemoteObject> callerToken = nullptr;
+    auto res = proxy_->StartUIAbilityWithDisplayIdPassthrough(want, startOptions, callerToken, USER_ID, 0);
+    EXPECT_EQ(static_cast<uint32_t>(AbilityManagerInterfaceCode::START_UI_ABILITY_WITH_DISPLAY_ID_PASSTHROUGH),
+        mock_->code_);
+    EXPECT_EQ(res, NO_ERROR);
+}
+
+/*
+ * Feature: AbilityManagerProxy
+ * Function: StartUIAbilityWithDisplayIdPassthrough
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerProxy StartUIAbilityWithDisplayIdPassthrough
+ * EnvConditions: NA
+ * CaseDescription: Verify the proxy marshals with a non-null callerToken (WriteBool(true) +
+ *                 WriteRemoteObject branch).
+ */
+HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_StartUIAbilityWithDisplayIdPassthrough_002, TestSize.Level1)
+{
+    EXPECT_CALL(*mock_, SendRequest(_, _, _, _))
+        .Times(1)
+        .WillOnce(Invoke(mock_.GetRefPtr(), &AbilityManagerStubMock::InvokeSendRequest));
+    const Want want;
+    StartOptions startOptions;
+    sptr<IRemoteObject> callerToken = sptr<IRemoteObject>(new (std::nothrow) MockAbilityToken());
+    auto res = proxy_->StartUIAbilityWithDisplayIdPassthrough(want, startOptions, callerToken, USER_ID, 0);
+    EXPECT_EQ(static_cast<uint32_t>(AbilityManagerInterfaceCode::START_UI_ABILITY_WITH_DISPLAY_ID_PASSTHROUGH),
+        mock_->code_);
+    EXPECT_EQ(res, NO_ERROR);
+}
+
+/*
+ * Feature: AbilityManagerProxy
+ * Function: StartUIAbilityWithDisplayIdPassthrough
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerProxy StartUIAbilityWithDisplayIdPassthrough
+ * EnvConditions: NA
+ * CaseDescription: Verify the proxy returns the SendRequest error when IPC fails (error != NO_ERROR branch).
+ */
+HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_StartUIAbilityWithDisplayIdPassthrough_003, TestSize.Level1)
+{
+    EXPECT_CALL(*mock_, SendRequest(_, _, _, _))
+        .Times(1)
+        .WillOnce(Invoke(mock_.GetRefPtr(), &AbilityManagerStubMock::InvokeErrorSendRequest));
+    const Want want;
+    StartOptions startOptions;
+    sptr<IRemoteObject> callerToken = nullptr;
+    auto res = proxy_->StartUIAbilityWithDisplayIdPassthrough(want, startOptions, callerToken, USER_ID, 0);
+    EXPECT_EQ(static_cast<uint32_t>(AbilityManagerInterfaceCode::START_UI_ABILITY_WITH_DISPLAY_ID_PASSTHROUGH),
+        mock_->code_);
+    EXPECT_NE(res, NO_ERROR);
+}
+
+/*
+ * Feature: AbilityManagerProxy
+ * Function: StartUIAbilityWithDisplayIdPassthrough
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerProxy StartUIAbilityWithDisplayIdPassthrough
+ * EnvConditions: NA
+ * CaseDescription: A Want serialization failure (param exceeds parcel max capacity) stops IPC and
+ *                 returns ERR_NATIVE_IPC_PARCEL_FAILED, covering the `if (!data.WriteParcelable(&want))` branch.
+ */
+HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_StartUIAbilityWithDisplayIdPassthrough_004, TestSize.Level1)
+{
+    MessageParcel parcel;
+    Want want;
+    ASSERT_TRUE(want.Marshalling(parcel));
+    want.SetParam("largeResult", std::string(parcel.GetMaxCapacity(), 'a'));
+    StartOptions startOptions;
+    sptr<IRemoteObject> callerToken = nullptr;
+    EXPECT_CALL(*mock_, SendRequest(_, _, _, _)).Times(0);
+    auto res = proxy_->StartUIAbilityWithDisplayIdPassthrough(want, startOptions, callerToken, USER_ID, 0);
+    EXPECT_EQ(res, ERR_NATIVE_IPC_PARCEL_FAILED);
 }
 
 /*
@@ -1157,6 +1248,27 @@ HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_KillProcess_001, TestSize.
     std::string bundleName = "";
     auto res = proxy_->KillProcess(bundleName);
     EXPECT_EQ(static_cast<uint32_t>(AbilityManagerInterfaceCode::KILL_PROCESS), mock_->code_);
+    EXPECT_EQ(res, NO_ERROR);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: KillCollaboratorProcess
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerProxy KillCollaboratorProcess
+ * EnvConditions: NA
+ * CaseDescription: Verify the normal process of KillCollaboratorProcess
+ */
+HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_KillCollaboratorProcess_001, TestSize.Level1)
+{
+    EXPECT_CALL(*mock_, SendRequest(_, _, _, _))
+        .Times(1)
+        .WillOnce(Invoke(mock_.GetRefPtr(), &AbilityManagerStubMock::InvokeSendRequest));
+    int32_t collaboratorType = 1;
+    std::string bundleName = "test_bundle";
+    int32_t userId = 0;
+    auto res = proxy_->KillCollaboratorProcess(collaboratorType, bundleName, userId);
+    EXPECT_EQ(static_cast<uint32_t>(AbilityManagerInterfaceCode::KILL_COLLABORATOR_PROCESS), mock_->code_);
     EXPECT_EQ(res, NO_ERROR);
 }
 
@@ -3134,7 +3246,30 @@ HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_ChangeAbilityVisibility_01
         .WillOnce(Invoke(mock_.GetRefPtr(), &AbilityManagerStubMock::InvokeSendRequest));
 
     auto token = sptr<MockAbilityToken>::MakeSptr();
-    proxy_->ChangeAbilityVisibility(token, true);
+    proxy_->ChangeAbilityVisibility(token, true, nullptr);
+    EXPECT_EQ(static_cast<uint32_t>(AbilityManagerInterfaceCode::CHANGE_ABILITY_VISIBILITY), mock_->code_);
+
+    TAG_LOGI(AAFwkTag::TEST, "end");
+}
+
+/**
+ * @tc.name: AbilityManagerProxy_ChangeAbilityVisibility_0200
+ * @tc.desc: ChangeAbilityVisibility with showParams
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_ChangeAbilityVisibility_0200, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "begin");
+
+    EXPECT_CALL(*mock_, SendRequest(_, _, _, _))
+        .Times(1)
+        .WillOnce(Invoke(mock_.GetRefPtr(), &AbilityManagerStubMock::InvokeSendRequest));
+
+    auto token = sptr<MockAbilityToken>::MakeSptr();
+    auto params = std::make_shared<Rosen::WindowShowParams>();
+    params->windowFocused = false;
+    params->raiseTop = false;
+    proxy_->ChangeAbilityVisibility(token, true, params);
     EXPECT_EQ(static_cast<uint32_t>(AbilityManagerInterfaceCode::CHANGE_ABILITY_VISIBILITY), mock_->code_);
 
     TAG_LOGI(AAFwkTag::TEST, "end");
@@ -3317,7 +3452,31 @@ HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_GetKioskStatus, TestSize.L
     KioskStatus kioskStatus;
     auto res = proxy_->GetKioskStatus(kioskStatus);
     EXPECT_EQ(res, NO_ERROR);
+    EXPECT_EQ(kioskStatus.kioskToken_, nullptr);
     EXPECT_EQ(static_cast<uint32_t>(AbilityManagerInterfaceCode::GET_KIOSK_INFO), mock_->code_);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: GetKioskStatus
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService GetKioskStatus with non-null kiosk token
+ * EnvConditions: NA
+ * CaseDescription: GetKioskStatus reads the token when the stub's has-token flag is true
+ */
+HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_GetKioskStatus_WithToken, TestSize.Level1)
+{
+    EXPECT_CALL(*mock_, SendRequest(_, _, _, _))
+        .Times(1)
+        .WillOnce(Invoke(mock_.GetRefPtr(), &AbilityManagerStubMock::InvokeKioskModeSendRequest));
+    mock_->kioskToken_ = sptr<IRemoteObject>(new (std::nothrow) MockAbilityToken());
+    ASSERT_NE(mock_->kioskToken_, nullptr);
+    KioskStatus kioskStatus;
+    auto res = proxy_->GetKioskStatus(kioskStatus);
+    EXPECT_EQ(res, NO_ERROR);
+    EXPECT_NE(kioskStatus.kioskToken_, nullptr);
+    EXPECT_EQ(static_cast<uint32_t>(AbilityManagerInterfaceCode::GET_KIOSK_INFO), mock_->code_);
+    mock_->kioskToken_ = nullptr;
 }
 
 /*
@@ -3831,6 +3990,64 @@ HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_SetGamePreLaunchCompleteTi
 
 /*
  * Feature: AbilityManagerService
+ * Function: ExtendGamePreLaunchTimeout
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerProxy ExtendGamePreLaunchTimeout
+ * EnvConditions: NA
+ * CaseDescription: Verify ExtendGamePreLaunchTimeout with valid parameters
+ */
+HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_ExtendGamePreLaunchTimeout_001, TestSize.Level1)
+{
+    EXPECT_CALL(*mock_, SendRequest(_, _, _, _))
+        .Times(1)
+        .WillOnce(Return(NO_ERROR));
+    int32_t pid = 100;
+    int64_t extendTime = 60 * 1000 * 1000; // 60s in microseconds
+    auto res = proxy_->ExtendGamePreLaunchTimeout(pid, extendTime);
+    EXPECT_EQ(res, NO_ERROR);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: ExtendGamePreLaunchTimeout
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerProxy ExtendGamePreLaunchTimeout
+ * EnvConditions: NA
+ * CaseDescription: Verify ExtendGamePreLaunchTimeout when SendRequest fails
+ */
+HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_ExtendGamePreLaunchTimeout_002, TestSize.Level1)
+{
+    EXPECT_CALL(*mock_, SendRequest(_, _, _, _))
+        .Times(1)
+        .WillOnce(Invoke(mock_.GetRefPtr(), &AbilityManagerStubMock::InvokeErrorSendRequest));
+    int32_t pid = 100;
+    int64_t extendTime = 60 * 1000 * 1000; // 60s in microseconds
+    auto res = proxy_->ExtendGamePreLaunchTimeout(pid, extendTime);
+    EXPECT_EQ(res, UNKNOWN_ERROR);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: ExtendGamePreLaunchTimeout
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerProxy ExtendGamePreLaunchTimeout
+ * EnvConditions: NA
+ * CaseDescription: Verify ExtendGamePreLaunchTimeout sends the correct IPC code
+ */
+HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_ExtendGamePreLaunchTimeout_003, TestSize.Level1)
+{
+    EXPECT_CALL(*mock_, SendRequest(_, _, _, _))
+        .Times(1)
+        .WillOnce(Invoke(mock_.GetRefPtr(), &AbilityManagerStubMock::InvokeSendRequest));
+    int32_t pid = 100;
+    int64_t extendTime = 60 * 1000 * 1000; // 60s in microseconds
+    auto res = proxy_->ExtendGamePreLaunchTimeout(pid, extendTime);
+    EXPECT_EQ(res, NO_ERROR);
+    EXPECT_EQ(mock_->code_, static_cast<uint32_t>(AbilityManagerInterfaceCode::EXTEND_GAME_PRELAUNCH_TIMEOUT));
+}
+
+/*
+ * Feature: AbilityManagerService
  * Function: NotifyCancelGamePreLaunch
  * SubFunction: NA
  * FunctionPoints: AbilityManagerProxy NotifyCancelGamePreLaunch
@@ -3897,6 +4114,56 @@ HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_NotifyCompleteGamePreLaunc
     sptr<IRemoteObject> callerToken = sptr<IRemoteObject>(new (std::nothrow) MockAbilityToken());
     auto res = proxy_->NotifyCompleteGamePreLaunch(callerToken);
     EXPECT_EQ(res, NO_ERROR);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: NotifyCompleteGamePreLaunchByPid
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerProxy NotifyCompleteGamePreLaunchByPid
+ * EnvConditions: NA
+ * CaseDescription: Verify NotifyCompleteGamePreLaunchByPid with invalid pid
+ */
+HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_NotifyCompleteGamePreLaunchByPid_001, TestSize.Level1)
+{
+    EXPECT_CALL(*mock_, SendRequest(_, _, _, _))
+        .Times(0);
+    auto res = proxy_->NotifyCompleteGamePreLaunchByPid(0);
+    EXPECT_EQ(res, ERR_INVALID_VALUE);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: NotifyCompleteGamePreLaunchByPid
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerProxy NotifyCompleteGamePreLaunchByPid
+ * EnvConditions: NA
+ * CaseDescription: Verify NotifyCompleteGamePreLaunchByPid with valid pid
+ */
+HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_NotifyCompleteGamePreLaunchByPid_002, TestSize.Level1)
+{
+    EXPECT_CALL(*mock_, SendRequest(_, _, _, _))
+        .Times(1)
+        .WillOnce(Return(NO_ERROR));
+    auto res = proxy_->NotifyCompleteGamePreLaunchByPid(12345);
+    EXPECT_EQ(res, NO_ERROR);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: NotifyCompleteGamePreLaunchByPid
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerProxy NotifyCompleteGamePreLaunchByPid
+ * EnvConditions: NA
+ * CaseDescription: Verify NotifyCompleteGamePreLaunchByPid with SendRequest failure
+ */
+HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_NotifyCompleteGamePreLaunchByPid_003, TestSize.Level1)
+{
+    EXPECT_CALL(*mock_, SendRequest(_, _, _, _))
+        .Times(1)
+        .WillOnce(Return(ERR_INVALID_VALUE));
+    auto res = proxy_->NotifyCompleteGamePreLaunchByPid(12345);
+    EXPECT_EQ(res, ERR_INVALID_VALUE);
 }
 
 /*
@@ -4337,5 +4604,132 @@ HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_StartSandboxCloneAbility_0
 
     TAG_LOGI(AAFwkTag::TEST, "AbilityManagerProxy_StartSandboxCloneAbility_006 end");
 }
+
+/*
+ * Feature: AbilityManagerService
+ * Function: BackToCallerAbilityWithResult
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerProxy BackToCallerAbilityWithResult
+ * EnvConditions: NA
+ * CaseDescription: Verify the IPC code, serialized arguments and service reply.
+ */
+HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_BackToCallerAppWithResult_0200, TestSize.Level1)
+{
+    Want want;
+    want.SetParam("result", std::string("test"));
+    sptr<IRemoteObject> token = new MockAbilityToken();
+    int64_t requestCode = 0x100000001;
+    EXPECT_CALL(*mock_, SendRequest(_, _, _, _))
+        .WillOnce(Invoke([&](uint32_t code, MessageParcel &data, MessageParcel &reply, MessageOption &option) {
+            EXPECT_EQ(code, static_cast<uint32_t>(AbilityManagerInterfaceCode::BACK_TO_CALLER_UIABILITY));
+            EXPECT_EQ(data.ReadInterfaceToken(), AbilityManagerProxy::GetDescriptor());
+            EXPECT_TRUE(data.ReadBool());
+            EXPECT_EQ(data.ReadRemoteObject(), token);
+            EXPECT_EQ(data.ReadInt32(), 100);
+            std::unique_ptr<Want> resultWant(data.ReadParcelable<Want>());
+            EXPECT_NE(resultWant, nullptr);
+            if (resultWant != nullptr) {
+                EXPECT_EQ(resultWant->GetStringParam("result"), "test");
+            }
+            EXPECT_EQ(data.ReadInt64(), requestCode);
+            EXPECT_TRUE(data.ReadBool());
+            EXPECT_TRUE(reply.WriteInt32(ERR_CALLER_NOT_EXISTS));
+            return NO_ERROR;
+        }));
+    auto result = proxy_->BackToCallerAbilityWithResult(token, 100, want, requestCode, true);
+    EXPECT_EQ(result, ERR_CALLER_NOT_EXISTS);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: BackToCallerAbilityWithResult
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerProxy BackToCallerAbilityWithResult
+ * EnvConditions: NA
+ * CaseDescription: A Want serialization failure stops IPC and returns ERR_NATIVE_IPC_PARCEL_FAILED.
+ */
+HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_BackToCallerAppWithResult_0400, TestSize.Level1)
+{
+    MessageParcel parcel;
+    Want want;
+    ASSERT_TRUE(want.Marshalling(parcel));
+    want.SetParam("largeResult", std::string(parcel.GetMaxCapacity(), 'a'));
+    sptr<IRemoteObject> token = new MockAbilityToken();
+    EXPECT_CALL(*mock_, SendRequest(_, _, _, _)).Times(0);
+
+    auto result = proxy_->BackToCallerAbilityWithResult(token, 100, want, 1, true);
+    EXPECT_EQ(result, ERR_NATIVE_IPC_PARCEL_FAILED);
+    result = proxy_->BackToCallerAbilityWithResult(token, 100, want, 1);
+    EXPECT_EQ(result, ERR_NATIVE_IPC_PARCEL_FAILED);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: BackToCallerAbilityWithResult
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerProxy BackToCallerAbilityWithResult
+ * EnvConditions: NA
+ * CaseDescription: The old interface writes a false flag after the original IPC arguments.
+ */
+HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_BackToCallerAbilityWithResult_Legacy, TestSize.Level1)
+{
+    Want want;
+    sptr<IRemoteObject> token = new MockAbilityToken();
+    EXPECT_CALL(*mock_, SendRequest(_, _, _, _))
+        .WillOnce(Invoke([&](uint32_t code, MessageParcel &data, MessageParcel &reply, MessageOption &option) {
+            EXPECT_EQ(code, static_cast<uint32_t>(AbilityManagerInterfaceCode::BACK_TO_CALLER_UIABILITY));
+            EXPECT_EQ(data.ReadInterfaceToken(), AbilityManagerProxy::GetDescriptor());
+            EXPECT_TRUE(data.ReadBool());
+            EXPECT_EQ(data.ReadRemoteObject(), token);
+            EXPECT_EQ(data.ReadInt32(), 100);
+            std::unique_ptr<Want> resultWant(data.ReadParcelable<Want>());
+            EXPECT_NE(resultWant, nullptr);
+            EXPECT_EQ(data.ReadInt64(), 1);
+            bool isBackToCallerApp = true;
+            EXPECT_TRUE(data.ReadBool(isBackToCallerApp));
+            EXPECT_FALSE(isBackToCallerApp);
+            EXPECT_TRUE(reply.WriteInt32(ERR_OK));
+            return NO_ERROR;
+        }));
+    auto result = proxy_->BackToCallerAbilityWithResult(token, 100, want, 1);
+    EXPECT_EQ(result, ERR_OK);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: GetInsightIntentCallerBundleName
+ * SubFunction: NA
+ * FunctionPoints: marshal intentId, send the query request and read back the reply
+ * CaseDescription: Verify the request code and the empty reply on the mocked remote
+ */
+HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_GetInsightIntentCallerBundleName_0100, TestSize.Level1)
+{
+    EXPECT_CALL(*mock_, SendRequest(_, _, _, _))
+        .Times(1)
+        .WillOnce(Invoke(mock_.GetRefPtr(), &AbilityManagerStubMock::InvokeSendRequest));
+
+    std::string callerBundleName;
+    EXPECT_EQ(proxy_->GetInsightIntentCallerBundleName(100, callerBundleName), ERR_OK);
+    EXPECT_EQ(static_cast<uint32_t>(AbilityManagerInterfaceCode::GET_INSIGHT_INTENT_CALLER_BUNDLE_NAME), mock_->code_);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: GetInsightIntentCallerBundleName
+ * SubFunction: NA
+ * FunctionPoints: marshal intentId, send the query request and read back the reply
+ * CaseDescription: Verify an empty result is returned when SendRequest fails
+ */
+HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_GetInsightIntentCallerBundleName_0200, TestSize.Level1)
+{
+    EXPECT_CALL(*mock_, SendRequest(_, _, _, _))
+        .Times(1)
+        .WillOnce(Invoke(mock_.GetRefPtr(), &AbilityManagerStubMock::InvokeErrorSendRequest));
+
+    std::string callerBundleName;
+    EXPECT_EQ(proxy_->GetInsightIntentCallerBundleName(100, callerBundleName), UNKNOWN_ERROR);
+    EXPECT_EQ(static_cast<uint32_t>(AbilityManagerInterfaceCode::GET_INSIGHT_INTENT_CALLER_BUNDLE_NAME), mock_->code_);
+}
+
 } // namespace AAFwk
 } // namespace OHOS
