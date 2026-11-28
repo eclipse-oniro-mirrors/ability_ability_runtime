@@ -349,6 +349,22 @@ bool ExtensionRecordManager::IsMigrationUpdateRequest(const sptr<AAFwk::SessionI
         sessionInfo->originalCallerInfo.persistentId != 0;
 }
 
+void ExtensionRecordManager::ClearHostCallerCaches(
+    const std::shared_ptr<AAFwk::BaseExtensionRecord> &abilityRecord)
+{
+    if (abilityRecord == nullptr) {
+        TAG_LOGW(AAFwkTag::ABILITYMGR, "null abilityRecord");
+        return;
+    }
+    auto extensionRecordId = abilityRecord->GetUIExtensionAbilityId();
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto it = extensionRecords_.find(extensionRecordId);
+    if (it != extensionRecords_.end() && it->second != nullptr) {
+        it->second->ClearRootCallerToken();
+        it->second->ClearFocusedCallerToken();
+    }
+}
+
 bool ExtensionRecordManager::IsHostSpecifiedProcessValid(const AAFwk::AbilityRequest &abilityRequest,
     std::shared_ptr<ExtensionRecord> &record, const std::string &process)
 {

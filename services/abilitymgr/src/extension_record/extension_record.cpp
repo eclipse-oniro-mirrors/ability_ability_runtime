@@ -44,6 +44,16 @@ void ExtensionRecord::SetRootCallerToken(sptr<IRemoteObject> &rootCallerToken)
     rootCallerToken_ = rootCallerToken;
 }
 
+void ExtensionRecord::ClearRootCallerToken()
+{
+    rootCallerToken_ = nullptr;
+}
+
+void ExtensionRecord::ClearFocusedCallerToken()
+{
+    focusedCallerToken_ = nullptr;
+}
+
 sptr<IRemoteObject> ExtensionRecord::GetFocusedCallerToken() const
 {
     return focusedCallerToken_;

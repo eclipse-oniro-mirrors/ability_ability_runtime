@@ -248,5 +248,45 @@ HWTEST_F(ExtensionRecordManagerThirdTest, UpdateSharesSessionWithoutCallerToken_
     EXPECT_EQ(latest.GetRefPtr(), session.GetRefPtr());
 }
 
+/**
+ * @tc.name: MigrationClearsHostCallerCaches_0100
+ * @tc.desc: ClearHostCallerCaches empties the cached root host and focused caller so the
+ *           next query re-resolves from the latest session info after a host migration.
+ * @tc.type: FUNC
+ */
+HWTEST_F(ExtensionRecordManagerThirdTest, MigrationClearsHostCallerCaches_0100, TestSize.Level1)
+{
+    auto fixture = MakeFixture();
+    sptr<IRemoteObject> cachedRoot = fixture.tokenA;
+    fixture.wrapper->SetRootCallerToken(cachedRoot);
+    sptr<IRemoteObject> cachedFocused = fixture.tokenA;
+    fixture.wrapper->SetFocusedCallerToken(cachedFocused);
+    EXPECT_EQ(fixture.tokenA.GetRefPtr(), fixture.wrapper->GetRootCallerToken().GetRefPtr());
+    EXPECT_EQ(fixture.tokenA.GetRefPtr(), fixture.wrapper->GetFocusedCallerToken().GetRefPtr());
+
+    fixture.manager->ClearHostCallerCaches(fixture.record);
+    EXPECT_EQ(nullptr, fixture.wrapper->GetRootCallerToken().GetRefPtr());
+    EXPECT_EQ(nullptr, fixture.wrapper->GetFocusedCallerToken().GetRefPtr());
+}
+
+/**
+ * @tc.name: MigrationClearHostCallerCachesNoop_0100
+ * @tc.desc: ClearHostCallerCaches is a safe no-op for a null record or an unknown record id.
+ * @tc.type: FUNC
+ */
+HWTEST_F(ExtensionRecordManagerThirdTest, MigrationClearHostCallerCachesNoop_0100, TestSize.Level1)
+{
+    auto fixture = MakeFixture();
+    sptr<IRemoteObject> cachedRoot = fixture.tokenA;
+    fixture.wrapper->SetRootCallerToken(cachedRoot);
+    fixture.manager->ClearHostCallerCaches(nullptr);
+
+    auto orphan = AAFwk::BaseExtensionRecord::CreateBaseExtensionRecord(MakeMigration(HOST_B, fixture.tokenA));
+    ASSERT_NE(orphan, nullptr);
+    orphan->SetUIExtensionAbilityId(RECORD_ID + 1);
+    fixture.manager->ClearHostCallerCaches(orphan);
+    EXPECT_EQ(fixture.tokenA.GetRefPtr(), fixture.wrapper->GetRootCallerToken().GetRefPtr());
+}
+
 } // namespace AbilityRuntime
 } // namespace OHOS

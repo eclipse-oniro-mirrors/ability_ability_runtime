@@ -131,6 +131,18 @@ public:
      */
     bool IsMigrationUpdateRequest(const sptr<AAFwk::SessionInfo> &sessionInfo) const;
 
+    /**
+     * @brief Clear the host-derived caches of an extension record.
+     *
+     * After a migration switches the host ability, the cached root host token and the
+     * cached focused caller token would stay on the previous host. Clearing them makes
+     * the next query re-resolve from the latest session info, which already carries the
+     * new host token.
+     *
+     * @param abilityRecord The extension ability record whose host caches are cleared.
+     */
+    void ClearHostCallerCaches(const std::shared_ptr<AAFwk::BaseExtensionRecord> &abilityRecord);
+
     std::shared_ptr<AAFwk::AbilityRecord> GetUIExtensionRootHostInfo(const sptr<IRemoteObject> token);
 
     sptr<IRemoteObject> GetUIExtensionRootHostToken(const sptr<IRemoteObject> token);
