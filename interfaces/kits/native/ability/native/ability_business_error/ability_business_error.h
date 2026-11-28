@@ -233,6 +233,9 @@ enum class AbilityErrorCode {
     // The specified ID is invalid.
     ERROR_CODE_LAUNCH_SERVICE_INVALID_ID = 16000216,
 
+    // The launch service connect timed out.
+    ERROR_CODE_LAUNCH_SERVICE_CONNECT_TIMEOUT = 16000219,
+
     // The context is not UIAbilityContext.
     ERROR_CODE_NOT_UI_ABILITY_CONTEXT = 16000086,
 

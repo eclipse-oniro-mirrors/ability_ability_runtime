@@ -13775,5 +13775,26 @@ int32_t AppMgrServiceInner::UnregisterLaunchServiceObserver(
 {
     return GetLaunchServiceManager()->UnregisterLaunchServiceObserver(observer);
 }
+
+int32_t AppMgrServiceInner::ConnectLaunchService(const AAFwk::LaunchServiceDescriptor &descriptor,
+    sptr<IRemoteObject> callback, int32_t callerUid)
+{
+    return GetLaunchServiceManager()->ConnectLaunchService(descriptor, callback, callerUid);
+}
+
+int32_t AppMgrServiceInner::DisconnectLaunchService(sptr<IRemoteObject> callback, int32_t callerUid)
+{
+    return GetLaunchServiceManager()->DisconnectLaunchService(callback, callerUid);
+}
+
+int32_t AppMgrServiceInner::PublishLaunchService(sptr<IRemoteObject> scheduler, int32_t callerPid)
+{
+    return GetLaunchServiceManager()->PublishLaunchService(scheduler, callerPid);
+}
+
+int32_t AppMgrServiceInner::OnLaunchServiceStubReady(sptr<IRemoteObject> stub, int32_t callerPid)
+{
+    return GetLaunchServiceManager()->OnLaunchServiceStubReady(stub, callerPid);
+}
 } // namespace AppExecFwk
 }  // namespace OHOS

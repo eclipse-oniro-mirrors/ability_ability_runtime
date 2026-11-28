@@ -1988,6 +1988,12 @@ public:
         const sptr<AbilityRuntime::ILaunchServiceObserver> &observer, int32_t callerUid);
     int32_t UnregisterLaunchServiceObserver(const sptr<AbilityRuntime::ILaunchServiceObserver> &observer);
 
+    int32_t ConnectLaunchService(const AAFwk::LaunchServiceDescriptor &descriptor,
+        sptr<IRemoteObject> callback, int32_t callerUid);
+    int32_t DisconnectLaunchService(sptr<IRemoteObject> callback, int32_t callerUid);
+    int32_t PublishLaunchService(sptr<IRemoteObject> scheduler, int32_t callerPid);
+    int32_t OnLaunchServiceStubReady(sptr<IRemoteObject> stub, int32_t callerPid);
+
     int32_t CheckAppProvisionType(
         const std::string &bundleName, int32_t callerUid, int32_t appCloneIndex, int32_t userId);
     

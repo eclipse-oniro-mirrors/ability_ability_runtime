@@ -39,9 +39,11 @@
 #define private public
 #include "launch_service_manager.h"
 #include "app_pidfd_manager.h"
+#include "launch_service_connect_manager.h"
 #undef private
 #include "ability_manager_errors.h"
 #include "errors.h"
+#include "ipc_object_stub.h"
 #include "mock/launch_service_iam_mock.h"
 #include "mock/launch_service_bundle_mock.h"
 
@@ -86,7 +88,7 @@ public:
     void TearDown() override { UserIam::UserAuth::LaunchServiceIAMMock::Instance().Reset(); }
     std::shared_ptr<LaunchServiceManager> manager_ =
         std::make_shared<LaunchServiceManager>(std::weak_ptr<AppMgrServiceInner>{});
-    LaunchServiceManager::LaunchServiceKey key_{"com.example.daemon", "entry", "worker", 100, 0};
+    LaunchServiceKey key_{"com.example.daemon", "entry", "worker", 100, 0};
 };
 
 /**
@@ -340,7 +342,7 @@ HWTEST_F(LaunchServiceManagerTest, SpawnDaemonProcess_NoOwner_001, TestSize.Leve
 HWTEST_F(LaunchServiceManagerTest, LaunchServiceKey_Identity_001, TestSize.Level1)
 {
     auto other = key_;
-    LaunchServiceManager::LaunchServiceKey::Hash hash;
+    LaunchServiceKey::Hash hash;
     EXPECT_TRUE(key_ == other);
     EXPECT_EQ(hash(key_), hash(other));
     other.bundleName += "other";
@@ -880,6 +882,277 @@ HWTEST_F(LaunchServiceManagerTest, RestartLaunchService_001, TestSize.Level1)
     manager_->RestartLaunchService(key_, 2);
     EXPECT_EQ(record.generation, 2);
     EXPECT_EQ(record.restartCount, 0);
+}
+namespace {
+// Client callback remote used by the connect flows (a bare IPC stub is enough).
+class ManagerConnectCallbackMock : public IPCObjectStub {
+public:
+    ManagerConnectCallbackMock() = default;
+    ~ManagerConnectCallbackMock() override = default;
+};
+} // namespace
+
+/**
+ * @tc.name: ConnectLaunchService_InvalidIdentity_001
+ * @tc.desc: An invalid identity or a null callback is rejected before external services.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceManagerTest, ConnectLaunchService_InvalidIdentity_001, TestSize.Level1)
+{
+    AAFwk::LaunchServiceDescriptor descriptor;
+    auto callback = sptr<ManagerConnectCallbackMock>::MakeSptr();
+    ASSERT_NE(callback, nullptr);
+    EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000), ERR_INVALID_VALUE);
+    descriptor.bundleName = "com.example.daemon";
+    descriptor.moduleName = "entry";
+    descriptor.serviceName = "worker";
+    descriptor.appIndex = -1;
+    EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000), ERR_INVALID_VALUE);
+    descriptor.appIndex = 0;
+    EXPECT_EQ(manager_->ConnectLaunchService(descriptor, nullptr, 20000000), ERR_INVALID_VALUE);
+}
+
+/**
+ * @tc.name: ConnectLaunchService_DeclarationFailed_001
+ * @tc.desc: A failing or empty daemon declaration reports NOT_FOUND.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceManagerTest, ConnectLaunchService_DeclarationFailed_001, TestSize.Level1)
+{
+    auto &bundleMock = LaunchServiceBundleMock::Instance();
+    AAFwk::LaunchServiceDescriptor descriptor{key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
+    auto callback = sptr<ManagerConnectCallbackMock>::MakeSptr();
+    ASSERT_NE(callback, nullptr);
+    bundleMock.result = ERR_INVALID_VALUE;
+    EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000),
+        AAFwk::ERR_LAUNCH_SERVICE_NOT_FOUND);
+    bundleMock.result = ERR_OK;
+    bundleMock.services.launchServices.clear();
+    EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000),
+        AAFwk::ERR_LAUNCH_SERVICE_NOT_FOUND);
+}
+
+/**
+ * @tc.name: ConnectLaunchService_DeveloperMismatch_001
+ * @tc.desc: A developer mismatch between caller and daemon reports NOT_FOUND.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceManagerTest, ConnectLaunchService_DeveloperMismatch_001, TestSize.Level1)
+{
+    auto &bundleMock = LaunchServiceBundleMock::Instance();
+    bundleMock.services.launchServices[0].provideIpcService = true;
+    bundleMock.developerId = "other-developer";
+    AAFwk::LaunchServiceDescriptor descriptor{key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
+    auto callback = sptr<ManagerConnectCallbackMock>::MakeSptr();
+    ASSERT_NE(callback, nullptr);
+    EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000),
+        AAFwk::ERR_LAUNCH_SERVICE_NOT_FOUND);
+    // A failed provision query is also reported as NOT_FOUND.
+    bundleMock.provisionResult = ERR_INVALID_VALUE;
+    EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000),
+        AAFwk::ERR_LAUNCH_SERVICE_NOT_FOUND);
+}
+
+/**
+ * @tc.name: ConnectLaunchService_IpcNotProvided_001
+ * @tc.desc: A daemon that does not declare provideIpcService is rejected.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceManagerTest, ConnectLaunchService_IpcNotProvided_001, TestSize.Level1)
+{
+    AAFwk::LaunchServiceDescriptor descriptor{key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
+    auto callback = sptr<ManagerConnectCallbackMock>::MakeSptr();
+    ASSERT_NE(callback, nullptr);
+    EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000),
+        AAFwk::ERR_LAUNCH_SERVICE_IPC_NOT_PROVIDED);
+}
+
+/**
+ * @tc.name: ConnectLaunchService_StartFailed_001
+ * @tc.desc: A declaration without a live daemon process propagates the start failure.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceManagerTest, ConnectLaunchService_StartFailed_001, TestSize.Level1)
+{
+    LaunchServiceBundleMock::Instance().services.launchServices[0].provideIpcService = true;
+    AAFwk::LaunchServiceDescriptor descriptor{key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
+    auto callback = sptr<ManagerConnectCallbackMock>::MakeSptr();
+    ASSERT_NE(callback, nullptr);
+    EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000),
+        AAFwk::ABILITY_SERVICE_NOT_CONNECTED);
+    auto &connectManager = LaunchServiceConnectManager::GetInstance();
+    std::lock_guard<std::mutex> lock(connectManager.mutex_);
+    EXPECT_TRUE(connectManager.serviceRecords_.empty());
+}
+
+/**
+ * @tc.name: ConnectLaunchService_Running_001
+ * @tc.desc: A connect against a live daemon registers the connection without respawning.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceManagerTest, ConnectLaunchService_Running_001, TestSize.Level1)
+{
+    LaunchServiceBundleMock::Instance().services.launchServices[0].provideIpcService = true;
+    const pid_t pid = getpid();
+    ASSERT_TRUE(AppPidFdManager::GetInstance().AddWatcher(pid, PidFdType::LAUNCH_SERVICE));
+    LaunchServiceManager::LaunchServiceRuntimeRecord record;
+    record.pid = pid;
+    record.generation = 1;
+    record.service.keepAlive = false;
+    manager_->launchServiceRuntimeRecords_[key_] = record;
+    AAFwk::LaunchServiceDescriptor descriptor{key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
+    auto callback = sptr<ManagerConnectCallbackMock>::MakeSptr();
+    ASSERT_NE(callback, nullptr);
+    EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000), ERR_OK);
+    {
+        auto &connectManager = LaunchServiceConnectManager::GetInstance();
+        std::lock_guard<std::mutex> lock(connectManager.mutex_);
+        ASSERT_EQ(connectManager.serviceRecords_.count(key_), 1u);
+        const auto &serviceRecord = connectManager.serviceRecords_.at(key_);
+        EXPECT_EQ(serviceRecord.connections.size(), 1u);
+        EXPECT_EQ(serviceRecord.connections.front().callback.GetRefPtr(), callback.GetRefPtr());
+        EXPECT_EQ(serviceRecord.connections.front().state, LaunchServiceConnectState::CONNECTING);
+        EXPECT_EQ(serviceRecord.scheduler, nullptr);
+    }
+    manager_->launchServiceRuntimeRecords_.erase(key_);
+    AppPidFdManager::GetInstance().OnPidfdFired(pid, PidFdType::LAUNCH_SERVICE);
+    auto &connectManager = LaunchServiceConnectManager::GetInstance();
+    std::lock_guard<std::mutex> lock(connectManager.mutex_);
+    connectManager.serviceRecords_.clear();
+}
+
+/**
+ * @tc.name: PublishLaunchService_Guards_001
+ * @tc.desc: A null scheduler, a missing record or a non-IPC service is rejected.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceManagerTest, PublishLaunchService_Guards_001, TestSize.Level1)
+{
+    auto scheduler = sptr<ManagerConnectCallbackMock>::MakeSptr();
+    ASSERT_NE(scheduler, nullptr);
+    EXPECT_EQ(manager_->PublishLaunchService(nullptr, 123), ERR_INVALID_VALUE);
+    EXPECT_EQ(manager_->PublishLaunchService(scheduler, 123), AAFwk::ERR_LAUNCH_SERVICE_NOT_RUNNING);
+    LaunchServiceManager::LaunchServiceRuntimeRecord record;
+    record.pid = 123;
+    record.generation = 1;
+    record.service.provideIpcService = false;
+    manager_->launchServiceRuntimeRecords_[key_] = record;
+    EXPECT_EQ(manager_->PublishLaunchService(scheduler, 123), AAFwk::ERR_LAUNCH_SERVICE_IPC_NOT_PROVIDED);
+}
+
+/**
+ * @tc.name: PublishLaunchService_Success_001
+ * @tc.desc: Publishing registers the scheduler for the running daemon and rejects duplicates.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceManagerTest, PublishLaunchService_Success_001, TestSize.Level1)
+{
+    auto scheduler = sptr<ManagerConnectCallbackMock>::MakeSptr();
+    ASSERT_NE(scheduler, nullptr);
+    LaunchServiceManager::LaunchServiceRuntimeRecord record;
+    record.pid = 123;
+    record.generation = 1;
+    record.service.provideIpcService = true;
+    manager_->launchServiceRuntimeRecords_[key_] = record;
+    EXPECT_EQ(manager_->PublishLaunchService(scheduler, 123), ERR_OK);
+    {
+        auto &connectManager = LaunchServiceConnectManager::GetInstance();
+        std::lock_guard<std::mutex> lock(connectManager.mutex_);
+        ASSERT_EQ(connectManager.serviceRecords_.count(key_), 1u);
+        EXPECT_EQ(connectManager.serviceRecords_.at(key_).scheduler.GetRefPtr(), scheduler.GetRefPtr());
+    }
+    EXPECT_EQ(manager_->PublishLaunchService(scheduler, 123), AAFwk::ERR_LAUNCH_SERVICE_ALREADY_REGISTERED);
+    auto &connectManager = LaunchServiceConnectManager::GetInstance();
+    std::lock_guard<std::mutex> lock(connectManager.mutex_);
+    connectManager.serviceRecords_.clear();
+}
+
+/**
+ * @tc.name: OnLaunchServiceStubReady_001
+ * @tc.desc: Stub notifications report NOT_RUNNING without a record and connect waiting clients.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceManagerTest, OnLaunchServiceStubReady_001, TestSize.Level1)
+{
+    auto stub = sptr<ManagerConnectCallbackMock>::MakeSptr();
+    ASSERT_NE(stub, nullptr);
+    EXPECT_EQ(manager_->OnLaunchServiceStubReady(stub, 123), AAFwk::ERR_LAUNCH_SERVICE_NOT_RUNNING);
+
+    LaunchServiceManager::LaunchServiceRuntimeRecord record;
+    record.pid = 123;
+    record.generation = 1;
+    record.service.provideIpcService = true;
+    manager_->launchServiceRuntimeRecords_[key_] = record;
+    auto &connectManager = LaunchServiceConnectManager::GetInstance();
+    AAFwk::LaunchServiceDescriptor descriptor{key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
+    auto callback = sptr<ManagerConnectCallbackMock>::MakeSptr();
+    ASSERT_NE(callback, nullptr);
+    ASSERT_EQ(connectManager.Connect(key_, descriptor, callback), ERR_OK);
+    EXPECT_EQ(manager_->OnLaunchServiceStubReady(stub, 123), ERR_OK);
+    {
+        std::lock_guard<std::mutex> lock(connectManager.mutex_);
+        EXPECT_EQ(connectManager.serviceRecords_.at(key_).stub.GetRefPtr(), stub.GetRefPtr());
+    }
+
+    // A null-stub rejection is forwarded to the connect manager and fails the waiting
+    // connections with NOT_FOUND instead of leaving them for the connect timeout.
+    LaunchServiceKey rejectKey{key_.bundleName, key_.moduleName, "reject", 100, 0};
+    LaunchServiceManager::LaunchServiceRuntimeRecord rejectRecord;
+    rejectRecord.pid = 456;
+    rejectRecord.generation = 1;
+    rejectRecord.service.provideIpcService = true;
+    manager_->launchServiceRuntimeRecords_[rejectKey] = rejectRecord;
+    AAFwk::LaunchServiceDescriptor rejectDescriptor{key_.bundleName, key_.moduleName, "reject", 100, 0};
+    auto waiting = sptr<ManagerConnectCallbackMock>::MakeSptr();
+    ASSERT_NE(waiting, nullptr);
+    ASSERT_EQ(connectManager.Connect(rejectKey, rejectDescriptor, waiting), ERR_OK);
+    EXPECT_EQ(manager_->OnLaunchServiceStubReady(nullptr, 456), AAFwk::ERR_LAUNCH_SERVICE_NOT_FOUND);
+    {
+        std::lock_guard<std::mutex> lock(connectManager.mutex_);
+        EXPECT_TRUE(connectManager.serviceRecords_.at(rejectKey).connections.empty());
+    }
+    std::lock_guard<std::mutex> lock(connectManager.mutex_);
+    connectManager.serviceRecords_.clear();
+}
+
+/**
+ * @tc.name: DisconnectLaunchService_001
+ * @tc.desc: Disconnect forwards to the connection manager.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceManagerTest, DisconnectLaunchService_001, TestSize.Level1)
+{
+    auto callback = sptr<ManagerConnectCallbackMock>::MakeSptr();
+    ASSERT_NE(callback, nullptr);
+    EXPECT_EQ(manager_->DisconnectLaunchService(callback, 20000000), ERR_OK);
+}
+
+/**
+ * @tc.name: HandleLaunchServiceProcessDied_RemovesConnections_001
+ * @tc.desc: A dead daemon tears down the connection state of its service.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceManagerTest, HandleLaunchServiceProcessDied_RemovesConnections_001, TestSize.Level1)
+{
+    LaunchServiceManager::LaunchServiceRuntimeRecord record;
+    record.pid = 123;
+    record.generation = 1;
+    record.service.keepAlive = false;
+    manager_->launchServiceRuntimeRecords_[key_] = record;
+    auto &connectManager = LaunchServiceConnectManager::GetInstance();
+    AAFwk::LaunchServiceDescriptor descriptor{key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
+    auto callback = sptr<ManagerConnectCallbackMock>::MakeSptr();
+    ASSERT_NE(callback, nullptr);
+    ASSERT_EQ(connectManager.Connect(key_, descriptor, callback), ERR_OK);
+    {
+        std::lock_guard<std::mutex> lock(connectManager.mutex_);
+        EXPECT_EQ(connectManager.serviceRecords_.count(key_), 1u);
+    }
+    manager_->HandleLaunchServiceProcessDied(123);
+    {
+        std::lock_guard<std::mutex> lock(connectManager.mutex_);
+        EXPECT_EQ(connectManager.serviceRecords_.count(key_), 0u);
+    }
 }
 } // namespace AppExecFwk
 } // namespace OHOS

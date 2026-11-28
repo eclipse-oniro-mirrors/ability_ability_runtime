@@ -14,11 +14,14 @@
  */
 
 import { BusinessError } from '@ohos.base';
-import _LaunchServiceDescriptor from './application/LaunchServiceDescriptor';
-import _LaunchServiceInformation from './application/LaunchServiceInformation';
-import _LaunchServiceObserver from './application/LaunchServiceObserver';
-import _LaunchServiceProcessStateData from './application/LaunchServiceProcessStateData';
-import _LaunchServiceStateData from './application/LaunchServiceStateData';
+import { LaunchServiceDescriptor as _LaunchServiceDescriptor } from './application/LaunchServiceDescriptor';
+import { LaunchServiceInformation as _LaunchServiceInformation } from './application/LaunchServiceInformation';
+import { LaunchServiceObserver as _LaunchServiceObserver } from './application/LaunchServiceObserver';
+import { LaunchServiceConnectCallback as _LaunchServiceConnectCallback }
+    from './application/LaunchServiceConnectCallback';
+import { LaunchServiceProcessStateData as _LaunchServiceProcessStateData }
+    from './application/LaunchServiceProcessStateData';
+import { LaunchServiceStateData as _LaunchServiceStateData } from './application/LaunchServiceStateData';
 import AsyncCallbackWrapper from './utils/AbilityUtils';
 import { AbilityUtils } from './utils/AbilityUtils';
 
@@ -59,6 +62,10 @@ export default namespace launchServiceManager {
     export native function nativeOnLaunchServiceObserver(observer: LaunchServiceObserver): int;
     export native function nativeOffLaunchServiceObserver(observerId: int,
         callback: AsyncCallbackWrapper<void>): void;
+    export native function nativeConnectService(descriptor: LaunchServiceDescriptor,
+        callback: LaunchServiceConnectCallback): int;
+    export native function nativeDisconnectService(connectionId: int,
+        callback: AsyncCallbackWrapper<void>): void;
 
     export enum LaunchServiceState {
         NOT_REGISTERED = 0,
@@ -74,6 +81,7 @@ export default namespace launchServiceManager {
     export type LaunchServiceDescriptor = _LaunchServiceDescriptor;
     export type LaunchServiceInformation = _LaunchServiceInformation;
     export type LaunchServiceObserver = _LaunchServiceObserver;
+    export type LaunchServiceConnectCallback = _LaunchServiceConnectCallback;
     export type LaunchServiceStateData = _LaunchServiceStateData;
     export type LaunchServiceProcessStateData = _LaunchServiceProcessStateData;
 
@@ -170,6 +178,27 @@ export default namespace launchServiceManager {
                 }
             });
             taskpool.execute((): void => launchServiceManager.nativeOffLaunchServiceObserver(observerId, callback));
+        });
+    }
+
+    export function connectService(descriptor: LaunchServiceDescriptor,
+        callback: LaunchServiceConnectCallback): int
+    {
+        return launchServiceManager.nativeConnectService(descriptor, callback);
+    }
+
+    export function disconnectService(connectionId: int): Promise<void>
+    {
+        return new Promise<void>((resolve: (data: undefined) => void,
+            reject: (reason: BusinessError) => void): void => {
+            const callback = new AsyncCallbackWrapper<void>((error: BusinessError | null): void => {
+                if (error == null || error.code == 0) {
+                    resolve(undefined);
+                } else {
+                    reject(error);
+                }
+            });
+            taskpool.execute((): void => launchServiceManager.nativeDisconnectService(connectionId, callback));
         });
     }
 }

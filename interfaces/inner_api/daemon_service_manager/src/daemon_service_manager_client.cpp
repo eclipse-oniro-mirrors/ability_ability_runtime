@@ -127,5 +127,19 @@ int32_t DaemonServiceManagerClient::UnregisterObserver(const sptr<ILaunchService
 {
     return InvokeAppMgr([&observer](const auto &proxy) { return proxy->UnregisterLaunchServiceObserver(observer); });
 }
+
+int32_t DaemonServiceManagerClient::Connect(
+    const LaunchServiceDescriptor &descriptor, sptr<IRemoteObject> callback)
+{
+    const auto appMgrDescriptor = ConvertDescriptor(descriptor);
+    return InvokeAppMgr([&appMgrDescriptor, &callback](const auto &proxy) {
+        return proxy->ConnectLaunchService(appMgrDescriptor, callback);
+    });
+}
+
+int32_t DaemonServiceManagerClient::Disconnect(sptr<IRemoteObject> callback)
+{
+    return InvokeAppMgr([&callback](const auto &proxy) { return proxy->DisconnectLaunchService(callback); });
+}
 } // namespace AbilityRuntime
 } // namespace OHOS

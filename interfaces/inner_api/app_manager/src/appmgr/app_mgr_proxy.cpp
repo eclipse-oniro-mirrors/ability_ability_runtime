@@ -3576,6 +3576,91 @@ int32_t AppMgrProxy::UnregisterLaunchServiceObserver(const sptr<AbilityRuntime::
     return reply.ReadInt32();
 }
 
+int32_t AppMgrProxy::ConnectLaunchService(
+    const AAFwk::LaunchServiceDescriptor &descriptor, sptr<IRemoteObject> callback)
+{
+    if (callback == nullptr) {
+        return ERR_INVALID_VALUE;
+    }
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option(MessageOption::TF_SYNC);
+    if (!WriteInterfaceToken(data) || !WriteDaemonDescriptor(data, descriptor) ||
+        !data.WriteRemoteObject(callback)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "write connect launch service request failed.");
+        return ERR_INVALID_VALUE;
+    }
+    auto ret = SendRequest(AppMgrInterfaceCode::CONNECT_LAUNCH_SERVICE, data, reply, option);
+    if (ret != NO_ERROR) {
+        TAG_LOGE(AAFwkTag::APPMGR, "connect launch service request failed: %{public}d", ret);
+        return ret;
+    }
+    return reply.ReadInt32();
+}
+
+int32_t AppMgrProxy::DisconnectLaunchService(sptr<IRemoteObject> callback)
+{
+    if (callback == nullptr) {
+        return ERR_INVALID_VALUE;
+    }
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option(MessageOption::TF_SYNC);
+    if (!WriteInterfaceToken(data) || !data.WriteRemoteObject(callback)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "write disconnect launch service request failed.");
+        return ERR_INVALID_VALUE;
+    }
+    auto ret = SendRequest(AppMgrInterfaceCode::DISCONNECT_LAUNCH_SERVICE, data, reply, option);
+    if (ret != NO_ERROR) {
+        TAG_LOGE(AAFwkTag::APPMGR, "disconnect launch service request failed: %{public}d", ret);
+        return ret;
+    }
+    return reply.ReadInt32();
+}
+
+int32_t AppMgrProxy::PublishLaunchService(sptr<IRemoteObject> scheduler)
+{
+    if (scheduler == nullptr) {
+        return ERR_INVALID_VALUE;
+    }
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option(MessageOption::TF_SYNC);
+    if (!WriteInterfaceToken(data) || !data.WriteRemoteObject(scheduler)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "write publish launch service request failed.");
+        return ERR_INVALID_VALUE;
+    }
+    auto ret = SendRequest(AppMgrInterfaceCode::PUBLISH_LAUNCH_SERVICE, data, reply, option);
+    if (ret != NO_ERROR) {
+        TAG_LOGE(AAFwkTag::APPMGR, "publish launch service request failed: %{public}d", ret);
+        return ret;
+    }
+    return reply.ReadInt32();
+}
+
+int32_t AppMgrProxy::OnLaunchServiceStubReady(sptr<IRemoteObject> stub)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option(MessageOption::TF_SYNC);
+    if (!WriteInterfaceToken(data)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "write on launch service stub ready request failed.");
+        return ERR_INVALID_VALUE;
+    }
+    // A null stub is a valid rejection signal from the daemon round: it is serialized as an
+    // explicit flag so AppMs can fail the waiting connections instead of waiting for the timeout.
+    if (!data.WriteBool(stub == nullptr) || (stub != nullptr && !data.WriteRemoteObject(stub))) {
+        TAG_LOGE(AAFwkTag::APPMGR, "write on launch service stub ready request failed.");
+        return ERR_INVALID_VALUE;
+    }
+    auto ret = SendRequest(AppMgrInterfaceCode::ON_LAUNCH_SERVICE_STUB_READY, data, reply, option);
+    if (ret != NO_ERROR) {
+        TAG_LOGE(AAFwkTag::APPMGR, "on launch service stub ready request failed: %{public}d", ret);
+        return ret;
+    }
+    return reply.ReadInt32();
+}
+
 int32_t AppMgrProxy::StartTask(const std::string &taskId)
 {
     MessageParcel data;

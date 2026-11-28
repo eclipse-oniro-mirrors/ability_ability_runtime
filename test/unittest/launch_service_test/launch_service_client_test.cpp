@@ -367,5 +367,86 @@ HWTEST_F(LaunchServiceClientTest, GetAllRegisteredInformation_Results_001, TestS
     EXPECT_EQ(client_.GetAllRegisteredInformation(TEST_USER_ID, output), AAFwk::ABILITY_SERVICE_NOT_CONNECTED);
 }
 
+/**
+ * @tc.name: Connect_Results_001
+ * @tc.desc: Connect serializes the descriptor and callback and propagates service and transport errors.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceClientTest, Connect_Results_001, TestSize.Level1)
+{
+    sptr<IPCObjectStub> callback = sptr<IPCObjectStub>::MakeSptr();
+    ASSERT_NE(callback, nullptr);
+    for (int32_t result : std::vector<int32_t>{ERR_OK, AAFwk::ERR_LAUNCH_SERVICE_NOT_FOUND}) {
+        remote_->replyHandler = [this, callback, result](uint32_t code, MessageParcel &data, MessageParcel &reply) {
+            EXPECT_EQ(code, static_cast<uint32_t>(AppExecFwk::AppMgrInterfaceCode::CONNECT_LAUNCH_SERVICE));
+            EXPECT_EQ(data.ReadString(), descriptor_.bundleName);
+            EXPECT_EQ(data.ReadString(), descriptor_.moduleName);
+            EXPECT_EQ(data.ReadString(), descriptor_.serviceName);
+            EXPECT_EQ(data.ReadInt32(), descriptor_.userId);
+            EXPECT_EQ(data.ReadInt32(), descriptor_.appIndex);
+            EXPECT_EQ(data.ReadRemoteObject().GetRefPtr(), callback.GetRefPtr());
+            EXPECT_TRUE(reply.WriteInt32(result));
+            return ERR_OK;
+        };
+        EXPECT_EQ(client_.Connect(descriptor_, callback), result);
+    }
+    remote_->replyHandler = [](uint32_t, MessageParcel &, MessageParcel &) { return ERR_INVALID_STATE; };
+    EXPECT_EQ(client_.Connect(descriptor_, callback), ERR_INVALID_STATE);
+    g_testAppMgrRemote = nullptr;
+    EXPECT_EQ(client_.Connect(descriptor_, callback), AAFwk::ABILITY_SERVICE_NOT_CONNECTED);
+}
+
+/**
+ * @tc.name: Connect_NullCallback_001
+ * @tc.desc: Connect rejects a null callback before any IPC.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceClientTest, Connect_NullCallback_001, TestSize.Level1)
+{
+    remote_->replyHandler = [](uint32_t, MessageParcel &, MessageParcel &) {
+        ADD_FAILURE() << "no request expected for a null callback";
+        return ERR_OK;
+    };
+    EXPECT_EQ(client_.Connect(descriptor_, nullptr), ERR_INVALID_VALUE);
+}
+
+/**
+ * @tc.name: Disconnect_Results_001
+ * @tc.desc: Disconnect serializes the callback and propagates service and transport errors.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceClientTest, Disconnect_Results_001, TestSize.Level1)
+{
+    sptr<IPCObjectStub> callback = sptr<IPCObjectStub>::MakeSptr();
+    ASSERT_NE(callback, nullptr);
+    for (int32_t result : std::vector<int32_t>{ERR_OK, AAFwk::CHECK_PERMISSION_FAILED}) {
+        remote_->replyHandler = [callback, result](uint32_t code, MessageParcel &data, MessageParcel &reply) {
+            EXPECT_EQ(code, static_cast<uint32_t>(AppExecFwk::AppMgrInterfaceCode::DISCONNECT_LAUNCH_SERVICE));
+            EXPECT_EQ(data.ReadRemoteObject().GetRefPtr(), callback.GetRefPtr());
+            EXPECT_TRUE(reply.WriteInt32(result));
+            return ERR_OK;
+        };
+        EXPECT_EQ(client_.Disconnect(callback), result);
+    }
+    remote_->replyHandler = [](uint32_t, MessageParcel &, MessageParcel &) { return ERR_INVALID_STATE; };
+    EXPECT_EQ(client_.Disconnect(callback), ERR_INVALID_STATE);
+    g_testAppMgrRemote = nullptr;
+    EXPECT_EQ(client_.Disconnect(callback), AAFwk::ABILITY_SERVICE_NOT_CONNECTED);
+}
+
+/**
+ * @tc.name: Disconnect_NullCallback_001
+ * @tc.desc: Disconnect rejects a null callback before any IPC.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceClientTest, Disconnect_NullCallback_001, TestSize.Level1)
+{
+    remote_->replyHandler = [](uint32_t, MessageParcel &, MessageParcel &) {
+        ADD_FAILURE() << "no request expected for a null callback";
+        return ERR_OK;
+    };
+    EXPECT_EQ(client_.Disconnect(nullptr), ERR_INVALID_VALUE);
+}
+
 } // namespace AbilityRuntime
 } // namespace OHOS

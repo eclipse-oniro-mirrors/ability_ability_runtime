@@ -38,6 +38,10 @@
 #include "ani_task.h"
 #include "event_handler.h"
 #include "hilog_tag_wrapper.h"
+#include "launch_service_connection.h"
+#include "launch_service_connection_manager.h"
+#include "launch_service_info.h"
+#include "remote_object_taihe_ani.h"
 
 namespace OHOS {
 namespace AbilityRuntime {
@@ -57,6 +61,8 @@ constexpr int32_t CONNECTION_ERROR = 16000050;
 constexpr int32_t MAX_APP_INDEX = 1000;
 constexpr int32_t USER_ID_RANGE = 200000;
 constexpr int32_t ALL_USER_ID = -3;
+constexpr int32_t ARGC_ONE = 1;
+constexpr int32_t ARGC_TWO = 2;
 constexpr const char *REGISTER_DAEMON_PERMISSION = "ohos.permission.REGISTER_DAEMON_SERVICE";
 constexpr const char *USE_DAEMON_PERMISSION = "ohos.permission.USE_DAEMON_SERVICE";
 constexpr const char *MANAGE_DAEMON_PERMISSION = "ohos.permission.MANAGE_DAEMON_SERVICE";
@@ -65,6 +71,10 @@ constexpr const char *SET_ENABLE_SIGNATURE =
 constexpr const char *DESCRIPTOR_CALL_SIGNATURE =
     "C{application.LaunchServiceDescriptor.LaunchServiceDescriptor}"
     "C{utils.AbilityUtils.AsyncCallbackWrapper}:";
+constexpr const char *CONNECT_SERVICE_SIGNATURE =
+    "C{application.LaunchServiceDescriptor.LaunchServiceDescriptor}"
+    "C{application.LaunchServiceConnectCallback.LaunchServiceConnectCallback}:i";
+constexpr const char *DISCONNECT_SERVICE_SIGNATURE = "iC{utils.AbilityUtils.AsyncCallbackWrapper}:";
 std::atomic<uint32_t> g_nextObserverId{0};
 
 bool GetUint8Array(ani_env *env, ani_object array, std::vector<uint8_t> &result)
@@ -483,6 +493,249 @@ private:
     std::map<int32_t, ani_ref> observers_;
 };
 
+class EtsLaunchServiceConnectCallback final : public ILaunchServiceConnectCallback {
+public:
+    explicit EtsLaunchServiceConnectCallback(ani_vm *vm) : vm_(vm) {}
+
+    bool Initialize(ani_env *env, ani_object callback)
+    {
+        ani_ref ref = nullptr;
+        if (env->GlobalReference_Create(callback, &ref) != ANI_OK || ref == nullptr) {
+            return false;
+        }
+        callbackRef_ = ref;
+        return true;
+    }
+
+    void Disable()
+    {
+        active_.store(false);
+    }
+
+    void Release(ani_env *env)
+    {
+        active_.store(false);
+        ani_ref ref = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            ref = callbackRef_;
+            callbackRef_ = nullptr;
+        }
+        if (env != nullptr && ref != nullptr) {
+            env->GlobalReference_Delete(ref);
+        }
+    }
+
+    void OnConnect(const AAFwk::LaunchServiceDescriptor &descriptor,
+        sptr<IRemoteObject> remote) override
+    {
+        if (!active_.load()) {
+            return;
+        }
+        LaunchServiceDescriptor runtimeDescriptor;
+        runtimeDescriptor.bundleName = descriptor.bundleName;
+        runtimeDescriptor.moduleName = descriptor.moduleName;
+        runtimeDescriptor.serviceName = descriptor.serviceName;
+        runtimeDescriptor.userId = descriptor.userId;
+        runtimeDescriptor.appIndex = descriptor.appIndex;
+        PostTask([weak = wptr<EtsLaunchServiceConnectCallback>(this), runtimeDescriptor, remote]() {
+            auto self = weak.promote();
+            if (self != nullptr) {
+                self->HandleOnConnect(runtimeDescriptor, remote);
+            }
+        });
+    }
+
+    void OnDisconnect(const AAFwk::LaunchServiceDescriptor &descriptor) override
+    {
+        if (!active_.load()) {
+            return;
+        }
+        LaunchServiceDescriptor runtimeDescriptor;
+        runtimeDescriptor.bundleName = descriptor.bundleName;
+        runtimeDescriptor.moduleName = descriptor.moduleName;
+        runtimeDescriptor.serviceName = descriptor.serviceName;
+        runtimeDescriptor.userId = descriptor.userId;
+        runtimeDescriptor.appIndex = descriptor.appIndex;
+        PostTask([weak = wptr<EtsLaunchServiceConnectCallback>(this), runtimeDescriptor]() {
+            auto self = weak.promote();
+            if (self != nullptr) {
+                self->HandleOnDisconnect(runtimeDescriptor);
+            }
+        });
+    }
+
+    void OnFailed(int32_t code) override
+    {
+        if (!active_.load()) {
+            return;
+        }
+        PostTask([weak = wptr<EtsLaunchServiceConnectCallback>(this), code]() {
+            auto self = weak.promote();
+            if (self != nullptr) {
+                self->HandleOnFailed(code);
+            }
+        });
+    }
+
+    // Synchronously invokes the ets onFailed callback; the caller must be on the ANI thread.
+    void CallJsFailed(int32_t code)
+    {
+        HandleOnFailed(code);
+    }
+
+private:
+    void PostTask(std::function<void()> task)
+    {
+        if (AniTask::AniSendEvent(std::move(task)) != ANI_OK) {
+            TAG_LOGE(AAFwkTag::ANI, "send launch service connect callback event failed");
+        }
+    }
+
+    ani_env *GetEnv(bool &attached)
+    {
+        return AppExecFwk::AttachAniEnv(vm_, attached);
+    }
+
+    ani_ref CallbackRef()
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return callbackRef_;
+    }
+
+    void CallCallbackMethod(ani_env *env, const char *methodName, int32_t argc, ani_ref *argv)
+    {
+        ani_ref self = CallbackRef();
+        if (env == nullptr || self == nullptr) {
+            return;
+        }
+        ani_ref funRef = nullptr;
+        if (env->Object_GetPropertyByName_Ref(reinterpret_cast<ani_object>(self), methodName, &funRef) != ANI_OK) {
+            TAG_LOGE(AAFwkTag::ANI, "get connect callback %{public}s failed", methodName);
+            return;
+        }
+        if (!AppExecFwk::IsValidProperty(env, funRef)) {
+            return;
+        }
+        ani_ref result = nullptr;
+        ani_status status = env->FunctionalObject_Call(
+            reinterpret_cast<ani_fn_object>(funRef), argc, argv, &result);
+        if (status != ANI_OK) {
+            TAG_LOGE(AAFwkTag::ANI, "call connect callback %{public}s failed: %{public}d", methodName, status);
+        }
+    }
+
+    void HandleOnConnect(const LaunchServiceDescriptor &descriptor, sptr<IRemoteObject> remote)
+    {
+        if (!active_.load()) {
+            return;
+        }
+        bool attached = false;
+        ani_env *env = GetEnv(attached);
+        if (env == nullptr) {
+            return;
+        }
+        ani_object descriptorObj = CreateDescriptor(env, descriptor);
+        ani_object remoteObj = remote == nullptr ? nullptr : ANI_ohos_rpc_CreateJsRemoteObject(env, remote);
+        if (descriptorObj != nullptr && remoteObj != nullptr) {
+            std::vector<ani_ref> argv = {
+                reinterpret_cast<ani_ref>(descriptorObj),
+                reinterpret_cast<ani_ref>(remoteObj),
+            };
+            CallCallbackMethod(env, "onConnect", ARGC_TWO, argv.data());
+        } else {
+            TAG_LOGE(AAFwkTag::ANI, "create launch service connect event failed");
+        }
+        AppExecFwk::DetachAniEnv(vm_, attached);
+    }
+
+    void HandleOnDisconnect(const LaunchServiceDescriptor &descriptor)
+    {
+        if (!active_.load()) {
+            return;
+        }
+        bool attached = false;
+        ani_env *env = GetEnv(attached);
+        if (env == nullptr) {
+            return;
+        }
+        ani_object descriptorObj = CreateDescriptor(env, descriptor);
+        if (descriptorObj != nullptr) {
+            std::vector<ani_ref> argv = { reinterpret_cast<ani_ref>(descriptorObj) };
+            CallCallbackMethod(env, "onDisconnect", ARGC_ONE, argv.data());
+        }
+        AppExecFwk::DetachAniEnv(vm_, attached);
+    }
+
+    void HandleOnFailed(int32_t code)
+    {
+        if (!active_.load()) {
+            return;
+        }
+        bool attached = false;
+        ani_env *env = GetEnv(attached);
+        if (env == nullptr) {
+            return;
+        }
+        ani_object codeObj = AppExecFwk::CreateInt(env, static_cast<int32_t>(GetJsErrorCodeByNativeError(code)));
+        if (codeObj != nullptr) {
+            std::vector<ani_ref> argv = { reinterpret_cast<ani_ref>(codeObj) };
+            CallCallbackMethod(env, "onFailed", ARGC_ONE, argv.data());
+        }
+        AppExecFwk::DetachAniEnv(vm_, attached);
+    }
+
+    ani_vm *vm_ = nullptr;
+    std::atomic_bool active_ = true;
+    std::mutex mutex_;
+    ani_ref callbackRef_ = nullptr;
+};
+
+std::mutex g_connectMutex;
+std::map<ani_vm *, std::map<int64_t, std::pair<LaunchServiceDescriptor, sptr<EtsLaunchServiceConnectCallback>>>>
+    g_connectCallbacks;
+
+void RemoveConnectCallbackEntry(ani_vm *vm, int64_t connectionId)
+{
+    std::lock_guard<std::mutex> lock(g_connectMutex);
+    auto vmIt = g_connectCallbacks.find(vm);
+    if (vmIt != g_connectCallbacks.end()) {
+        vmIt->second.erase(connectionId);
+        if (vmIt->second.empty()) {
+            g_connectCallbacks.erase(vmIt);
+        }
+    }
+}
+
+void CleanupConnectCallbacks(ani_vm *vm)
+{
+    std::map<int64_t, std::pair<LaunchServiceDescriptor, sptr<EtsLaunchServiceConnectCallback>>> callbacks;
+    {
+        std::lock_guard<std::mutex> lock(g_connectMutex);
+        auto it = g_connectCallbacks.find(vm);
+        if (it != g_connectCallbacks.end()) {
+            callbacks = std::move(it->second);
+            g_connectCallbacks.erase(it);
+        }
+    }
+    if (callbacks.empty()) {
+        return;
+    }
+    bool attached = false;
+    ani_env *env = AppExecFwk::AttachAniEnv(vm, attached);
+    for (const auto &item : callbacks) {
+        item.second.second->Disable();
+        // The connection manager now identifies a connection by {descriptor, callback}; the
+        // connectionId is owned by this layer and no longer passed to ConnectionManager.
+        LaunchServiceConnectionManager::GetInstance().Disconnect(item.second.first, item.second.second);
+        if (env != nullptr) {
+            item.second.second->Release(env);
+        }
+    }
+    AppExecFwk::DetachAniEnv(vm, attached);
+    // `callbacks` is released here on the ANI thread; ani_refs were already deleted via Release().
+}
+
 std::mutex g_observerMutex;
 std::map<ani_vm *, sptr<EtsLaunchServiceObserver>> g_observers;
 
@@ -830,6 +1083,144 @@ void OffLaunchServiceObserver(ani_env *env, ani_int observerId, ani_object callb
     }
     AppExecFwk::AsyncCallback(env, callback, EtsErrorUtil::CreateError(env, AbilityErrorCode::ERROR_OK), nullptr);
 }
+
+bool HasConnectCallbackMethod(ani_env *env, ani_object object, const char *name)
+{
+    ani_ref method = nullptr;
+    if (env->Object_GetPropertyByName_Ref(object, name, &method) != ANI_OK) {
+        return false;
+    }
+    return AppExecFwk::IsValidProperty(env, method);
+}
+
+bool CheckConnectCallback(ani_env *env, ani_object callback)
+{
+    if (callback == nullptr) {
+        return false;
+    }
+    return HasConnectCallbackMethod(env, callback, "onConnect") &&
+        HasConnectCallbackMethod(env, callback, "onDisconnect") &&
+        HasConnectCallbackMethod(env, callback, "onFailed");
+}
+
+ani_int NativeConnectService(ani_env *env, ani_object descriptorObject, ani_object callback)
+{
+    if (env == nullptr) {
+        return 0;
+    }
+    LaunchServiceDescriptor descriptor;
+    std::string error;
+    if (!UnwrapDescriptor(env, descriptorObject, descriptor, error)) {
+        EtsErrorUtil::ThrowInvalidParamError(env, error);
+        return 0;
+    }
+    if (!CheckConnectCallback(env, callback)) {
+        EtsErrorUtil::ThrowInvalidParamError(env,
+            "Parameter error. callback must contain onConnect, onDisconnect and onFailed functions.");
+        return 0;
+    }
+    ani_vm *vm = nullptr;
+    if (env->GetVM(&vm) != ANI_OK || vm == nullptr) {
+        EtsErrorUtil::ThrowError(env, AbilityErrorCode::ERROR_CODE_INNER);
+        return 0;
+    }
+    sptr<EtsLaunchServiceConnectCallback> etsCallback = new (std::nothrow) EtsLaunchServiceConnectCallback(vm);
+    if (etsCallback == nullptr || !etsCallback->Initialize(env, callback)) {
+        if (etsCallback != nullptr) {
+            etsCallback->Release(env);
+        }
+        EtsErrorUtil::ThrowError(env, AbilityErrorCode::ERROR_CODE_INNER);
+        return 0;
+    }
+    // The connectionId is allocated and owned by this layer; ConnectionManager::Connect no longer
+    // returns one (it returns ERR_OK or an error code). Skip 0 so callers can validate id > 0.
+    static std::atomic<int64_t> nextConnectionId{1};
+    int64_t connectionId = nextConnectionId.fetch_add(1);
+    if (connectionId == 0) {
+        connectionId = nextConnectionId.fetch_add(1);
+    }
+    int32_t ret = LaunchServiceConnectionManager::GetInstance().Connect(descriptor, etsCallback);
+    if (ret == AAFwk::CHECK_PERMISSION_FAILED || ret == AAFwk::ERR_CAPABILITY_NOT_SUPPORT) {
+        // Entry-level errors (201/801): sync throw, matching the d.ts @throws declaration.
+        etsCallback->Release(env);
+        EtsErrorUtil::ThrowError(env, CreateLaunchServiceError(env, ret, USE_DAEMON_PERMISSION));
+        return 0;
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_connectMutex);
+        g_connectCallbacks[vm][connectionId] = {descriptor, etsCallback};
+    }
+    if (ret != ERR_OK) {
+        // Deliver onFailed asynchronously — fires after nativeConnectService returns.
+        // The sptr capture keeps etsCallback alive; cleanup runs after the callback
+        // finishes (sequential within the same task).
+        AniTask::AniSendEvent([etsCallback, ret, vm, connectionId]() {
+            etsCallback->CallJsFailed(ret);
+            RemoveConnectCallbackEntry(vm, connectionId);
+        });
+    }
+    return static_cast<ani_int>(connectionId);
+}
+
+void NativeDisconnectService(ani_env *env, ani_int connectionIdVal, ani_object callback)
+{
+    if (env == nullptr) {
+        return;
+    }
+    int64_t connectionId = connectionIdVal;
+    if (connectionId <= 0) {
+        AppExecFwk::AsyncCallback(env, callback,
+            EtsErrorUtil::CreateInvalidParamError(env, "Parameter error. connectionId must be a positive integer."),
+            nullptr);
+        return;
+    }
+    ani_vm *vm = nullptr;
+    if (env->GetVM(&vm) != ANI_OK || vm == nullptr) {
+        AppExecFwk::AsyncCallback(env, callback,
+            CreateLaunchServiceError(env, AAFwk::ABILITY_SERVICE_NOT_CONNECTED, USE_DAEMON_PERMISSION), nullptr);
+        return;
+    }
+    // Look up the tracked {descriptor, callback} on the ANI thread and erase it so the ani_ref
+    // held by the callback is released here. The connectionId is allocated and owned by this layer
+    LaunchServiceDescriptor descriptor;
+    sptr<EtsLaunchServiceConnectCallback> etsCallback;
+    {
+        std::lock_guard<std::mutex> lock(g_connectMutex);
+        auto vmIt = g_connectCallbacks.find(vm);
+        if (vmIt != g_connectCallbacks.end()) {
+            auto it = vmIt->second.find(connectionId);
+            if (it != vmIt->second.end()) {
+                descriptor = it->second.first;
+                etsCallback = it->second.second;
+                vmIt->second.erase(it);
+                if (vmIt->second.empty()) {
+                    g_connectCallbacks.erase(vmIt);
+                }
+            }
+        }
+    }
+    if (etsCallback == nullptr) {
+        // Unknown connectionId: the caller passed a value this layer never handed out or has
+        // already torn down.
+        AppExecFwk::AsyncCallback(env, callback,
+            EtsErrorUtil::CreateError(env,
+                static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_LAUNCH_SERVICE_INVALID_ID),
+                "The specified connection is invalid."),
+            nullptr);
+        return;
+    }
+    int32_t ret = LaunchServiceConnectionManager::GetInstance().Disconnect(descriptor, etsCallback);
+    etsCallback->Release(env);
+    // ERR_OK: disconnected. CONNECTION_NOT_EXIST: the daemon died and the connection was already
+    // cleaned up by the on-disconnected callback. Both mean the caller is no longer connected,
+    // so resolve; other IPC failures still reject.
+    if (ret == ERR_OK || ret == AAFwk::CONNECTION_NOT_EXIST) {
+        AppExecFwk::AsyncCallback(env, callback, EtsErrorUtil::CreateError(env, AbilityErrorCode::ERROR_OK), nullptr);
+    } else {
+        AppExecFwk::AsyncCallback(env, callback, CreateLaunchServiceError(env, ret, USE_DAEMON_PERMISSION), nullptr);
+    }
+    // `etsCallback` drops here on the ANI thread; its ani_ref was already deleted via Release().
+}
 } // namespace
 
 void EtsLaunchServiceManagerInit(ani_env *env)
@@ -854,6 +1245,10 @@ void EtsLaunchServiceManagerInit(ani_env *env)
             reinterpret_cast<void *>(OnLaunchServiceObserver)},
         ani_native_function{"nativeOffLaunchServiceObserver",
             "iC{utils.AbilityUtils.AsyncCallbackWrapper}:", reinterpret_cast<void *>(OffLaunchServiceObserver)},
+        ani_native_function{"nativeConnectService", CONNECT_SERVICE_SIGNATURE,
+            reinterpret_cast<void *>(NativeConnectService)},
+        ani_native_function{"nativeDisconnectService", DISCONNECT_SERVICE_SIGNATURE,
+            reinterpret_cast<void *>(NativeDisconnectService)},
     };
     if (env->Namespace_BindNativeFunctions(ns, methods.data(), methods.size()) != ANI_OK) {
         TAG_LOGE(AAFwkTag::ANI, "bind launch service manager failed");
@@ -881,6 +1276,7 @@ extern "C" ANI_EXPORT ani_status ANI_Destructor(ani_vm *vm)
     }
     CleanupEnableRequests(vm);
     CleanupObservers(vm);
+    CleanupConnectCallbacks(vm);
     return ANI_OK;
 }
 } // namespace AbilityRuntime

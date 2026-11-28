@@ -25,9 +25,10 @@
 #include <unordered_map>
 #include <vector>
 
+#include "bundle_mgr_helper.h"
 #include "daemon_service_info.h"
-#include "launch_service.h"
 #include "launch_service_info.h"
+#include "launch_service_key.h"
 #include "launch_service_observer.h"
 #include "task_handler_wrap.h"
 
@@ -57,25 +58,19 @@ public:
         const sptr<AbilityRuntime::ILaunchServiceObserver> &observer, int32_t callerUid);
     int32_t UnregisterLaunchServiceObserver(const sptr<AbilityRuntime::ILaunchServiceObserver> &observer);
 
+    int32_t ConnectLaunchService(const AAFwk::LaunchServiceDescriptor &descriptor,
+        sptr<IRemoteObject> callback, int32_t callerUid);
+    int32_t DisconnectLaunchService(sptr<IRemoteObject> callback, int32_t callerUid);
+    int32_t PublishLaunchService(sptr<IRemoteObject> scheduler, int32_t callerPid);
+    int32_t OnLaunchServiceStubReady(sptr<IRemoteObject> stub, int32_t callerPid);
+
     void StartLaunchServices(const std::string &bundleName, int32_t userId, int32_t appIndex, bool runAtLoadOnly);
     void HandleLaunchServiceProcessDied(int32_t pid);
+    void TearDownLaunchService(const LaunchServiceKey &key, int32_t pid);
     void HandleLaunchServiceUninstallOrUpgrade(const std::string &bundleName, int32_t uid, bool isUpgrade);
     void HandleLaunchServiceUpgradeEnd(int32_t uid);
 
 private:
-    struct LaunchServiceKey {
-        std::string bundleName;
-        std::string moduleName;
-        std::string serviceName;
-        int32_t userId = 0;
-        int32_t appIndex = 0;
-
-        bool operator==(const LaunchServiceKey &other) const;
-
-        struct Hash {
-            size_t operator()(const LaunchServiceKey &key) const;
-        };
-    };
     struct LaunchServiceRuntimeRecord {
         LaunchService service;
         int32_t uid = -1;

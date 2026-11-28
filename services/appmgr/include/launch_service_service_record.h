@@ -1,0 +1,37 @@
+/*
+ * Copyright (c) 2026 Huawei Device Co., Ltd.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#ifndef OHOS_ABILITY_RUNTIME_LAUNCH_SERVICE_SERVICE_RECORD_H
+#define OHOS_ABILITY_RUNTIME_LAUNCH_SERVICE_SERVICE_RECORD_H
+
+#include <vector>
+
+#include "iremote_object.h"
+#include "launch_service_connection_record.h"
+
+namespace OHOS {
+namespace AppExecFwk {
+// Per-launch-service state tracked by LaunchServiceConnectManager. `stub` is null until the
+// daemon process calls OnLaunchServiceStubReady (triggered by the async OnClientConnect flow);
+// while null, added connections stay CONNECTING. `scheduler` is the daemon-side scheduler stub
+// passed via PublishLaunchService; it is used to drive the async onConnect/onDisconnect callbacks.
+struct LaunchServiceServiceRecord {
+    sptr<IRemoteObject> stub; // null = daemon service stub not obtained yet
+    sptr<IRemoteObject> scheduler; // daemon-side ILaunchServiceScheduler remote object
+    std::vector<LaunchServiceConnectionRecord> connections;
+};
+} // namespace AppExecFwk
+} // namespace OHOS
+#endif // OHOS_ABILITY_RUNTIME_LAUNCH_SERVICE_SERVICE_RECORD_H

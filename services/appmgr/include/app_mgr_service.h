@@ -1345,6 +1345,12 @@ private:
     int32_t RegisterLaunchServiceObserver(const sptr<AbilityRuntime::ILaunchServiceObserver> &observer) override;
     int32_t UnregisterLaunchServiceObserver(const sptr<AbilityRuntime::ILaunchServiceObserver> &observer) override;
 
+    int32_t ConnectLaunchService(const AAFwk::LaunchServiceDescriptor &descriptor,
+        sptr<IRemoteObject> callback) override;
+    int32_t DisconnectLaunchService(sptr<IRemoteObject> callback) override;
+    int32_t PublishLaunchService(sptr<IRemoteObject> scheduler) override;
+    int32_t OnLaunchServiceStubReady(sptr<IRemoteObject> stub) override;
+
     enum DumpIpcKey {
         KEY_DUMP_IPC_START = 0,
         KEY_DUMP_IPC_STOP,

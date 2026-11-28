@@ -83,7 +83,7 @@ HWTEST_F(LaunchServicePidfdRecordTest, AddWatcher_ExitedProcessDispatchesCleanup
     inner->SetLaunchServiceTaskHandler(handler);
     manager_.Init(inner, {});
     auto launchManager = inner->GetLaunchServiceManager();
-    LaunchServiceManager::LaunchServiceKey key {"com.example.daemon", "entry", "worker", 100, 0};
+    LaunchServiceKey key {"com.example.daemon", "entry", "worker", 100, 0};
     const pid_t pid = std::numeric_limits<pid_t>::max();
     launchManager->launchServiceRuntimeRecords_[key].pid = pid;
     launchManager->launchServiceRuntimeRecords_[key].generation = 1;
@@ -210,7 +210,7 @@ HWTEST_F(LaunchServiceInnerTest, Observer_001, TestSize.Level1)
 HWTEST_F(LaunchServiceInnerTest, ProcessExited_001, TestSize.Level1)
 {
     auto manager = inner_->GetLaunchServiceManager();
-    LaunchServiceManager::LaunchServiceKey key {"com.example.daemon", "entry", "worker", 100, 0};
+    LaunchServiceKey key {"com.example.daemon", "entry", "worker", 100, 0};
     manager->launchServiceRuntimeRecords_[key].pid = 123;
     manager->launchServiceRuntimeRecords_[key].generation = 1;
     inner_->OnLaunchServiceProcessExited(123);
@@ -227,7 +227,7 @@ HWTEST_F(LaunchServiceInnerTest, DispatchLaunchServiceProcessExitCleanup_001, Te
 {
     inner_->SetTaskHandler(nullptr);
     auto manager = inner_->GetLaunchServiceManager();
-    LaunchServiceManager::LaunchServiceKey key {"com.example.daemon", "entry", "worker", 100, 0};
+    LaunchServiceKey key {"com.example.daemon", "entry", "worker", 100, 0};
     manager->launchServiceRuntimeRecords_[key].pid = 123;
     manager->launchServiceRuntimeRecords_[key].generation = 1;
     inner_->DispatchLaunchServiceProcessExitCleanup(123);
@@ -249,7 +249,7 @@ HWTEST_F(LaunchServiceInnerTest, DispatchLaunchServiceProcessExitCleanup_NoHandl
 {
     inner_->SetLaunchServiceTaskHandler(nullptr);
     auto manager = inner_->GetLaunchServiceManager();
-    LaunchServiceManager::LaunchServiceKey key {"com.example.daemon", "entry", "worker", 100, 0};
+    LaunchServiceKey key {"com.example.daemon", "entry", "worker", 100, 0};
     manager->launchServiceRuntimeRecords_[key].pid = 123;
     inner_->DispatchLaunchServiceProcessExitCleanup(123);
     EXPECT_EQ(manager->launchServiceRuntimeRecords_.at(key).pid, 123);

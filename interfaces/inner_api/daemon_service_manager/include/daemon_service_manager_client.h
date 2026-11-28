@@ -19,6 +19,7 @@
 #include <functional>
 #include <vector>
 
+#include "iremote_object.h"
 #include "launch_service_info.h"
 #include "launch_service_observer.h"
 
@@ -39,6 +40,9 @@ public:
 
     int32_t RegisterObserver(const sptr<ILaunchServiceObserver> &observer);
     int32_t UnregisterObserver(const sptr<ILaunchServiceObserver> &observer);
+
+    int32_t Connect(const LaunchServiceDescriptor &descriptor, sptr<IRemoteObject> callback);
+    int32_t Disconnect(sptr<IRemoteObject> callback);
 
 private:
     DaemonServiceManagerClient() = default;

@@ -33,6 +33,9 @@ ohos_unittest("launch_service_test") {
     "${ability_runtime_services_path}/appmgr/src/app_pidfd_manager.cpp",
     "${ability_runtime_services_path}/appmgr/src/sub_spawn_manager.cpp",
     "${ability_runtime_services_path}/appmgr/src/sub_spawn_record.cpp",
+    "${ability_runtime_services_path}/appmgr/src/launch_service_connection_record.cpp",
+    "${ability_runtime_services_path}/appmgr/src/launch_service_connect_manager.cpp",
+    "${ability_runtime_services_path}/appmgr/src/launch_service_key.cpp",
     "${ability_runtime_services_path}/appmgr/src/launch_service_manager.cpp",
     "${ability_runtime_services_path}/appmgr/src/launch_service_observer_manager.cpp",
     "launch_service_info_test.cpp",
@@ -277,58 +280,71 @@ ohos_unittest("launch_service_client_test") {
   ]
 }
 
-ohos_unittest("launch_service_ani_test") {
+ohos_unittest("launch_service_sdk_test") {
   module_out_path = module_output_path
   sources = [
-    "${ability_runtime_path}/frameworks/ets/ani/launch_service_manager/src/ets_launch_service_manager.cpp",
-    "launch_service_ani_test.cpp",
+    "${ability_runtime_path}/frameworks/c/ability_runtime/src/launch_service.cpp",
+    "launch_service_sdk_test.cpp",
   ]
   include_dirs = [
-    "${ability_runtime_path}/frameworks/ets/ani/launch_service_manager/include",
-    "${ability_runtime_path}/frameworks/ets/ani/enum_convert",
+    "${ability_runtime_path}/frameworks/c/ability_runtime/include",
+    "${ability_runtime_ndk_path}/ability_runtime",
+    "${ability_runtime_innerkits_path}/daemon_service_manager/include",
     "${ability_runtime_services_path}/common/include",
   ]
-  deps = [
-    "${ability_runtime_innerkits_path}/ability_manager",
-    "${ability_runtime_innerkits_path}/app_manager",
-    "${ability_runtime_innerkits_path}/daemon_service_manager",
-    "${ability_runtime_innerkits_path}/error_utils:ability_runtime_error_util",
-    "${ability_runtime_innerkits_path}/runtime",
-    "${ability_runtime_native_path}/ability/native:ability_business_error",
-    "${ability_runtime_path}/frameworks/ets/ani/ani_common",
-  ]
+  deps = [ "${ability_runtime_innerkits_path}/app_manager" ]
   external_deps = [
     "c_utils:utils",
-    "eventhandler:libeventhandler",
     "googletest:gtest_main",
     "hilog:libhilog",
+    "ipc:ipc_capi",
     "ipc:ipc_core",
-    "runtime_core:ani",
   ]
 }
 
-ohos_unittest("launch_service_js_test") {
+ohos_unittest("launch_service_connection_test") {
   module_out_path = module_output_path
   sources = [
-    "${ability_runtime_napi_path}/launch_service_manager/js_launch_service_manager.cpp",
-    "launch_service_js_test.cpp",
+    "${ability_runtime_innerkits_path}/daemon_service_manager/src/daemon_service_manager_client.cpp",
+    "${ability_runtime_innerkits_path}/daemon_service_manager/src/launch_service_connection_proxy.cpp",
+    "${ability_runtime_innerkits_path}/daemon_service_manager/src/launch_service_operation_callback.cpp",
+    "${ability_runtime_native_path}/launch_service/src/launch_service_connection_manager.cpp",
+    "${ability_runtime_native_path}/launch_service/src/launch_service_connection_stub.cpp",
+    "launch_service_connection_test.cpp",
   ]
-  include_dirs = [ "${ability_runtime_napi_path}/launch_service_manager" ]
-  deps = [
-    "${ability_runtime_innerkits_path}/app_manager",
-    "${ability_runtime_innerkits_path}/daemon_service_manager",
-    "${ability_runtime_innerkits_path}/runtime",
-    "${ability_runtime_napi_path}/inner/napi_common",
-    "${ability_runtime_native_path}/ability/native:ability_business_error",
+  include_dirs = [
+    "${ability_runtime_native_path}/launch_service/include",
+    "${ability_runtime_innerkits_path}/daemon_service_manager/include",
+    "${ability_runtime_services_path}/common/include",
   ]
+  deps = [ "${ability_runtime_innerkits_path}/app_manager" ]
   external_deps = [
     "c_utils:utils",
-    "ets_runtime:libark_jsruntime",
     "googletest:gtest_main",
     "hilog:libhilog",
     "ipc:ipc_core",
-    "libuv:uv",
-    "napi:ace_napi",
+  ]
+}
+
+ohos_unittest("launch_service_connect_manager_test") {
+  module_out_path = module_output_path
+  sources = [
+    "${ability_runtime_services_path}/appmgr/src/launch_service_connection_record.cpp",
+    "${ability_runtime_services_path}/appmgr/src/launch_service_connect_manager.cpp",
+    "${ability_runtime_services_path}/appmgr/src/launch_service_key.cpp",
+    "launch_service_connect_manager_test.cpp",
+  ]
+  configs = [ "${ability_runtime_services_path}/appmgr:appmgr_config" ]
+  include_dirs = [ "${ability_runtime_services_path}/common/include" ]
+  deps = [
+    "${ability_runtime_innerkits_path}/app_manager",
+    "${ability_runtime_services_path}/common:task_handler_wrap",
+  ]
+  external_deps = [
+    "c_utils:utils",
+    "googletest:gtest_main",
+    "hilog:libhilog",
+    "ipc:ipc_core",
   ]
 }
 
@@ -336,9 +352,10 @@ group("unittest") {
   testonly = true
 
   deps = [
-    ":launch_service_ani_test",
     ":launch_service_client_test",
-    ":launch_service_js_test",
+    ":launch_service_connect_manager_test",
+    ":launch_service_connection_test",
+    ":launch_service_sdk_test",
     ":launch_service_pidfd_test",
     ":launch_service_service_test",
     ":launch_service_spawn_test",

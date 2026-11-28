@@ -23,6 +23,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 #include <unistd.h>
 
@@ -32,13 +33,18 @@
 #include "errors.h"
 #include "hilog_tag_wrapper.h"
 #include "js_error_utils.h"
+#include "launch_service_connection.h"
+#include "launch_service_connection_manager.h"
+#include "launch_service_info.h"
 #include "napi_common_util.h"
+#include "napi_remote_object.h"
 #include "native_engine/native_engine.h"
 
 namespace OHOS {
 namespace AbilityRuntime {
 namespace {
 constexpr size_t ARGC_ONE = 1;
+constexpr size_t ARGC_TWO = 2;
 constexpr size_t ARGC_FOUR = 4;
 constexpr size_t ARGC_FIVE = 5;
 constexpr size_t INDEX_ZERO = 0;
@@ -223,11 +229,13 @@ std::mutex g_observerMutex;
 std::map<napi_env, sptr<JsLaunchServiceObserver>> g_observers;
 
 void CleanupEnableRequests(napi_env env);
+void CleanupConnectCallbacks(napi_env env);
 
 void CleanupObservers(void *data)
 {
     napi_env env = static_cast<napi_env>(data);
     CleanupEnableRequests(env);
+    CleanupConnectCallbacks(env);
     sptr<JsLaunchServiceObserver> observer;
     {
         std::lock_guard<std::mutex> lock(g_observerMutex);
@@ -419,13 +427,13 @@ napi_value InvokeLaunchServiceCall(
         ThrowInvalidNumParametersError(env);
         return CreateJsUndefined(env);
     }
-    auto descriptor = std::make_shared<LaunchServiceDescriptor>();
-    if (!UnwrapDescriptor(env, argv[INDEX_ZERO], *descriptor)) {
+    LaunchServiceDescriptor descriptor;
+    if (!UnwrapDescriptor(env, argv[INDEX_ZERO], descriptor)) {
         return CreateJsUndefined(env);
     }
     auto errorCode = std::make_shared<int32_t>(ERR_OK);
     NapiAsyncTask::ExecuteCallback execute = [descriptor, errorCode, call]() {
-        *errorCode = (DaemonServiceManagerClient::GetInstance().*call)(*descriptor);
+        *errorCode = (DaemonServiceManagerClient::GetInstance().*call)(descriptor);
     };
     NapiAsyncTask::CompleteCallback complete = [errorCode, permission](napi_env env, NapiAsyncTask &task, int32_t) {
         if (*errorCode != ERR_OK) {
@@ -473,14 +481,14 @@ napi_value GetInformation(napi_env env, napi_callback_info info)
         ThrowInvalidNumParametersError(env);
         return CreateJsUndefined(env);
     }
-    auto descriptor = std::make_shared<LaunchServiceDescriptor>();
-    if (!UnwrapDescriptor(env, argv[INDEX_ZERO], *descriptor)) {
+    LaunchServiceDescriptor descriptor;
+    if (!UnwrapDescriptor(env, argv[INDEX_ZERO], descriptor)) {
         return CreateJsUndefined(env);
     }
     auto result = std::make_shared<LaunchServiceInformation>();
     auto errorCode = std::make_shared<int32_t>(ERR_OK);
     NapiAsyncTask::ExecuteCallback execute = [descriptor, result, errorCode]() {
-        *errorCode = DaemonServiceManagerClient::GetInstance().GetInformation(*descriptor, *result);
+        *errorCode = DaemonServiceManagerClient::GetInstance().GetInformation(descriptor, *result);
     };
     NapiAsyncTask::CompleteCallback complete = [result, errorCode](napi_env env, NapiAsyncTask &task, int32_t) {
         if (*errorCode != ERR_OK) {
@@ -772,6 +780,320 @@ napi_value OffLaunchServiceObserver(napi_env env, napi_callback_info info)
     }
     return promise;
 }
+
+class JsLaunchServiceConnectCallback final : public ILaunchServiceConnectCallback {
+public:
+    explicit JsLaunchServiceConnectCallback(napi_env env) : env_(env) {}
+
+    // Synchronously invokes the JS onFailed callback; the caller must be on the JS thread.
+    // Used by ConnectService to deliver server-side validation errors after the sync IPC returns.
+    void CallJsFailed(napi_env env, int32_t code)
+    {
+        CallOnFailed(env, code);
+    }
+
+    bool Initialize(napi_value callback)
+    {
+        napi_valuetype type = napi_undefined;
+        if (napi_typeof(env_, callback, &type) != napi_ok || type != napi_object) {
+            return false;
+        }
+        if (!HasFunction(env_, callback, "onConnect") || !HasFunction(env_, callback, "onDisconnect") ||
+            !HasFunction(env_, callback, "onFailed")) {
+            return false;
+        }
+        napi_ref ref = nullptr;
+        if (napi_create_reference(env_, callback, 1, &ref) != napi_ok) {
+            return false;
+        }
+        callbackRef_.reset(reinterpret_cast<NativeReference *>(ref));
+        return true;
+    }
+
+    void Disable()
+    {
+        active_.store(false);
+    }
+
+    void OnConnect(const AAFwk::LaunchServiceDescriptor &descriptor,
+        sptr<IRemoteObject> remote) override
+    {
+        if (!active_.load()) {
+            return;
+        }
+        LaunchServiceDescriptor runtimeDescriptor;
+        runtimeDescriptor.bundleName = descriptor.bundleName;
+        runtimeDescriptor.moduleName = descriptor.moduleName;
+        runtimeDescriptor.serviceName = descriptor.serviceName;
+        runtimeDescriptor.userId = descriptor.userId;
+        runtimeDescriptor.appIndex = descriptor.appIndex;
+        wptr<JsLaunchServiceConnectCallback> weak = this;
+        auto asyncTask = [weak, runtimeDescriptor, remote]() {
+            auto self = weak.promote();
+            if (self == nullptr || !self->active_.load()) {
+                return;
+            }
+            self->CallOnConnect(self->env_, runtimeDescriptor, remote);
+        };
+        if (napi_send_event(env_, asyncTask, napi_eprio_immediate) != napi_ok) {
+            TAG_LOGE(AAFwkTag::APPMGR, "napi_send_event OnConnect failed");
+        }
+    }
+
+    void OnDisconnect(const AAFwk::LaunchServiceDescriptor &descriptor) override
+    {
+        if (!active_.load()) {
+            return;
+        }
+        LaunchServiceDescriptor runtimeDescriptor;
+        runtimeDescriptor.bundleName = descriptor.bundleName;
+        runtimeDescriptor.moduleName = descriptor.moduleName;
+        runtimeDescriptor.serviceName = descriptor.serviceName;
+        runtimeDescriptor.userId = descriptor.userId;
+        runtimeDescriptor.appIndex = descriptor.appIndex;
+        wptr<JsLaunchServiceConnectCallback> weak = this;
+        auto asyncTask = [weak, runtimeDescriptor]() {
+            auto self = weak.promote();
+            if (self == nullptr || !self->active_.load()) {
+                return;
+            }
+            self->CallOnDisconnect(self->env_, runtimeDescriptor);
+        };
+        if (napi_send_event(env_, asyncTask, napi_eprio_immediate) != napi_ok) {
+            TAG_LOGE(AAFwkTag::APPMGR, "napi_send_event OnDisconnect failed");
+        }
+    }
+
+    void OnFailed(int32_t code) override
+    {
+        if (!active_.load()) {
+            return;
+        }
+        wptr<JsLaunchServiceConnectCallback> weak = this;
+        auto asyncTask = [weak, code]() {
+            auto self = weak.promote();
+            if (self == nullptr || !self->active_.load()) {
+                return;
+            }
+            self->CallOnFailed(self->env_, code);
+        };
+        if (napi_send_event(env_, asyncTask, napi_eprio_immediate) != napi_ok) {
+            TAG_LOGE(AAFwkTag::APPMGR, "napi_send_event OnFailed failed");
+        }
+    }
+
+private:
+    void CallOnConnect(
+        napi_env env, const LaunchServiceDescriptor &descriptor, sptr<IRemoteObject> remote)
+    {
+        HandleScope scope(env);
+        napi_value object = callbackRef_ == nullptr ? nullptr : callbackRef_->GetNapiValue();
+        if (object == nullptr) {
+            return;
+        }
+        napi_value method = nullptr;
+        if (napi_get_named_property(env, object, "onConnect", &method) != napi_ok || method == nullptr) {
+            return;
+        }
+        napi_value descriptorValue = CreateDescriptor(env, descriptor);
+        napi_value remoteValue = remote == nullptr ? CreateJsUndefined(env)
+                                                   : NAPI_ohos_rpc_CreateJsRemoteObject(env, remote);
+        napi_value argv[] = { descriptorValue, remoteValue };
+        napi_value result = nullptr;
+        napi_call_function(env, object, method, ARGC_TWO, argv, &result);
+    }
+
+    void CallOnDisconnect(napi_env env, const LaunchServiceDescriptor &descriptor)
+    {
+        HandleScope scope(env);
+        napi_value object = callbackRef_ == nullptr ? nullptr : callbackRef_->GetNapiValue();
+        if (object == nullptr) {
+            return;
+        }
+        napi_value method = nullptr;
+        if (napi_get_named_property(env, object, "onDisconnect", &method) != napi_ok || method == nullptr) {
+            return;
+        }
+        napi_value descriptorValue = CreateDescriptor(env, descriptor);
+        napi_value result = nullptr;
+        napi_call_function(env, object, method, ARGC_ONE, &descriptorValue, &result);
+    }
+
+    void CallOnFailed(napi_env env, int32_t code)
+    {
+        napi_value object = callbackRef_ == nullptr ? nullptr : callbackRef_->GetNapiValue();
+        if (object == nullptr) {
+            return;
+        }
+        napi_value method = nullptr;
+        if (napi_get_named_property(env, object, "onFailed", &method) != napi_ok || method == nullptr) {
+            return;
+        }
+        napi_value codeValue = CreateJsValue(env, static_cast<int32_t>(GetJsErrorCodeByNativeError(code)));
+        napi_value result = nullptr;
+        napi_call_function(env, object, method, ARGC_ONE, &codeValue, &result);
+    }
+
+    napi_env env_ = nullptr;
+    std::atomic_bool active_ = true;
+    std::shared_ptr<NativeReference> callbackRef_;
+};
+
+std::mutex g_connectMutex;
+std::map<napi_env, std::map<int64_t, std::pair<LaunchServiceDescriptor, sptr<JsLaunchServiceConnectCallback>>>>
+    g_connectCallbacks;
+
+void RemoveConnectCallbackEntry(napi_env env, int64_t connectionId)
+{
+    std::lock_guard<std::mutex> lock(g_connectMutex);
+    auto envIt = g_connectCallbacks.find(env);
+    if (envIt != g_connectCallbacks.end()) {
+        envIt->second.erase(connectionId);
+        if (envIt->second.empty()) {
+            g_connectCallbacks.erase(envIt);
+        }
+    }
+}
+
+void CleanupConnectCallbacks(napi_env env)
+{
+    std::map<int64_t, std::pair<LaunchServiceDescriptor, sptr<JsLaunchServiceConnectCallback>>> callbacks;
+    {
+        std::lock_guard<std::mutex> lock(g_connectMutex);
+        auto it = g_connectCallbacks.find(env);
+        if (it != g_connectCallbacks.end()) {
+            callbacks = std::move(it->second);
+            g_connectCallbacks.erase(it);
+        }
+    }
+    for (const auto &item : callbacks) {
+        item.second.second->Disable();
+        // The connection manager now identifies a connection by {descriptor, callback}; the
+        // connectionId is owned by this layer and no longer passed to ConnectionManager.
+        LaunchServiceConnectionManager::GetInstance().Disconnect(item.second.first, item.second.second);
+    }
+    // `callbacks` is released here on the engine thread (env cleanup hook runs on JS thread);
+    // dropping the sptrs releases the JS callback references safely.
+}
+
+napi_value ConnectService(napi_env env, napi_callback_info info)
+{
+    size_t argc = ARGC_TWO;
+    napi_value argv[ARGC_TWO] = {nullptr};
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    if (argc != ARGC_TWO) {
+        ThrowInvalidNumParametersError(env);
+        return CreateJsUndefined(env);
+    }
+    LaunchServiceDescriptor descriptor;
+    if (!UnwrapDescriptor(env, argv[INDEX_ZERO], descriptor)) {
+        return CreateJsUndefined(env);
+    }
+    napi_value callbackArg = argv[INDEX_ONE];
+    napi_valuetype type = napi_undefined;
+    if (napi_typeof(env, callbackArg, &type) != napi_ok || type != napi_object) {
+        ThrowInvalidParamError(env, "Parameter error. callback must be an object.");
+        return CreateJsUndefined(env);
+    }
+    if (!HasFunction(env, callbackArg, "onConnect") || !HasFunction(env, callbackArg, "onDisconnect") ||
+        !HasFunction(env, callbackArg, "onFailed")) {
+        ThrowInvalidParamError(env,
+            "Parameter error. callback must contain onConnect, onDisconnect and onFailed functions.");
+        return CreateJsUndefined(env);
+    }
+    sptr<JsLaunchServiceConnectCallback> jsCallback = new (std::nothrow) JsLaunchServiceConnectCallback(env);
+    if (jsCallback == nullptr || !jsCallback->Initialize(callbackArg)) {
+        ThrowError(env, AbilityErrorCode::ERROR_CODE_INNER);
+        return CreateJsUndefined(env);
+    }
+    // The connectionId is allocated and owned by this layer; ConnectionManager::Connect no longer
+    // returns one (it returns ERR_OK or an error code). Skip 0 so callers can validate id > 0.
+    static std::atomic<int64_t> nextConnectionId{1};
+    int64_t connectionId = nextConnectionId.fetch_add(1);
+    if (connectionId == 0) {
+        connectionId = nextConnectionId.fetch_add(1);
+    }
+    int32_t ret = LaunchServiceConnectionManager::GetInstance().Connect(descriptor, jsCallback);
+    if (ret == AAFwk::CHECK_PERMISSION_FAILED || ret == AAFwk::ERR_CAPABILITY_NOT_SUPPORT) {
+        // Entry-level errors (201/801): sync throw, matching the d.ts @throws declaration.
+        napi_throw(env, CreateLaunchServiceError(env, ret, USE_DAEMON_PERMISSION));
+        return CreateJsUndefined(env);
+    }
+    // Register the connection so jsCallback stays alive for the onFailed delivery below
+    // and the connectionId remains usable for disconnectService.
+    {
+        std::lock_guard<std::mutex> lock(g_connectMutex);
+        g_connectCallbacks[env][connectionId] = {descriptor, jsCallback};
+    }
+    if (ret != ERR_OK) {
+        // Deliver onFailed asynchronously — fires after connectService returns.
+        // The sptr capture keeps jsCallback alive; cleanup runs after the callback
+        // finishes (sequential within the same event).
+        napi_send_event(env, [jsCallback, ret, connectionId, env]() {
+            jsCallback->CallJsFailed(env, ret);
+            RemoveConnectCallbackEntry(env, connectionId);
+        }, napi_eprio_immediate);
+    }
+    return CreateJsValue(env, connectionId);
+}
+
+napi_value DisconnectService(napi_env env, napi_callback_info info)
+{
+    size_t argc = ARGC_ONE;
+    napi_value argv[ARGC_ONE] = {nullptr};
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    if (argc != ARGC_ONE) {
+        ThrowInvalidNumParametersError(env);
+        return CreateJsUndefined(env);
+    }
+    int64_t connectionId = 0;
+    if (!ConvertFromJsValue(env, argv[INDEX_ZERO], connectionId)) {
+        ThrowInvalidParamError(env, "Parameter error. connectionId must be a number.");
+        return CreateJsUndefined(env);
+    }
+    if (connectionId <= 0) {
+        ThrowInvalidParamError(env, "Parameter error. connectionId must be a positive integer.");
+        return CreateJsUndefined(env);
+    }
+    LaunchServiceDescriptor descriptor;
+    sptr<JsLaunchServiceConnectCallback> jsCallback;
+    {
+        std::lock_guard<std::mutex> lock(g_connectMutex);
+        auto envIt = g_connectCallbacks.find(env);
+        if (envIt != g_connectCallbacks.end()) {
+            auto it = envIt->second.find(connectionId);
+            if (it != envIt->second.end()) {
+                descriptor = it->second.first;
+                jsCallback = it->second.second;
+                envIt->second.erase(it);
+                if (envIt->second.empty()) {
+                    g_connectCallbacks.erase(envIt);
+                }
+            }
+        }
+    }
+    auto errorCode = std::make_shared<int32_t>(ERR_OK);
+    NapiAsyncTask::ExecuteCallback execute = [descriptor, jsCallback, errorCode]() {
+        if (jsCallback != nullptr) {
+            *errorCode = LaunchServiceConnectionManager::GetInstance().Disconnect(descriptor, jsCallback);
+        }
+    };
+    NapiAsyncTask::CompleteCallback complete = [errorCode, jsCallback](napi_env env, NapiAsyncTask &task, int32_t) {
+        if (jsCallback == nullptr) {
+            task.Reject(env,
+                CreateJsError(env, static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_LAUNCH_SERVICE_INVALID_ID),
+                    "The specified connection is invalid."));
+        } else if (*errorCode == ERR_OK || *errorCode == AAFwk::CONNECTION_NOT_EXIST) {
+            task.ResolveWithNoError(env, CreateJsUndefined(env));
+        } else {
+            task.Reject(env, CreateLaunchServiceError(env, *errorCode, USE_DAEMON_PERMISSION));
+        }
+    };
+    napi_value promise = nullptr;
+    NapiAsyncTask::Schedule("JsLaunchServiceManager::DisconnectService", env,
+        CreateAsyncTaskWithLastParam(env, nullptr, std::move(execute), std::move(complete), &promise));
+    return promise;
+}
 } // namespace
 
 napi_value JsLaunchServiceManagerInit(napi_env env, napi_value exports)
@@ -787,6 +1109,8 @@ napi_value JsLaunchServiceManagerInit(napi_env env, napi_value exports)
     BindNativeFunction(env, exports, "setLaunchServicesEnabled", "JsLaunchServiceManager", SetLaunchServicesEnabled);
     BindNativeFunction(env, exports, "onLaunchServiceObserver", "JsLaunchServiceManager", OnLaunchServiceObserver);
     BindNativeFunction(env, exports, "offLaunchServiceObserver", "JsLaunchServiceManager", OffLaunchServiceObserver);
+    BindNativeFunction(env, exports, "connectService", "JsLaunchServiceManager", ConnectService);
+    BindNativeFunction(env, exports, "disconnectService", "JsLaunchServiceManager", DisconnectService);
 
     napi_value state = nullptr;
     napi_create_object(env, &state);
