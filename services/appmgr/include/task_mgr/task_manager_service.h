@@ -196,8 +196,8 @@ public:
      * @param taskId Indicates the attribution key carried by the reserved Want parameter.
      * @param callerUid Indicates the IPC-proven uid of the startAbility caller.
      * @param callerPid Indicates the IPC-proven pid of the startAbility caller.
-     * @param targetPid Indicates the pid of the process hosting the started ability.
      * @param targetUid Indicates the target application uid; zero is valid, negative means missing.
+     * @param targetPid Indicates the pid of the process hosting the started ability.
      * @param displayId Indicates the display used only to derive the attribution tool.
      * @param attributionId Indicates the server-assigned handle of the created attribution,
      *        handed back to the caller for later unregistration.

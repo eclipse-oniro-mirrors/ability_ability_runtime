@@ -145,8 +145,8 @@ public:
      * @param taskId, the attribution key of the task.
      * @param callerUid, the uid of the start caller (system stamped).
      * @param callerPid, the pid of the start caller (system stamped).
-     * @param targetPid, the pid of the target process.
      * @param targetUid, the uid of the target application; zero is valid, negative means missing.
+     * @param targetPid, the pid of the target process.
      * @param displayId, the target display id used to derive ABILITY or VIRTUAL_SCREEN_ABILITY.
      * @param attributionId, the server-assigned handle of the created attribution.
      * @return Returns ERR_OK on success, others on failure.

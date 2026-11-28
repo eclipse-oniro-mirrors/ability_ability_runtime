@@ -2675,8 +2675,8 @@ HWTEST_F(AmsMgrSchedulerSecondTest, AmsMgrSchedulerSecondTest_AttributeProcessFo
      * @tc.expected: step1. expect ret ERR_TASK_NOT_FOUND
      */
     EXPECT_EQ(amsMgrScheduler->AttributeProcessForAbility(TEST_SCHED_TASK_PREFIX + "004_none",
-        TEST_SCHED_CREATOR_UID, 1, TEST_SCHED_TARGET_PID,
-        TEST_SCHED_CREATOR_UID, 0, attributionId), ERR_TASK_NOT_FOUND);
+        TEST_SCHED_CREATOR_UID, 1, TEST_SCHED_CREATOR_UID,
+        TEST_SCHED_TARGET_PID, 0, attributionId), ERR_TASK_NOT_FOUND);
 
     /**
      * @tc.steps: step2. attribute with a caller uid that is not the task creator
@@ -2694,10 +2694,10 @@ HWTEST_F(AmsMgrSchedulerSecondTest, AmsMgrSchedulerSecondTest_AttributeProcessFo
         TEST_SCHED_CREATOR_UID, TEST_SCHED_TARGET_PID, 0, attributionId), INVALID_PARAMETERS_ERR);
     EXPECT_EQ(amsMgrScheduler->AttributeProcessForAbility(tooLongTaskId, TEST_SCHED_CREATOR_UID, 1,
         TEST_SCHED_CREATOR_UID, TEST_SCHED_TARGET_PID, 0, attributionId), INVALID_PARAMETERS_ERR);
-    EXPECT_EQ(amsMgrScheduler->AttributeProcessForAbility(taskId, TEST_SCHED_CREATOR_UID, 1, 0,
-        TEST_SCHED_CREATOR_UID, 0, attributionId), INVALID_PARAMETERS_ERR);
-    EXPECT_EQ(amsMgrScheduler->AttributeProcessForAbility(taskId, TEST_SCHED_CREATOR_UID, 1, -1,
-        TEST_SCHED_CREATOR_UID, 0, attributionId), INVALID_PARAMETERS_ERR);
+    EXPECT_EQ(amsMgrScheduler->AttributeProcessForAbility(taskId, TEST_SCHED_CREATOR_UID, 1,
+        TEST_SCHED_CREATOR_UID, 0, 0, attributionId), INVALID_PARAMETERS_ERR);
+    EXPECT_EQ(amsMgrScheduler->AttributeProcessForAbility(taskId, TEST_SCHED_CREATOR_UID, 1,
+        TEST_SCHED_CREATOR_UID, -1, 0, attributionId), INVALID_PARAMETERS_ERR);
     EXPECT_EQ(attributionId, 0);
 
     IPCSkeleton::SetCallingUid(TEST_SCHED_CREATOR_UID);

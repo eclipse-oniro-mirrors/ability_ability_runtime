@@ -275,7 +275,8 @@ HWTEST_F(ProcessScheduleTest, ProcessSchedule_QosGlobalSessionLifecycle_0100, Te
     // LOW maps to session priority 1, not 3.
     EXPECT_EQ(client.addCalls[1], std::make_pair(1, TEST_PID_B));
 
-    // Only TEST_TASK_HIGH's pid (PID_A) is re-judged; PID_B belongs to TEST_TASK_LOW.
+    // The task level change only re-judges the pids attributed to that task (PID_A);
+    // PID_B keeps its own merged LOW level and stays in the LOW session.
     sched.OnTaskLevelChanged(TEST_TASK_HIGH, TASK_PRIORITY_MEDIUM);
     ASSERT_EQ(client.removePids.size(), static_cast<size_t>(3));
     ASSERT_EQ(client.addCalls.size(), static_cast<size_t>(3));
