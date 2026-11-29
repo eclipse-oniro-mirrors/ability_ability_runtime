@@ -25,6 +25,14 @@
 namespace OHOS {
 namespace CliTool {
 
+// Shared visibility value domain (REQ 20260812019200), used by both tool-level and
+// subcommand-level declarations: only the exact string "public" opens an entity to
+// QUERY_PUBLIC_CLI_TOOL callers; the default and the absence of the key mean "private".
+// Declared once in this lowest common include (tool_info.h includes it and every
+// parsing/filtering/serialization unit sees the same literals through that chain).
+constexpr const char *TOOL_VISIBILITY_PUBLIC = "public";
+constexpr const char *TOOL_VISIBILITY_PRIVATE = "private";
+
 /**
  * @brief Subcommand information structure
  */
@@ -45,6 +53,12 @@ public:
     // tool-level declaration.
     // Declaration only: does not change the timeout behavior of execTool.
     bool isLongRunningHint = false;
+    // Internal visibility of the subcommand: only the exact string "public" opens it to
+    // third-party queries; an undeclared value stays "private" (no inheritance of the
+    // tool-level visibility), and a declared value outside "public"/"private" fails the
+    // parse. Not exposed to NAPI; serialized at the tail of the Parcel stream (after
+    // cancelable) for IPC compatibility (OH-ARCH-IPC-SAF).
+    std::string visibility = "private";
 
     SubCommandInfo() = default;
     ~SubCommandInfo() = default;

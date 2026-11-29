@@ -36,8 +36,6 @@ constexpr uint32_t MAX_SUPPORTED_DEVICES_COUNT = 32;
 // Exclusive upper bound for a single device type identifier: the length must be less
 // than 20 characters.
 constexpr size_t MAX_DEVICE_TYPE_LENGTH = 20;
-constexpr const char *TOOL_VISIBILITY_PUBLIC = "public";
-constexpr const char *TOOL_VISIBILITY_PRIVATE = "private";
 
 // A valid device type identifier is non-empty, shorter than MAX_DEVICE_TYPE_LENGTH
 // characters, and contains only letters, digits, underscores and hyphens.
@@ -99,26 +97,29 @@ void ParseSupportedDevices(const nlohmann::json &json, ToolInfo &tool)
     tool.supportedDevices = std::move(devices);
 }
 
-void ParseVisibility(const nlohmann::json &json, ToolInfo &tool)
+// visibility is optional; when absent it stays "private" (the member default). A declared
+// value must be exactly "public" or "private"; anything else fails the parse (strict
+// contract, aligned with the subcommand-level guard in sub_command_info.cpp —
+// REQ 20260812019200, 2026-11-29 alignment). Returns false on an invalid declaration.
+bool ParseVisibility(const nlohmann::json &json, ToolInfo &tool)
 {
-    tool.visibility = TOOL_VISIBILITY_PRIVATE;
     if (!json.contains("visibility")) {
-        return;
+        return true;
     }
     const nlohmann::json &visibilityJson = json["visibility"];
     if (!visibilityJson.is_string()) {
-        TAG_LOGW(AAFwkTag::CLI_TOOL,
-            "ParseFromJson: visibility of tool %{public}s is not a string, fallback to private",
-            tool.name.c_str());
-        return;
+        TAG_LOGE(AAFwkTag::CLI_TOOL,
+            "ParseFromJson failed: visibility of tool %{public}s is not a string", tool.name.c_str());
+        return false;
     }
     const std::string visibility = visibilityJson.get<std::string>();
     if (visibility != TOOL_VISIBILITY_PUBLIC && visibility != TOOL_VISIBILITY_PRIVATE) {
-        TAG_LOGW(AAFwkTag::CLI_TOOL,
-            "ParseFromJson: unknown visibility of tool %{public}s, fallback to private", tool.name.c_str());
-        return;
+        TAG_LOGE(AAFwkTag::CLI_TOOL,
+            "ParseFromJson failed: unknown visibility of tool %{public}s", tool.name.c_str());
+        return false;
     }
     tool.visibility = visibility;
+    return true;
 }
 
 }
@@ -178,6 +179,15 @@ ToolInfo *ToolInfo::Unmarshalling(Parcel &parcel)
         !parcel.ReadStringVector(&tool->supportedDevices) ||
         !parcel.ReadBool(tool->isLongRunningHint) ||
         !parcel.ReadBool(tool->cancelable)) {
+        delete tool;
+        return nullptr;
+    }
+    // The value-domain invariant is enforced at every ingestion boundary: ParseFromJson
+    // rejects invalid JSON declarations, and this guard rejects an invalid string carried
+    // in the parcel payload (a crafted or buggy peer could write anything there).
+    if (tool->visibility != TOOL_VISIBILITY_PUBLIC && tool->visibility != TOOL_VISIBILITY_PRIVATE) {
+        TAG_LOGE(AAFwkTag::CLI_TOOL, "Unmarshalling failed: unknown visibility of tool %{public}s",
+            tool->name.c_str());
         delete tool;
         return nullptr;
     }
@@ -444,10 +454,12 @@ bool ToolInfo::ParseFromJson(const nlohmann::json &json, ToolInfo &tool)
         tool.isLongRunningHint = json["isLongRunningHint"];
     }
 
-    // visibility is optional; parsing (exact value-domain validation with conservative
-    // fallback per R-7) is extracted into ParseVisibility to keep the nesting depth of
-    // this function within the code style limit.
-    ParseVisibility(json, tool);
+    // visibility is optional; parsing (exact value-domain validation with fail-loud
+    // semantics, 2026-11-29 alignment) is extracted into ParseVisibility to keep the
+    // nesting depth of this function within the code style limit.
+    if (!ParseVisibility(json, tool)) {
+        return false;  // invalid visibility declaration fails the whole tool parse
+    }
 
     // supportedDevices is optional; parsing (format / count-bound / exact-string dedup
     // validation with conservative fallback per R-3) is extracted into ParseSupportedDevices

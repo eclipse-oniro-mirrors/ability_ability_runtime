@@ -3416,7 +3416,8 @@ HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_Visibility_0300, TestSize.Level1)
 
 /**
  * @tc.name: ToolInfo_ParseFromJson_Visibility_0400
- * @tc.desc: TC-1.4 (VM-10/AC-3.3/R-7) ParseFromJson with invalid visibility string falls back to private
+ * @tc.desc: TC-1.4 (VM-10/AC-3.3/R-7) ParseFromJson with invalid visibility string fails the
+ *           parse (strict contract, aligned with the subcommand-level guard)
  * @tc.type: FUNC
  */
 HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_Visibility_0400, TestSize.Level1)
@@ -3435,17 +3436,15 @@ HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_Visibility_0400, TestSize.Level1)
     })"_json;
 
     ToolInfo tool;
-    bool result = ToolInfo::ParseFromJson(json, tool);
-
-    EXPECT_TRUE(result);
-    EXPECT_EQ(tool.visibility, "private");
+    EXPECT_FALSE(ToolInfo::ParseFromJson(json, tool));
 
     GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_Visibility_0400 end";
 }
 
 /**
  * @tc.name: ToolInfo_ParseFromJson_Visibility_0500
- * @tc.desc: TC-1.5 (VM-10/R-1) ParseFromJson with "Public" is case-sensitive and falls back to private
+ * @tc.desc: TC-1.5 (VM-10/R-1) ParseFromJson with "Public" is case-sensitive and fails the
+ *           parse (only the exact "public" opens a tool)
  * @tc.type: FUNC
  */
 HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_Visibility_0500, TestSize.Level1)
@@ -3464,17 +3463,14 @@ HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_Visibility_0500, TestSize.Level1)
     })"_json;
 
     ToolInfo tool;
-    bool result = ToolInfo::ParseFromJson(json, tool);
-
-    EXPECT_TRUE(result);
-    EXPECT_EQ(tool.visibility, "private");
+    EXPECT_FALSE(ToolInfo::ParseFromJson(json, tool));
 
     GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_Visibility_0500 end";
 }
 
 /**
  * @tc.name: ToolInfo_ParseFromJson_Visibility_0600
- * @tc.desc: TC-1.6 (VM-10/R-7) ParseFromJson with non-string visibility falls back to private
+ * @tc.desc: TC-1.6 (VM-10/R-7) ParseFromJson with non-string visibility fails the parse
  * @tc.type: FUNC
  */
 HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_Visibility_0600, TestSize.Level1)
@@ -3494,13 +3490,11 @@ HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_Visibility_0600, TestSize.Level1)
     auto numberJson = baseJson;
     numberJson["visibility"] = 123;
     ToolInfo tool;
-    EXPECT_TRUE(ToolInfo::ParseFromJson(numberJson, tool));
-    EXPECT_EQ(tool.visibility, "private");
+    EXPECT_FALSE(ToolInfo::ParseFromJson(numberJson, tool));
 
     auto boolJson = baseJson;
     boolJson["visibility"] = true;
-    EXPECT_TRUE(ToolInfo::ParseFromJson(boolJson, tool));
-    EXPECT_EQ(tool.visibility, "private");
+    EXPECT_FALSE(ToolInfo::ParseFromJson(boolJson, tool));
 
     GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_Visibility_0600 end";
 }
@@ -3989,6 +3983,371 @@ HWTEST_F(ToolInfoTest, ToolInfo_Visibility_RoundTripRawData_0100, TestSize.Level
     EXPECT_TRUE(legacyTools[0].supportedDevices.empty());
 
     GTEST_LOG_(INFO) << "ToolInfo_Visibility_RoundTripRawData_0100 end";
+}
+
+// ==================== SubCommandInfo Visibility Tests (REQ 20260812019200 v1.1) ====================
+
+/**
+ * @tc.name: ToolInfo_ParseFromJson_SubCmdVisibility_0100
+ * @tc.desc: TC-6.1 (VM-11/AC-3.4/INV-7) Subcommand visibility=public parses as declared
+ * @tc.type: FUNC
+ */
+HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_SubCmdVisibility_0100, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_SubCmdVisibility_0100 start";
+
+    nlohmann::json json = R"({
+        "name": "ohos-subcmd_visibility_tool",
+        "version": "1.0.0",
+        "description": "Tool with subcommand visibility declarations",
+        "executablePath": "/bin/subcmd_visibility_tool",
+        "requirePermissions": [],
+        "inputSchema": {},
+        "outputSchema": {},
+        "hasSubCommand": true,
+        "subcommands": {
+            "build": {
+                "description": "Public build subcommand",
+                "requirePermissions": [],
+                "inputSchema": {},
+                "outputSchema": {},
+                "visibility": "public"
+            }
+        }
+    })"_json;
+
+    ToolInfo tool;
+    ASSERT_TRUE(ToolInfo::ParseFromJson(json, tool));
+    ASSERT_EQ(tool.subcommands.size(), 1u);
+    EXPECT_EQ(tool.subcommands["build"].visibility, "public");
+
+    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_SubCmdVisibility_0100 end";
+}
+
+/**
+ * @tc.name: ToolInfo_ParseFromJson_SubCmdVisibility_0200
+ * @tc.desc: TC-6.2 (AC-3.4/R-9) Subcommand explicitly declared visibility=private (distinct from the
+ *           missing-key default path)
+ * @tc.type: FUNC
+ */
+HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_SubCmdVisibility_0200, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_SubCmdVisibility_0200 start";
+
+    nlohmann::json json = R"({
+        "name": "ohos-subcmd_private_tool",
+        "version": "1.0.0",
+        "description": "Tool with explicitly private subcommand",
+        "executablePath": "/bin/subcmd_private_tool",
+        "requirePermissions": [],
+        "inputSchema": {},
+        "outputSchema": {},
+        "hasSubCommand": true,
+        "subcommands": {
+            "build": {
+                "description": "Explicitly private subcommand",
+                "requirePermissions": [],
+                "inputSchema": {},
+                "outputSchema": {},
+                "visibility": "private"
+            }
+        }
+    })"_json;
+
+    ToolInfo tool;
+    ASSERT_TRUE(ToolInfo::ParseFromJson(json, tool));
+    ASSERT_EQ(tool.subcommands.size(), 1u);
+    EXPECT_EQ(tool.subcommands["build"].visibility, "private");
+
+    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_SubCmdVisibility_0200 end";
+}
+
+/**
+ * @tc.name: ToolInfo_ParseFromJson_SubCmdVisibility_0300
+ * @tc.desc: TC-6.3 (VM-11/AC-3.4/INV-7) Legacy subcommand entry without the visibility key parses
+ *           to the default "private" without failing (KVStore old value form, no inheritance)
+ * @tc.type: FUNC
+ */
+HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_SubCmdVisibility_0300, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_SubCmdVisibility_0300 start";
+
+    // Tool is public while its legacy subcommand entry carries no visibility key: the
+    // subcommand stays private regardless of the tool-level declaration (no inheritance).
+    nlohmann::json json = R"({
+        "name": "ohos-subcmd_legacy_tool",
+        "version": "1.0.0",
+        "description": "Public tool with a legacy subcommand entry",
+        "executablePath": "/bin/subcmd_legacy_tool",
+        "requirePermissions": [],
+        "inputSchema": {},
+        "outputSchema": {},
+        "visibility": "public",
+        "hasSubCommand": true,
+        "subcommands": {
+            "build": {
+                "description": "Legacy subcommand without visibility key",
+                "requirePermissions": [],
+                "inputSchema": {},
+                "outputSchema": {}
+            }
+        }
+    })"_json;
+
+    ToolInfo tool;
+    ASSERT_TRUE(ToolInfo::ParseFromJson(json, tool));
+    EXPECT_EQ(tool.visibility, "public");
+    ASSERT_EQ(tool.subcommands.size(), 1u);
+    EXPECT_EQ(tool.subcommands["build"].visibility, "private");
+
+    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_SubCmdVisibility_0300 end";
+}
+
+/**
+ * @tc.name: ToolInfo_ParseFromJson_SubCmdVisibility_0400
+ * @tc.desc: TC-6.4 (VM-11/AC-3.5) Invalid visibility string and non-string type fail the parse
+ *           (strict value-domain contract, aligned with isLongRunningHint)
+ * @tc.type: FUNC
+ */
+HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_SubCmdVisibility_0400, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_SubCmdVisibility_0400 start";
+
+    nlohmann::json invalidValueJson = R"({
+        "name": "ohos-subcmd_invalid_visibility_tool",
+        "version": "1.0.0",
+        "description": "Tool with an invalid subcommand visibility value",
+        "executablePath": "/bin/subcmd_invalid_visibility_tool",
+        "requirePermissions": [],
+        "inputSchema": {},
+        "outputSchema": {},
+        "hasSubCommand": true,
+        "subcommands": {
+            "build": {
+                "description": "Subcommand with an invalid visibility value",
+                "requirePermissions": [],
+                "inputSchema": {},
+                "outputSchema": {},
+                "visibility": "invalid"
+            }
+        }
+    })"_json;
+    ToolInfo invalidValueTool;
+    EXPECT_FALSE(ToolInfo::ParseFromJson(invalidValueJson, invalidValueTool));
+
+    nlohmann::json invalidTypeJson = R"({
+        "name": "ohos-subcmd_type_visibility_tool",
+        "version": "1.0.0",
+        "description": "Tool with a non-string subcommand visibility value",
+        "executablePath": "/bin/subcmd_type_visibility_tool",
+        "requirePermissions": [],
+        "inputSchema": {},
+        "outputSchema": {},
+        "hasSubCommand": true,
+        "subcommands": {
+            "build": {
+                "description": "Subcommand with a non-string visibility value",
+                "requirePermissions": [],
+                "inputSchema": {},
+                "outputSchema": {},
+                "visibility": 123
+            }
+        }
+    })"_json;
+    ToolInfo invalidTypeTool;
+    EXPECT_FALSE(ToolInfo::ParseFromJson(invalidTypeJson, invalidTypeTool));
+
+    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_SubCmdVisibility_0400 end";
+}
+
+/**
+ * @tc.name: ToolInfo_ParseFromJson_SubCmdVisibility_0500
+ * @tc.desc: TC-6.5 (AC-3.5) Visibility matching is case sensitive: "Public" fails the parse
+ *           (only the exact "public" opens a subcommand)
+ * @tc.type: FUNC
+ */
+HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_SubCmdVisibility_0500, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_SubCmdVisibility_0500 start";
+
+    nlohmann::json json = R"({
+        "name": "ohos-subcmd_case_visibility_tool",
+        "version": "1.0.0",
+        "description": "Tool with a case-different subcommand visibility value",
+        "executablePath": "/bin/subcmd_case_visibility_tool",
+        "requirePermissions": [],
+        "inputSchema": {},
+        "outputSchema": {},
+        "hasSubCommand": true,
+        "subcommands": {
+            "build": {
+                "description": "Subcommand with case-different visibility value",
+                "requirePermissions": [],
+                "inputSchema": {},
+                "outputSchema": {},
+                "visibility": "Public"
+            }
+        }
+    })"_json;
+
+    ToolInfo tool;
+    EXPECT_FALSE(ToolInfo::ParseFromJson(json, tool));
+
+    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_SubCmdVisibility_0500 end";
+}
+
+/**
+ * @tc.name: ToolInfo_ParseToJson_SubCmdVisibility_0100
+ * @tc.desc: TC-6.6 (VM-11/AC-3.4) ParseToJson emits the subcommand visibility key with the declared
+ *           value and with the "private" default
+ * @tc.type: FUNC
+ */
+HWTEST_F(ToolInfoTest, ToolInfo_ParseToJson_SubCmdVisibility_0100, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "ToolInfo_ParseToJson_SubCmdVisibility_0100 start";
+
+    ToolInfo tool;
+    tool.name = "ohos-subcmd_json_output";
+    tool.version = "1.0.0";
+    tool.description = "Tool with subcommand visibility for JSON output";
+    tool.executablePath = "/bin/subcmd_json_output";
+    tool.inputSchema = "{}";
+    tool.outputSchema = "{}";
+    tool.hasSubCommand = true;
+    SubCommandInfo publicSub;
+    publicSub.description = "public subcommand";
+    publicSub.inputSchema = "{}";
+    publicSub.outputSchema = "{}";
+    publicSub.visibility = "public";
+    tool.subcommands["build"] = publicSub;
+
+    nlohmann::json json = tool.ParseToJson();
+    ASSERT_TRUE(json.contains("subcommands"));
+    ASSERT_TRUE(json["subcommands"].contains("build"));
+    EXPECT_TRUE(json["subcommands"]["build"].contains("visibility"));
+    EXPECT_EQ(json["subcommands"]["build"]["visibility"], "public");
+
+    // Default values are emitted as well: KVStore value stays self-describing after reload
+    SubCommandInfo defaultSub;
+    defaultSub.description = "default subcommand";
+    defaultSub.inputSchema = "{}";
+    defaultSub.outputSchema = "{}";
+    tool.subcommands.clear();
+    tool.subcommands["run"] = defaultSub;
+    nlohmann::json defaultJson = tool.ParseToJson();
+    EXPECT_EQ(defaultJson["subcommands"]["run"]["visibility"], "private");
+
+    GTEST_LOG_(INFO) << "ToolInfo_ParseToJson_SubCmdVisibility_0100 end";
+}
+
+/**
+ * @tc.name: ToolInfo_SubCmdVisibility_RoundTripJson_0100
+ * @tc.desc: TC-6.7 (VM-11/INV-7) JSON round trip (ParseToJson -> ParseFromJson) preserves the
+ *           subcommand visibility value
+ * @tc.type: FUNC
+ */
+HWTEST_F(ToolInfoTest, ToolInfo_SubCmdVisibility_RoundTripJson_0100, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "ToolInfo_SubCmdVisibility_RoundTripJson_0100 start";
+
+    nlohmann::json originalJson = R"({
+        "name": "ohos-subcmd_json_roundtrip",
+        "version": "1.0.0",
+        "description": "Subcommand visibility JSON round trip tool",
+        "executablePath": "/bin/subcmd_json_roundtrip",
+        "requirePermissions": [],
+        "inputSchema": {},
+        "outputSchema": {},
+        "hasSubCommand": true,
+        "subcommands": {
+            "build": {
+                "description": "Public subcommand",
+                "requirePermissions": [],
+                "inputSchema": {},
+                "outputSchema": {},
+                "visibility": "public"
+            }
+        }
+    })"_json;
+
+    ToolInfo tool;
+    ASSERT_TRUE(ToolInfo::ParseFromJson(originalJson, tool));
+    nlohmann::json dumpedJson = tool.ParseToJson();
+    EXPECT_EQ(dumpedJson["subcommands"]["build"]["visibility"], "public");
+
+    ToolInfo reparsed;
+    ASSERT_TRUE(ToolInfo::ParseFromJson(dumpedJson, reparsed));
+    EXPECT_EQ(reparsed.subcommands["build"].visibility, "public");
+
+    GTEST_LOG_(INFO) << "ToolInfo_SubCmdVisibility_RoundTripJson_0100 end";
+}
+
+/**
+ * @tc.name: ToolInfo_SubCmdVisibility_RoundTripParcel_0100
+ * @tc.desc: TC-6.8 (VM-11/OH-ARCH-IPC-SAF) Parcel round trip via the ToolInfo subcommandsJson
+ *           channel preserves the subcommand visibility value (direct SubCommandInfo parcel
+ *           tail coverage lives in sub_command_info_test)
+ * @tc.type: FUNC
+ */
+HWTEST_F(ToolInfoTest, ToolInfo_SubCmdVisibility_RoundTripParcel_0100, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "ToolInfo_SubCmdVisibility_RoundTripParcel_0100 start";
+
+    ToolInfo tool;
+    tool.name = "ohos-subcmd_parcel_tool";
+    tool.version = "1.0.0";
+    tool.description = "Subcommand visibility parcel round trip tool";
+    tool.executablePath = "/bin/subcmd_parcel_tool";
+    tool.inputSchema = "{}";
+    tool.outputSchema = "{}";
+    tool.hasSubCommand = true;
+    SubCommandInfo sub;
+    sub.description = "public subcommand";
+    sub.inputSchema = "{}";
+    sub.outputSchema = "{}";
+    sub.cancelable = true;
+    sub.visibility = "public";
+    tool.subcommands["build"] = sub;
+
+    Parcel parcel;
+    ASSERT_TRUE(tool.Marshalling(parcel));
+    parcel.RewindRead(0);
+    ToolInfo *result = ToolInfo::Unmarshalling(parcel);
+    ASSERT_NE(result, nullptr);
+    ASSERT_EQ(result->subcommands.size(), 1u);
+    EXPECT_EQ(result->subcommands["build"].visibility, "public");
+    EXPECT_TRUE(result->subcommands["build"].cancelable); // both fields ride the JSON-embedded channel
+    delete result;
+
+    GTEST_LOG_(INFO) << "ToolInfo_SubCmdVisibility_RoundTripParcel_0100 end";
+}
+
+/**
+ * @tc.name: ToolInfo_Unmarshalling_InvalidVisibility_0100
+ * @tc.desc: TC-1.19 (VM-10/AC-3.3/R-7) Unmarshalling rejects an out-of-domain visibility string
+ *           carried in the parcel (the value-domain invariant holds at every ingestion
+ *           boundary, mirroring the strict ParseFromJson contract)
+ * @tc.type: FUNC
+ */
+HWTEST_F(ToolInfoTest, ToolInfo_Unmarshalling_InvalidVisibility_0100, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "ToolInfo_Unmarshalling_InvalidVisibility_0100 start";
+
+    ToolInfo tool;
+    tool.name = "ohos-invalid_parcel_visibility";
+    tool.version = "1.0.0";
+    tool.description = "Tool whose parcel payload carries an invalid visibility";
+    tool.executablePath = "/bin/invalid_parcel_visibility";
+    tool.inputSchema = "{}";
+    tool.outputSchema = "{}";
+    tool.visibility = "garbage"; // crafted/buggy peer value: Marshalling writes it as-is
+
+    Parcel parcel;
+    ASSERT_TRUE(tool.Marshalling(parcel));
+    parcel.RewindRead(0);
+    EXPECT_EQ(ToolInfo::Unmarshalling(parcel), nullptr);
+
+    GTEST_LOG_(INFO) << "ToolInfo_Unmarshalling_InvalidVisibility_0100 end";
 }
 
 // ==================== ParseToJson Schema String Tests ====================

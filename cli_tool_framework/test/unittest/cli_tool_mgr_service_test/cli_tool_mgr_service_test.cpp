@@ -8726,6 +8726,39 @@ std::vector<ToolInfo> MakeMixedTools()
         MakeVisibilityTool(OTHER_PUBLIC_TOOL_NAME, "public"),
     };
 }
+
+// Subcommand-visibility fixtures (REQ 20260812019200 v1.1): tools carrying subcommands with
+// mixed/all-private visibility declarations.
+SubCommandInfo MakeSubCommand(const std::string &name, const std::string &visibility)
+{
+    SubCommandInfo sub;
+    sub.description = "subcommand " + name;
+    sub.inputSchema = "{}";
+    sub.outputSchema = "{}";
+    sub.visibility = visibility;
+    return sub;
+}
+
+// Public-facing tool with mixed subcommand visibility: build=public, run=private, test=public.
+ToolInfo MakeMixedSubCommandTool(const std::string &name, const std::string &toolVisibility)
+{
+    ToolInfo tool = MakeVisibilityTool(name, toolVisibility);
+    tool.hasSubCommand = true;
+    tool.subcommands["build"] = MakeSubCommand("build", "public");
+    tool.subcommands["run"] = MakeSubCommand("run", "private");
+    tool.subcommands["test"] = MakeSubCommand("test", "public");
+    return tool;
+}
+
+// Tool whose subcommands are all private.
+ToolInfo MakeAllPrivateSubCommandTool(const std::string &name, const std::string &toolVisibility)
+{
+    ToolInfo tool = MakeVisibilityTool(name, toolVisibility);
+    tool.hasSubCommand = true;
+    tool.subcommands["build"] = MakeSubCommand("build", "private");
+    tool.subcommands["run"] = MakeSubCommand("run", "private");
+    return tool;
+}
 } // namespace
 
 /**
@@ -9049,6 +9082,248 @@ HWTEST_F(CliToolManagerServiceTest, QueryMethods_DataManagerErrorPropagates_0100
     }
 
     TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_QueryMethods_DataManagerErrorPropagates_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_GetAllToolInfos_PublicPermFiltersSubCommands_0100
+ * @tc.desc: TC-7.1 (VM-12/AC-1.6/INV-8) Only QUERY_PUBLIC_CLI_TOOL granted: visible public tools
+ *           return only public subcommands
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetAllToolInfos_PublicPermFiltersSubCommands_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetAllToolInfos_PublicPermFiltersSubCommands_0100 start");
+
+    QueryPermScope permScope(false, true);
+    CliToolDataManagerMock::allTools = {MakeMixedSubCommandTool(PUBLIC_TOOL_NAME, "public")};
+
+    ToolsRawData rawData;
+    EXPECT_EQ(service_->GetAllToolInfos(rawData), ERR_OK);
+    std::vector<ToolInfo> tools;
+    ASSERT_EQ(ToolsRawData::ToToolInfoVec(rawData, tools), ERR_OK);
+    ASSERT_EQ(tools.size(), 1u);
+    EXPECT_EQ(tools[0].name, PUBLIC_TOOL_NAME);
+    // Only the public subcommands (build/test) survive; the private one (run) is dropped.
+    ASSERT_EQ(tools[0].subcommands.size(), 2u);
+    EXPECT_TRUE(tools[0].subcommands.count("build") > 0);
+    EXPECT_TRUE(tools[0].subcommands.count("test") > 0);
+    EXPECT_TRUE(tools[0].subcommands.count("run") == 0);
+    EXPECT_TRUE(tools[0].hasSubCommand);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetAllToolInfos_PublicPermFiltersSubCommands_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_GetAllToolInfos_FullPermKeepsAllSubCommands_0100
+ * @tc.desc: TC-7.2 (VM-13/AC-2.3/INV-9) QUERY_CLI_TOOL granted: subcommands stay unfiltered and
+ *           hasSubCommand keeps its declared value (same as before the change)
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetAllToolInfos_FullPermKeepsAllSubCommands_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetAllToolInfos_FullPermKeepsAllSubCommands_0100 start");
+
+    QueryPermScope permScope(true, false);
+    CliToolDataManagerMock::allTools = {MakeMixedSubCommandTool(PUBLIC_TOOL_NAME, "public")};
+
+    ToolsRawData rawData;
+    EXPECT_EQ(service_->GetAllToolInfos(rawData), ERR_OK);
+    std::vector<ToolInfo> tools;
+    ASSERT_EQ(ToolsRawData::ToToolInfoVec(rawData, tools), ERR_OK);
+    ASSERT_EQ(tools.size(), 1u);
+    ASSERT_EQ(tools[0].subcommands.size(), 3u); // unfiltered: public + private subcommands
+    EXPECT_TRUE(tools[0].subcommands.count("run") > 0);
+    EXPECT_TRUE(tools[0].hasSubCommand);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetAllToolInfos_FullPermKeepsAllSubCommands_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_GetToolInfoByName_PublicPermFiltersSubCommands_0100
+ * @tc.desc: TC-7.3 (VM-12/AC-1.6/INV-8) Only QUERY_PUBLIC_CLI_TOOL granted querying a public tool:
+ *           the returned copy keeps only public subcommands
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetToolInfoByName_PublicPermFiltersSubCommands_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetToolInfoByName_PublicPermFiltersSubCommands_0100 start");
+
+    QueryPermScope permScope(false, true);
+    CliToolDataManagerMock::getToolByNameResult = ERR_OK;
+    CliToolDataManagerMock::toolVisibility = "public";
+    CliToolDataManagerMock::toolHasSubCommand = true;
+    CliToolDataManagerMock::subCommandVisibility = "public"; // "build" is public
+    CliToolDataManagerMock::extraSubCommandVisibilities = {
+        {"run", "private"},
+        {"test", "public"},
+    };
+
+    ToolInfo tool;
+    EXPECT_EQ(service_->GetToolInfoByName(PUBLIC_TOOL_NAME, tool), ERR_OK);
+    ASSERT_EQ(tool.subcommands.size(), 2u);
+    EXPECT_TRUE(tool.subcommands.count("build") > 0);
+    EXPECT_TRUE(tool.subcommands.count("test") > 0);
+    EXPECT_TRUE(tool.subcommands.count("run") == 0);
+    EXPECT_TRUE(tool.hasSubCommand);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetToolInfoByName_PublicPermFiltersSubCommands_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_GetToolInfoByName_PublicPermAllPrivateSubCommands_0100
+ * @tc.desc: TC-7.4 (VM-15/AC-1.6/INV-8) Only QUERY_PUBLIC_CLI_TOOL granted querying a public tool
+ *           whose subcommands are all private: hasSubCommand is recomputed to false, making the
+ *           tool indistinguishable from one without subcommands
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetToolInfoByName_PublicPermAllPrivateSubCommands_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetToolInfoByName_PublicPermAllPrivateSubCommands_0100 start");
+
+    QueryPermScope permScope(false, true);
+    CliToolDataManagerMock::getToolByNameResult = ERR_OK;
+    CliToolDataManagerMock::toolVisibility = "public";
+    CliToolDataManagerMock::toolHasSubCommand = true;
+    CliToolDataManagerMock::subCommandVisibility = "private"; // the single subcommand is private
+
+    ToolInfo tool;
+    EXPECT_EQ(service_->GetToolInfoByName(PUBLIC_TOOL_NAME, tool), ERR_OK);
+    EXPECT_FALSE(tool.hasSubCommand); // recomputed: filtered map is empty
+    EXPECT_TRUE(tool.subcommands.empty());
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetToolInfoByName_PublicPermAllPrivateSubCommands_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_GetToolInfoByName_FullPermAllPrivateSubCommands_0100
+ * @tc.desc: TC-7.5 (VM-13/AC-2.3/INV-9) QUERY_CLI_TOOL granted querying the same all-private
+ *           subcommand tool: hasSubCommand keeps its declared value and subcommands stay complete
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetToolInfoByName_FullPermAllPrivateSubCommands_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetToolInfoByName_FullPermAllPrivateSubCommands_0100 start");
+
+    QueryPermScope permScope(true, false);
+    CliToolDataManagerMock::getToolByNameResult = ERR_OK;
+    CliToolDataManagerMock::toolVisibility = "public";
+    CliToolDataManagerMock::toolHasSubCommand = true;
+    CliToolDataManagerMock::subCommandVisibility = "private";
+
+    ToolInfo tool;
+    EXPECT_EQ(service_->GetToolInfoByName(PUBLIC_TOOL_NAME, tool), ERR_OK);
+    EXPECT_TRUE(tool.hasSubCommand); // declared value preserved for the full-permission path
+    ASSERT_EQ(tool.subcommands.size(), 1u);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetToolInfoByName_FullPermAllPrivateSubCommands_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_GetAllToolInfos_PublicPermPrivateToolWithPublicSubCmd_0100
+ * @tc.desc: TC-7.6 (VM-12/R-10) Only QUERY_PUBLIC_CLI_TOOL granted: a private tool carrying public
+ *           subcommands stays entirely invisible (tool-level filter runs first, so the subcommand
+ *           visibility is never observable for a hidden tool)
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetAllToolInfos_PublicPermPrivateToolWithPublicSubCmd_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetAllToolInfos_PublicPermPrivateToolWithPublicSubCmd_0100 start");
+
+    QueryPermScope permScope(false, true);
+    // Private tool whose subcommands are declared public: invisible as a whole.
+    CliToolDataManagerMock::allTools = {MakeMixedSubCommandTool(PRIVATE_TOOL_NAME, "private")};
+
+    ToolsRawData rawData;
+    EXPECT_EQ(service_->GetAllToolInfos(rawData), ERR_OK);
+    std::vector<ToolInfo> tools;
+    ASSERT_EQ(ToolsRawData::ToToolInfoVec(rawData, tools), ERR_OK);
+    EXPECT_TRUE(tools.empty());
+
+    // By name the tool also reports "not exist", regardless of its subcommand declarations.
+    CliToolDataManagerMock::getToolByNameResult = ERR_OK;
+    CliToolDataManagerMock::toolVisibility = "private";
+    ToolInfo tool;
+    EXPECT_EQ(service_->GetToolInfoByName(PRIVATE_TOOL_NAME, tool), ERR_TOOL_NOT_EXIST);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetAllToolInfos_PublicPermPrivateToolWithPublicSubCmd_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_GetAllToolInfos_PublicPermAllPrivateSubCommands_0100
+ * @tc.desc: TC-7.7 (VM-12/AC-1.6/R-10) Only QUERY_PUBLIC_CLI_TOOL granted: a public tool whose
+ *           subcommands are all private stays visible, and hasSubCommand is recomputed to false
+ *           through the raw-data round trip (indistinguishable from a tool without subcommands)
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetAllToolInfos_PublicPermAllPrivateSubCommands_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetAllToolInfos_PublicPermAllPrivateSubCommands_0100 start");
+
+    QueryPermScope permScope(false, true);
+    CliToolDataManagerMock::allTools = {MakeAllPrivateSubCommandTool(PUBLIC_TOOL_NAME, "public")};
+
+    ToolsRawData rawData;
+    EXPECT_EQ(service_->GetAllToolInfos(rawData), ERR_OK);
+    std::vector<ToolInfo> tools;
+    ASSERT_EQ(ToolsRawData::ToToolInfoVec(rawData, tools), ERR_OK);
+    ASSERT_EQ(tools.size(), 1u);
+    EXPECT_EQ(tools[0].name, PUBLIC_TOOL_NAME); // tool-level visibility keeps the tool visible
+    EXPECT_TRUE(tools[0].subcommands.empty()); // all subcommands filtered out
+    EXPECT_FALSE(tools[0].hasSubCommand); // recomputed over the raw-data round trip
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetAllToolInfos_PublicPermAllPrivateSubCommands_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_PublicPermContradictorySubCmdState_0100
+ * @tc.desc: TC-7.8 (VM-12/AC-1.6/INV-8) Only QUERY_PUBLIC_CLI_TOOL granted, contradictory source
+ *           state (hasSubCommand=false with a non-empty subcommands map, producible only by a
+ *           buggy data source): the post-filter recompute only narrows the declared flag —
+ *           it never flips it to true. By name the flag stays false while public subcommands
+ *           still survive the filter; through the raw-data channel the serialization read side
+ *           normalizes the state (subcommands are only parsed when hasSubCommand is true).
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, PublicPermContradictorySubCmdState_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_PublicPermContradictorySubCmdState_0100 start");
+
+    QueryPermScope permScope(false, true);
+
+    // Part 1: GetToolInfoByName — the out-param is a direct struct copy, so the recompute
+    // behavior is observable without any serialization normalization.
+    CliToolDataManagerMock::getToolByNameResult = ERR_OK;
+    CliToolDataManagerMock::toolVisibility = "public";
+    CliToolDataManagerMock::toolHasSubCommand = false; // contradictory: the map below is still filled
+    CliToolDataManagerMock::subCommandIgnoreFlag = true; // mock-only: emit the buggy-source state
+    CliToolDataManagerMock::subCommandVisibility = "public"; // "build" survives the filter itself
+
+    ToolInfo tool;
+    EXPECT_EQ(service_->GetToolInfoByName(PUBLIC_TOOL_NAME, tool), ERR_OK);
+    // The filter still drops non-public entries (none here), but the recompute must NOT flip
+    // the declared false flag to true: the pre-gating code did flip it, surfacing subcommands
+    // of a tool whose declaration says it has none.
+    EXPECT_FALSE(tool.hasSubCommand);
+    ASSERT_EQ(tool.subcommands.size(), 1u); // the public subcommand itself survives
+    EXPECT_TRUE(tool.subcommands.count("build") > 0);
+
+    // Part 2: GetAllToolInfos — the same contradictory state travels the raw-data channel,
+    // where the read side only parses subcommands for hasSubCommand=true.
+    ToolInfo contradictory = MakeVisibilityTool(PUBLIC_TOOL_NAME, "public");
+    contradictory.subcommands["build"] = MakeSubCommand("build", "public");
+    contradictory.subcommands["run"] = MakeSubCommand("run", "private");
+    // hasSubCommand stays false: the contradictory buggy-source state.
+    CliToolDataManagerMock::allTools = {contradictory};
+
+    ToolsRawData rawData;
+    EXPECT_EQ(service_->GetAllToolInfos(rawData), ERR_OK);
+    std::vector<ToolInfo> tools;
+    ASSERT_EQ(ToolsRawData::ToToolInfoVec(rawData, tools), ERR_OK);
+    ASSERT_EQ(tools.size(), 1u);
+    EXPECT_FALSE(tools[0].hasSubCommand); // narrowed (kept false), never flipped to true
+    EXPECT_TRUE(tools[0].subcommands.empty()); // serialization channel normalizes the map
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_PublicPermContradictorySubCmdState_0100 end");
 }
 
 // ==================== Hook Edge Case Tests ====================

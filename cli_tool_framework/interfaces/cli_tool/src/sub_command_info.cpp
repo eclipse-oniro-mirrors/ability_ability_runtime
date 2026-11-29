@@ -56,8 +56,44 @@ bool SubCommandInfo::Marshalling(Parcel &parcel) const
         TAG_LOGE(AAFwkTag::CLI_TOOL, "Failed to write cancelable");
         return false;
     }
+    // Tail-appended field (after cancelable) for IPC compatibility (OH-ARCH-IPC-SAF).
+    if (!parcel.WriteString(visibility)) {
+        TAG_LOGE(AAFwkTag::CLI_TOOL, "Failed to write visibility");
+        return false;
+    }
     return true;
 }
+
+namespace {
+// Reads the fields appended at the tail of the SubCommandInfo parcel stream
+// (isLongRunningHint, cancelable, visibility, in Marshalling order) and validates the
+// visibility value domain: the invariant is enforced at every ingestion boundary, so
+// a crafted or buggy peer value is rejected here just like ParseFromJson rejects
+// invalid JSON declarations. Extracted from Unmarshalling to keep that function
+// within the code style function-length limit; behavior and logs are unchanged.
+bool ReadTailFields(Parcel &parcel, SubCommandInfo *subCmd)
+{
+    // Symmetric with Marshalling: the new field is read at the tail of the stream.
+    if (!parcel.ReadBool(subCmd->isLongRunningHint)) {
+        TAG_LOGE(AAFwkTag::CLI_TOOL, "Failed to read isLongRunningHint");
+        return false;
+    }
+    if (!parcel.ReadBool(subCmd->cancelable)) {
+        TAG_LOGE(AAFwkTag::CLI_TOOL, "Failed to read cancelable");
+        return false;
+    }
+    // Symmetric with Marshalling: the tail field is read after cancelable.
+    if (!parcel.ReadString(subCmd->visibility)) {
+        TAG_LOGE(AAFwkTag::CLI_TOOL, "Failed to read visibility");
+        return false;
+    }
+    if (subCmd->visibility != TOOL_VISIBILITY_PUBLIC && subCmd->visibility != TOOL_VISIBILITY_PRIVATE) {
+        TAG_LOGE(AAFwkTag::CLI_TOOL, "Unmarshalling failed: unknown visibility of subcommand");
+        return false;
+    }
+    return true;
+}
+} // namespace
 
 SubCommandInfo *SubCommandInfo::Unmarshalling(Parcel &parcel)
 {
@@ -97,14 +133,8 @@ SubCommandInfo *SubCommandInfo::Unmarshalling(Parcel &parcel)
         delete subCmd;
         return nullptr;
     }
-    // Symmetric with Marshalling: the new field is read at the tail of the stream.
-    if (!parcel.ReadBool(subCmd->isLongRunningHint)) {
-        TAG_LOGE(AAFwkTag::CLI_TOOL, "Failed to read isLongRunningHint");
-        delete subCmd;
-        return nullptr;
-    }
-    if (!parcel.ReadBool(subCmd->cancelable)) {
-        TAG_LOGE(AAFwkTag::CLI_TOOL, "Failed to read cancelable");
+    // The tail fields (and the visibility value-domain guard) live in ReadTailFields.
+    if (!ReadTailFields(parcel, subCmd)) {
         delete subCmd;
         return nullptr;
     }
@@ -203,6 +233,23 @@ bool SubCommandInfo::ParseFromJson(const nlohmann::json &json, SubCommandInfo &s
         subCmd.isLongRunningHint = json["isLongRunningHint"];
     }
 
+    // visibility is optional; when absent it stays "private" (no inheritance of the
+    // tool-level value). A declared value must be exactly "public" or "private"; anything
+    // else fails the parse (strict contract, aligned with the isLongRunningHint guard above).
+    if (json.contains("visibility")) {
+        const nlohmann::json &visibilityJson = json["visibility"];
+        if (!visibilityJson.is_string()) {
+            TAG_LOGE(AAFwkTag::CLI_TOOL, "ParseFromJson failed: visibility of subcommand is not a string");
+            return false;
+        }
+        const std::string visibility = visibilityJson.get<std::string>();
+        if (visibility != TOOL_VISIBILITY_PUBLIC && visibility != TOOL_VISIBILITY_PRIVATE) {
+            TAG_LOGE(AAFwkTag::CLI_TOOL, "ParseFromJson failed: unknown visibility of subcommand");
+            return false;
+        }
+        subCmd.visibility = visibility;
+    }
+
     return true;
 }
 
@@ -241,6 +288,9 @@ nlohmann::json SubCommandInfo::ParseToJson() const
     // data without this key parses back with the false default, no migration needed.
     json["cancelable"] = cancelable;
     json["isLongRunningHint"] = isLongRunningHint;
+    // The key is written unconditionally so a KVStore value stays self-describing: legacy
+    // data without this key parses back with the "private" default, no migration needed.
+    json["visibility"] = visibility;
 
     return json;
 }
