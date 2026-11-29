@@ -44,7 +44,7 @@ public:
     // when absent it stays false (short-running by default) and does not inherit the
     // tool-level declaration.
     // Declaration only: does not change the timeout behavior of execTool.
-    bool isLongRunning = false;
+    bool isLongRunningHint = false;
 
     SubCommandInfo() = default;
     ~SubCommandInfo() = default;

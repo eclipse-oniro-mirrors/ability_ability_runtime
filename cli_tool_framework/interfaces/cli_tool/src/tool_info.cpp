@@ -150,7 +150,7 @@ bool ToolInfo::Marshalling(Parcel &parcel) const
            parcel.WriteBool(isLockScreenExecutionAllowed) &&
            parcel.WriteString(visibility) &&
            parcel.WriteStringVector(supportedDevices) &&
-           parcel.WriteBool(isLongRunning) &&
+           parcel.WriteBool(isLongRunningHint) &&
            parcel.WriteBool(cancelable);
 }
 
@@ -176,7 +176,7 @@ ToolInfo *ToolInfo::Unmarshalling(Parcel &parcel)
         !parcel.ReadBool(tool->isLockScreenExecutionAllowed) ||
         !parcel.ReadString(tool->visibility) ||
         !parcel.ReadStringVector(&tool->supportedDevices) ||
-        !parcel.ReadBool(tool->isLongRunning) ||
+        !parcel.ReadBool(tool->isLongRunningHint) ||
         !parcel.ReadBool(tool->cancelable)) {
         delete tool;
         return nullptr;
@@ -435,13 +435,13 @@ bool ToolInfo::ParseFromJson(const nlohmann::json &json, ToolInfo &tool)
     // cancelable declarations are independent: an undeclared subcommand stays false and
     // never falls back to the tool level (removed after review: no two-level inheritance).
 
-    // isLongRunning is optional; when absent it stays false (short-running by default)
-    if (json.contains("isLongRunning")) {
-        if (!json["isLongRunning"].is_boolean()) {
-            TAG_LOGE(AAFwkTag::CLI_TOOL, "ParseFromJson failed: isLongRunning is not a boolean");
+    // isLongRunningHint is optional; when absent it stays false (short-running by default)
+    if (json.contains("isLongRunningHint")) {
+        if (!json["isLongRunningHint"].is_boolean()) {
+            TAG_LOGE(AAFwkTag::CLI_TOOL, "ParseFromJson failed: isLongRunningHint is not a boolean");
             return false;
         }
-        tool.isLongRunning = json["isLongRunning"];
+        tool.isLongRunningHint = json["isLongRunningHint"];
     }
 
     // visibility is optional; parsing (exact value-domain validation with conservative
@@ -505,7 +505,7 @@ nlohmann::json ToolInfo::ParseToJson() const
     j["cancelable"] = cancelable;
     j["visibility"] = visibility;
     j["supportedDevices"] = supportedDevices;
-    j["isLongRunning"] = isLongRunning;
+    j["isLongRunningHint"] = isLongRunningHint;
 
     return j;
 }

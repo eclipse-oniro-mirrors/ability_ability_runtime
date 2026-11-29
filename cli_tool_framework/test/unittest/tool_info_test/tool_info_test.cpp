@@ -4795,16 +4795,16 @@ HWTEST_F(ToolInfoTest, ToolInfo_Cancelable_RoundTripRawData_0100, TestSize.Level
     GTEST_LOG_(INFO) << "ToolInfo_Cancelable_RoundTripRawData_0100 end";
 }
 
-// ==================== ToolInfo isLongRunning Tests ====================
+// ==================== ToolInfo isLongRunningHint Tests ====================
 
 /**
- * @tc.name: ToolInfo_ParseFromJson_IsLongRunning_0100
- * @tc.desc: TC (AC-1.1/VM-1) Tool-level isLongRunning declaration is parsed and exposed
+ * @tc.name: ToolInfo_ParseFromJson_IsLongRunningHint_0100
+ * @tc.desc: TC (AC-1.1/VM-1) Tool-level isLongRunningHint declaration is parsed and exposed
  * @tc.type: FUNC
  */
-HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_IsLongRunning_0100, TestSize.Level1)
+HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_IsLongRunningHint_0100, TestSize.Level1)
 {
-    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_IsLongRunning_0100 start";
+    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_IsLongRunningHint_0100 start";
 
     nlohmann::json json = R"({
         "name": "ohos-long_tool",
@@ -4814,31 +4814,31 @@ HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_IsLongRunning_0100, TestSize.Level
         "requirePermissions": [],
         "inputSchema": {},
         "outputSchema": {},
-        "isLongRunning": true
+        "isLongRunningHint": true
     })"_json;
 
     ToolInfo tool;
     bool result = ToolInfo::ParseFromJson(json, tool);
 
     EXPECT_TRUE(result);
-    EXPECT_TRUE(tool.isLongRunning);
+    EXPECT_TRUE(tool.isLongRunningHint);
 
-    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_IsLongRunning_0100 end";
+    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_IsLongRunningHint_0100 end";
 }
 
 /**
- * @tc.name: ToolInfo_ParseFromJson_IsLongRunning_0200
- * @tc.desc: TC (AC-1.2/VM-3/INV-1) Legacy config without isLongRunning loads as short-running
+ * @tc.name: ToolInfo_ParseFromJson_IsLongRunningHint_0200
+ * @tc.desc: TC (AC-1.2/VM-3/INV-1) Legacy config without isLongRunningHint loads as short-running
  * @tc.type: FUNC
  */
-HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_IsLongRunning_0200, TestSize.Level1)
+HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_IsLongRunningHint_0200, TestSize.Level1)
 {
-    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_IsLongRunning_0200 start";
+    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_IsLongRunningHint_0200 start";
 
     nlohmann::json json = R"({
         "name": "ohos-legacy_tool",
         "version": "1.0.0",
-        "description": "Legacy tool without isLongRunning",
+        "description": "Legacy tool without isLongRunningHint",
         "executablePath": "/bin/legacy_tool",
         "requirePermissions": [],
         "inputSchema": {},
@@ -4849,24 +4849,24 @@ HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_IsLongRunning_0200, TestSize.Level
     bool result = ToolInfo::ParseFromJson(json, tool);
 
     EXPECT_TRUE(result);
-    EXPECT_FALSE(tool.isLongRunning);
+    EXPECT_FALSE(tool.isLongRunningHint);
 
-    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_IsLongRunning_0200 end";
+    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_IsLongRunningHint_0200 end";
 }
 
 /**
- * @tc.name: ToolInfo_ParseFromJson_IsLongRunning_0300
- * @tc.desc: TC (R-1) Non-boolean isLongRunning is rejected by ParseFromJson
+ * @tc.name: ToolInfo_ParseFromJson_IsLongRunningHint_0300
+ * @tc.desc: TC (R-1) Non-boolean isLongRunningHint is rejected by ParseFromJson
  * @tc.type: FUNC
  */
-HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_IsLongRunning_0300, TestSize.Level1)
+HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_IsLongRunningHint_0300, TestSize.Level1)
 {
-    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_IsLongRunning_0300 start";
+    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_IsLongRunningHint_0300 start";
 
     auto baseJson = R"({
         "name": "ohos-bad_type_tool",
         "version": "1.0.0",
-        "description": "Tool with non-boolean isLongRunning",
+        "description": "Tool with non-boolean isLongRunningHint",
         "executablePath": "/bin/bad_type_tool",
         "requirePermissions": [],
         "inputSchema": {},
@@ -4874,30 +4874,30 @@ HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_IsLongRunning_0300, TestSize.Level
     })"_json;
 
     auto stringJson = baseJson;
-    stringJson["isLongRunning"] = "yes";
+    stringJson["isLongRunningHint"] = "yes";
     ToolInfo tool;
     EXPECT_FALSE(ToolInfo::ParseFromJson(stringJson, tool));
 
     auto numberJson = baseJson;
-    numberJson["isLongRunning"] = 1;
+    numberJson["isLongRunningHint"] = 1;
     EXPECT_FALSE(ToolInfo::ParseFromJson(numberJson, tool));
 
-    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_IsLongRunning_0300 end";
+    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_IsLongRunningHint_0300 end";
 }
 
 /**
- * @tc.name: ToolInfo_ParseFromJson_IsLongRunning_Priority_0100
+ * @tc.name: ToolInfo_ParseFromJson_IsLongRunningHint_Priority_0100
  * @tc.desc: TC (AC-2.1/VM-2) Only subcommand-level declaration: declared sub is true, undeclared is false
  * @tc.type: FUNC
  */
-HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_IsLongRunning_Priority_0100, TestSize.Level1)
+HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_IsLongRunningHint_Priority_0100, TestSize.Level1)
 {
-    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_IsLongRunning_Priority_0100 start";
+    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_IsLongRunningHint_Priority_0100 start";
 
     nlohmann::json json = R"({
         "name": "ohos-sub_only_tool",
         "version": "1.0.0",
-        "description": "Only subcommand declares isLongRunning",
+        "description": "Only subcommand declares isLongRunningHint",
         "executablePath": "/bin/sub_only_tool",
         "requirePermissions": [],
         "inputSchema": {},
@@ -4909,7 +4909,7 @@ HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_IsLongRunning_Priority_0100, TestS
                 "requirePermissions": [],
                 "inputSchema": {},
                 "outputSchema": {},
-                "isLongRunning": true
+                "isLongRunningHint": true
             },
             "version": {
                 "description": "Show version",
@@ -4924,32 +4924,32 @@ HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_IsLongRunning_Priority_0100, TestS
     bool result = ToolInfo::ParseFromJson(json, tool);
 
     ASSERT_TRUE(result);
-    EXPECT_FALSE(tool.isLongRunning);
-    EXPECT_TRUE(tool.subcommands["run"].isLongRunning);
-    EXPECT_FALSE(tool.subcommands["version"].isLongRunning);
+    EXPECT_FALSE(tool.isLongRunningHint);
+    EXPECT_TRUE(tool.subcommands["run"].isLongRunningHint);
+    EXPECT_FALSE(tool.subcommands["version"].isLongRunningHint);
 
-    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_IsLongRunning_Priority_0100 end";
+    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_IsLongRunningHint_Priority_0100 end";
 }
 
 /**
- * @tc.name: ToolInfo_ParseFromJson_IsLongRunning_Priority_0200
+ * @tc.name: ToolInfo_ParseFromJson_IsLongRunningHint_Priority_0200
  * @tc.desc: TC (AC-2.3/VM-2) Tool-level declaration does not propagate: undeclared subcommands
  *           stay false (independent declarations, no inheritance)
  * @tc.type: FUNC
  */
-HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_IsLongRunning_Priority_0200, TestSize.Level1)
+HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_IsLongRunningHint_Priority_0200, TestSize.Level1)
 {
-    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_IsLongRunning_Priority_0200 start";
+    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_IsLongRunningHint_Priority_0200 start";
 
     nlohmann::json json = R"({
         "name": "ohos-tool_only_tool",
         "version": "1.0.0",
-        "description": "Only tool declares isLongRunning",
+        "description": "Only tool declares isLongRunningHint",
         "executablePath": "/bin/tool_only_tool",
         "requirePermissions": [],
         "inputSchema": {},
         "outputSchema": {},
-        "isLongRunning": true,
+        "isLongRunningHint": true,
         "hasSubCommand": true,
         "subcommands": {
             "run": {
@@ -4971,22 +4971,22 @@ HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_IsLongRunning_Priority_0200, TestS
     bool result = ToolInfo::ParseFromJson(json, tool);
 
     ASSERT_TRUE(result);
-    EXPECT_TRUE(tool.isLongRunning);
-    EXPECT_FALSE(tool.subcommands["run"].isLongRunning);
-    EXPECT_FALSE(tool.subcommands["version"].isLongRunning);
+    EXPECT_TRUE(tool.isLongRunningHint);
+    EXPECT_FALSE(tool.subcommands["run"].isLongRunningHint);
+    EXPECT_FALSE(tool.subcommands["version"].isLongRunningHint);
 
-    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_IsLongRunning_Priority_0200 end";
+    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_IsLongRunningHint_Priority_0200 end";
 }
 
 /**
- * @tc.name: ToolInfo_ParseFromJson_IsLongRunning_Priority_0300
+ * @tc.name: ToolInfo_ParseFromJson_IsLongRunningHint_Priority_0300
  * @tc.desc: TC (AC-2.2/VM-2) Independent declarations: subcommand-level false stays false
  *           alongside tool-level true
  * @tc.type: FUNC
  */
-HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_IsLongRunning_Priority_0300, TestSize.Level1)
+HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_IsLongRunningHint_Priority_0300, TestSize.Level1)
 {
-    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_IsLongRunning_Priority_0300 start";
+    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_IsLongRunningHint_Priority_0300 start";
 
     nlohmann::json json = R"({
         "name": "ohos-sub_override_tool",
@@ -4996,7 +4996,7 @@ HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_IsLongRunning_Priority_0300, TestS
         "requirePermissions": [],
         "inputSchema": {},
         "outputSchema": {},
-        "isLongRunning": true,
+        "isLongRunningHint": true,
         "hasSubCommand": true,
         "subcommands": {
             "run": {
@@ -5004,7 +5004,7 @@ HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_IsLongRunning_Priority_0300, TestS
                 "requirePermissions": [],
                 "inputSchema": {},
                 "outputSchema": {},
-                "isLongRunning": false
+                "isLongRunningHint": false
             }
         }
     })"_json;
@@ -5013,21 +5013,21 @@ HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_IsLongRunning_Priority_0300, TestS
     bool result = ToolInfo::ParseFromJson(json, tool);
 
     ASSERT_TRUE(result);
-    EXPECT_TRUE(tool.isLongRunning);
-    EXPECT_FALSE(tool.subcommands["run"].isLongRunning);
+    EXPECT_TRUE(tool.isLongRunningHint);
+    EXPECT_FALSE(tool.subcommands["run"].isLongRunningHint);
 
-    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_IsLongRunning_Priority_0300 end";
+    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_IsLongRunningHint_Priority_0300 end";
 }
 
 /**
- * @tc.name: ToolInfo_ParseFromJson_IsLongRunning_Priority_0400
+ * @tc.name: ToolInfo_ParseFromJson_IsLongRunningHint_Priority_0400
  * @tc.desc: TC (AC-2.2/VM-2) Independent declarations: subcommand-level true stays true
  *           alongside tool-level false
  * @tc.type: FUNC
  */
-HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_IsLongRunning_Priority_0400, TestSize.Level1)
+HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_IsLongRunningHint_Priority_0400, TestSize.Level1)
 {
-    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_IsLongRunning_Priority_0400 start";
+    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_IsLongRunningHint_Priority_0400 start";
 
     nlohmann::json json = R"({
         "name": "ohos-sub_true_tool",
@@ -5044,14 +5044,14 @@ HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_IsLongRunning_Priority_0400, TestS
                 "requirePermissions": [],
                 "inputSchema": {},
                 "outputSchema": {},
-                "isLongRunning": true
+                "isLongRunningHint": true
             },
             "version": {
                 "description": "Show version",
                 "requirePermissions": [],
                 "inputSchema": {},
                 "outputSchema": {},
-                "isLongRunning": false
+                "isLongRunningHint": false
             }
         }
     })"_json;
@@ -5060,32 +5060,32 @@ HWTEST_F(ToolInfoTest, ToolInfo_ParseFromJson_IsLongRunning_Priority_0400, TestS
     bool result = ToolInfo::ParseFromJson(json, tool);
 
     ASSERT_TRUE(result);
-    EXPECT_FALSE(tool.isLongRunning);
-    EXPECT_TRUE(tool.subcommands["run"].isLongRunning);
-    EXPECT_FALSE(tool.subcommands["version"].isLongRunning);
+    EXPECT_FALSE(tool.isLongRunningHint);
+    EXPECT_TRUE(tool.subcommands["run"].isLongRunningHint);
+    EXPECT_FALSE(tool.subcommands["version"].isLongRunningHint);
 
-    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_IsLongRunning_Priority_0400 end";
+    GTEST_LOG_(INFO) << "ToolInfo_ParseFromJson_IsLongRunningHint_Priority_0400 end";
 }
 
 /**
- * @tc.name: ToolInfo_ParseToJson_IsLongRunning_0100
- * @tc.desc: TC (VM-4/INV-3) isLongRunning survives a ParseToJson/ParseFromJson round trip,
+ * @tc.name: ToolInfo_ParseToJson_IsLongRunningHint_0100
+ * @tc.desc: TC (VM-4/INV-3) isLongRunningHint survives a ParseToJson/ParseFromJson round trip,
  *           tool level keeps declaration value and subcommand level keeps its own value
  * @tc.type: FUNC
  */
-HWTEST_F(ToolInfoTest, ToolInfo_ParseToJson_IsLongRunning_0100, TestSize.Level1)
+HWTEST_F(ToolInfoTest, ToolInfo_ParseToJson_IsLongRunningHint_0100, TestSize.Level1)
 {
-    GTEST_LOG_(INFO) << "ToolInfo_ParseToJson_IsLongRunning_0100 start";
+    GTEST_LOG_(INFO) << "ToolInfo_ParseToJson_IsLongRunningHint_0100 start";
 
     nlohmann::json json = R"({
         "name": "ohos-roundtrip_ltr",
         "version": "1.0.0",
-        "description": "Round trip isLongRunning",
+        "description": "Round trip isLongRunningHint",
         "executablePath": "/bin/roundtrip_ltr",
         "requirePermissions": [],
         "inputSchema": {},
         "outputSchema": {},
-        "isLongRunning": true,
+        "isLongRunningHint": true,
         "hasSubCommand": true,
         "subcommands": {
             "run": {
@@ -5093,7 +5093,7 @@ HWTEST_F(ToolInfoTest, ToolInfo_ParseToJson_IsLongRunning_0100, TestSize.Level1)
                 "requirePermissions": [],
                 "inputSchema": {},
                 "outputSchema": {},
-                "isLongRunning": false
+                "isLongRunningHint": false
             },
             "watch": {
                 "description": "Watch task",
@@ -5107,32 +5107,32 @@ HWTEST_F(ToolInfoTest, ToolInfo_ParseToJson_IsLongRunning_0100, TestSize.Level1)
     ToolInfo tool;
     ASSERT_TRUE(ToolInfo::ParseFromJson(json, tool));
     // "watch" is undeclared and stays false (no inheritance from the tool-level true)
-    EXPECT_FALSE(tool.subcommands["watch"].isLongRunning);
+    EXPECT_FALSE(tool.subcommands["watch"].isLongRunningHint);
 
     nlohmann::json serialized = tool.ParseToJson();
-    ASSERT_TRUE(serialized.contains("isLongRunning"));
-    EXPECT_EQ(serialized["isLongRunning"], true);
+    ASSERT_TRUE(serialized.contains("isLongRunningHint"));
+    EXPECT_EQ(serialized["isLongRunningHint"], true);
     ASSERT_TRUE(serialized.contains("subcommands"));
-    EXPECT_EQ(serialized["subcommands"]["run"]["isLongRunning"], false);
-    EXPECT_EQ(serialized["subcommands"]["watch"]["isLongRunning"], false);
+    EXPECT_EQ(serialized["subcommands"]["run"]["isLongRunningHint"], false);
+    EXPECT_EQ(serialized["subcommands"]["watch"]["isLongRunningHint"], false);
 
     ToolInfo reparsed;
     ASSERT_TRUE(ToolInfo::ParseFromJson(serialized, reparsed));
-    EXPECT_TRUE(reparsed.isLongRunning);
-    EXPECT_FALSE(reparsed.subcommands["run"].isLongRunning);
-    EXPECT_FALSE(reparsed.subcommands["watch"].isLongRunning);
+    EXPECT_TRUE(reparsed.isLongRunningHint);
+    EXPECT_FALSE(reparsed.subcommands["run"].isLongRunningHint);
+    EXPECT_FALSE(reparsed.subcommands["watch"].isLongRunningHint);
 
-    GTEST_LOG_(INFO) << "ToolInfo_ParseToJson_IsLongRunning_0100 end";
+    GTEST_LOG_(INFO) << "ToolInfo_ParseToJson_IsLongRunningHint_0100 end";
 }
 
 /**
- * @tc.name: ToolInfo_ParseToJson_IsLongRunning_0200
- * @tc.desc: TC (VM-4/INV-1) isLongRunning is unconditionally serialized as false by default
+ * @tc.name: ToolInfo_ParseToJson_IsLongRunningHint_0200
+ * @tc.desc: TC (VM-4/INV-1) isLongRunningHint is unconditionally serialized as false by default
  * @tc.type: FUNC
  */
-HWTEST_F(ToolInfoTest, ToolInfo_ParseToJson_IsLongRunning_0200, TestSize.Level1)
+HWTEST_F(ToolInfoTest, ToolInfo_ParseToJson_IsLongRunningHint_0200, TestSize.Level1)
 {
-    GTEST_LOG_(INFO) << "ToolInfo_ParseToJson_IsLongRunning_0200 start";
+    GTEST_LOG_(INFO) << "ToolInfo_ParseToJson_IsLongRunningHint_0200 start";
 
     ToolInfo tool;
     tool.name = "ohos-default_ltr";
@@ -5144,36 +5144,36 @@ HWTEST_F(ToolInfoTest, ToolInfo_ParseToJson_IsLongRunning_0200, TestSize.Level1)
 
     nlohmann::json serialized = tool.ParseToJson();
 
-    ASSERT_TRUE(serialized.contains("isLongRunning"));
-    EXPECT_EQ(serialized["isLongRunning"], false);
+    ASSERT_TRUE(serialized.contains("isLongRunningHint"));
+    EXPECT_EQ(serialized["isLongRunningHint"], false);
 
-    GTEST_LOG_(INFO) << "ToolInfo_ParseToJson_IsLongRunning_0200 end";
+    GTEST_LOG_(INFO) << "ToolInfo_ParseToJson_IsLongRunningHint_0200 end";
 }
 
 /**
- * @tc.name: ToolInfo_Marshalling_IsLongRunning_0100
- * @tc.desc: TC (VM-4/INV-3) isLongRunning survives a Parcel Marshalling/Unmarshalling round trip
+ * @tc.name: ToolInfo_Marshalling_IsLongRunningHint_0100
+ * @tc.desc: TC (VM-4/INV-3) isLongRunningHint survives a Parcel Marshalling/Unmarshalling round trip
  * @tc.type: FUNC
  */
-HWTEST_F(ToolInfoTest, ToolInfo_Marshalling_IsLongRunning_0100, TestSize.Level1)
+HWTEST_F(ToolInfoTest, ToolInfo_Marshalling_IsLongRunningHint_0100, TestSize.Level1)
 {
-    GTEST_LOG_(INFO) << "ToolInfo_Marshalling_IsLongRunning_0100 start";
+    GTEST_LOG_(INFO) << "ToolInfo_Marshalling_IsLongRunningHint_0100 start";
 
     ToolInfo original;
     original.name = "ohos-parcel_ltr";
     original.version = "1.0.0";
-    original.description = "Parcel round trip isLongRunning";
+    original.description = "Parcel round trip isLongRunningHint";
     original.executablePath = "/bin/parcel_ltr";
     original.inputSchema = "{}";
     original.outputSchema = "{}";
     original.eventSchemas = "{}";
-    original.isLongRunning = true;
+    original.isLongRunningHint = true;
     original.hasSubCommand = true;
     SubCommandInfo longSubCmd;
     longSubCmd.description = "Long subcommand";
     longSubCmd.inputSchema = "{}";
     longSubCmd.outputSchema = "{}";
-    longSubCmd.isLongRunning = true;
+    longSubCmd.isLongRunningHint = true;
     original.subcommands["run"] = longSubCmd;
     SubCommandInfo shortSubCmd;
     shortSubCmd.description = "Short subcommand";
@@ -5188,14 +5188,14 @@ HWTEST_F(ToolInfoTest, ToolInfo_Marshalling_IsLongRunning_0100, TestSize.Level1)
     ToolInfo *result = ToolInfo::Unmarshalling(parcel);
 
     ASSERT_NE(result, nullptr);
-    EXPECT_TRUE(result->isLongRunning);
+    EXPECT_TRUE(result->isLongRunningHint);
     ASSERT_EQ(result->subcommands.size(), 2u);
-    EXPECT_TRUE(result->subcommands["run"].isLongRunning);
-    EXPECT_FALSE(result->subcommands["version"].isLongRunning);
+    EXPECT_TRUE(result->subcommands["run"].isLongRunningHint);
+    EXPECT_FALSE(result->subcommands["version"].isLongRunningHint);
 
     delete result;
 
-    GTEST_LOG_(INFO) << "ToolInfo_Marshalling_IsLongRunning_0100 end";
+    GTEST_LOG_(INFO) << "ToolInfo_Marshalling_IsLongRunningHint_0100 end";
 }
 
 } // namespace CliTool
