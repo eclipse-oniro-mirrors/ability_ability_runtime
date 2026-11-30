@@ -268,10 +268,9 @@ HWTEST_F(AppStateObserverManagerThirdTest,
     ImageProcessType type = ImageProcessType::WORK;
     appRecord->SetImageProcessType(type);
     auto processData = manager->WrapProcessData(appRecord, isFromWindowFocusChanged);
-    EXPECT_NE(processData, nullptr);
-    EXPECT_EQ(processData->isFromWindowFocusChanged, isFromWindowFocusChanged);
-    EXPECT_EQ(processData->isFromScreenOffBackground, false);
-    EXPECT_EQ(processData->imageProcessType, static_cast<int32_t>(type));
+    EXPECT_EQ(processData.isFromWindowFocusChanged, isFromWindowFocusChanged);
+    EXPECT_EQ(processData.isFromScreenOffBackground, false);
+    EXPECT_EQ(processData.imageProcessType, static_cast<int32_t>(type));
 }
 
 /*
