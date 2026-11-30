@@ -30,7 +30,6 @@ struct SubSpawnStateData : public Parcelable {
     int32_t pid = 0;
     int32_t uid = 0;
     std::string bundleName;
-    std::string processName;
 };
 }  // namespace AppExecFwk
 }  // namespace OHOS

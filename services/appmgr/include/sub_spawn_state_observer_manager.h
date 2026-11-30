@@ -30,10 +30,8 @@ class SubSpawnStateObserverManager : public std::enable_shared_from_this<SubSpaw
 public:
     int32_t RegisterSubSpawnStateObserver(const sptr<ISubSpawnStateObserver> &observer);
     int32_t UnregisterSubSpawnStateObserver(const sptr<ISubSpawnStateObserver> &observer);
-    void OnSubSpawnProcessCreated(pid_t pid, const std::string &bundleName,
-        int32_t uid, const std::string &processName);
-    void OnSubSpawnProcessDied(pid_t pid, const std::string &bundleName,
-        int32_t uid, const std::string &processName);
+    void OnSubSpawnProcessCreated(pid_t pid, const std::string &bundleName, int32_t uid);
+    void OnSubSpawnProcessDied(pid_t pid, const std::string &bundleName, int32_t uid);
 private:
     void OnObserverDied(const wptr<IRemoteObject> &remote);
     void HandleObserverDied(const sptr<IRemoteObject> &observerObj);

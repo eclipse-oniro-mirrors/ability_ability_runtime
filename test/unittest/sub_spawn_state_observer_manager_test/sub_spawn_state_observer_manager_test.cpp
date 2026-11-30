@@ -15,6 +15,7 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <mutex>
 #include <string>
@@ -24,8 +25,10 @@
 #include "appexecfwk_errors.h"
 #include "sub_spawn_state_data.h"
 #include "sub_spawn_state_observer_manager.h"
+#include "sub_spawn_state_observer_stub.h"
 
 using namespace testing;
+using namespace testing::ext;
 using namespace OHOS;
 using namespace OHOS::AppExecFwk;
 
@@ -44,23 +47,35 @@ public:
 
     void OnSubSpawnProcessCreated(const SubSpawnStateData &data) override
     {
-        createdCount_++;
         lastData_ = data;
+        createdCount_++;
     }
 
     void OnSubSpawnProcessDied(const SubSpawnStateData &data) override
     {
-        diedCount_++;
         lastData_ = data;
+        diedCount_++;
     }
 
     int GetCreatedCount() const { return createdCount_; }
     int GetDiedCount() const { return diedCount_; }
     const SubSpawnStateData &GetLastData() const { return lastData_; }
 
+    bool WaitForCounts(int created, int died, std::chrono::milliseconds timeout)
+    {
+        auto deadline = std::chrono::steady_clock::now() + timeout;
+        while (std::chrono::steady_clock::now() < deadline) {
+            if (createdCount_ == created && diedCount_ == died) {
+                return true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return createdCount_ == created && diedCount_ == died;
+    }
+
 private:
-    int createdCount_ = 0;
-    int diedCount_ = 0;
+    std::atomic<int> createdCount_ = 0;
+    std::atomic<int> diedCount_ = 0;
     SubSpawnStateData lastData_;
 };
 
@@ -115,20 +130,21 @@ HWTEST_F(SubSpawnStateObserverManagerTest, OnSubSpawnProcessCreated_001, TestSiz
     ASSERT_EQ(DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->RegisterSubSpawnStateObserver(observer), ERR_OK);
 
     DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->OnSubSpawnProcessCreated(
-        1234, "com.test.app", 20000, "com.test.app:subspawn");
+        1234, "com.test.app", 20000);
     DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->OnSubSpawnProcessDied(
-        1234, "com.test.app", 20000, "com.test.app:subspawn");
+        1234, "com.test.app", 20000);
 
+    ASSERT_TRUE(observer->WaitForCounts(1, 1, std::chrono::seconds(2)));
     EXPECT_EQ(observer->GetCreatedCount(), 1);
     EXPECT_EQ(observer->GetDiedCount(), 1);
     EXPECT_EQ(observer->GetLastData().pid, 1234);
     EXPECT_EQ(observer->GetLastData().uid, 20000);
     EXPECT_EQ(observer->GetLastData().bundleName, "com.test.app");
-    EXPECT_EQ(observer->GetLastData().processName, "com.test.app:subspawn");
 
     ASSERT_EQ(DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->UnregisterSubSpawnStateObserver(observer), ERR_OK);
     DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->OnSubSpawnProcessCreated(
-        1235, "com.test.app", 20000, "com.test.app:subspawn");
+        1235, "com.test.app", 20000);
+    EXPECT_FALSE(observer->WaitForCounts(2, 1, std::chrono::milliseconds(200)));
     EXPECT_EQ(observer->GetCreatedCount(), 1);
 }
 
@@ -139,9 +155,9 @@ HWTEST_F(SubSpawnStateObserverManagerTest, OnSubSpawnProcessCreated_001, TestSiz
 HWTEST_F(SubSpawnStateObserverManagerTest, OnSubSpawnProcessCreated_002, TestSize.Level1)
 {
     DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->OnSubSpawnProcessCreated(
-        4321, "com.none.app", 30000, "com.none.app:subspawn");
+        4321, "com.none.app", 30000);
     DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->OnSubSpawnProcessDied(
-        4321, "com.none.app", 30000, "com.none.app:subspawn");
+        4321, "com.none.app", 30000);
     SUCCEED();
 }
 
@@ -155,7 +171,6 @@ HWTEST_F(SubSpawnStateObserverManagerTest, SubSpawnStateData_001, TestSize.Level
     in.pid = 5678;
     in.uid = 21000;
     in.bundleName = "com.parcel.app";
-    in.processName = "com.parcel.app:subspawn";
 
     Parcel parcel;
     ASSERT_TRUE(in.Marshalling(parcel));
@@ -165,7 +180,6 @@ HWTEST_F(SubSpawnStateObserverManagerTest, SubSpawnStateData_001, TestSize.Level
     EXPECT_EQ(out->pid, in.pid);
     EXPECT_EQ(out->uid, in.uid);
     EXPECT_EQ(out->bundleName, in.bundleName);
-    EXPECT_EQ(out->processName, in.processName);
     delete out;
 }
 
@@ -226,13 +240,13 @@ HWTEST_F(SubSpawnStateObserverManagerTest, OnSubSpawnProcessCreated_003, TestSiz
     // Two lifecycles submitted back to back: the serial queue must deliver each
     // pid's Created strictly before its Died, in submission order.
     DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->OnSubSpawnProcessCreated(
-        2000, "com.order.app", 20000, "com.order.app:subspawn");
+        2000, "com.order.app", 20000);
     DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->OnSubSpawnProcessDied(
-        2000, "com.order.app", 20000, "com.order.app:subspawn");
+        2000, "com.order.app", 20000);
     DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->OnSubSpawnProcessCreated(
-        2001, "com.order.app", 20000, "com.order.app:subspawn");
+        2001, "com.order.app", 20000);
     DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->OnSubSpawnProcessDied(
-        2001, "com.order.app", 20000, "com.order.app:subspawn");
+        2001, "com.order.app", 20000);
 
     ASSERT_TRUE(observer->WaitForEventCount(4, std::chrono::seconds(2)));
     EXPECT_EQ(observer->GetEvents(), (std::vector<std::string> {"created", "died", "created", "died"}));

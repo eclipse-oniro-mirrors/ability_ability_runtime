@@ -21,6 +21,9 @@
 
 namespace OHOS {
 namespace AppExecFwk {
+namespace {
+const int32_t ERR_INVALID_STUB = 32;
+}
 SubSpawnStateObserverProxy::SubSpawnStateObserverProxy(
     const sptr<IRemoteObject> &impl) : IRemoteProxy<ISubSpawnStateObserver>(impl)
 {}

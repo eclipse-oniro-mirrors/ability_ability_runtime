@@ -30,7 +30,6 @@ namespace AppExecFwk {
 
 namespace {
 constexpr const char* IDLE_TIMER_PREFIX = "SubSpawnIdle_";
-constexpr const char* SUBSPAWN_PROCESS_NAME_SUFFIX = ":subspawn";
 }
 
 SubSpawnManager::SubSpawnManager() {}
@@ -227,18 +226,9 @@ void SubSpawnManager::AsyncCreateSubSpawn(int32_t uid,
 
         {
             std::lock_guard<std::mutex> lock(GetInstance().mutex_);
-            auto it = GetInstance().subSpawnMap_.find(uid);
-            if (it == GetInstance().subSpawnMap_.end()) {
-                TAG_LOGW(AAFwkTag::APPMGR, "record removed before created notify, skip notify, pid:%{public}d",
-                    subSpawnPid);
+            if (!GetInstance().NotifySubSpawnCreatedLocked(uid, subSpawnPid, bundleName)) {
                 return;
             }
-            // The flag and the created submission share one critical section: a concurrent
-            // died path either runs before this section (record erased, both notifications
-            // suppressed) or after it (queued behind the created dispatch task).
-            it->second->SetCreatedNotified(true);
-            DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->OnSubSpawnProcessCreated(
-                subSpawnPid, bundleName, uid, bundleName + SUBSPAWN_PROCESS_NAME_SUFFIX);
         }
 
         TAG_LOGI(AAFwkTag::APPMGR, "subspawn ready, pid:%{public}d, uid:%{public}d",
@@ -345,6 +335,23 @@ void SubSpawnManager::OnSubSpawnExited(pid_t subSpawnPid)
         subSpawnPid, uid, killReason.c_str());
 }
 
+bool SubSpawnManager::NotifySubSpawnCreatedLocked(int32_t uid, pid_t subSpawnPid, const std::string &bundleName)
+{
+    // The flag and the created submission share one critical section: a concurrent
+    // died path either runs before this section (record erased, both notifications
+    // suppressed) or after it (queued behind the created dispatch task).
+    auto it = subSpawnMap_.find(uid);
+    if (it == subSpawnMap_.end()) {
+        TAG_LOGW(AAFwkTag::APPMGR, "record removed before created notify, skip notify, pid:%{public}d",
+            subSpawnPid);
+        return false;
+    }
+    it->second->SetCreatedNotified(true);
+    DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->OnSubSpawnProcessCreated(
+        subSpawnPid, bundleName, uid);
+    return true;
+}
+
 void SubSpawnManager::NotifySubSpawnDiedLocked(const std::shared_ptr<SubSpawnRecord> &record, pid_t subSpawnPid)
 {
     // mutex_ must be held by the caller so the flag check and the died submission are
@@ -354,8 +361,7 @@ void SubSpawnManager::NotifySubSpawnDiedLocked(const std::shared_ptr<SubSpawnRec
         return;
     }
     DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->OnSubSpawnProcessDied(
-        subSpawnPid, record->GetBundleName(), record->GetUid(),
-        record->GetBundleName() + SUBSPAWN_PROCESS_NAME_SUFFIX);
+        subSpawnPid, record->GetBundleName(), record->GetUid());
 }
 
 void SubSpawnManager::OnChildProcessCreated(int32_t uid, pid_t childPid)

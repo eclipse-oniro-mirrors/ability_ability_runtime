@@ -106,26 +106,24 @@ int32_t SubSpawnStateObserverManager::UnregisterSubSpawnStateObserver(const sptr
 }
 
 void SubSpawnStateObserverManager::OnSubSpawnProcessCreated(pid_t pid, const std::string &bundleName,
-    int32_t uid, const std::string &processName)
+    int32_t uid)
 {
     SubSpawnStateData data;
     data.pid = pid;
     data.uid = uid;
     data.bundleName = bundleName;
-    data.processName = processName;
     TAG_LOGI(AAFwkTag::APPMGR, "subspawn created, pid:%{public}d, uid:%{public}d, bundle:%{public}s",
         data.pid, data.uid, data.bundleName.c_str());
     SubmitDispatchTask(data, true);
 }
 
 void SubSpawnStateObserverManager::OnSubSpawnProcessDied(pid_t pid, const std::string &bundleName,
-    int32_t uid, const std::string &processName)
+    int32_t uid)
 {
     SubSpawnStateData data;
     data.pid = pid;
     data.uid = uid;
     data.bundleName = bundleName;
-    data.processName = processName;
     TAG_LOGI(AAFwkTag::APPMGR, "subspawn died, pid:%{public}d, uid:%{public}d, bundle:%{public}s",
         data.pid, data.uid, data.bundleName.c_str());
     SubmitDispatchTask(data, false);

@@ -22,8 +22,7 @@ namespace OHOS {
 namespace AppExecFwk {
 bool SubSpawnStateData::Marshalling(Parcel &parcel) const
 {
-    return (parcel.WriteInt32(pid) && parcel.WriteInt32(uid) && parcel.WriteString(bundleName) &&
-        parcel.WriteString(processName));
+    return (parcel.WriteInt32(pid) && parcel.WriteInt32(uid) && parcel.WriteString(bundleName));
 }
 
 bool SubSpawnStateData::ReadFromParcel(Parcel &parcel)
@@ -38,10 +37,6 @@ bool SubSpawnStateData::ReadFromParcel(Parcel &parcel)
     }
     if (!parcel.ReadString(bundleName)) {
         TAG_LOGE(AAFwkTag::APPMGR, "bundleName read failed.");
-        return false;
-    }
-    if (!parcel.ReadString(processName)) {
-        TAG_LOGE(AAFwkTag::APPMGR, "processName read failed.");
         return false;
     }
     return true;

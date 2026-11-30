@@ -41,6 +41,10 @@ ohos_unittest("sub_spawn_state_observer_manager_test") {
     "sub_spawn_state_observer_manager_test.cpp",
   ]
 
+  deps = [
+    "${ability_runtime_services_path}/common:task_handler_wrap",
+  ]
+
   external_deps = [
     "c_utils:utils",
     "googletest:gmock_main",
