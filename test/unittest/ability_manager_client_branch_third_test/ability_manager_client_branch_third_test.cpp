@@ -1833,6 +1833,105 @@ HWTEST_F(AbilityManagerClientBranchThirdTest, UnregisterWillInsightIntentExecute
 
     EXPECT_EQ(client_->UnregisterWillInsightIntentExecuteCallback(), ABILITY_SERVICE_NOT_CONNECTED);
 }
+/**
+ * @tc.name: AbilityManagerClient_KillProcessWithUserId_0100
+ * @tc.desc: Test KillProcessWithUserId with proxy not connected
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerClientBranchThirdTest, KillProcessWithUserId_0100, TestSize.Level1)
+{
+    client_->proxy_ = nullptr;
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(testing::Return(false));
+    EXPECT_CALL(*mockSystemAbility_, GetSystemAbility(testing::_)).WillRepeatedly(Return(nullptr));
+    SystemAbilityManagerClient::GetInstance().systemAbilityManager_ = mockSystemAbility_;
 
+    auto result = client_->KillProcessWithUserId("com.example.bundle", true, 1, "killReason", USER_ID);
+    EXPECT_EQ(result, ABILITY_SERVICE_NOT_CONNECTED);
+}
+
+/**
+ * @tc.name: AbilityManagerClient_KillProcessWithUserId_0200
+ * @tc.desc: Test KillProcessWithUserId with proxy connected, verify args forwarding and success
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerClientBranchThirdTest, KillProcessWithUserId_0200, TestSize.Level1)
+{
+    client_->proxy_ = mock_;
+    EXPECT_CALL(*mock_, KillProcessWithUserId("com.example.bundle", true, 1, "killReason", USER_ID))
+        .Times(1)
+        .WillOnce(Return(ERR_OK));
+    auto result = client_->KillProcessWithUserId("com.example.bundle", true, 1, "killReason", USER_ID);
+    EXPECT_EQ(result, ERR_OK);
+}
+
+/**
+ * @tc.name: AbilityManagerClient_KillProcessWithUserId_0300
+ * @tc.desc: Test KillProcessWithUserId with proxy returns error
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerClientBranchThirdTest, KillProcessWithUserId_0300, TestSize.Level1)
+{
+    client_->proxy_ = mock_;
+    EXPECT_CALL(*mock_, KillProcessWithUserId(_, _, _, _, _))
+        .Times(1)
+        .WillOnce(Return(INNER_ERR));
+    auto result = client_->KillProcessWithUserId("com.example.bundle", false, 0, "killReason", USER_ID);
+    EXPECT_EQ(result, INNER_ERR);
+}
+
+/**
+ * @tc.name: AbilityManagerClient_AttributeTaskForA2AReusedConnectionRecord_0100
+ * @tc.desc: Test AttributeTaskForA2AReusedConnectionRecord with proxy not connected
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerClientBranchThirdTest, AttributeTaskForA2AReusedConnectionRecord_0100, TestSize.Level1)
+{
+    client_->proxy_ = nullptr;
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(testing::Return(false));
+    EXPECT_CALL(*mockSystemAbility_, GetSystemAbility(testing::_)).WillRepeatedly(Return(nullptr));
+    SystemAbilityManagerClient::GetInstance().systemAbilityManager_ = mockSystemAbility_;
+
+    Want want;
+    sptr<IAbilityConnection> connection = sptr<AbilityConnectCallback>::MakeSptr();
+    auto result = client_->AttributeTaskForA2AReusedConnectionRecord(want, connection);
+    EXPECT_EQ(result, ABILITY_SERVICE_NOT_CONNECTED);
+}
+
+/**
+ * @tc.name: AbilityManagerClient_AttributeTaskForA2AReusedConnectionRecord_0200
+ * @tc.desc: Test AttributeTaskForA2AReusedConnectionRecord with proxy connected, verify args forwarding
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerClientBranchThirdTest, AttributeTaskForA2AReusedConnectionRecord_0200, TestSize.Level1)
+{
+    client_->proxy_ = mock_;
+    Want want;
+    want.SetParam("agent.taskId", std::string("taskId-100"));
+    sptr<IAbilityConnection> connection = sptr<AbilityConnectCallback>::MakeSptr();
+    EXPECT_CALL(*mock_, AttributeTaskForA2AReusedConnectionRecord(testing::_, connection))
+        .Times(1)
+        .WillOnce(Return(ERR_OK));
+    auto result = client_->AttributeTaskForA2AReusedConnectionRecord(want, connection);
+    EXPECT_EQ(result, ERR_OK);
+}
+
+/**
+ * @tc.name: AbilityManagerClient_AttributeTaskForA2AReusedConnectionRecord_0300
+ * @tc.desc: Test AttributeTaskForA2AReusedConnectionRecord with proxy returns error
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerClientBranchThirdTest, AttributeTaskForA2AReusedConnectionRecord_0300, TestSize.Level1)
+{
+    client_->proxy_ = mock_;
+    Want want;
+    sptr<IAbilityConnection> connection = sptr<AbilityConnectCallback>::MakeSptr();
+    EXPECT_CALL(*mock_, AttributeTaskForA2AReusedConnectionRecord(_, _))
+        .Times(1)
+        .WillOnce(Return(ERR_INVALID_VALUE));
+    auto result = client_->AttributeTaskForA2AReusedConnectionRecord(want, connection);
+    EXPECT_EQ(result, ERR_INVALID_VALUE);
+}
 }  // namespace AAFwk
 }  // namespace OHOS

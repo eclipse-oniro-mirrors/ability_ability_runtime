@@ -38,6 +38,7 @@ int MyFlag::retVerifyAgentConnectRequest = 0;
 int MyFlag::retVerifyAgentDisconnectRequests = 0;
 int MyFlag::retConnectAgentExtensionAbilityForCli = 0;
 int MyFlag::retDisconnectAgentExtensionAbilityForCli = 0;
+int MyFlag::retAttributeTaskForA2AReusedConnectionRecord = 0;
 AgentCard MyFlag::lastRegisterCard;
 AgentCard MyFlag::lastUpdateCard;
 AAFwk::Want MyFlag::lastVerifyAgentConnectWant;
@@ -49,6 +50,8 @@ std::string MyFlag::verifyCallerIdentity;
 AAFwk::Want MyFlag::lastForCliConnectWant;
 sptr<AAFwk::IAbilityConnection> MyFlag::lastForCliConnection = nullptr;
 std::string MyFlag::lastForCliCallerIdentity;
+AAFwk::Want MyFlag::lastAttributeTaskWant;
+sptr<AAFwk::IAbilityConnection> MyFlag::lastAttributeTaskConnection = nullptr;
 int MyFlag::resolvedAgentCardType = 0;
 int64_t MyFlag::resolvedPreflightNonce = 0;
 
@@ -169,6 +172,14 @@ int32_t MockAgentManagerService::DisconnectAgentExtensionAbilityForCli(
     MyFlag::lastForCliConnection = connection;
     MyFlag::lastForCliCallerIdentity = callerIdentity;
     return MyFlag::retDisconnectAgentExtensionAbilityForCli;
+}
+
+int32_t MockAgentManagerService::AttributeTaskForA2AReusedConnectionRecord(const AAFwk::Want &want,
+    const sptr<AAFwk::IAbilityConnection> &connection)
+{
+    MyFlag::lastAttributeTaskWant = want;
+    MyFlag::lastAttributeTaskConnection = connection;
+    return MyFlag::retAttributeTaskForA2AReusedConnectionRecord;
 }
 }  // namespace AgentRuntime
 }  // namespace OHOS

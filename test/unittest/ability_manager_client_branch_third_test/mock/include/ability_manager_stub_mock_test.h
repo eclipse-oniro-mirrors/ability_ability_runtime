@@ -447,6 +447,11 @@ public:
     MOCK_METHOD2(ExecuteInAppSkillWithTokenId, int32_t(const AppExecFwk::SkillExecuteRequest &,
         const sptr<ISkillExecuteCallback> &));
     MOCK_METHOD1(GetDynamicAgentCardsForMigration, int32_t(std::string &));
+    MOCK_METHOD(int, KillProcessWithUserId,
+        (const std::string &bundleName, bool clearPageStack, int32_t appIndex,
+        const std::string &reason, int32_t userId), (override));
+    MOCK_METHOD(int32_t, AttributeTaskForA2AReusedConnectionRecord,
+        (const Want &want, sptr<IAbilityConnection> connect), (override));
 };  // namespace AAFwk
 }   // namespace OHOS
 }

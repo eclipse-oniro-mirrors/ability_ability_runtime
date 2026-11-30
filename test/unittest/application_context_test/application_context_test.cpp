@@ -29,6 +29,7 @@
 #include "mock_interop_ability_lifecycle_callback.h"
 #include "running_process_info.h"
 #include "want.h"
+#include "child_process_info.h"
 #include "configuration_convertor.h"
 #include "ability_manager_errors.h"
 #include "exit_reason.h"
@@ -3263,6 +3264,40 @@ HWTEST_F(ApplicationContextTest, DisableDelayedProcessExit_0100, TestSize.Level1
 
     EXPECT_TRUE(context_->delayedProcessExitEnabled_);
     GTEST_LOG_(INFO) << "DisableDelayedProcessExit_0100 end";
+}
+
+/**
+ * @tc.number: GetUIAbilityChildProcessInfos_0100
+ * @tc.name: GetUIAbilityChildProcessInfos
+ * @tc.desc: GetUIAbilityChildProcessInfos with null contextImpl returns ERR_INVALID_VALUE
+ */
+HWTEST_F(ApplicationContextTest, GetUIAbilityChildProcessInfos_0100, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "GetUIAbilityChildProcessInfos_0100 start";
+    std::shared_ptr<ContextImpl> contextImpl = nullptr;
+    context_->AttachContextImpl(contextImpl);
+    std::vector<AppExecFwk::ChildProcessInfo> infos;
+    auto ret = context_->GetUIAbilityChildProcessInfos(infos);
+    EXPECT_EQ(ret, ERR_INVALID_VALUE);
+    EXPECT_TRUE(infos.empty());
+    GTEST_LOG_(INFO) << "GetUIAbilityChildProcessInfos_0100 end";
+}
+
+/**
+ * @tc.number: GetUIAbilityChildProcessInfos_0200
+ * @tc.name: GetUIAbilityChildProcessInfos
+ * @tc.desc: GetUIAbilityChildProcessInfos forwards to the attached ContextImpl
+ */
+HWTEST_F(ApplicationContextTest, GetUIAbilityChildProcessInfos_0200, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "GetUIAbilityChildProcessInfos_0200 start";
+    context_->AttachContextImpl(mock_);
+    std::vector<AppExecFwk::ChildProcessInfo> expectedInfos;
+    auto expectedRet = mock_->GetUIAbilityChildProcessInfos(expectedInfos);
+    std::vector<AppExecFwk::ChildProcessInfo> infos;
+    auto ret = context_->GetUIAbilityChildProcessInfos(infos);
+    EXPECT_EQ(ret, expectedRet);
+    GTEST_LOG_(INFO) << "GetUIAbilityChildProcessInfos_0200 end";
 }
 }  // namespace AbilityRuntime
 }  // namespace OHOS
