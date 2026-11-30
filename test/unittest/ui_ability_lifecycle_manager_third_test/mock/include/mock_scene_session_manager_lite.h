@@ -151,7 +151,6 @@ public:
     MOCK_METHOD(WMError, UnregisterSessionSurfaceListener,
         (const sptr<ISessionSurfaceListener>& listener), (override));
     MOCK_METHOD(WSError, NotifyStackRecoverFromAMS, (int32_t persistentId, bool isStackRecover), (override));
->>>>>>> master
 };
 } // namespace OHOS::Rosen
 #endif // MOCK_SCENE_SESSION_MANAGER_LITE_H
