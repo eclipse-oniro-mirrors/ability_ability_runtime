@@ -139,12 +139,12 @@ HWTEST_F(SubSpawnManagerTest, OnChildProcessExited_001, TestSize.Level1)
 }
 
 /**
- * @tc.name: OnAppProcessDied_001
- * @tc.desc: Test OnAppProcessDied with unknown uid does not crash
+ * @tc.name: KillSubSpawnForApp_001
+ * @tc.desc: Test KillSubSpawnForApp with unknown uid does not crash
  */
-HWTEST_F(SubSpawnManagerTest, OnAppProcessDied_001, TestSize.Level1)
+HWTEST_F(SubSpawnManagerTest, KillSubSpawnForApp_001, TestSize.Level1)
 {
-    SubSpawnManager::GetInstance().OnAppProcessDied(99999);
+    SubSpawnManager::GetInstance().KillSubSpawnForApp(99999);
     SUCCEED();
 }
 
@@ -631,20 +631,20 @@ HWTEST_F(SubSpawnManagerTest, OnChildProcessExited_003, TestSize.Level1)
     CleanupMaps();
 }
 
-// ======================== OnAppProcessDied found-path ========================
+// ======================== KillSubSpawnForApp found-path ========================
 
 /**
- * @tc.name: OnAppProcessDied_003
+ * @tc.name: KillSubSpawnForApp_003
  * @tc.desc: READY record with valid pid -> record erased from both maps, killReason=app died
  */
-HWTEST_F(SubSpawnManagerTest, OnAppProcessDied_003, TestSize.Level1)
+HWTEST_F(SubSpawnManagerTest, KillSubSpawnForApp_003, TestSize.Level1)
 {
     CleanupMaps();
     auto record = MakeReadyRecord(20013, "com.test.appdied");
     ASSERT_NE(record, nullptr);
     InsertRecord(20013, record);
 
-    SubSpawnManager::GetInstance().OnAppProcessDied(20013);
+    SubSpawnManager::GetInstance().KillSubSpawnForApp(20013);
 
     EXPECT_EQ(SubSpawnManager::GetInstance().subSpawnMap_.find(20013),
         SubSpawnManager::GetInstance().subSpawnMap_.end());
@@ -655,10 +655,10 @@ HWTEST_F(SubSpawnManagerTest, OnAppProcessDied_003, TestSize.Level1)
 }
 
 /**
- * @tc.name: OnAppProcessDied_004
+ * @tc.name: KillSubSpawnForApp_004
  * @tc.desc: Record with subSpawnPid=0 (CREATING) -> no kill attempt, record erased
  */
-HWTEST_F(SubSpawnManagerTest, OnAppProcessDied_004, TestSize.Level1)
+HWTEST_F(SubSpawnManagerTest, KillSubSpawnForApp_004, TestSize.Level1)
 {
     CleanupMaps();
     auto record = SubSpawnRecord::CreateSubSpawnRecord(20014, "com.test.creatingdied");
@@ -671,7 +671,7 @@ HWTEST_F(SubSpawnManagerTest, OnAppProcessDied_004, TestSize.Level1)
         mgr.subSpawnMap_[20014] = record;
     }
 
-    SubSpawnManager::GetInstance().OnAppProcessDied(20014);
+    SubSpawnManager::GetInstance().KillSubSpawnForApp(20014);
 
     EXPECT_EQ(SubSpawnManager::GetInstance().subSpawnMap_.find(20014),
         SubSpawnManager::GetInstance().subSpawnMap_.end());

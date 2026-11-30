@@ -11190,12 +11190,10 @@ int32_t AppMgrServiceInner::StartChildProcessImpl(const std::shared_ptr<ChildPro
         if (SubSpawnManager::GetInstance().ShouldUseSubSpawn(
                 childProcessRecord->GetChildProcessType(), preloadSoList, nativeLibraryPath,
                 options.isolationMode)) {
-            std::string appLibPath;
-            if (appInfo) {
-                appLibPath = GetDefaultAppLibPath(appInfo->nativeLibraryPath);
-            }
             startMsg.preloadSoList = preloadSoList;
-            startMsg.appLibPath = appLibPath;
+            if (appInfo) {
+                startMsg.appLibPath = GetDefaultAppLibPath(appInfo->nativeLibraryPath);
+            }
             startMsg.bundleName = appRecord->GetBundleName();
             if (SubSpawnManager::GetInstance().IsSubSpawnReady(appRecord->GetUid())) {
                 pid_t subSpawnChildPid = SubSpawnManager::GetInstance().StartChildViaSubSpawn(

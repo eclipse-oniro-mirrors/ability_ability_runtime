@@ -54,7 +54,7 @@ public:
 
     void OnChildProcessExited(int32_t uid, pid_t childPid);
 
-    void OnAppProcessDied(int32_t uid);
+    void KillSubSpawnForApp(int32_t uid);
 
 private:
     SubSpawnManager();

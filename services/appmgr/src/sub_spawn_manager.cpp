@@ -169,8 +169,6 @@ bool SubSpawnManager::MarkRecordReady(int32_t uid, pid_t subSpawnPid, int32_t pi
     record->SetSocketName(socketName);
     record->SetState(SubSpawnState::READY);
     pidToRecordMap_[subSpawnPid] = record;
-    // Arm on ready: an unused subspawn is reclaimed by the idle timeout;
-    // the first fork cancels the timer and the last child exit re-arms it.
     StartIdleTimer(record);
     return true;
 }
@@ -243,7 +241,7 @@ pid_t SubSpawnManager::StartChildViaSubSpawn(int32_t uid, const AppSpawnStartMsg
     {
         std::lock_guard<std::mutex> lock(mutex_);
         auto it = subSpawnMap_.find(uid);
-        if (it == subSpawnMap_.end() || !it->second->IsReady()) {
+        if (it == subSpawnMap_.end()) {
             TAG_LOGD(AAFwkTag::APPMGR, "no ready subspawn record, uid:%{public}d", uid);
             return -1;
         }
@@ -258,7 +256,7 @@ pid_t SubSpawnManager::StartChildViaSubSpawn(int32_t uid, const AppSpawnStartMsg
         socketName.c_str());
     AppSpawnClientHandle handle = record->GetForkHandle();
     if (handle == nullptr) {
-        int ret = AppSpawnClientInitSubspawn(socketName.c_str(), &handle);
+        int32_t ret = AppSpawnClientInitSubspawn(socketName.c_str(), &handle);
         if (ret != 0) {
             TAG_LOGE(AAFwkTag::APPMGR, "AppSpawnClientInitSubspawn fail, errCode:%{public}d, ret:%{public}d",
                 static_cast<int32_t>(SubSpawnErrorCode::ERR_SOCKET_CONNECT_FAILED), ret);
@@ -269,7 +267,7 @@ pid_t SubSpawnManager::StartChildViaSubSpawn(int32_t uid, const AppSpawnStartMsg
     }
 
     AppSpawnReqMsgHandle reqHandle = nullptr;
-    int ret = AppSpawnReqMsgCreate(MSG_APP_SPAWN, startMsg.procName.c_str(), &reqHandle);
+    int32_t ret = AppSpawnReqMsgCreate(MSG_APP_SPAWN, startMsg.procName.c_str(), &reqHandle);
     if (ret != 0) {
         TAG_LOGE(AAFwkTag::APPMGR, "AppSpawnReqMsgCreate fail, errCode:%{public}d, ret:%{public}d",
             static_cast<int32_t>(SubSpawnErrorCode::ERR_MSG_CREATE_FAILED), ret);
@@ -355,7 +353,7 @@ void SubSpawnManager::OnChildProcessExited(int32_t uid, pid_t childPid)
     }
 }
 
-void SubSpawnManager::OnAppProcessDied(int32_t uid)
+void SubSpawnManager::KillSubSpawnForApp(int32_t uid)
 {
     std::shared_ptr<SubSpawnRecord> record;
     pid_t subSpawnPid = 0;

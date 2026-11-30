@@ -765,7 +765,7 @@ std::shared_ptr<AppRunningRecord> AppRunningManager::OnRemoteDied(const wptr<IRe
         appRunningRecordMap_.erase(iter);
     }
     if (appRecord != nullptr && !CheckAppRunningRecordIsExistByUid(appRecord->GetUid())) {
-        SubSpawnManager::GetInstance().OnAppProcessDied(appRecord->GetUid());
+        SubSpawnManager::GetInstance().KillSubSpawnForApp(appRecord->GetUid());
     }
     if (appRecord != nullptr) {
         TaskManagerService::GetInstance().OnProcessDied(appRecord->GetPid(), appRecord->GetUid());
@@ -818,7 +818,7 @@ void AppRunningManager::RemoveAppRunningRecordById(const int32_t recordId)
 
     // the app may have no live process left: release its subspawn
     if (appRecord != nullptr && !CheckAppRunningRecordIsExistByUid(appRecord->GetUid())) {
-        SubSpawnManager::GetInstance().OnAppProcessDied(appRecord->GetUid());
+        SubSpawnManager::GetInstance().KillSubSpawnForApp(appRecord->GetUid());
     }
 
     if (appRecord != nullptr) {
