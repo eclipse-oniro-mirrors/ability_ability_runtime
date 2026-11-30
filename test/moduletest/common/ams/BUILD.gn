@@ -71,6 +71,8 @@ ohos_source_set("appmgr_mst_source") {
     "init:libbegetutil",
     "ipc:ipc_core",
     "json:nlohmann_json_static",
+    "memmgr:memmgrclient",
+    "qos_manager:concurrent_task_client",
     "resource_schedule_service:ressched_client",
     "window_manager:libwsutils",
   ]

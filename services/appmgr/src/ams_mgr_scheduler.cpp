@@ -288,7 +288,7 @@ int32_t AmsMgrScheduler::SetGameSAPrelaunch(const sptr<IRemoteObject> &token, bo
 }
 
 int32_t AmsMgrScheduler::AttributeProcessForAbility(const std::string &taskId, int32_t callerUid,
-    int32_t callerPid, int32_t targetPid, int64_t &attributionId)
+    pid_t callerPid, int32_t targetUid, pid_t targetPid, uint64_t displayId, int64_t &attributionId)
 {
     if (!IsReady()) {
         TAG_LOGE(AAFwkTag::APPMGR, "AmsMgrScheduler is not ready");
@@ -299,7 +299,22 @@ int32_t AmsMgrScheduler::AttributeProcessForAbility(const std::string &taskId, i
         return ERR_PERMISSION_DENIED;
     }
     return TaskManagerService::GetInstance().AttributeProcessForAbility(
-        taskId, callerUid, callerPid, targetPid, attributionId);
+        taskId, callerUid, callerPid, targetUid, targetPid, displayId, attributionId);
+}
+
+int32_t AmsMgrScheduler::UpdateTaskAttributionForAbility(const std::string &taskId, int64_t attributionId,
+    int32_t targetUid, uint64_t displayId)
+{
+    if (!IsReady()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "AmsMgrScheduler is not ready");
+        return ERR_INVALID_VALUE;
+    }
+    if (IPCSkeleton::GetCallingUid() != FOUNDATION_UID) {
+        TAG_LOGE(AAFwkTag::APPMGR, "not foundation call, uid: %{public}d", IPCSkeleton::GetCallingUid());
+        return ERR_PERMISSION_DENIED;
+    }
+    return TaskManagerService::GetInstance().UpdateTaskAttributionForAbility(
+        taskId, attributionId, targetUid, displayId);
 }
 
 int32_t AmsMgrScheduler::UnregisterTaskAttribution(const std::string &taskId, int64_t attributionId)

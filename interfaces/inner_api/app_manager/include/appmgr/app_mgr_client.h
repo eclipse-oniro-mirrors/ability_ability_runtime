@@ -202,16 +202,31 @@ public:
     /**
      * Report task attribution for a start-ability call. Caller identity is the
      * system-stamped reserved params; validation happens on the appmgr side.
+     * The service derives the tool type from displayId.
      *
      * @param taskId Attribution key of the task.
      * @param callerUid Uid of the start caller (system stamped).
      * @param callerPid Pid of the start caller (system stamped).
      * @param targetPid Pid of the target process.
+     * @param targetUid Uid of the target application; zero is valid, negative means missing.
+     * @param displayId Target display id used by the service to derive the tool type.
      * @param attributionId Server-assigned handle of the created attribution.
      * @return Raw result code from the service; attribution failure never blocks startup.
      */
-    virtual int32_t AttributeProcessForAbility(const std::string &taskId, int32_t callerUid, int32_t callerPid,
-        int32_t targetPid, int64_t &attributionId);
+    virtual int32_t AttributeProcessForAbility(const std::string &taskId, int32_t callerUid, pid_t callerPid,
+        int32_t targetUid, pid_t targetPid, uint64_t displayId, int64_t &attributionId);
+
+    /**
+     * Update uid and display id for an existing attribution without replacing its handle.
+     *
+     * @param taskId Attribution key of the task.
+     * @param attributionId Handle returned by AttributeProcessForAbility.
+     * @param targetUid Uid of the target application; zero is valid, negative means missing.
+     * @param displayId Target display id used by the service to derive the tool type.
+     * @return Raw result code from the service.
+     */
+    virtual int32_t UpdateTaskAttributionForAbility(const std::string &taskId, int64_t attributionId,
+        int32_t targetUid, uint64_t displayId);
 
     /**
      * Remove an attribution by its handle, called when the attributed ability

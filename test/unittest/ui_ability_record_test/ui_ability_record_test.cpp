@@ -892,15 +892,17 @@ HWTEST_F(UIAbilityRecordTest, PendingTaskAttribution_0001, TestSize.Level1)
     auto abilityRecord = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
     ASSERT_NE(abilityRecord, nullptr);
 
-    abilityRecord->AddPendingTaskAttribution("task-a", 11, 21);
-    abilityRecord->AddPendingTaskAttribution("task-b", 12, 22);
+    abilityRecord->AddPendingTaskAttribution("task-a", 11, 21, 500);
+    abilityRecord->AddPendingTaskAttribution("task-b", 12, 22, 1000);
 
     const auto &pending = abilityRecord->GetPendingTaskAttributions();
     ASSERT_EQ(pending.size(), static_cast<size_t>(2));
     EXPECT_EQ(pending.at("task-a").front().callerUid, 11);
     EXPECT_EQ(pending.at("task-a").front().callerPid, 21);
+    EXPECT_EQ(pending.at("task-a").front().displayId, 500);
     EXPECT_EQ(pending.at("task-b").front().callerUid, 12);
     EXPECT_EQ(pending.at("task-b").front().callerPid, 22);
+    EXPECT_EQ(pending.at("task-b").front().displayId, 1000);
 }
 
 /**
@@ -915,8 +917,8 @@ HWTEST_F(UIAbilityRecordTest, PendingTaskAttribution_0002, TestSize.Level1)
     auto abilityRecord = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
     ASSERT_NE(abilityRecord, nullptr);
 
-    abilityRecord->AddPendingTaskAttribution("task-a", 11, 21);
-    abilityRecord->AddPendingTaskAttribution("task-a", 12, 22);
+    abilityRecord->AddPendingTaskAttribution("task-a", 11, 21, 0);
+    abilityRecord->AddPendingTaskAttribution("task-a", 12, 22, 500);
 
     const auto &pending = abilityRecord->GetPendingTaskAttributions();
     ASSERT_EQ(pending.size(), static_cast<size_t>(1));
@@ -924,8 +926,10 @@ HWTEST_F(UIAbilityRecordTest, PendingTaskAttribution_0002, TestSize.Level1)
     // stash order preserved: first context, then the re-stash
     EXPECT_EQ(pending.at("task-a").front().callerUid, 11);
     EXPECT_EQ(pending.at("task-a").front().callerPid, 21);
+    EXPECT_EQ(pending.at("task-a").front().displayId, 0);
     EXPECT_EQ(pending.at("task-a").back().callerUid, 12);
     EXPECT_EQ(pending.at("task-a").back().callerPid, 22);
+    EXPECT_EQ(pending.at("task-a").back().displayId, 500);
 }
 
 /**
@@ -939,17 +943,20 @@ HWTEST_F(UIAbilityRecordTest, PendingTaskAttribution_0004, TestSize.Level1)
     auto abilityRecord = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
     ASSERT_NE(abilityRecord, nullptr);
 
-    abilityRecord->AddPendingTaskAttribution("task-1", 11, 21);
-    abilityRecord->AddPendingTaskAttribution("task-2", 12, 22);
-    abilityRecord->AddPendingTaskAttribution("task-1", 13, 23); // same task, second activation
+    abilityRecord->AddPendingTaskAttribution("task-1", 11, 21, 500);
+    abilityRecord->AddPendingTaskAttribution("task-2", 12, 22, 1000);
+    abilityRecord->AddPendingTaskAttribution("task-1", 13, 23, 1500); // same task, second activation
 
     const auto &pending = abilityRecord->GetPendingTaskAttributions();
     ASSERT_EQ(pending.size(), static_cast<size_t>(2));
     ASSERT_EQ(pending.at("task-1").size(), static_cast<size_t>(2));
     EXPECT_EQ(pending.at("task-1").front().callerUid, 11);
+    EXPECT_EQ(pending.at("task-1").front().displayId, 500);
     EXPECT_EQ(pending.at("task-1").back().callerUid, 13);
+    EXPECT_EQ(pending.at("task-1").back().displayId, 1500);
     ASSERT_EQ(pending.at("task-2").size(), static_cast<size_t>(1));
     EXPECT_EQ(pending.at("task-2").front().callerPid, 22);
+    EXPECT_EQ(pending.at("task-2").front().displayId, 1000);
 }
 
 /**
@@ -964,14 +971,15 @@ HWTEST_F(UIAbilityRecordTest, PendingTaskAttribution_0003, TestSize.Level1)
     ASSERT_NE(abilityRecord, nullptr);
     EXPECT_TRUE(abilityRecord->GetPendingTaskAttributions().empty());
 
-    abilityRecord->AddPendingTaskAttribution("task-a", 11, 21);
+    abilityRecord->AddPendingTaskAttribution("task-a", 11, 21, 0);
     abilityRecord->ClearPendingTaskAttributions();
     EXPECT_TRUE(abilityRecord->GetPendingTaskAttributions().empty());
 
-    abilityRecord->AddPendingTaskAttribution("task-b", 12, 22);
+    abilityRecord->AddPendingTaskAttribution("task-b", 12, 22, 1000);
     const auto &pending = abilityRecord->GetPendingTaskAttributions();
     ASSERT_EQ(pending.size(), static_cast<size_t>(1));
     EXPECT_EQ(pending.at("task-b").front().callerUid, 12);
+    EXPECT_EQ(pending.at("task-b").front().displayId, 1000);
 }
 
 /**

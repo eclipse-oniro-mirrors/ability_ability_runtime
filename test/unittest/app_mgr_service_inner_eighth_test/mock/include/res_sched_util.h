@@ -80,8 +80,10 @@ public:
     MOCK_METHOD(bool, CheckShouldForceKillProcess, (int32_t pid, const std::string& bundleName), ());
     inline void ReportLoadingEventToRss(LoadingStage stage, int32_t pid, int32_t uid,
         int64_t timeDuration, int64_t abilityRecordId) {}
-    inline void ReportLoadingEventToRss(LoadingStage stage, int32_t pid, int32_t uid, int64_t timeDuration,
-        int64_t abilityRecordId, const std::unordered_map<std::string, std::string> &extraParams) {}
+    inline void ReportLoadingEventToRss(LoadingStage stage, int32_t pid, int32_t uid,
+        int64_t timeDuration, int64_t abilityRecordId, const std::unordered_map<std::string, std::string> &extraParams) {}
+    MOCK_METHOD(void, ReportTaskEventToRss, (int64_t type, int32_t pid, int32_t uid,
+        int32_t callerPid, int32_t callerUid, int32_t processType), ());
     MOCK_METHOD(std::unordered_set<std::string>, GetNWebPreloadSet, (), (const));
     MOCK_METHOD(void, ReportAbilityIntentExemptionInfoToRSS, (int32_t callerUid, int32_t callerPid), ());
     MOCK_METHOD(void, ReportSubHealtyPerfInfoToRSS, (), ());

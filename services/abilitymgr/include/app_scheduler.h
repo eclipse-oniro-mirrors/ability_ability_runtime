@@ -351,18 +351,22 @@ public:
     int32_t SetGameSAPrelaunch(const sptr<IRemoteObject> &token, bool isGameSAPrelaunch);
 
     /**
-     * AttributeProcessForAbility, report task attribution for a start-ability call
-     * (target process already exists) through the app manager service.
+     * AttributeProcessForAbility, report task attribution for a start-ability call through
+     * the app manager service. The service derives the tool type from displayId.
      *
      * @param taskId, the attribution key of the task.
      * @param callerUid, the uid of the start caller (system stamped).
      * @param callerPid, the pid of the start caller (system stamped).
+     * @param targetUid, the uid of the target application; zero is valid, negative means missing.
      * @param targetPid, the pid of the target process.
+     * @param displayId, the target display id used to derive ABILITY or VIRTUAL_SCREEN_ABILITY.
      * @param attributionId, the server-assigned handle of the created attribution.
      * @return Returns ERR_OK on success, others on failure.
      */
-    int32_t AttributeProcessForAbility(const std::string &taskId, int32_t callerUid, int32_t callerPid,
-        int32_t targetPid, int64_t &attributionId);
+    int32_t AttributeProcessForAbility(const std::string &taskId, int32_t callerUid, pid_t callerPid,
+        int32_t targetUid, pid_t targetPid, uint64_t displayId, int64_t &attributionId);
+    int32_t UpdateTaskAttributionForAbility(const std::string &taskId, int64_t attributionId,
+        int32_t targetUid, uint64_t displayId);
 
     /**
      * UnregisterTaskAttribution, remove an attribution by its handle; called
@@ -381,7 +385,7 @@ public:
      * @param taskId, the attribution key of the task.
      * @param pid, the pid of the process to attribute.
      * @param tool, the AttributionTool wire value of the attribution.
-     * @param callerUid, the forensic creator uid; non-positive is rejected (no anchor).
+     * @param callerUid, the forensic creator uid; negative is rejected (no anchor).
      * @param attributionId, outputs the server-assigned handle (> 0) on success.
      * @return Returns ERR_OK on success, others on failure.
      */
@@ -393,7 +397,7 @@ public:
      *
      * @param taskId, the attribution key of the task.
      * @param attributionId, the handle returned by RegisterManagedProcess.
-     * @param callerUid, the forensic creator uid; non-positive is rejected (no anchor).
+     * @param callerUid, the forensic creator uid; negative is rejected (no anchor).
      * @return Returns ERR_OK on success, others on failure.
      */
     int32_t UnregisterManagedProcess(const std::string &taskId, int64_t attributionId, int32_t callerUid);

@@ -160,6 +160,7 @@ ohos_unittest("app_mgr_service_inner_seventh_test") {
     "memory_utils:libmeminfo",
     "os_account:libaccountkits",
     "os_account:os_account_innerkits",
+    "qos_manager:concurrent_task_client",
     "resource_schedule_service:ressched_client",
     "safwk:system_ability_fwk",
     "samgr:samgr_proxy",

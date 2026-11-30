@@ -110,14 +110,14 @@ auto g_deleteLifecycleEventTask = [](const sptr<Token> &token) {
 // registrations and the keep-alive stops refreshing — saturation semantics are pending
 // a product-side ruling, see RegisterManagedProcessInner.
 void ReportTaskAttributionForContext(const std::string &taskId, int32_t callerUid, int32_t callerPid,
-    const UIAbilityRecordPtr &uiAbilityRecord)
+    const UIAbilityRecordPtr &uiAbilityRecord, uint64_t displayId)
 {
     if (taskId.empty() || uiAbilityRecord == nullptr || uiAbilityRecord->GetPid() <= 0) {
         return;
     }
     int64_t attributionId = 0;
     int32_t result = DelayedSingleton<AppScheduler>::GetInstance()->AttributeProcessForAbility(
-        taskId, callerUid, callerPid, uiAbilityRecord->GetPid(), attributionId);
+        taskId, callerUid, callerPid, uiAbilityRecord->GetUid(), uiAbilityRecord->GetPid(), displayId, attributionId);
     if (result != ERR_OK) {
         TAG_LOGI(AAFwkTag::ABILITYMGR, "task attribution dropped, taskId length: %{public}zu, "
             "result: %{public}d", taskId.size(), result);
@@ -129,6 +129,12 @@ void ReportTaskAttributionForContext(const std::string &taskId, int32_t callerUi
     uiAbilityRecord->AddTaskAttribution(taskId, attributionId);
 }
 
+uint64_t GetAttributionDisplayId(const Want &want)
+{
+    int32_t displayId = want.GetIntParam(Want::PARAM_RESV_DISPLAY_ID, 0);
+    return displayId < 0 ? 0 : static_cast<uint64_t>(displayId);
+}
+
 // Warm-start report: self-gated, skipped when the key is absent or the pid is not ready.
 void ReportTaskAttribution(const AbilityRequest &abilityRequest, const UIAbilityRecordPtr &uiAbilityRecord)
 {
@@ -138,7 +144,8 @@ void ReportTaskAttribution(const AbilityRequest &abilityRequest, const UIAbility
     }
     int32_t callerUid = abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_UID, -1);
     int32_t callerPid = abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_PID, -1);
-    ReportTaskAttributionForContext(taskId, callerUid, callerPid, uiAbilityRecord);
+    ReportTaskAttributionForContext(taskId, callerUid, callerPid, uiAbilityRecord,
+        GetAttributionDisplayId(abilityRequest.want));
 }
 
 // Cold-start report: consumes the stashed contexts once the pid is known at attach.
@@ -154,7 +161,7 @@ void ReportPendingTaskAttribution(const UIAbilityRecordPtr &uiAbilityRecord)
     for (const auto &entry : uiAbilityRecord->GetPendingTaskAttributions()) {
         for (const auto &pending : entry.second) {
             ReportTaskAttributionForContext(entry.first, pending.callerUid, pending.callerPid,
-                uiAbilityRecord);
+                uiAbilityRecord, pending.displayId);
             pendingCount++;
         }
     }
@@ -341,7 +348,8 @@ int UIAbilityLifecycleManager::StartUIAbility(AbilityRequest &abilityRequest, sp
         uiAbilityRecord->AddPendingTaskAttribution(
             abilityRequest.want.GetStringParam(Want::PARAM_RESV_AGENT_TASK_ID),
             abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_UID, -1),
-            abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_PID, -1));
+            abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_PID, -1),
+            GetAttributionDisplayId(abilityRequest.want));
     }
     if (!isColdStart && shouldReturnPid && uiAbilityRecord->GetPid() > 0) {
         DelayedSingleton<AppScheduler>::GetInstance()->NotifyLoadAbilityFinished(
@@ -507,7 +515,8 @@ UIAbilityRecordPtr UIAbilityLifecycleManager::HandleAbilityRecordReused(
         uiAbilityRecord->AddPendingTaskAttribution(
             abilityRequest.want.GetStringParam(Want::PARAM_RESV_AGENT_TASK_ID),
             abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_UID, -1),
-            abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_PID, -1));
+            abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_PID, -1),
+            GetAttributionDisplayId(abilityRequest.want));
     }
 
     if (sessionInfo.requestId != 0 || sessionInfo.scbRequestId != 0) {
@@ -568,7 +577,8 @@ UIAbilityRecordPtr UIAbilityLifecycleManager::GenerateAbilityRecord(AbilityReque
                 uiAbilityRecord->AddPendingTaskAttribution(
                     abilityRequest.want.GetStringParam(Want::PARAM_RESV_AGENT_TASK_ID),
                     abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_UID, -1),
-                    abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_PID, -1));
+                    abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_PID, -1),
+                    GetAttributionDisplayId(abilityRequest.want));
             }
             return uiAbilityRecord;
         }
@@ -2147,7 +2157,8 @@ int UIAbilityLifecycleManager::CallAbilityLocked(const AbilityRequest &abilityRe
         uiAbilityRecord->AddPendingTaskAttribution(
             abilityRequest.want.GetStringParam(Want::PARAM_RESV_AGENT_TASK_ID),
             abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_UID, -1),
-            abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_PID, -1));
+            abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_PID, -1),
+            GetAttributionDisplayId(abilityRequest.want));
     }
 
 #ifdef SUPPORT_UPMS
@@ -4405,6 +4416,41 @@ void UIAbilityLifecycleManager::DumpMissionListByRecordId(std::vector<std::strin
     }
     dumpInfo = " }";
     info.push_back(dumpInfo);
+}
+
+void UIAbilityLifecycleManager::UpdateTaskAttributionForAbilityDisplay(const UIAbilityRecordPtr &abilityRecord,
+    int32_t displayId)
+{
+    if (abilityRecord == nullptr) {
+        return;
+    }
+    if (displayId < 0) {
+        return;
+    }
+    std::unique_lock<ffrt::mutex> guard(sessionLock_);
+    const auto attributions = abilityRecord->GetTaskAttributions();
+    guard.unlock();
+    for (const auto &[taskId, attributionIds] : attributions) {
+        for (int64_t attributionId : attributionIds) {
+            int32_t result = UpdateTaskAttributionForAbility(taskId, attributionId, abilityRecord->GetUid(),
+                static_cast<uint64_t>(displayId));
+            if (result != ERR_OK) {
+                TAG_LOGD(AAFwkTag::ABILITYMGR,
+                    "display attribution update skipped, attributionId: %{public}" PRId64 ", result: %{public}d",
+                    attributionId, result);
+            }
+        }
+    }
+}
+
+int32_t UIAbilityLifecycleManager::UpdateTaskAttributionForAbility(const std::string &taskId, int64_t attributionId,
+    int32_t targetUid, uint64_t displayId)
+{
+    auto appScheduler = DelayedSingleton<AppScheduler>::GetInstance();
+    if (appScheduler == nullptr) {
+        return ERR_INVALID_VALUE;
+    }
+    return appScheduler->UpdateTaskAttributionForAbility(taskId, attributionId, targetUid, displayId);
 }
 
 int UIAbilityLifecycleManager::MoveMissionToFront(int32_t sessionId, std::shared_ptr<StartOptions> startOptions)

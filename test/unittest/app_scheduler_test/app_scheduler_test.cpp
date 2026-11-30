@@ -1371,7 +1371,7 @@ HWTEST_F(AppSchedulerTest, AppScheduler_AttributeProcessForAbility_001, TestSize
     DelayedSingleton<AppScheduler>::GetInstance()->appMgrClient_ = nullptr;
     int64_t attributionId = 0;
     auto result = DelayedSingleton<AppScheduler>::GetInstance()->AttributeProcessForAbility(
-        "task-scheduler-ut", 100, 200, 300, attributionId);
+        "task-scheduler-ut", 100, 200, 300, -1, 0, attributionId);
     EXPECT_EQ(result, INNER_ERR);
 }
 
@@ -1390,11 +1390,14 @@ HWTEST_F(AppSchedulerTest, AppScheduler_AttributeProcessForAbility_002, TestSize
 
     const int64_t serverHandle = 42;
     auto mockClient = static_cast<AppMgrClientMock*>(appScheduler->appMgrClient_.get());
-    EXPECT_CALL(*mockClient, AttributeProcessForAbility("task-scheduler-ut", 100, 200, 300, _)).Times(1)
-        .WillOnce(DoAll(SetArgReferee<4>(serverHandle), Return(ERR_OK)));
+    EXPECT_CALL(*mockClient,
+        AttributeProcessForAbility("task-scheduler-ut", 100, 200, 300, -1, 0, _))
+        .Times(1)
+        .WillOnce(DoAll(SetArgReferee<6>(serverHandle), Return(ERR_OK)));
 
     int64_t attributionId = 0;
-    auto result = appScheduler->AttributeProcessForAbility("task-scheduler-ut", 100, 200, 300, attributionId);
+    auto result = appScheduler->AttributeProcessForAbility(
+        "task-scheduler-ut", 100, 200, 300, -1, 0, attributionId);
     EXPECT_EQ(result, ERR_OK);
     EXPECT_EQ(attributionId, serverHandle);
 }
@@ -1412,11 +1415,12 @@ HWTEST_F(AppSchedulerTest, AppScheduler_AttributeProcessForAbility_003, TestSize
     EXPECT_NE(appScheduler->appMgrClient_, nullptr);
 
     auto mockClient = static_cast<AppMgrClientMock*>(appScheduler->appMgrClient_.get());
-    EXPECT_CALL(*mockClient, AttributeProcessForAbility(_, _, _, _, _)).Times(1)
+    EXPECT_CALL(*mockClient, AttributeProcessForAbility(_, _, _, _, _, _, _)).Times(1)
         .WillOnce(Return(AppMgrResultCode::ERROR_SERVICE_NOT_CONNECTED));
 
     int64_t attributionId = 0;
-    auto result = appScheduler->AttributeProcessForAbility("task-scheduler-ut", 100, 200, 300, attributionId);
+    auto result = appScheduler->AttributeProcessForAbility(
+        "task-scheduler-ut", 100, 200, 300, -1, 0, attributionId);
     EXPECT_EQ(result, AppMgrResultCode::ERROR_SERVICE_NOT_CONNECTED);
     EXPECT_EQ(attributionId, 0);
 }
@@ -1451,6 +1455,84 @@ HWTEST_F(AppSchedulerTest, AppScheduler_UnregisterTaskAttribution_002, TestSize.
 
     auto result = appScheduler->UnregisterTaskAttribution("task-scheduler-ut", 42);
     EXPECT_EQ(result, ERR_OK);
+}
+/**
+ * @tc.name: AppScheduler_AttributeProcessForAbility_Display_001
+ * @tc.desc: Display forwards targetUid/displayId and writes back the server handle.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppSchedulerTest, AppScheduler_AttributeProcessForAbility_Display_001, TestSize.Level1)
+{
+    auto appScheduler = DelayedSingleton<AppScheduler>::GetInstance();
+    clientMock_ = std::make_unique<AppMgrClientMock>();
+    appScheduler->appMgrClient_ = std::move(clientMock_);
+    EXPECT_NE(appScheduler->appMgrClient_, nullptr);
+
+    const int64_t serverHandle = 43;
+    auto mockClient = static_cast<AppMgrClientMock*>(appScheduler->appMgrClient_.get());
+    EXPECT_CALL(*mockClient, AttributeProcessForAbility("task-scheduler-display", 100, 200, 20010001, 300, 500, _))
+        .Times(1)
+        .WillOnce(DoAll(SetArgReferee<6>(serverHandle), Return(ERR_OK)));
+
+    int64_t attributionId = 0;
+    auto result = appScheduler->AttributeProcessForAbility("task-scheduler-display", 100, 200, 20010001, 300, 500, attributionId);
+    EXPECT_EQ(result, ERR_OK);
+    EXPECT_EQ(attributionId, serverHandle);
+}
+
+/**
+ * @tc.name: AppScheduler_AttributeProcessForAbility_Display_002
+ * @tc.desc: Display returns INNER_ERR when appMgrClient is null.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppSchedulerTest, AppScheduler_AttributeProcessForAbility_Display_002, TestSize.Level1)
+{
+    DelayedSingleton<AppScheduler>::GetInstance()->appMgrClient_ = nullptr;
+    int64_t attributionId = 0;
+    auto result = DelayedSingleton<AppScheduler>::GetInstance()->AttributeProcessForAbility(
+        "task-scheduler-display", 100, 200, 20010001, 300, 500, attributionId);
+    EXPECT_EQ(result, INNER_ERR);
+    EXPECT_EQ(attributionId, 0);
+}
+
+/**
+ * @tc.name: AppScheduler_UpdateTaskAttributionForAbility_001
+ * @tc.desc: UpdateTaskAttributionForAbility forwards the existing handle and new display id.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppSchedulerTest, AppScheduler_UpdateTaskAttributionForAbility_001, TestSize.Level1)
+{
+    auto appScheduler = DelayedSingleton<AppScheduler>::GetInstance();
+    clientMock_ = std::make_unique<AppMgrClientMock>();
+    appScheduler->appMgrClient_ = std::move(clientMock_);
+    EXPECT_NE(appScheduler->appMgrClient_, nullptr);
+
+    auto mockClient = static_cast<AppMgrClientMock*>(appScheduler->appMgrClient_.get());
+    EXPECT_CALL(*mockClient, UpdateTaskAttributionForAbility("task-scheduler-display", 43, 20010001, 1000))
+        .Times(1)
+        .WillOnce(Return(ERR_OK));
+    auto result = appScheduler->UpdateTaskAttributionForAbility("task-scheduler-display", 43, 20010001, 1000);
+    EXPECT_EQ(result, ERR_OK);
+}
+
+/**
+ * @tc.name: AppScheduler_UpdateTaskAttributionForAbility_002
+ * @tc.desc: UpdateTaskAttributionForAbility propagates a client failure.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppSchedulerTest, AppScheduler_UpdateTaskAttributionForAbility_002, TestSize.Level1)
+{
+    auto appScheduler = DelayedSingleton<AppScheduler>::GetInstance();
+    clientMock_ = std::make_unique<AppMgrClientMock>();
+    appScheduler->appMgrClient_ = std::move(clientMock_);
+    EXPECT_NE(appScheduler->appMgrClient_, nullptr);
+
+    auto mockClient = static_cast<AppMgrClientMock*>(appScheduler->appMgrClient_.get());
+    EXPECT_CALL(*mockClient, UpdateTaskAttributionForAbility(_, _, _, _))
+        .Times(1)
+        .WillOnce(Return(AppMgrResultCode::ERROR_SERVICE_NOT_CONNECTED));
+    auto result = appScheduler->UpdateTaskAttributionForAbility("task-scheduler-display", 43, 20010001, 1000);
+    EXPECT_EQ(result, AppMgrResultCode::ERROR_SERVICE_NOT_CONNECTED);
 }
 }  // namespace AAFwk
 }  // namespace OHOS

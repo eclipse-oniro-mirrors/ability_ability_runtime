@@ -29,6 +29,7 @@
 #undef protected
 #undef private
 #include "app_mgr_client.h"
+#include "../app_scheduler_test/app_mgr_client_mock.h"
 #include "hilog_tag_wrapper.h"
 #include "mock_ability_info_callback_stub.h"
 #include "process_options.h"
@@ -72,6 +73,21 @@ void UIAbilityLifecycleManagerTest::TearDownTestCase() {}
 void UIAbilityLifecycleManagerTest::SetUp() {}
 
 void UIAbilityLifecycleManagerTest::TearDown() {}
+
+class AppMgrClientGuard {
+public:
+    explicit AppMgrClientGuard(AppScheduler &scheduler)
+        : scheduler_(scheduler), originalClient_(std::move(scheduler_.appMgrClient_))
+    {}
+    ~AppMgrClientGuard()
+    {
+        scheduler_.appMgrClient_ = std::move(originalClient_);
+    }
+
+private:
+    AppScheduler &scheduler_;
+    std::unique_ptr<AppExecFwk::AppMgrClient> originalClient_;
+};
 
 class MockIStatusBarDelegate : public OHOS::AbilityRuntime::IStatusBarDelegate {
 public:
@@ -9802,6 +9818,7 @@ HWTEST_F(UIAbilityLifecycleManagerTest, StartUIAbility_TaskAttributionColdStartS
     abilityRequest.want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("task-cold-ut"));
     abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_UID, 3001);
     abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_PID, 4001);
+    abilityRequest.want.SetParam(Want::PARAM_RESV_DISPLAY_ID, 500);
 
     Rosen::SessionInfo info;
     sptr<SessionInfo> sessionInfo(new SessionInfo());
@@ -9818,6 +9835,7 @@ HWTEST_F(UIAbilityLifecycleManagerTest, StartUIAbility_TaskAttributionColdStartS
     ASSERT_EQ(pending.size(), static_cast<size_t>(1));
     EXPECT_EQ(pending.at("task-cold-ut").front().callerUid, 3001);
     EXPECT_EQ(pending.at("task-cold-ut").front().callerPid, 4001);
+    EXPECT_EQ(pending.at("task-cold-ut").front().displayId, 500);
 }
 
 /**
@@ -9876,6 +9894,7 @@ HWTEST_F(UIAbilityLifecycleManagerTest, StartUIAbility_TaskAttributionReusePreAt
     abilityRequest.want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("task-warm-ut"));
     abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_UID, 5001);
     abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_PID, 6001);
+    abilityRequest.want.SetParam(Want::PARAM_RESV_DISPLAY_ID, 1000);
     AbilityRuntime::StartParamsBySCB params;
     bool isColdStart = false;
 
@@ -9885,6 +9904,7 @@ HWTEST_F(UIAbilityLifecycleManagerTest, StartUIAbility_TaskAttributionReusePreAt
     ASSERT_EQ(pending.size(), static_cast<size_t>(1));
     EXPECT_EQ(pending.at("task-warm-ut").front().callerUid, 5001);
     EXPECT_EQ(pending.at("task-warm-ut").front().callerPid, 6001);
+    EXPECT_EQ(pending.at("task-warm-ut").front().displayId, 1000);
 }
 
 /**
@@ -10128,6 +10148,7 @@ HWTEST_F(UIAbilityLifecycleManagerTest, GenerateAbilityRecord_TaskAttributionRet
     request.want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("task-retarget-ut"));
     request.want.SetParam(Want::PARAM_RESV_CALLER_UID, 7001);
     request.want.SetParam(Want::PARAM_RESV_CALLER_PID, 8001);
+    request.want.SetParam(Want::PARAM_RESV_DISPLAY_ID, 500);
     sptr<SessionInfo> sessionInfo(new SessionInfo());
     sessionInfo->persistentId = 55;
     bool isColdStart = false;
@@ -10138,6 +10159,7 @@ HWTEST_F(UIAbilityLifecycleManagerTest, GenerateAbilityRecord_TaskAttributionRet
     ASSERT_EQ(pending.size(), static_cast<size_t>(1));
     EXPECT_EQ(pending.at("task-retarget-ut").front().callerUid, 7001);
     EXPECT_EQ(pending.at("task-retarget-ut").front().callerPid, 8001);
+    EXPECT_EQ(pending.at("task-retarget-ut").front().displayId, 500);
 }
 
 /**
@@ -10176,9 +10198,8 @@ HWTEST_F(UIAbilityLifecycleManagerTest, GenerateAbilityRecord_TaskAttributionRet
 
 /**
  * @tc.name: AttachAbilityThread_TaskAttributionConsumesPending_0100
- * @tc.desc: The attach-time report consumes the stashed contexts (pending cleared
- *           even for an invalid empty key); with the appmgr service unreachable in
- *           UT the report is dropped without accounting.
+ * @tc.desc: Attach reports the stashed non-zero displayId and target identity, then
+ *           consumes all pending contexts including an invalid empty key.
  * @tc.type: FUNC
  */
 HWTEST_F(UIAbilityLifecycleManagerTest, AttachAbilityThread_TaskAttributionConsumesPending_0100, TestSize.Level1)
@@ -10190,18 +10211,34 @@ HWTEST_F(UIAbilityLifecycleManagerTest, AttachAbilityThread_TaskAttributionConsu
 
     auto record = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
     ASSERT_NE(record, nullptr);
-    record->AddPendingTaskAttribution("task-attach-ut", 9001, 1001);
+    record->SetUid(TEST_UID);
+    record->AddPendingTaskAttribution("task-attach-ut", 9001, 1001, 500);
     // empty key: gated inside the report core, but still consumed on clear
-    record->AddPendingTaskAttribution("", 9002, 1002);
+    record->AddPendingTaskAttribution("", 9002, 1002, 0);
     auto token = record->GetToken();
     mgr->sessionAbilityMap_.emplace(57, record);
 
+    auto appScheduler = DelayedSingleton<AppScheduler>::GetInstance();
+    ASSERT_NE(appScheduler, nullptr);
+    AppMgrClientGuard clientGuard(*appScheduler);
+    auto client = std::make_unique<AppExecFwk::AppMgrClientMock>();
+    auto *mockClient = client.get();
+    appScheduler->appMgrClient_ = std::move(client);
+    constexpr int64_t expectedAttributionId = 77;
+    constexpr pid_t expectedTargetPid = 1;
+    EXPECT_CALL(*mockClient, AttributeProcessForAbility(
+        "task-attach-ut", 9001, 1001, TEST_UID, expectedTargetPid, 500, _))
+        .Times(1)
+        .WillOnce(DoAll(SetArgReferee<6>(expectedAttributionId), Return(ERR_OK)));
+
     auto result = mgr->AttachAbilityThread(nullptr, token->AsObject());
     EXPECT_EQ(result, ERR_OK);
-    // the pending contexts were consumed and cleared at attach
     EXPECT_TRUE(record->GetPendingTaskAttributions().empty());
-    // report dropped (appmgr service unreachable in UT): no accounting
-    EXPECT_TRUE(record->GetTaskAttributions().empty());
+    const auto &attributions = record->GetTaskAttributions();
+    ASSERT_EQ(attributions.size(), static_cast<size_t>(1));
+    EXPECT_EQ(attributions.begin()->first, "task-attach-ut");
+    ASSERT_EQ(attributions.begin()->second.size(), static_cast<size_t>(1));
+    EXPECT_EQ(attributions.begin()->second.front(), expectedAttributionId);
 }
 
 /**
@@ -10222,9 +10259,9 @@ HWTEST_F(UIAbilityLifecycleManagerTest, AttachAbilityThread_TaskAttributionMulti
     auto record = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
     ASSERT_NE(record, nullptr);
     // two activations of one task id plus one of another: none may be collapsed
-    record->AddPendingTaskAttribution("task-attach-multi-ut", 9001, 1001);
-    record->AddPendingTaskAttribution("task-attach-multi-ut", 9002, 1002);
-    record->AddPendingTaskAttribution("task-attach-other-ut", 9003, 1003);
+    record->AddPendingTaskAttribution("task-attach-multi-ut", 9001, 1001, 500);
+    record->AddPendingTaskAttribution("task-attach-multi-ut", 9002, 1002, 1000);
+    record->AddPendingTaskAttribution("task-attach-other-ut", 9003, 1003, 1500);
     auto token = record->GetToken();
     mgr->sessionAbilityMap_.emplace(67, record);
 

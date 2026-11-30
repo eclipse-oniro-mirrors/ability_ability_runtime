@@ -31,6 +31,7 @@ class UIAbilityRecord;
 struct PendingTaskAttribution {
     int32_t callerUid = -1;
     int32_t callerPid = -1;
+    uint64_t displayId = 0;
 };
 using UIAbilityRecordPtr = std::shared_ptr<UIAbilityRecord>;
 
@@ -208,11 +209,13 @@ public:
     // same task id appends — parallel tasks and repeated activations do not
     // displace each other), reported at ability-thread attach. Guard with
     // sessionLock_.
-    inline void AddPendingTaskAttribution(const std::string &taskId, int32_t callerUid, int32_t callerPid)
+    inline void AddPendingTaskAttribution(const std::string &taskId, int32_t callerUid, int32_t callerPid,
+        uint64_t displayId)
     {
         PendingTaskAttribution pending;
         pending.callerUid = callerUid;
         pending.callerPid = callerPid;
+        pending.displayId = displayId;
         pendingTaskAttributions_[taskId].emplace_back(std::move(pending));
     }
 

@@ -485,7 +485,7 @@ HWTEST_F(AmsMgrProxyTest, AttributeProcessForAbility_0100, TestSize.Level1)
             return static_cast<int>(ERR_OK);
         }));
     int64_t attributionId = 0;
-    auto result = amsMgrProxy_->AttributeProcessForAbility("task-proxy-ut", 100, 200, 300, attributionId);
+    auto result = amsMgrProxy_->AttributeProcessForAbility("task-proxy-ut", 100, 200, 300, -1, 0, attributionId);
     EXPECT_EQ(result, ERR_OK);
     EXPECT_EQ(attributionId, serverHandle);
     GTEST_LOG_(INFO) << "AttributeProcessForAbility_0100 end";
@@ -505,7 +505,7 @@ HWTEST_F(AmsMgrProxyTest, AttributeProcessForAbility_0200, TestSize.Level1)
         .Times(1)
         .WillOnce(Return(ERR_NULL_OBJECT));
     int64_t attributionId = 0;
-    auto result = amsMgrProxy_->AttributeProcessForAbility("task-proxy-ut", 100, 200, 300, attributionId);
+    auto result = amsMgrProxy_->AttributeProcessForAbility("task-proxy-ut", 100, 200, 300, -1, 0, attributionId);
     EXPECT_EQ(result, ERR_NULL_OBJECT);
     EXPECT_EQ(attributionId, 0);
     GTEST_LOG_(INFO) << "AttributeProcessForAbility_0200 end";
@@ -601,6 +601,75 @@ HWTEST_F(AmsMgrProxyTest, KillProcessWithAccountSafely_0200, TestSize.Level1)
     int32_t ret = amsMgrProxy_->KillProcessWithAccountSafely("com.example.test", 101, true, 4);
 
     EXPECT_EQ(ret, ERR_NULL_OBJECT);
+}
+/**
+ * @tc.name: AttributeProcessForAbility_Display_0100
+ * @tc.desc: Display serializes targetUid/displayId and returns the service handle.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AmsMgrProxyTest, AttributeProcessForAbility_Display_0100, TestSize.Level1)
+{
+    const int64_t serverHandle = 43;
+    EXPECT_CALL(*mockAmsMgrScheduler_, SendRequest(_, _, _, _))
+        .Times(1)
+        .WillOnce(Invoke([](uint32_t code, MessageParcel& data, MessageParcel& reply,
+            MessageOption& option) {
+            EXPECT_EQ(code, static_cast<uint32_t>(IAmsMgr::Message::ATTRIBUTE_PROCESS_FOR_ABILITY));
+            EXPECT_EQ(data.ReadInterfaceToken(), AmsMgrStub::GetDescriptor());
+            EXPECT_EQ(data.ReadString(), "task-proxy-display");
+            EXPECT_EQ(data.ReadInt32(), 100);
+            EXPECT_EQ(data.ReadInt32(), 200);
+            EXPECT_EQ(data.ReadInt32(), 20010001);
+            EXPECT_EQ(data.ReadInt32(), 300);
+            EXPECT_EQ(data.ReadUint64(), 500ULL);
+            EXPECT_EQ(option.GetFlags(), MessageOption::TF_SYNC);
+            reply.WriteInt32(ERR_OK);
+            reply.WriteInt64(serverHandle);
+            return static_cast<int>(ERR_OK);
+        }));
+    int64_t attributionId = 0;
+    auto result = amsMgrProxy_->AttributeProcessForAbility("task-proxy-display", 100, 200, 20010001, 300, 500, attributionId);
+    EXPECT_EQ(result, ERR_OK);
+    EXPECT_EQ(attributionId, serverHandle);
+}
+
+/**
+ * @tc.name: UpdateTaskAttributionForAbility_0100
+ * @tc.desc: UpdateTaskAttributionForAbility serializes the existing handle and new display id.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AmsMgrProxyTest, UpdateTaskAttributionForAbility_0100, TestSize.Level1)
+{
+    EXPECT_CALL(*mockAmsMgrScheduler_, SendRequest(_, _, _, _))
+        .Times(1)
+        .WillOnce(Invoke([](uint32_t code, MessageParcel& data, MessageParcel& reply,
+            MessageOption& option) {
+            EXPECT_EQ(code, static_cast<uint32_t>(IAmsMgr::Message::UPDATE_TASK_ATTRIBUTION_FOR_ABILITY));
+            EXPECT_EQ(data.ReadInterfaceToken(), AmsMgrStub::GetDescriptor());
+            EXPECT_EQ(data.ReadString(), "task-proxy-display");
+            EXPECT_EQ(data.ReadInt64(), 43);
+            EXPECT_EQ(data.ReadInt32(), 20010001);
+            EXPECT_EQ(data.ReadUint64(), 1000ULL);
+            EXPECT_EQ(option.GetFlags(), MessageOption::TF_SYNC);
+            reply.WriteInt32(ERR_OK);
+            return static_cast<int>(ERR_OK);
+        }));
+    auto result = amsMgrProxy_->UpdateTaskAttributionForAbility("task-proxy-display", 43, 20010001, 1000);
+    EXPECT_EQ(result, ERR_OK);
+}
+
+/**
+ * @tc.name: UpdateTaskAttributionForAbility_0200
+ * @tc.desc: UpdateTaskAttributionForAbility propagates a SendRequest failure.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AmsMgrProxyTest, UpdateTaskAttributionForAbility_0200, TestSize.Level1)
+{
+    EXPECT_CALL(*mockAmsMgrScheduler_, SendRequest(_, _, _, _))
+        .Times(1)
+        .WillOnce(Return(ERR_NULL_OBJECT));
+    auto result = amsMgrProxy_->UpdateTaskAttributionForAbility("task-proxy-display", 43, 20010001, 1000);
+    EXPECT_EQ(result, ERR_NULL_OBJECT);
 }
 }  // namespace AppExecFwk
 }  // namespace OHOS

@@ -124,18 +124,22 @@ public:
     virtual int32_t SetGameSAPrelaunch(const sptr<IRemoteObject> &token, bool isGameSAPrelaunch) override;
 
     /**
-     * AttributeProcessForAbility, report task attribution for a warm start-ability call
-     * through proxy object.
+     * AttributeProcessForAbility, report task attribution for a start-ability call through proxy object.
+     * The tool is derived by the service from displayId; callers cannot directly choose it.
      *
      * @param taskId, the attribution key of the task.
      * @param callerUid, the uid of the start caller (system stamped).
      * @param callerPid, the pid of the start caller (system stamped).
+     * @param targetUid, the uid of the target application; zero is valid, negative means missing.
      * @param targetPid, the pid of the target process.
+     * @param displayId, the target display id used to derive ABILITY or VIRTUAL_SCREEN_ABILITY.
      * @param attributionId, the server-assigned handle of the created attribution.
      * @return Returns ERR_OK on success, others on failure.
      */
-    virtual int32_t AttributeProcessForAbility(const std::string &taskId, int32_t callerUid, int32_t callerPid,
-        int32_t targetPid, int64_t &attributionId) override;
+    virtual int32_t AttributeProcessForAbility(const std::string &taskId, int32_t callerUid, pid_t callerPid,
+        int32_t targetUid, pid_t targetPid, uint64_t displayId, int64_t &attributionId) override;
+    virtual int32_t UpdateTaskAttributionForAbility(const std::string &taskId, int64_t attributionId,
+        int32_t targetUid, uint64_t displayId) override;
 
     /**
      * UnregisterTaskAttribution, remove a warm-start attribution by its handle through

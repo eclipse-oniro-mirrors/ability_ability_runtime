@@ -86,6 +86,29 @@ constexpr pid_t SYSTEM_INITIATED_PID = -1;
 // Sentinel expected deadline for the finish paths that must not match a specific deadline.
 constexpr int64_t SKIP_DEADLINE_CHECK = 0;
 constexpr int64_t MIN_TIMER_DELAY_MILLIS = 1;
+constexpr uint64_t VIRTUAL_DISPLAY_ID_MIN = 500;
+constexpr uint64_t VIRTUAL_DISPLAY_ID_MAX = 900;
+constexpr uint64_t VIRTUAL_DISPLAY_ID_EXTENDED_MIN = 1000;
+
+AttributionTool DeriveAttributionTool(uint64_t displayId)
+{
+    bool isVirtual = (displayId >= VIRTUAL_DISPLAY_ID_MIN && displayId <= VIRTUAL_DISPLAY_ID_MAX) ||
+        displayId >= VIRTUAL_DISPLAY_ID_EXTENDED_MIN;
+    return isVirtual ? AttributionTool::VIRTUAL_SCREEN_ABILITY : AttributionTool::ABILITY;
+}
+
+ScheduleAttributionInfo MakeScheduleAttributionInfo(const TaskRecord &taskRecord,
+    AttributionId attributionId, const AttributionRecord &attribution)
+{
+    ScheduleAttributionInfo info;
+    info.taskId = taskRecord.taskId;
+    info.creatorPid = taskRecord.creatorPid;
+    info.creatorUid = taskRecord.creatorUid;
+    info.taskLevel = taskRecord.priority;
+    info.attributionId = attributionId;
+    info.record = attribution;
+    return info;
+}
 
 std::string FormatCreateTime(int64_t millis)
 {
@@ -235,7 +258,7 @@ int32_t TaskManagerService::FinishTaskInner(const std::string &taskId, TaskFinis
 {
     int32_t taskUserId = -1;
     std::unique_ptr<TimeoutContext> timerCtx;
-    std::vector<pid_t> managedPids;
+    std::vector<AttributionId> attributionIds;
     sptr<ITaskStateCallback> callback;
     {
         std::lock_guard<ffrt::mutex> lock(tasksMutex_);
@@ -258,7 +281,7 @@ int32_t TaskManagerService::FinishTaskInner(const std::string &taskId, TaskFinis
         int64_t aliveMillis = NowMillis() - it->second.createTimeMillis;
         taskUserId = it->second.userId;
         for (const auto &attr : it->second.attributions) {
-            managedPids.push_back(attr.second.pid);
+            attributionIds.push_back(attr.first);
         }
         // cache the creator pid BEFORE erasing: the iterator is invalidated by erase,
         // and the untrack check below still needs the identity
@@ -267,12 +290,10 @@ int32_t TaskManagerService::FinishTaskInner(const std::string &taskId, TaskFinis
         tasks_.erase(it);
         TAG_LOGI(AAFwkTag::APPMGR, "task finished, taskId: %{public}s, reason: %{public}s, "
             "alive(ms): %{public}" PRId64, taskId.c_str(), TaskFinishReasonToString(reason), aliveMillis);
-        // Release every schedule attribution of the ended task under the same mutex, so the
-        // index cannot observe a finished task: remaining tasks of each pid
-        // keep it at their merged level; a pid with no task left naturally restores.
-        for (pid_t pid : managedPids) {
-            ProcessSchedule::GetInstance().OnAttributionRemoved(taskId, pid);
-        }
+        // Release every schedule attribution of the ended task atomically. Revoke active
+        // controls before removing all facts, then recompute surviving tasks once per pid;
+        // removing handles one by one could otherwise manufacture transient START events.
+        ProcessSchedule::GetInstance().OnTaskAttributionsRemoved(taskId, attributionIds);
         // stop foreground tracking when no live task belongs to the creator any more
         bool creatorHasTask = false;
         for (const auto &item : tasks_) {
@@ -451,7 +472,7 @@ void TaskManagerService::RemoveManagedProcessFromAllTasksInner(pid_t pid)
     ProcessSchedule::GetInstance().OnProcessDied(pid);
 }
 
-int32_t TaskManagerService::RegisterManagedProcess(const std::string &taskId,
+int32_t TaskManagerService::RegisterAttribution(const std::string &taskId,
     const AttributionRecord &attribution, AttributionId &attributionId)
 {
     HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
@@ -460,7 +481,7 @@ int32_t TaskManagerService::RegisterManagedProcess(const std::string &taskId,
     if (attribution.pid <= 0 ||
         taskId.size() < TASK_ID_MIN_LEN || taskId.size() > TASK_ID_MAX_LEN ||
         toolType < static_cast<int32_t>(AttributionTool::INSIGHT) ||
-        toolType > static_cast<int32_t>(AttributionTool::ABILITY)) {
+        toolType > static_cast<int32_t>(AttributionTool::VIRTUAL_SCREEN_ABILITY)) {
         TAG_LOGW(AAFwkTag::APPMGR, "invalid param, taskId size: %{public}zu, pid: %{public}d, "
             "toolType: %{public}d", taskId.size(), attribution.pid, toolType);
         return INVALID_PARAMETERS_ERR;
@@ -483,9 +504,9 @@ int32_t TaskManagerService::RegisterManagedProcessForCaller(const std::string &t
     TAG_LOGD(AAFwkTag::APPMGR, "called");
     int32_t toolType = static_cast<int32_t>(attribution.tool);
     // Shared IsTaskIdValidForAttribution check, aligned with AttributeProcessForAbility.
-    // A non-positive callerUid has no creator anchor and is rejected — attributions always
-    // carry their anchor (uid 0 is never a legitimate app uid).
-    if (attribution.pid <= 0 || callerUid <= 0 || !IsTaskIdValidForAttribution(taskId) ||
+    // A negative callerUid has no creator anchor and is rejected. uid=0 is valid,
+    // but still has to match the task creator's uid.
+    if (attribution.pid <= 0 || callerUid < 0 || !IsTaskIdValidForAttribution(taskId) ||
         toolType < static_cast<int32_t>(AttributionTool::INSIGHT) ||
         toolType > static_cast<int32_t>(AttributionTool::ABILITY)) {
         TAG_LOGW(AAFwkTag::APPMGR, "invalid param, taskId size: %{public}zu, pid: %{public}d, "
@@ -571,7 +592,7 @@ bool TaskManagerService::PrecheckTaskForA2A(const std::string &taskId, uint32_t 
 }
 
 int32_t TaskManagerService::AttributeTaskForA2A(const std::string &taskId, uint32_t callerTokenId,
-    pid_t targetPid, AttributionId &attributionId)
+    int32_t targetUid, pid_t targetPid, AttributionId &attributionId)
 {
     HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
     attributionId = 0;
@@ -591,6 +612,7 @@ int32_t TaskManagerService::AttributeTaskForA2A(const std::string &taskId, uint3
     }
     AttributionRecord attribution;
     attribution.pid = targetPid;
+    attribution.uid = targetUid;
     attribution.tool = AttributionTool::A2A;
     int32_t ret = RegisterManagedProcessInner(taskId, attribution, attributionId);
     if (ret != ERR_OK) {
@@ -604,10 +626,10 @@ int32_t TaskManagerService::UnregisterManagedProcessForCaller(const std::string 
     AttributionId attributionId, int32_t callerUid)
 {
     // Ownership gate then delegation; see RegisterManagedProcessForCaller for the gap
-    // note. A non-positive callerUid has no anchor and is rejected.
+    // note. A negative callerUid has no anchor and is rejected.
     HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
     TAG_LOGD(AAFwkTag::APPMGR, "called");
-    if (attributionId <= 0 || callerUid <= 0 || !IsTaskIdValidForAttribution(taskId)) {
+    if (attributionId <= 0 || callerUid < 0 || !IsTaskIdValidForAttribution(taskId)) {
         TAG_LOGW(AAFwkTag::APPMGR, "invalid param, taskId size: %{public}zu, "
             "attributionId: %{public}" PRId64, taskId.size(), attributionId);
         return INVALID_PARAMETERS_ERR;
@@ -633,7 +655,6 @@ int32_t TaskManagerService::RegisterManagedProcessInner(const std::string &taskI
     const AttributionRecord &attribution, AttributionId &attributionId)
 {
     std::unique_ptr<TimeoutContext> replacedCtx;
-    int32_t taskLevel = 0;
     {
         std::lock_guard<ffrt::mutex> lock(tasksMutex_);
         auto it = tasks_.find(taskId);
@@ -650,17 +671,23 @@ int32_t TaskManagerService::RegisterManagedProcessInner(const std::string &taskI
         AttributionRecord stored = attribution;
         stored.attributedTimeMillis = NowMillis();
         it->second.attributions[newId] = stored;
-        taskLevel = it->second.priority;
         attributionId = newId;
         TAG_LOGI(AAFwkTag::APPMGR, "attribution registered, taskId: %{public}s, "
             "attributionId: %{public}" PRId64 ", pid: %{public}d, tool: %{public}s",
             taskId.c_str(), newId, stored.pid, AttributionToolToString(stored.tool));
+        if (stored.uid < 0 &&
+            (stored.tool == AttributionTool::CLI || stored.tool == AttributionTool::VIRTUAL_SCREEN_ABILITY)) {
+            TAG_LOGW(AAFwkTag::APPMGR, "controlled attribution uid missing, scheduling suppressed, "
+                "taskId: %{public}s, attributionId: %{public}" PRId64 ", pid: %{public}d, tool: %{public}s",
+                taskId.c_str(), newId, stored.pid, AttributionToolToString(stored.tool));
+        }
         replacedCtx = RestartTimeoutWindow(taskId, it->second);
         // Feed the schedule index under the same mutex as the record change: the delivery
         // is atomic w.r.t. concurrent finish/death/rejudge, so no orphan entries can
         // survive their task (lock order tasksMutex_ -> scheduleMutex_, scheduleMutex_ is
         // a leaf lock that never calls back).
-        ProcessSchedule::GetInstance().OnAttributionAdded(taskId, taskLevel, stored.pid, stored.tool);
+        ProcessSchedule::GetInstance().OnAttributionAdded(
+            MakeScheduleAttributionInfo(it->second, newId, stored));
     }
     ReleaseTimeoutContext(std::move(replacedCtx));
     return ERR_OK;
@@ -669,7 +696,6 @@ int32_t TaskManagerService::RegisterManagedProcessInner(const std::string &taskI
 int32_t TaskManagerService::UnregisterManagedProcessInner(const std::string &taskId,
     AttributionId attributionId)
 {
-    pid_t removedPid = -1;
     {
         std::lock_guard<ffrt::mutex> lock(tasksMutex_);
         auto it = tasks_.find(taskId);
@@ -683,18 +709,17 @@ int32_t TaskManagerService::UnregisterManagedProcessInner(const std::string &tas
                 "attributionId: %{public}" PRId64, taskId.c_str(), attributionId);
             return ERR_ATTRIBUTION_NOT_FOUND;
         }
-        removedPid = attrIt->second.pid;
         it->second.attributions.erase(attrIt);
         TAG_LOGI(AAFwkTag::APPMGR, "attribution unregistered, taskId: %{public}s, "
             "attributionId: %{public}" PRId64, taskId.c_str(), attributionId);
         // same-mutex delivery, see RegisterManagedProcessInner
-        ProcessSchedule::GetInstance().OnAttributionRemoved(taskId, removedPid);
+        ProcessSchedule::GetInstance().OnAttributionRemoved(taskId, attributionId);
     }
     return ERR_OK;
 }
 
 int32_t TaskManagerService::AttributeProcessForAbility(const std::string &taskId, int32_t callerUid,
-    pid_t callerPid, pid_t targetPid, AttributionId &attributionId)
+    pid_t callerPid, int32_t targetUid, pid_t targetPid, uint64_t displayId, AttributionId &attributionId)
 {
     HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
     attributionId = 0;
@@ -723,18 +748,65 @@ int32_t TaskManagerService::AttributeProcessForAbility(const std::string &taskId
             return ERR_TASK_NOT_FOUND;
         }
     }
-    // Delegate to the shared registration path: param check, task liveness, quota, insertion
-    // and timeout-window restart all live in RegisterManagedProcess.
+    if (!IsLiveManagedProcess(targetPid)) {
+        TAG_LOGW(AAFwkTag::APPMGR, "pid is not a live managed process, rejected, "
+            "taskId: %{public}s, pid: %{public}d", taskId.c_str(), targetPid);
+        return AAFwk::ERR_INVALID_PID;
+    }
     AttributionRecord attribution;
     attribution.pid = targetPid;
-    attribution.tool = AttributionTool::ABILITY;
-    int32_t result = RegisterManagedProcess(taskId, attribution, attributionId);
+    attribution.uid = targetUid;
+    attribution.tool = DeriveAttributionTool(displayId);
+    int32_t result = RegisterManagedProcessInner(taskId, attribution, attributionId);
     if (result != ERR_OK) {
         TAG_LOGW(AAFwkTag::APPMGR, "ability attribution register failed, taskId: %{public}s, caller uid: "
             "%{public}d, pid: %{public}d, target pid: %{public}d, result: %{public}d",
             taskId.c_str(), callerUid, callerPid, targetPid, result);
     }
     return result;
+}
+
+int32_t TaskManagerService::UpdateTaskAttributionForAbility(const std::string &taskId, AttributionId attributionId,
+    int32_t targetUid, uint64_t displayId)
+{
+    HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
+    if (!IsTaskIdValidForAttribution(taskId)) {
+        TAG_LOGW(AAFwkTag::APPMGR, "invalid param, taskId size: %{public}zu", taskId.size());
+        return INVALID_PARAMETERS_ERR;
+    }
+    std::lock_guard<ffrt::mutex> lock(tasksMutex_);
+    auto taskIt = tasks_.find(taskId);
+    if (taskIt == tasks_.end()) {
+        TAG_LOGW(AAFwkTag::APPMGR, "task not found, taskId: %{public}s", taskId.c_str());
+        return ERR_TASK_NOT_FOUND;
+    }
+    auto attributionIt = taskIt->second.attributions.find(attributionId);
+    if (attributionIt == taskIt->second.attributions.end()) {
+        TAG_LOGW(AAFwkTag::APPMGR, "attribution not found, taskId: %{public}s, "
+            "attributionId: %{public}" PRId64, taskId.c_str(), attributionId);
+        return ERR_ATTRIBUTION_NOT_FOUND;
+    }
+    AttributionRecord &attribution = attributionIt->second;
+    if (attribution.tool != AttributionTool::ABILITY &&
+        attribution.tool != AttributionTool::VIRTUAL_SCREEN_ABILITY) {
+        TAG_LOGW(AAFwkTag::APPMGR, "attribution is not in the ability family, taskId: %{public}s, "
+            "attributionId: %{public}" PRId64 ", tool: %{public}s",
+            taskId.c_str(), attributionId, AttributionToolToString(attribution.tool));
+        return INVALID_PARAMETERS_ERR;
+    }
+    attribution.uid = targetUid;
+    attribution.tool = DeriveAttributionTool(displayId);
+    TAG_LOGI(AAFwkTag::APPMGR, "attribution updated, taskId: %{public}s, "
+        "attributionId: %{public}" PRId64 ", tool: %{public}s",
+        taskId.c_str(), attributionId, AttributionToolToString(attribution.tool));
+    if (targetUid < 0 && attribution.tool == AttributionTool::VIRTUAL_SCREEN_ABILITY) {
+        TAG_LOGW(AAFwkTag::APPMGR, "controlled attribution uid missing, scheduling suppressed, "
+            "taskId: %{public}s, attributionId: %{public}" PRId64 ", pid: %{public}d",
+            taskId.c_str(), attributionId, attribution.pid);
+    }
+    ProcessSchedule::GetInstance().OnAttributionUpdated(
+        MakeScheduleAttributionInfo(taskIt->second, attributionId, attribution));
+    return ERR_OK;
 }
 
 std::unique_ptr<TimeoutContext> TaskManagerService::RestartTimeoutWindow(const std::string &taskId,
@@ -831,11 +903,11 @@ int32_t TaskManagerService::DumpRegisterManagedProcess(const std::string &taskId
     attribution.tool = AttributionToolFromString(toolText);
     if (!ParsePidText(pidText, attribution.pid) || attribution.pid <= 0 ||
         attribution.tool == AttributionTool::UNKNOWN) {
-        result = "error: invalid pid or tool, expected <pid> <insight|cli|a2a|ability>.\n";
+        result = "error: invalid pid or tool, expected <pid> <insight|cli|a2a|ability|virtual_screen_ability>.\n";
         return INVALID_PARAMETERS_ERR;
     }
     AttributionId attributionId = 0;
-    int32_t ret = RegisterManagedProcess(taskId, attribution, attributionId);
+    int32_t ret = RegisterAttribution(taskId, attribution, attributionId);
     if (ret == ERR_OK) {
         result = "register ok, attributionId=" + std::to_string(attributionId) + "\n";
     } else {

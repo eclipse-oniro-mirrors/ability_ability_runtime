@@ -107,6 +107,8 @@ int32_t AmsMgrStub::OnRemoteRequestInnerFirst(uint32_t code, MessageParcel &data
             return HandleNotifyGamePrelaunchForeground(data, reply);
         case static_cast<uint32_t>(IAmsMgr::Message::ATTRIBUTE_PROCESS_FOR_ABILITY):
             return HandleAttributeProcessForAbility(data, reply);
+        case static_cast<uint32_t>(IAmsMgr::Message::UPDATE_TASK_ATTRIBUTION_FOR_ABILITY):
+            return HandleUpdateTaskAttributionForAbility(data, reply);
         case static_cast<uint32_t>(IAmsMgr::Message::UNREGISTER_TASK_ATTRIBUTION):
             return HandleUnregisterTaskAttribution(data, reply);
         case static_cast<uint32_t>(IAmsMgr::Message::KILL_PROCESSES_BY_USERID):
@@ -366,12 +368,31 @@ ErrCode AmsMgrStub::HandleAttributeProcessForAbility(MessageParcel &data, Messag
     HITRACE_METER(HITRACE_TAG_APP);
     std::string taskId = data.ReadString();
     int32_t callerUid = data.ReadInt32();
-    int32_t callerPid = data.ReadInt32();
-    int32_t targetPid = data.ReadInt32();
+    pid_t callerPid = static_cast<pid_t>(data.ReadInt32());
+    int32_t targetUid = data.ReadInt32();
+    pid_t targetPid = static_cast<pid_t>(data.ReadInt32());
+    uint64_t displayId = data.ReadUint64();
 
     int64_t attributionId = 0;
-    ErrCode result = AttributeProcessForAbility(taskId, callerUid, callerPid, targetPid, attributionId);
+    ErrCode result = AttributeProcessForAbility(
+        taskId, callerUid, callerPid, targetUid, targetPid, displayId, attributionId);
     if (!reply.WriteInt32(result) || !reply.WriteInt64(attributionId)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Failed to write result");
+        return ERR_INVALID_VALUE;
+    }
+    return NO_ERROR;
+}
+
+ErrCode AmsMgrStub::HandleUpdateTaskAttributionForAbility(MessageParcel &data, MessageParcel &reply)
+{
+    HITRACE_METER(HITRACE_TAG_APP);
+    std::string taskId = data.ReadString();
+    int64_t attributionId = data.ReadInt64();
+    int32_t targetUid = data.ReadInt32();
+    uint64_t displayId = data.ReadUint64();
+
+    ErrCode result = UpdateTaskAttributionForAbility(taskId, attributionId, targetUid, displayId);
+    if (!reply.WriteInt32(result)) {
         TAG_LOGE(AAFwkTag::APPMGR, "Failed to write result");
         return ERR_INVALID_VALUE;
     }

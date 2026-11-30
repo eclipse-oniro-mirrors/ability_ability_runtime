@@ -26,6 +26,8 @@ ohos_unittest("process_schedule_test") {
   branch_protector_ret = "pac_ret"
   module_out_path = module_output_path
 
+  include_dirs = [ "mock/include" ]
+
   sources = [
     "${ability_runtime_services_path}/appmgr/src/task_mgr/attribution_record.cpp",
     "${ability_runtime_services_path}/appmgr/src/task_mgr/common.cpp",
