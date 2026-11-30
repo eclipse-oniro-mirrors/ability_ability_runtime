@@ -55,15 +55,45 @@ void KioskManager::OnAppStop(const AppInfo &info)
         info.bundleName.c_str(), static_cast<int32_t>(info.state));
     bool shouldExit = false;
     sptr<IRemoteObject> exitToken;
+    std::string exitBundleName;
     {
         std::lock_guard<std::mutex> lock(kioskManagerMutex_);
-        if (IsInKioskModeInner() && (info.bundleName == kioskStatus_.kioskBundleName_)) {
-            shouldExit = true;
+        if (!IsInKioskModeInner()) {
+            return;
+        }
+        shouldExit = kioskStatus_.exitPolicy_ == KioskExitPolicy::CALLER_ONLY ?
+            info.pid == kioskStatus_.kioskCallerPid_ : info.bundleName == kioskStatus_.kioskBundleName_;
+        if (shouldExit) {
             exitToken = kioskStatus_.kioskToken_;
+            exitBundleName = kioskStatus_.kioskBundleName_;
         }
     }
     if (shouldExit) {
-        ExitKioskModeInner(info.bundleName, exitToken, true);
+        ExitKioskModeInner(exitBundleName, exitToken, true);
+    }
+}
+
+void KioskManager::OnAbilityDied(pid_t pid, int32_t uid)
+{
+    TAG_LOGD(AAFwkTag::ABILITYMGR, "On ability died, pid: %{public}d, uid: %{public}d",
+        static_cast<int32_t>(pid), uid);
+    bool shouldExit = false;
+    sptr<IRemoteObject> exitToken;
+    std::string exitBundleName;
+    {
+        std::lock_guard<std::mutex> lock(kioskManagerMutex_);
+        if (!IsInKioskModeInner()) {
+            return;
+        }
+        shouldExit = kioskStatus_.exitPolicy_ == KioskExitPolicy::CALLER_ONLY ?
+            pid == kioskStatus_.kioskCallerPid_ : uid == kioskStatus_.kioskBundleUid_;
+        if (shouldExit) {
+            exitToken = kioskStatus_.kioskToken_;
+            exitBundleName = kioskStatus_.kioskBundleName_;
+        }
+    }
+    if (shouldExit) {
+        ExitKioskModeInner(exitBundleName, exitToken, true);
     }
 }
 
@@ -283,45 +313,46 @@ bool KioskManager::IsCallerBackgroundAndScreenLocked(sptr<IRemoteObject> callerT
 
 int32_t KioskManager::EnterKioskMode(sptr<IRemoteObject> callerToken, int32_t kioskType)
 {
-    if (!system::GetBoolParameter(KIOSK_MODE_ENABLED, false)) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "Disabled config");
-        return ERR_CAPABILITY_NOT_SUPPORT;
-    }
+    // Legacy path (exam-mode capable): keep original behavior, do not record exit-policy fields.
+    return DoEnterKioskMode(callerToken, kioskType, KioskExitPolicy::DEFAULT, false);
+}
+
+int32_t KioskManager::EnterKioskModeWithExitPolicy(sptr<IRemoteObject> callerToken, KioskExitPolicy exitPolicy)
+{
+    CHECK_TRUE_RETURN_RET(exitPolicy != KioskExitPolicy::DEFAULT && exitPolicy != KioskExitPolicy::CALLER_ONLY,
+        INVALID_PARAMETERS_ERR, "invalid exitPolicy");
+    // kioskType is fixed to Rosen::KioskType::DEFAULT for the exit-policy enter path.
+    return DoEnterKioskMode(callerToken, 0, exitPolicy, true);
+}
+
+int32_t KioskManager::DoEnterKioskMode(sptr<IRemoteObject> callerToken, int32_t kioskType,
+    KioskExitPolicy exitPolicy, bool withExitPolicy)
+{
+    CHECK_TRUE_RETURN_RET(!system::GetBoolParameter(KIOSK_MODE_ENABLED, false),
+        ERR_CAPABILITY_NOT_SUPPORT, "Disabled config");
     auto record = Token::GetAbilityRecordByToken(callerToken);
-    if (!record) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "record null");
-        return INVALID_PARAMETERS_ERR;
-    }
+    CHECK_POINTER_AND_RETURN_LOG(record, INVALID_PARAMETERS_ERR, "record null");
     std::string bundleName = record->GetAbilityInfo().bundleName;
     int32_t recordUid = record->GetAbilityInfo().uid;
     int32_t callingUid = IPCSkeleton::GetCallingUid();
     bool isSelf = (callingUid == recordUid);
-    if (isSelf && IsCallerBackgroundAndScreenLocked(callerToken)) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "caller is in background and screen locked");
-        return INNER_ERR;
-    }
+    CHECK_TRUE_RETURN_RET(isSelf && IsCallerBackgroundAndScreenLocked(callerToken),
+        INNER_ERR, "caller is in background and screen locked");
     {
         std::lock_guard<std::mutex> lock(kioskManagerMutex_);
         if (isSelf) {
-            if (!IsInWhiteListInner(bundleName)) {
-                return ERR_KIOSK_MODE_NOT_IN_WHITELIST;
-            }
-            if (IsInKioskModeInner()) {
-                return ERR_ALREADY_IN_KIOSK_MODE;
-            }
+            CHECK_TRUE_RETURN_RET(!IsInWhiteListInner(bundleName),
+                ERR_KIOSK_MODE_NOT_IN_WHITELIST, "bundle not in kiosk whitelist");
+            CHECK_TRUE_RETURN_RET(IsInKioskModeInner(),
+                ERR_ALREADY_IN_KIOSK_MODE, "already in kiosk mode");
             kioskStatus_.isProxyEnter_ = false;
         } else {
             auto permRet = VerifyKioskPermissions();
-            if (permRet != ERR_OK) {
-                return permRet;
-            }
-            if (!IsSAProxyInKioskWhitelist(callingUid, bundleName)) {
-                TAG_LOGE(AAFwkTag::ABILITYMGR, "proxy target not in caller whitelist");
-                return ERR_KIOSK_MODE_NOT_IN_WHITELIST;
-            }
-            if (IsInKioskModeInner()) {
-                return ERR_ALREADY_IN_KIOSK_MODE;
-            }
+            CHECK_RET_RETURN_RET(permRet, "VerifyKioskPermissions failed");
+            CHECK_TRUE_RETURN_RET(!IsSAProxyInKioskWhitelist(callingUid, bundleName),
+                ERR_KIOSK_MODE_NOT_IN_WHITELIST, "proxy target not in caller whitelist");
+            CHECK_TRUE_RETURN_RET(IsInKioskModeInner(),
+                ERR_ALREADY_IN_KIOSK_MODE, "already in kiosk mode");
             kioskStatus_.isProxyEnter_ = true;
         }
         kioskStatus_.kioskCallerUid_ = callingUid;
@@ -330,6 +361,11 @@ int32_t KioskManager::EnterKioskMode(sptr<IRemoteObject> callerToken, int32_t ki
         kioskStatus_.kioskBundleUid_ = recordUid;
         kioskStatus_.kioskToken_ = callerToken;
         kioskStatus_.kioskType_ = kioskType;
+        if (withExitPolicy && exitPolicy == KioskExitPolicy::CALLER_ONLY) {
+            kioskStatus_.exitPolicy_ = exitPolicy;
+            kioskStatus_.kioskCallerPid_ = IPCSkeleton::GetCallingPid();
+            TAG_LOGI(AAFwkTag::ABILITYMGR, "EnterKioskMode ExitPolicy pid:%{public}d", kioskStatus_.kioskCallerPid_);
+        }
     }
     GetEnterKioskModeCallback()();
     NotifyKioskModeChanged(true, bundleName, recordUid, kioskType);
@@ -450,12 +486,6 @@ bool KioskManager::IsInWhiteList(const std::string &bundleName)
 bool KioskManager::IsInKioskModeInner()
 {
     return kioskStatus_.isKioskMode_;
-}
-
-bool KioskManager::IsKioskBundleUid(int32_t uid)
-{
-    std::lock_guard<std::mutex> lock(kioskManagerMutex_);
-    return uid == kioskStatus_.kioskBundleUid_;
 }
 
 bool KioskManager::ShouldIntercept(const std::string &bundleName)

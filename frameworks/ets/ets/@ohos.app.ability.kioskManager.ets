@@ -25,11 +25,19 @@ import AsyncCallbackWrapper from './utils/AbilityUtils';
 
 export default namespace kioskManager {
   loadLibrary("kiosk_manager_ani_kit.z")
+    export enum KioskExitPolicy {
+      DEFAULT = 0,
+      CALLER_ONLY = 1,
+    }
     export native function nativeEnterKioskMode(context: UIAbilityContext ,callback: AsyncCallbackWrapper<void>): void;
+    export native function nativeEnterKioskModeWithExitPolicy(context: UIAbilityContext, exitPolicy: KioskExitPolicy,
+        callback: AsyncCallbackWrapper<void>): void;
     export native function nativeExitKioskMode(context: UIAbilityContext ,callback: AsyncCallbackWrapper<void>): void;
     export native function nativeGetKioskStatus(callback: AsyncCallbackWrapper<KioskStatus>): void;
 
     export native function nativeEnterKioskModeCheck(context: UIAbilityContext): void;
+    export native function nativeEnterKioskModeWithExitPolicyCheck(context: UIAbilityContext,
+        exitPolicy: KioskExitPolicy): void;
     export native function nativeExitKioskModeCheck(context: UIAbilityContext): void;
     function enterKioskMode(context: UIAbilityContext): Promise<void> {
       kioskManager.nativeEnterKioskModeCheck(context);
@@ -44,6 +52,23 @@ export default namespace kioskManager {
             });
             taskpool.execute((): void => {
                 kioskManager.nativeEnterKioskMode(context, myCall);
+            });
+        });
+      return p;
+    }
+    function enterKioskModeWithExitPolicy(context: UIAbilityContext, exitPolicy: KioskExitPolicy): Promise<void> {
+      kioskManager.nativeEnterKioskModeWithExitPolicyCheck(context, exitPolicy);
+      let p: Promise<void> =
+        new Promise<void>((resolve: (data: undefined) => void, reject: (err: BusinessError) => void): void => {
+            let myCall = new AsyncCallbackWrapper<void>((err: BusinessError | null)=> {
+              if (err == null || err.code == 0) {
+                resolve(undefined);
+              } else {
+                reject(err);
+              }
+            });
+            taskpool.execute((): void => {
+                kioskManager.nativeEnterKioskModeWithExitPolicy(context, exitPolicy, myCall);
             });
         });
       return p;

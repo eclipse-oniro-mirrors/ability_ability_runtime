@@ -2133,6 +2133,14 @@ public:
 
     int32_t EnterKioskMode(sptr<IRemoteObject> callerToken, int32_t kioskType = 0) override;
 
+    /**
+     * @brief Enter kiosk mode with an exit policy (proxy implementation).
+     * @param callerToken Caller ability token.
+     * @param exitPolicy 0=DEFAULT, 1=CALLER_ONLY (exit only when caller process dies).
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    int32_t EnterKioskModeWithExitPolicy(sptr<IRemoteObject> callerToken, int32_t exitPolicy) override;
+
     int32_t ExitKioskMode(sptr<IRemoteObject> callerToken) override;
 
     int32_t GetKioskStatus(AAFwk::KioskStatus &kioskStatus) override;

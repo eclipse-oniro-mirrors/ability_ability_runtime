@@ -16,12 +16,22 @@
 #define OHOS_ABILITY_RUNTIME_KIOSK_STATUS_H
 
 #include <string>
+#include <sys/types.h>
 
 #include "iremote_object.h"
 #include "parcel.h"
 
 namespace OHOS {
 namespace AAFwk {
+/**
+ * @enum KioskExitPolicy
+ * KioskExitPolicy defines the policy for auto-exiting kiosk mode when a process dies.
+ */
+enum class KioskExitPolicy : int32_t {
+    DEFAULT = 0,
+    CALLER_ONLY = 1,
+};
+
 /**
  * @struct KioskStatus
  * KioskStatus is used to save information about Kiosk mode.
@@ -39,6 +49,8 @@ struct KioskStatus : public Parcelable {
     int32_t kioskType_ = 0; // Rosen::KioskType::DEFAULT
     int32_t kioskCallerUid_{};
     bool isProxyEnter_ = false;
+    KioskExitPolicy exitPolicy_ = KioskExitPolicy::DEFAULT; // memory only, not serialized
+    pid_t kioskCallerPid_ = 0; // caller process pid; memory only, not serialized
 };
 } // namespace AAFwk
 } // namespace OHOS

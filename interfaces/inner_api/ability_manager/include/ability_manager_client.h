@@ -3026,6 +3026,14 @@ public:
      */
     ErrCode EnterKioskMode(sptr<IRemoteObject> callerToken, int32_t kioskType = 0);
 
+    /**
+     * @brief Enter kiosk mode with an exit policy controlling auto-exit on process death.
+     * @param callerToken Caller ability token.
+     * @param exitPolicy 0=DEFAULT, 1=CALLER_ONLY (exit only when caller process dies).
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    ErrCode EnterKioskModeWithExitPolicy(sptr<IRemoteObject> callerToken, int32_t exitPolicy);
+
     ErrCode AddKioskApplicationList(const std::vector<std::string> &appList);
 
     ErrCode DeleteKioskApplicationList(const std::vector<std::string> &appList);

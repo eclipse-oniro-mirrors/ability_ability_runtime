@@ -2888,6 +2888,18 @@ public:
     }
 
     /**
+     * Enter kiosk mode with an exit policy controlling auto-exit on process death.
+     * @param callerToken Token of the target application.
+     * @param exitPolicy 0=DEFAULT (legacy bundleName/uid based exit), 1=CALLER_ONLY
+     *                   (exit only when the caller process dies).
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    virtual int32_t EnterKioskModeWithExitPolicy(sptr<IRemoteObject> callerToken, int32_t exitPolicy)
+    {
+        return 0;
+    }
+
+    /**
      * Exit kiosk mode. The target app is identified by callerToken.
      * @param callerToken Token of the target application.
      * @return Returns ERR_OK on success, others on failure.

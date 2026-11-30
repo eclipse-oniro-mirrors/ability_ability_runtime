@@ -47,6 +47,11 @@ public:
     // kioskType is transparently passed to WMS and common events.
     int32_t EnterKioskMode(sptr<IRemoteObject> callerToken, int32_t kioskType = 0);
 
+    // Enter kiosk mode with an exit policy. exitPolicy controls auto-exit on process death:
+    // DEFAULT keeps legacy bundleName/uid based exit; CALLER_ONLY exits only when the caller
+    // process (recorded pid) dies. kioskType is fixed to Rosen::KioskType::DEFAULT internally.
+    int32_t EnterKioskModeWithExitPolicy(sptr<IRemoteObject> callerToken, KioskExitPolicy exitPolicy);
+
     // Exit kiosk mode. The target app is identified by callerToken. isFoundation=true bypasses
     // permission/uid checks, used by system auto-exit on app death.
     int32_t ExitKioskMode(sptr<IRemoteObject> callerToken, bool isFoundation = false);
@@ -55,15 +60,24 @@ public:
     bool IsInKioskMode();
     bool IsInWhiteList(const std::string &bundleName);
     void OnAppStop(const AppInfo &info);
+    // Chain B: called by abilityms when an AbilityRecord dies (binder death). Performs a single
+    // lock snapshot and decides whether to exit kiosk per the recorded exit policy.
+    void OnAbilityDied(pid_t pid, int32_t uid);
     void FilterDialogAppInfos(std::vector<DialogAppInfo> &dialogAppInfos);
     void FilterAbilityInfos(std::vector<AppExecFwk::AbilityInfo> &abilityInfos);
-    bool IsKioskBundleUid(int32_t uid);
     bool ShouldIntercept(const std::string &bundleName);
 
 private:
     KioskManager() = default;
     DISALLOW_COPY_AND_MOVE(KioskManager);
     int32_t ExitKioskModeInner(const std::string &bundleName, sptr<IRemoteObject> callerToken, bool isFoundation);
+    // Shared implementation of EnterKioskMode/EnterKioskModeWithExitPolicy: self/proxy dual-path
+    // verification + kioskStatus_ population. exitPolicy_/kioskCallerPid_ are recorded only when
+    // withExitPolicy && exitPolicy == CALLER_ONLY (caller pid taken from IPCSkeleton::GetCallingPid());
+    // the legacy EnterKioskMode (exam-mode capable) path passes withExitPolicy=false to keep its
+    // original field-write behavior unchanged.
+    int32_t DoEnterKioskMode(sptr<IRemoteObject> callerToken, int32_t kioskType, KioskExitPolicy exitPolicy,
+        bool withExitPolicy);
     int32_t VerifyUpdatePermissions();
     int32_t VerifyKioskPermissions();
     bool IsInKioskModeInner();

@@ -460,6 +460,83 @@ HWTEST_F(KioskManagerTest, EnterKioskMode_002, TestSize.Level1) {
 
 /*
  * Feature: KioskManager
+ * Function: EnterKioskModeWithExitPolicy
+ * SubFunction: NA
+ * FunctionPoints: KioskManager EnterKioskModeWithExitPolicy
+ */
+HWTEST_F(KioskManagerTest, EnterKioskModeWithExitPolicy_001, TestSize.Level1) {
+    MyStatus::GetInstance().paramGetBoolParameter_ = false;
+    auto callerToken = MockToken(AbilityType::PAGE);
+    auto result = KioskManager::GetInstance().EnterKioskModeWithExitPolicy(
+        callerToken, KioskExitPolicy::DEFAULT);
+    EXPECT_EQ(result, ERR_CAPABILITY_NOT_SUPPORT);
+    // restore default (feature enabled)
+    MyStatus::GetInstance().paramGetBoolParameter_ = true;
+}
+
+/*
+ * Feature: KioskManager
+ * Function: EnterKioskModeWithExitPolicy
+ * SubFunction: NA
+ * FunctionPoints: KioskManager EnterKioskModeWithExitPolicy
+ */
+HWTEST_F(KioskManagerTest, EnterKioskModeWithExitPolicy_002, TestSize.Level1) {
+    MyStatus::GetInstance().paramGetBoolParameter_ = true;
+    auto callerToken = MockToken(AbilityType::PAGE);
+    // invalid policy
+    auto result = KioskManager::GetInstance().EnterKioskModeWithExitPolicy(
+        callerToken, static_cast<KioskExitPolicy>(2));
+    EXPECT_EQ(result, INVALID_PARAMETERS_ERR);
+}
+
+/*
+ * Feature: KioskManager
+ * Function: EnterKioskModeWithExitPolicy
+ * SubFunction: NA
+ * FunctionPoints: KioskManager EnterKioskModeWithExitPolicy
+ */
+HWTEST_F(KioskManagerTest, EnterKioskModeWithExitPolicy_003, TestSize.Level1) {
+    MyStatus::GetInstance().paramGetBoolParameter_ = true;
+    auto result = KioskManager::GetInstance().EnterKioskModeWithExitPolicy(
+        nullptr, KioskExitPolicy::DEFAULT);
+    EXPECT_EQ(result, INVALID_PARAMETERS_ERR);
+}
+
+/*
+ * Feature: KioskManager
+ * Function: EnterKioskModeWithExitPolicy
+ * SubFunction: NA
+ * FunctionPoints: KioskManager EnterKioskModeWithExitPolicy
+ */
+HWTEST_F(KioskManagerTest, EnterKioskModeWithExitPolicy_004, TestSize.Level1) {
+    // CALLER_ONLY records the caller pid via IPCSkeleton::GetCallingPid() inside DoEnterKioskMode
+    // (no pre-fetch by the caller). Proxy-enter reaches the field-write (WMS null -> INNER_ERR, but
+    // kioskStatus_ is written first); verify exitPolicy_ + kioskCallerPid_ are recorded.
+    MyStatus::GetInstance().paramGetBoolParameter_ = true;
+    MyFlag::saFlag_ = MyFlag::FLAG::IS_SA_CALL;
+    MyFlag::permissionFlag_ = 1;
+    // != record.uid(0) => proxy path
+    MyStatus::GetInstance().ipcGetCallingUid_ = 1;
+    MyStatus::GetInstance().ipcGetCallingPid_ = 4321;
+    KioskManager::GetInstance().kioskStatus_.Clear();
+    KioskManager::GetInstance().kioskWhitelistMap_.clear();
+    auto callerToken = MockToken(AbilityType::PAGE);
+    KioskManager::GetInstance().kioskWhitelistMap_[1] = {"com.test.demo"};
+    auto result = KioskManager::GetInstance().EnterKioskModeWithExitPolicy(
+        callerToken, KioskExitPolicy::CALLER_ONLY);
+    // WMS null in UT
+    EXPECT_TRUE(result == INNER_ERR || result == ERR_OK);
+    EXPECT_EQ(KioskManager::GetInstance().kioskStatus_.exitPolicy_, KioskExitPolicy::CALLER_ONLY);
+    EXPECT_EQ(KioskManager::GetInstance().kioskStatus_.kioskCallerPid_, 4321);
+    KioskManager::GetInstance().kioskWhitelistMap_.clear();
+    KioskManager::GetInstance().kioskStatus_.Clear();
+    // restore non-SA state expected by later tests (e.g. UpdateKioskApplicationList_002)
+    MyFlag::saFlag_ = false;
+    MyStatus::GetInstance().ipcGetCallingPid_ = 1;
+}
+
+/*
+ * Feature: KioskManager
  * Function: UpdateKioskApplicationList
  * SubFunction: NA
  * FunctionPoints: KioskManager UpdateKioskApplicationList
@@ -889,20 +966,231 @@ HWTEST_F(KioskManagerTest, ExitKioskModeInner_011, TestSize.Level1) {
     KioskManager::GetInstance().kioskWhitelistMap_.clear();
 }
 
-/*
- * Feature: KioskManager
- * Function: IsKioskBundleUid
- * FunctionPoints: KioskManager IsKioskBundleUid
+/**
+ * @tc.name: OnAbilityDied_002
+ * @tc.desc: DEFAULT policy, dead uid == kioskBundleUid -> auto exit
  */
-HWTEST_F(KioskManagerTest, IsKioskBundleUid_001, TestSize.Level1) {
+HWTEST_F(KioskManagerTest, OnAbilityDied_002, TestSize.Level1) {
+    KioskManager::GetInstance().kioskStatus_.Clear();
+    KioskManager::GetInstance().whitelist_.clear();
+    std::string bundleName = "com.test.demo";
     int32_t uid = 20010080;
+    auto callerToken = MockToken(AbilityType::PAGE);
+    KioskManager::GetInstance().whitelist_.emplace(bundleName);
+    KioskManager::GetInstance().kioskStatus_.isKioskMode_ = true;
+    KioskManager::GetInstance().kioskStatus_.kioskBundleName_ = bundleName;
     KioskManager::GetInstance().kioskStatus_.kioskBundleUid_ = uid;
-    bool result = KioskManager::GetInstance().IsKioskBundleUid(uid);
-    EXPECT_TRUE(result);
+    KioskManager::GetInstance().kioskStatus_.exitPolicy_ = KioskExitPolicy::DEFAULT;
+    KioskManager::GetInstance().kioskStatus_.kioskToken_ = callerToken;
+    KioskManager::GetInstance().OnAbilityDied(1234, uid);
+    EXPECT_FALSE(KioskManager::GetInstance().kioskStatus_.isKioskMode_);
+    KioskManager::GetInstance().whitelist_.clear();
+    KioskManager::GetInstance().kioskStatus_.Clear();
+}
 
-    uid = uid + 1;
-    result = KioskManager::GetInstance().IsKioskBundleUid(uid);
-    EXPECT_FALSE(result);
+/**
+ * @tc.name: OnAbilityDied_003
+ * @tc.desc: CALLER_ONLY policy, dead pid == kioskCallerPid -> auto exit
+ */
+HWTEST_F(KioskManagerTest, OnAbilityDied_003, TestSize.Level1) {
+    KioskManager::GetInstance().kioskStatus_.Clear();
+    KioskManager::GetInstance().whitelist_.clear();
+    std::string bundleName = "com.test.demo";
+    int32_t uid = 20010080;
+    pid_t pid = 5678;
+    auto callerToken = MockToken(AbilityType::PAGE);
+    KioskManager::GetInstance().whitelist_.emplace(bundleName);
+    KioskManager::GetInstance().kioskStatus_.isKioskMode_ = true;
+    KioskManager::GetInstance().kioskStatus_.kioskBundleName_ = bundleName;
+    KioskManager::GetInstance().kioskStatus_.kioskBundleUid_ = uid;
+    KioskManager::GetInstance().kioskStatus_.exitPolicy_ = KioskExitPolicy::CALLER_ONLY;
+    KioskManager::GetInstance().kioskStatus_.kioskCallerPid_ = pid;
+    KioskManager::GetInstance().kioskStatus_.kioskToken_ = callerToken;
+    // dead uid (uid+1) != kioskBundleUid_ so exit must be driven by pid match, not uid match;
+    // a uid-based impl would not exit here -> EXPECT_FALSE would fail.
+    KioskManager::GetInstance().OnAbilityDied(pid, uid + 1);
+    EXPECT_FALSE(KioskManager::GetInstance().kioskStatus_.isKioskMode_);
+    KioskManager::GetInstance().whitelist_.clear();
+    KioskManager::GetInstance().kioskStatus_.Clear();
+}
+
+/**
+ * @tc.name: OnAbilityDied_004
+ * @tc.desc: CALLER_ONLY, dead pid != kioskCallerPid (dead uid == kioskBundleUid) -> stay
+ */
+HWTEST_F(KioskManagerTest, OnAbilityDied_004, TestSize.Level1) {
+    KioskManager::GetInstance().kioskStatus_.Clear();
+    KioskManager::GetInstance().whitelist_.clear();
+    std::string bundleName = "com.test.demo";
+    int32_t uid = 20010080;
+    pid_t pid = 5678;
+    auto callerToken = MockToken(AbilityType::PAGE);
+    // whitelist populated so a wrongly-triggered exit would Clear kioskStatus_ and fail EXPECT_TRUE;
+    // dead uid matches kioskBundleUid_, so only pid mismatch may prevent exit (non-maskable).
+    KioskManager::GetInstance().whitelist_.emplace(bundleName);
+    KioskManager::GetInstance().kioskStatus_.isKioskMode_ = true;
+    KioskManager::GetInstance().kioskStatus_.kioskBundleName_ = bundleName;
+    KioskManager::GetInstance().kioskStatus_.kioskBundleUid_ = uid;
+    KioskManager::GetInstance().kioskStatus_.exitPolicy_ = KioskExitPolicy::CALLER_ONLY;
+    KioskManager::GetInstance().kioskStatus_.kioskCallerPid_ = pid;
+    KioskManager::GetInstance().kioskStatus_.kioskToken_ = callerToken;
+    KioskManager::GetInstance().OnAbilityDied(pid + 1, uid);
+    EXPECT_TRUE(KioskManager::GetInstance().kioskStatus_.isKioskMode_);
+    KioskManager::GetInstance().whitelist_.clear();
+    KioskManager::GetInstance().kioskStatus_.Clear();
+}
+
+/**
+ * @tc.name: OnAbilityDied_005
+ * @tc.desc: DEFAULT, dead uid != kioskBundleUid -> stay in kiosk
+ */
+HWTEST_F(KioskManagerTest, OnAbilityDied_005, TestSize.Level1) {
+    KioskManager::GetInstance().kioskStatus_.Clear();
+    KioskManager::GetInstance().whitelist_.clear();
+    std::string bundleName = "com.test.demo";
+    int32_t uid = 20010080;
+    auto callerToken = MockToken(AbilityType::PAGE);
+    // whitelist populated so a wrongly-triggered exit would Clear kioskStatus_ and fail EXPECT_TRUE;
+    // under DEFAULT only uid mismatch may prevent exit (non-maskable).
+    KioskManager::GetInstance().whitelist_.emplace(bundleName);
+    KioskManager::GetInstance().kioskStatus_.isKioskMode_ = true;
+    KioskManager::GetInstance().kioskStatus_.kioskBundleName_ = bundleName;
+    KioskManager::GetInstance().kioskStatus_.kioskBundleUid_ = uid;
+    KioskManager::GetInstance().kioskStatus_.exitPolicy_ = KioskExitPolicy::DEFAULT;
+    KioskManager::GetInstance().kioskStatus_.kioskToken_ = callerToken;
+    KioskManager::GetInstance().OnAbilityDied(1234, uid + 1);
+    EXPECT_TRUE(KioskManager::GetInstance().kioskStatus_.isKioskMode_);
+    KioskManager::GetInstance().whitelist_.clear();
+    KioskManager::GetInstance().kioskStatus_.Clear();
+}
+
+/**
+ * @tc.name: OnAppStop_001
+ * @tc.desc: non-terminal state (BEGIN) -> early return, no kiosk exit
+ */
+HWTEST_F(KioskManagerTest, OnAppStop_001, TestSize.Level1) {
+    KioskManager::GetInstance().kioskStatus_.Clear();
+    KioskManager::GetInstance().whitelist_.clear();
+    std::string bundleName = "com.test.demo";
+    auto callerToken = MockToken(AbilityType::PAGE);
+    KioskManager::GetInstance().whitelist_.emplace(bundleName);
+    KioskManager::GetInstance().kioskStatus_.isKioskMode_ = true;
+    KioskManager::GetInstance().kioskStatus_.kioskBundleName_ = bundleName;
+    KioskManager::GetInstance().kioskStatus_.exitPolicy_ = KioskExitPolicy::DEFAULT;
+    KioskManager::GetInstance().kioskStatus_.kioskToken_ = callerToken;
+    AppInfo appInfo;
+    appInfo.bundleName = bundleName;
+    appInfo.pid = 1234;
+    // non-terminal -> OnAppStop early-returns
+    appInfo.state = AppState::BEGIN;
+    KioskManager::GetInstance().OnAppStop(appInfo);
+    EXPECT_TRUE(KioskManager::GetInstance().kioskStatus_.isKioskMode_);
+    KioskManager::GetInstance().whitelist_.clear();
+    KioskManager::GetInstance().kioskStatus_.Clear();
+}
+
+/**
+ * @tc.name: OnAppStop_002
+ * @tc.desc: DEFAULT, stopped bundleName == kioskBundleName -> auto exit
+ */
+HWTEST_F(KioskManagerTest, OnAppStop_002, TestSize.Level1) {
+    KioskManager::GetInstance().kioskStatus_.Clear();
+    KioskManager::GetInstance().whitelist_.clear();
+    std::string bundleName = "com.test.demo";
+    auto callerToken = MockToken(AbilityType::PAGE);
+    KioskManager::GetInstance().whitelist_.emplace(bundleName);
+    KioskManager::GetInstance().kioskStatus_.isKioskMode_ = true;
+    KioskManager::GetInstance().kioskStatus_.kioskBundleName_ = bundleName;
+    KioskManager::GetInstance().kioskStatus_.exitPolicy_ = KioskExitPolicy::DEFAULT;
+    KioskManager::GetInstance().kioskStatus_.kioskToken_ = callerToken;
+    AppInfo appInfo;
+    appInfo.bundleName = bundleName;
+    // != kioskCallerPid_(0); DEFAULT must use bundleName, not pid
+    appInfo.pid = 1234;
+    appInfo.state = AppState::TERMINATED;
+    KioskManager::GetInstance().OnAppStop(appInfo);
+    EXPECT_FALSE(KioskManager::GetInstance().kioskStatus_.isKioskMode_);
+    KioskManager::GetInstance().whitelist_.clear();
+    KioskManager::GetInstance().kioskStatus_.Clear();
+}
+
+/**
+ * @tc.name: OnAppStop_003
+ * @tc.desc: DEFAULT, stopped bundleName != kioskBundleName -> stay in kiosk
+ */
+HWTEST_F(KioskManagerTest, OnAppStop_003, TestSize.Level1) {
+    KioskManager::GetInstance().kioskStatus_.Clear();
+    KioskManager::GetInstance().whitelist_.clear();
+    std::string bundleName = "com.test.demo";
+    auto callerToken = MockToken(AbilityType::PAGE);
+    KioskManager::GetInstance().whitelist_.emplace(bundleName);
+    KioskManager::GetInstance().kioskStatus_.isKioskMode_ = true;
+    KioskManager::GetInstance().kioskStatus_.kioskBundleName_ = bundleName;
+    KioskManager::GetInstance().kioskStatus_.exitPolicy_ = KioskExitPolicy::DEFAULT;
+    KioskManager::GetInstance().kioskStatus_.kioskToken_ = callerToken;
+    AppInfo appInfo;
+    // != kioskBundleName_
+    appInfo.bundleName = "com.other";
+    appInfo.pid = 1234;
+    appInfo.state = AppState::TERMINATED;
+    KioskManager::GetInstance().OnAppStop(appInfo);
+    EXPECT_TRUE(KioskManager::GetInstance().kioskStatus_.isKioskMode_);
+    KioskManager::GetInstance().whitelist_.clear();
+    KioskManager::GetInstance().kioskStatus_.Clear();
+}
+
+/**
+ * @tc.name: OnAppStop_004
+ * @tc.desc: CALLER_ONLY, stopped pid == kioskCallerPid -> auto exit
+ */
+HWTEST_F(KioskManagerTest, OnAppStop_004, TestSize.Level1) {
+    KioskManager::GetInstance().kioskStatus_.Clear();
+    KioskManager::GetInstance().whitelist_.clear();
+    std::string bundleName = "com.test.demo";
+    pid_t pid = 5678;
+    auto callerToken = MockToken(AbilityType::PAGE);
+    KioskManager::GetInstance().whitelist_.emplace(bundleName);
+    KioskManager::GetInstance().kioskStatus_.isKioskMode_ = true;
+    KioskManager::GetInstance().kioskStatus_.kioskBundleName_ = bundleName;
+    KioskManager::GetInstance().kioskStatus_.exitPolicy_ = KioskExitPolicy::CALLER_ONLY;
+    KioskManager::GetInstance().kioskStatus_.kioskCallerPid_ = pid;
+    KioskManager::GetInstance().kioskStatus_.kioskToken_ = callerToken;
+    AppInfo appInfo;
+    // != kioskBundleName_; exit must be driven by pid match
+    appInfo.bundleName = "com.other";
+    appInfo.pid = pid;
+    appInfo.state = AppState::TERMINATED;
+    KioskManager::GetInstance().OnAppStop(appInfo);
+    EXPECT_FALSE(KioskManager::GetInstance().kioskStatus_.isKioskMode_);
+    KioskManager::GetInstance().whitelist_.clear();
+    KioskManager::GetInstance().kioskStatus_.Clear();
+}
+
+/**
+ * @tc.name: OnAppStop_005
+ * @tc.desc: CALLER_ONLY, stopped pid != kioskCallerPid -> stay in kiosk
+ */
+HWTEST_F(KioskManagerTest, OnAppStop_005, TestSize.Level1) {
+    KioskManager::GetInstance().kioskStatus_.Clear();
+    KioskManager::GetInstance().whitelist_.clear();
+    std::string bundleName = "com.test.demo";
+    pid_t pid = 5678;
+    auto callerToken = MockToken(AbilityType::PAGE);
+    KioskManager::GetInstance().whitelist_.emplace(bundleName);
+    KioskManager::GetInstance().kioskStatus_.isKioskMode_ = true;
+    KioskManager::GetInstance().kioskStatus_.kioskBundleName_ = bundleName;
+    KioskManager::GetInstance().kioskStatus_.exitPolicy_ = KioskExitPolicy::CALLER_ONLY;
+    KioskManager::GetInstance().kioskStatus_.kioskCallerPid_ = pid;
+    KioskManager::GetInstance().kioskStatus_.kioskToken_ = callerToken;
+    AppInfo appInfo;
+    // == kioskBundleName_; only pid mismatch may prevent exit
+    appInfo.bundleName = bundleName;
+    appInfo.pid = pid + 1;
+    appInfo.state = AppState::TERMINATED;
+    KioskManager::GetInstance().OnAppStop(appInfo);
+    EXPECT_TRUE(KioskManager::GetInstance().kioskStatus_.isKioskMode_);
+    KioskManager::GetInstance().whitelist_.clear();
+    KioskManager::GetInstance().kioskStatus_.Clear();
 }
 
 /**

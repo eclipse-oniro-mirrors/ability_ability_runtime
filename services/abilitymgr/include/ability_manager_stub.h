@@ -464,6 +464,13 @@ private:
     int32_t AddKioskApplicationListInner(MessageParcel &data, MessageParcel &reply);
     int32_t DeleteKioskApplicationListInner(MessageParcel &data, MessageParcel &reply);
     int32_t EnterKioskModeInner(MessageParcel &data, MessageParcel &reply);
+    /**
+     * @brief IPC handler: unmarshal callerToken and exitPolicy, dispatch to EnterKioskModeWithExitPolicy.
+     * @param data Input parcel carrying callerToken and exitPolicy.
+     * @param reply Output parcel carrying the result code.
+     * @return Returns NO_ERROR on success, others on parcel failure.
+     */
+    int32_t EnterKioskModeWithExitPolicyInner(MessageParcel &data, MessageParcel &reply);
     int32_t ExitKioskModeInner(MessageParcel &data, MessageParcel &reply);
     int32_t GetKioskStatusInner(MessageParcel &data, MessageParcel &reply);
     int32_t StartSelfUIAbilityInCurrentProcessInner(MessageParcel &data, MessageParcel &reply);
