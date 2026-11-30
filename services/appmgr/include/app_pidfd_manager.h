@@ -92,6 +92,15 @@ public:
      */
     bool KillWatchedProcess(pid_t pid, int32_t pidfd);
 
+    /**
+     * @brief Kill a process by pid: prefer the registered watcher pidfd,
+     * fall back to a transient pidfd_open for processes never watched.
+     *
+     * Used by the launch-service stop path, which may run before a watcher
+     * is registered; the transient fallback keeps that upstream behavior.
+     */
+    bool KillWatchedProcess(pid_t pid);
+
     int32_t IsWatchedProcessAlive(pid_t pid);
 
 private:
