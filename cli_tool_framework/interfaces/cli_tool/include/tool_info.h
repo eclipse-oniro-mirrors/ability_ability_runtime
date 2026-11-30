@@ -92,7 +92,7 @@ public:
     // subcommand level declares its own value independently (false when not declared)
     // and does not inherit this field.
     // Declaration only: does not change the timeout behavior of execTool.
-    bool isLongRunning = false;
+    bool isLongRunningHint = false;
 
     ToolInfo() = default;
     ~ToolInfo() = default;

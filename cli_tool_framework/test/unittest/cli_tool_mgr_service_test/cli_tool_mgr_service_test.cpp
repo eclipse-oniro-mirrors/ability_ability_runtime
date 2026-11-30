@@ -1168,55 +1168,55 @@ HWTEST_F(CliToolManagerServiceTest, GetToolInfoByName_Permission_0100, TestSize.
 }
 
 /**
- * @tc.name: CliToolManagerService_GetToolInfoByName_IsLongRunning_0100
- * @tc.desc: TC (AC-1.1/AC-2.1/VM-5) GetToolInfoByName passes isLongRunning through unchanged
+ * @tc.name: CliToolManagerService_GetToolInfoByName_IsLongRunningHint_0100
+ * @tc.desc: TC (AC-1.1/AC-2.1/VM-5) GetToolInfoByName passes isLongRunningHint through unchanged
  *           (tool-level and subcommand-level values from the data manager)
  * @tc.type: FUNC
  */
-HWTEST_F(CliToolManagerServiceTest, GetToolInfoByName_IsLongRunning_0100, TestSize.Level1)
+HWTEST_F(CliToolManagerServiceTest, GetToolInfoByName_IsLongRunningHint_0100, TestSize.Level1)
 {
-    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetToolInfoByName_IsLongRunning_0100 start");
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetToolInfoByName_IsLongRunningHint_0100 start");
 
     CliToolDataManagerMock::getToolByNameResult = ERR_OK;
-    CliToolDataManagerMock::toolIsLongRunning = true;
+    CliToolDataManagerMock::toolIsLongRunningHint = true;
     CliToolDataManagerMock::toolHasSubCommand = true;
-    CliToolDataManagerMock::subCommandIsLongRunning = false;
+    CliToolDataManagerMock::subCommandIsLongRunningHint = false;
 
     ToolInfo tool;
     int32_t result = service_->GetToolInfoByName("ohos-long_mock_tool", tool);
 
     ASSERT_EQ(result, ERR_OK);
     EXPECT_EQ(tool.name, "ohos-long_mock_tool");
-    EXPECT_TRUE(tool.isLongRunning);
+    EXPECT_TRUE(tool.isLongRunningHint);
     ASSERT_EQ(tool.subcommands.size(), 1u);
-    EXPECT_FALSE(tool.subcommands[CliToolDataManagerMock::subCommandName].isLongRunning);
+    EXPECT_FALSE(tool.subcommands[CliToolDataManagerMock::subCommandName].isLongRunningHint);
 
-    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetToolInfoByName_IsLongRunning_0100 end");
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetToolInfoByName_IsLongRunningHint_0100 end");
 }
 
 /**
- * @tc.name: CliToolManagerService_GetToolInfoByName_IsLongRunning_0200
- * @tc.desc: TC (AC-1.2/INV-1) GetToolInfoByName keeps isLongRunning false for legacy tools
+ * @tc.name: CliToolManagerService_GetToolInfoByName_IsLongRunningHint_0200
+ * @tc.desc: TC (AC-1.2/INV-1) GetToolInfoByName keeps isLongRunningHint false for legacy tools
  *           (data manager mock defaults: no long-running declaration)
  * @tc.type: FUNC
  */
-HWTEST_F(CliToolManagerServiceTest, GetToolInfoByName_IsLongRunning_0200, TestSize.Level1)
+HWTEST_F(CliToolManagerServiceTest, GetToolInfoByName_IsLongRunningHint_0200, TestSize.Level1)
 {
-    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetToolInfoByName_IsLongRunning_0200 start");
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetToolInfoByName_IsLongRunningHint_0200 start");
 
     CliToolDataManagerMock::getToolByNameResult = ERR_OK;
-    // toolIsLongRunning / subCommandIsLongRunning stay false (Reset defaults)
+    // toolIsLongRunningHint / subCommandIsLongRunningHint stay false (Reset defaults)
 
     ToolInfo tool;
     int32_t result = service_->GetToolInfoByName("ohos-legacy_mock_tool", tool);
 
     ASSERT_EQ(result, ERR_OK);
-    EXPECT_FALSE(tool.isLongRunning);
+    EXPECT_FALSE(tool.isLongRunningHint);
     if (tool.hasSubCommand) {
-        EXPECT_FALSE(tool.subcommands[CliToolDataManagerMock::subCommandName].isLongRunning);
+        EXPECT_FALSE(tool.subcommands[CliToolDataManagerMock::subCommandName].isLongRunningHint);
     }
 
-    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetToolInfoByName_IsLongRunning_0200 end");
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetToolInfoByName_IsLongRunningHint_0200 end");
 }
 
 /**
