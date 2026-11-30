@@ -517,8 +517,6 @@ void AbilityManagerService::OnStart()
     bool ret = Publish(instance_);
     if (!ret) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "publish failed");
-        state_ = ServiceRunningState::STATE_NOT_START;
-        instance_ = nullptr;
         return;
     }
 
