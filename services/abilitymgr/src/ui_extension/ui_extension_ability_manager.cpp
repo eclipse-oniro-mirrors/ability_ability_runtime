@@ -727,7 +727,10 @@ int32_t UIExtensionAbilityManager::StartAbilityLocked(const AbilityRequest &abil
     AbilityRequest effectiveRequest = abilityRequest;
     effectiveRequest.sessionInfo = RecordLatestSessionInfo(targetService, abilityRequest.sessionInfo);
     CHECK_POINTER_AND_RETURN(effectiveRequest.sessionInfo, ERR_INVALID_VALUE);
-    targetService->SetWant(abilityRequest.want);
+    if (uiExtensionAbilityRecordMgr_ != nullptr &&
+        uiExtensionAbilityRecordMgr_->IsMigrationUpdateRequest(abilityRequest.sessionInfo)) {
+        uiExtensionAbilityRecordMgr_->ClearHostCallerCaches(targetService);
+    }
 
     targetService->AddCallerRecord(abilityRequest.callerToken, abilityRequest.requestCode, abilityRequest.want);
     targetService->SetLaunchReason(LaunchReason::LAUNCHREASON_START_EXTENSION);
@@ -832,11 +835,10 @@ void UIExtensionAbilityManager::DoForegroundUIExtension(std::shared_ptr<BaseExte
     CHECK_POINTER(abilityRequest.sessionInfo);
 
     auto abilitystateStr = abilityRecord->ConvertAbilityState(abilityRecord->GetAbilityState());
-    TAG_LOGI(AAFwkTag::ABILITYMGR,
-        "foreground ability: %{public}s/%{public}s, persistentId: %{public}d, abilityState: %{public}s",
-        abilityRecord->GetInfoBundleName().c_str(),
-        abilityRecord->GetInfoAbilityName().c_str(),
-        abilityRequest.sessionInfo->persistentId, abilitystateStr.c_str());
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "foreground ability: %{public}s/%{public}s, persistentId: %{public}d, "
+        "abilityState: %{public}s", abilityRecord->GetInfoBundleName().c_str(),
+        abilityRecord->GetInfoAbilityName().c_str(), abilityRequest.sessionInfo->persistentId,
+        abilitystateStr.c_str());
 
     if (abilityRecord->IsReady() && !abilityRecord->IsAbilityState(AbilityState::INACTIVATING) &&
         !abilityRecord->IsAbilityState(AbilityState::FOREGROUNDING) &&
@@ -844,6 +846,9 @@ void UIExtensionAbilityManager::DoForegroundUIExtension(std::shared_ptr<BaseExte
         abilityRecord->IsAbilityWindowReady()) {
         if (abilityRecord->IsAbilityState(AbilityState::FOREGROUND)) {
             abilityRecord->SetWant(abilityRequest.want);
+            TAG_LOGI(AAFwkTag::UI_EXT, "foreground command issued, persistentId: %{public}d, "
+                "hostWindowId: %{public}u, realHostWindowId: %{public}d", abilityRequest.sessionInfo->persistentId,
+                abilityRequest.sessionInfo->hostWindowId, abilityRequest.sessionInfo->realHostWindowId);
             CommandAbilityWindow(abilityRecord, abilityRequest.sessionInfo, WIN_CMD_FOREGROUND);
             return;
         } else {
@@ -859,6 +864,8 @@ void UIExtensionAbilityManager::DoForegroundUIExtension(std::shared_ptr<BaseExte
             }
             abilityRecord->SetWant(abilityRequest.want);
             abilityRecord->PostUIExtensionAbilityTimeoutTask(AbilityManagerService::FOREGROUND_TIMEOUT_MSG);
+            TAG_LOGI(AAFwkTag::UI_EXT, "move to foreground, persistentId: %{public}d, hostWindowId: %{public}u",
+                abilityRequest.sessionInfo->persistentId, abilityRequest.sessionInfo->hostWindowId);
             DelayedSingleton<AppScheduler>::GetInstance()->MoveToForeground(abilityRecord->GetToken());
 
             if (!abilityRecord->IsConnectionReported() && ForegroundAppConnectionManager::IsForegroundAppConnection(
@@ -869,6 +876,8 @@ void UIExtensionAbilityManager::DoForegroundUIExtension(std::shared_ptr<BaseExte
             return;
         }
     }
+    TAG_LOGI(AAFwkTag::UI_EXT, "extension not ready, enqueue start request, persistentId: %{public}d, "
+        "uri: %{public}s", abilityRequest.sessionInfo->persistentId, abilityRecord->GetURI().c_str());
     EnqueueStartServiceReq(abilityRequest, abilityRecord->GetURI());
 }
 
@@ -962,6 +971,8 @@ void UIExtensionAbilityManager::CompleteStartServiceReq(const std::string &servi
             if (latestSessionInfo != nullptr) {
                 replayRequest.sessionInfo = latestSessionInfo;
             }
+        } else {
+            TAG_LOGW(AAFwkTag::UI_EXT, "replay: live record not found, uri: %{public}s", serviceUri.c_str());
         }
         auto ret = StartAbilityLocked(replayRequest);
         if (ret != ERR_OK) {

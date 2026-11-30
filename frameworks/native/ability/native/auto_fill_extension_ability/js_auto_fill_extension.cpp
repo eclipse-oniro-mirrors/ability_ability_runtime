@@ -555,7 +555,10 @@ bool JsAutoFillExtension::HandleAutoFillCreate(const AAFwk::Want &want, const sp
         if (parentOption == nullptr) {
             return false;
         }
-        RefreshAutoFillSession(obj, sessionInfo);
+        parentOption->SetWindowSceneId(sessionInfo->windowSceneId);
+        TAG_LOGI(AAFwkTag::AUTOFILL_EXT, "UpdateExtensionParent called, persistentId: %{public}d, "
+            "hostWindowId: %{public}u, realHostWindowId: %{public}d",
+            sessionInfo->persistentId, sessionInfo->hostWindowId, sessionInfo->realHostWindowId);
         auto ret = uiWindow->UpdateExtensionParent(parentOption);
         if (ret != Rosen::WMError::WM_OK) {
             TAG_LOGW(AAFwkTag::AUTOFILL_EXT, "UpdateExtensionParent failed, ret: %{public}d",
@@ -596,32 +599,6 @@ sptr<Rosen::WindowOption> JsAutoFillExtension::CreateWindowOption(const sptr<AAF
     }
     option->SetCallerPid(want.GetIntParam(AAFwk::Want::PARAM_RESV_CALLER_PID, -1));
     return option;
-}
-
-void JsAutoFillExtension::RefreshAutoFillSession(const sptr<IRemoteObject> &obj,
-    const sptr<AAFwk::SessionInfo> &info)
-{
-    auto context = GetContext();
-    if (context != nullptr) {
-        auto cachedInfo = sptr<AAFwk::SessionInfo>::MakeSptr(*info);
-        if (cachedInfo != nullptr) {
-            cachedInfo->originalCallerInfo.callerToken = nullptr;
-            context->SetSessionInfo(cachedInfo);
-        }
-    }
-    HandleScope handleScope(jsRuntime_);
-    napi_env env = jsRuntime_.GetNapiEnv();
-    auto sessionIt = contentSessions_.find(obj);
-    if (env == nullptr || sessionIt == contentSessions_.end() || sessionIt->second == nullptr) {
-        return;
-    }
-    napi_value contentSession = sessionIt->second->GetNapiValue();
-    void* nativeObject = nullptr;
-    napi_unwrap(env, contentSession, &nativeObject);
-    auto* contentSessionPtr = static_cast<JsUIExtensionContentSession*>(nativeObject);
-    if (contentSessionPtr != nullptr) {
-        contentSessionPtr->DoUpdateExtensionParent(info);
-    }
 }
 
 void JsAutoFillExtension::ForegroundWindow(const AAFwk::Want &want, const sptr<AAFwk::SessionInfo> &sessionInfo)

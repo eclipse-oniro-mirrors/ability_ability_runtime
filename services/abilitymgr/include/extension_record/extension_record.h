@@ -41,6 +41,10 @@ public:
 
     void SetRootCallerToken(sptr<IRemoteObject> &rootCallerToken);
 
+    void ClearRootCallerToken();
+
+    void ClearFocusedCallerToken();
+
     sptr<IRemoteObject> GetFocusedCallerToken() const;
 
     void SetFocusedCallerToken(sptr<IRemoteObject> &rootCallerToken);

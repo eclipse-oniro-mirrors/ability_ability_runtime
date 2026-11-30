@@ -226,16 +226,21 @@ int32_t ExtensionRecordManager::GetOrCreateExtensionRecord(const AAFwk::AbilityR
     bool isMigration = IsMigrationUpdateRequest(abilityRequest.sessionInfo);
     abilityRecord = GetAbilityRecordBySessionInfo(abilityRequest.sessionInfo);
     if (abilityRecord != nullptr) {
-        if (isMigration && !ValidateMigrationUpdateAgainstRecord(abilityRecord, abilityRequest.sessionInfo)) {
-            return ERR_INVALID_VALUE;
+        if (isMigration) {
+            if (!ValidateMigrationUpdateAgainstRecord(abilityRecord, abilityRequest.sessionInfo)) {
+                return ERR_INVALID_VALUE;
+            }
+            TAG_LOGI(AAFwkTag::ABILITYMGR, "migration update accepted, reuse record, "
+                "extensionRecordId: %{public}d, persistentId: %{public}d, componentId: %{public}" PRIu64,
+                abilityRecord->GetUIExtensionAbilityId(), abilityRequest.sessionInfo->persistentId,
+                abilityRequest.sessionInfo->uiExtensionComponentId);
         }
         isLoaded = true;
         return ERR_OK;
     }
     if (isMigration) {
-        TAG_LOGW(AAFwkTag::ABILITYMGR,
-            "migration update: record not found by componentId, persistentId: %{public}d, rejected",
-            abilityRequest.sessionInfo->persistentId);
+        TAG_LOGW(AAFwkTag::ABILITYMGR, "migration update: record not found by componentId, "
+            "persistentId: %{public}d, rejected", abilityRequest.sessionInfo->persistentId);
         return ERR_INVALID_VALUE;
     }
 
@@ -256,9 +261,7 @@ int32_t ExtensionRecordManager::GetOrCreateExtensionRecord(const AAFwk::AbilityR
     if (ret != ERR_OK) {
         return ret;
     }
-    if (extensionRecord != nullptr) {
-        abilityRecord = extensionRecord->abilityRecord_;
-    }
+    abilityRecord = extensionRecord != nullptr ? extensionRecord->abilityRecord_ : nullptr;
     return ERR_OK;
 }
 
@@ -347,6 +350,26 @@ bool ExtensionRecordManager::IsMigrationUpdateRequest(const sptr<AAFwk::SessionI
     return sessionInfo != nullptr &&
         sessionInfo->originalCallerInfo.callerToken != nullptr &&
         sessionInfo->originalCallerInfo.persistentId != 0;
+}
+
+void ExtensionRecordManager::ClearHostCallerCaches(
+    const std::shared_ptr<AAFwk::BaseExtensionRecord> &abilityRecord)
+{
+    if (abilityRecord == nullptr) {
+        TAG_LOGW(AAFwkTag::ABILITYMGR, "null abilityRecord");
+        return;
+    }
+    auto extensionRecordId = abilityRecord->GetUIExtensionAbilityId();
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto it = extensionRecords_.find(extensionRecordId);
+    if (it != extensionRecords_.end() && it->second != nullptr) {
+        it->second->ClearRootCallerToken();
+        it->second->ClearFocusedCallerToken();
+        TAG_LOGI(AAFwkTag::ABILITYMGR, "migration host caches cleared, extensionRecordId: %{public}d",
+            extensionRecordId);
+    } else {
+        TAG_LOGW(AAFwkTag::ABILITYMGR, "host caches not found, extensionRecordId: %{public}d", extensionRecordId);
+    }
 }
 
 bool ExtensionRecordManager::IsHostSpecifiedProcessValid(const AAFwk::AbilityRequest &abilityRequest,
