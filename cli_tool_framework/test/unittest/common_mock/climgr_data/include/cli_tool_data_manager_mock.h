@@ -7,6 +7,7 @@
 #define OHOS_ABILITY_RUNTIME_CLI_TOOL_DATA_MANAGER_COMMON_MOCK_H
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -34,11 +35,23 @@ public:
     static std::vector<std::string> toolPermissions;
     static std::vector<std::string> subCommandPermissions;
     static bool subCommandIsLongRunningHint;
+    // Subcommand-visibility fixtures (REQ 20260812019200 v1.1): subCommandVisibility controls
+    // the single mock subcommand (default "private" keeps the historical behavior);
+    // extraSubCommandVisibilities appends additional subcommands (name -> visibility) for
+    // mixed-visibility scenarios and defaults to empty.
+    static std::string subCommandVisibility;
+    static std::map<std::string, std::string> extraSubCommandVisibilities;
     // Query-path fixtures (REQ 20260812019200): defaults keep the historical behavior
     // (GetAllTools -> empty + ERR_OK; GetToolByName fills visibility="private").
     static int32_t getAllToolsResult;
     static std::vector<ToolInfo> allTools;
     static std::string toolVisibility;
+    // Contradictory-state fixture (REQ 20260812019200 v1.1, TC-7.8): when true, GetToolByName
+    // fills the subcommands map even though toolHasSubCommand is false, i.e. it produces the
+    // (hasSubCommand=false, non-empty map) state that only a buggy data source can emit. Used
+    // to verify that the post-filter recompute only narrows the declared flag and never
+    // flips it to true. Default false keeps the historical well-formed behavior.
+    static bool subCommandIgnoreFlag;
 
     static void Reset();
 };

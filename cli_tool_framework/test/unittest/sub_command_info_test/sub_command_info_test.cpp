@@ -2263,5 +2263,206 @@ HWTEST_F(SubCommandInfoTest, SubCommandInfo_Marshalling_Unmarshalling_IsLongRunn
     GTEST_LOG_(INFO) << "SubCommandInfo_Marshalling_Unmarshalling_IsLongRunningHint_0100 end";
 }
 
+// ==================== SubCommandInfo Visibility Tests (REQ 20260812019200 v1.1) ====================
+
+/**
+ * @tc.name: SubCommandInfo_ParseFromJson_Visibility_0100
+ * @tc.desc: TC-6.9 (AC-3.4/R-9) ParseFromJson reads an explicit subcommand-level declaration,
+ *           both public and private; the value is the subcommand's own and never inherits the
+ *           tool-level flag
+ * @tc.type: FUNC
+ */
+HWTEST_F(SubCommandInfoTest, SubCommandInfo_ParseFromJson_Visibility_0100, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "SubCommandInfo_ParseFromJson_Visibility_0100 start";
+
+    nlohmann::json declaredPublic = R"({
+        "description": "Subcommand declaring public visibility",
+        "requirePermissions": [],
+        "inputSchema": {"type": "object"},
+        "outputSchema": {"type": "string"},
+        "visibility": "public"
+    })"_json;
+
+    SubCommandInfo openSubCmd;
+    bool result = SubCommandInfo::ParseFromJson(declaredPublic, openSubCmd);
+
+    EXPECT_TRUE(result);
+    EXPECT_EQ(openSubCmd.visibility, "public");
+
+    nlohmann::json declaredPrivate = R"({
+        "description": "Subcommand declaring private visibility",
+        "requirePermissions": [],
+        "inputSchema": {"type": "object"},
+        "outputSchema": {"type": "string"},
+        "visibility": "private"
+    })"_json;
+
+    SubCommandInfo closedSubCmd;
+    result = SubCommandInfo::ParseFromJson(declaredPrivate, closedSubCmd);
+
+    EXPECT_TRUE(result);
+    EXPECT_EQ(closedSubCmd.visibility, "private");
+
+    GTEST_LOG_(INFO) << "SubCommandInfo_ParseFromJson_Visibility_0100 end";
+}
+
+/**
+ * @tc.name: SubCommandInfo_ParseFromJson_Visibility_0200
+ * @tc.desc: TC-6.10 (AC-3.4/R-9) ParseFromJson without visibility keeps the private default;
+ *           the missing key is not an error for a legacy config value
+ * @tc.type: FUNC
+ */
+HWTEST_F(SubCommandInfoTest, SubCommandInfo_ParseFromJson_Visibility_0200, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "SubCommandInfo_ParseFromJson_Visibility_0200 start";
+
+    // Legacy value form: a config.json written before the field existed carries no key.
+    nlohmann::json legacyJson = R"({
+        "description": "Legacy subcommand without visibility",
+        "requirePermissions": [],
+        "inputSchema": {"type": "object"},
+        "outputSchema": {"type": "string"}
+    })"_json;
+
+    SubCommandInfo subCmd;
+    EXPECT_EQ(subCmd.visibility, "private");
+    bool result = SubCommandInfo::ParseFromJson(legacyJson, subCmd);
+
+    EXPECT_TRUE(result);
+    EXPECT_EQ(subCmd.visibility, "private");
+
+    GTEST_LOG_(INFO) << "SubCommandInfo_ParseFromJson_Visibility_0200 end";
+}
+
+/**
+ * @tc.name: SubCommandInfo_ParseFromJson_Visibility_0300
+ * @tc.desc: TC-6.11 (AC-3.5) a non-string type, an unknown string, or a case-different value
+ *           fails the parse (strict value-domain contract, aligned with isLongRunningHint)
+ * @tc.type: FUNC
+ */
+HWTEST_F(SubCommandInfoTest, SubCommandInfo_ParseFromJson_Visibility_0300, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "SubCommandInfo_ParseFromJson_Visibility_0300 start";
+
+    auto baseJson = R"({
+        "description": "Subcommand with a bad visibility declaration",
+        "requirePermissions": [],
+        "inputSchema": {"type": "object"},
+        "outputSchema": {"type": "string"}
+    })"_json;
+
+    SubCommandInfo subCmd;
+
+    auto numberJson = baseJson;
+    numberJson["visibility"] = 1;
+    EXPECT_FALSE(SubCommandInfo::ParseFromJson(numberJson, subCmd));
+
+    auto unknownJson = baseJson;
+    unknownJson["visibility"] = "Public"; // case-sensitive: only the exact string opens
+    EXPECT_FALSE(SubCommandInfo::ParseFromJson(unknownJson, subCmd));
+
+    GTEST_LOG_(INFO) << "SubCommandInfo_ParseFromJson_Visibility_0300 end";
+}
+
+/**
+ * @tc.name: SubCommandInfo_ParseToJson_Visibility_0100
+ * @tc.desc: TC-6.12 (AC-3.4) ParseToJson emits the visibility key unconditionally, with the
+ *           declared value or the private default, so a stored value stays self-describing
+ * @tc.type: FUNC
+ */
+HWTEST_F(SubCommandInfoTest, SubCommandInfo_ParseToJson_Visibility_0100, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "SubCommandInfo_ParseToJson_Visibility_0100 start";
+
+    SubCommandInfo declared;
+    declared.description = "Declared subcommand";
+    declared.visibility = "public";
+
+    nlohmann::json declaredJson = declared.ParseToJson();
+
+    EXPECT_TRUE(declaredJson.contains("visibility"));
+    EXPECT_TRUE(declaredJson["visibility"].is_string());
+    EXPECT_EQ(declaredJson["visibility"], "public");
+
+    // Default-constructed value: the key is still present with the private default.
+    SubCommandInfo defaults;
+    EXPECT_EQ(defaults.visibility, "private");
+
+    nlohmann::json defaultsJson = defaults.ParseToJson();
+
+    EXPECT_TRUE(defaultsJson.contains("visibility"));
+    EXPECT_TRUE(defaultsJson["visibility"].is_string());
+    EXPECT_EQ(defaultsJson["visibility"], "private");
+
+    GTEST_LOG_(INFO) << "SubCommandInfo_ParseToJson_Visibility_0100 end";
+}
+
+/**
+ * @tc.name: SubCommandInfo_Visibility_RoundTripParcel_0100
+ * @tc.desc: TC-6.13 (OH-ARCH-IPC-SAF/R-9) Marshalling/Unmarshalling round trip preserves the
+ *           declared value and the private default (the field rides at the tail of the stream
+ *           after cancelable)
+ * @tc.type: FUNC
+ */
+HWTEST_F(SubCommandInfoTest, SubCommandInfo_Visibility_RoundTripParcel_0100, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "SubCommandInfo_Visibility_RoundTripParcel_0100 start";
+
+    // Group 1: declared value survives the parcel round trip.
+    SubCommandInfo declared;
+    declared.description = "Declared subcommand";
+    declared.visibility = "public";
+
+    Parcel parcel;
+    ASSERT_TRUE(declared.Marshalling(parcel));
+    parcel.RewindRead(0);
+    SubCommandInfo *result = SubCommandInfo::Unmarshalling(parcel);
+    ASSERT_NE(result, nullptr);
+    EXPECT_EQ(result->visibility, "public");
+    delete result;
+
+    // Group 2: default value stays private through the parcel round trip.
+    SubCommandInfo defaults;
+    defaults.description = "Default subcommand";
+
+    Parcel defaultsParcel;
+    ASSERT_TRUE(defaults.Marshalling(defaultsParcel));
+    defaultsParcel.RewindRead(0);
+    SubCommandInfo *defaultsResult = SubCommandInfo::Unmarshalling(defaultsParcel);
+    ASSERT_NE(defaultsResult, nullptr);
+    EXPECT_EQ(defaultsResult->visibility, "private");
+    delete defaultsResult;
+
+    GTEST_LOG_(INFO) << "SubCommandInfo_Visibility_RoundTripParcel_0100 end";
+}
+
+/**
+ * @tc.name: SubCommandInfo_Visibility_UnmarshallingInvalid_0100
+ * @tc.desc: TC-6.14 (VM-11/AC-3.5/R-9) Unmarshalling rejects an out-of-domain visibility string
+ *           carried in the parcel tail (the value-domain invariant holds at every ingestion
+ *           boundary, mirroring the strict ParseFromJson contract)
+ * @tc.type: FUNC
+ */
+HWTEST_F(SubCommandInfoTest, SubCommandInfo_Visibility_UnmarshallingInvalid_0100, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "SubCommandInfo_Visibility_UnmarshallingInvalid_0100 start";
+
+    // A crafted or buggy peer can write any string into the tail field: Marshalling
+    // carries it as-is, so the read side must enforce the domain.
+    SubCommandInfo crafted;
+    crafted.description = "Subcommand with a bad parcel visibility";
+    crafted.inputSchema = "{}";
+    crafted.outputSchema = "{}";
+    crafted.visibility = "garbage";
+
+    Parcel parcel;
+    ASSERT_TRUE(crafted.Marshalling(parcel));
+    parcel.RewindRead(0);
+    EXPECT_EQ(SubCommandInfo::Unmarshalling(parcel), nullptr);
+
+    GTEST_LOG_(INFO) << "SubCommandInfo_Visibility_UnmarshallingInvalid_0100 end";
+}
+
 } // namespace CliTool
 } // namespace OHOS

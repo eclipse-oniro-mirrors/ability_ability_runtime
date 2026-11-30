@@ -23,9 +23,12 @@ std::string CliToolDataManagerMock::subCommandName = "build";
 std::vector<std::string> CliToolDataManagerMock::toolPermissions = {};
 std::vector<std::string> CliToolDataManagerMock::subCommandPermissions = {};
 bool CliToolDataManagerMock::subCommandIsLongRunningHint = false;
+std::string CliToolDataManagerMock::subCommandVisibility = "private";
+std::map<std::string, std::string> CliToolDataManagerMock::extraSubCommandVisibilities = {};
 int32_t CliToolDataManagerMock::getAllToolsResult = ERR_OK;
 std::vector<ToolInfo> CliToolDataManagerMock::allTools = {};
 std::string CliToolDataManagerMock::toolVisibility = "private";
+bool CliToolDataManagerMock::subCommandIgnoreFlag = false;
 
 void CliToolDataManagerMock::Reset()
 {
@@ -40,9 +43,12 @@ void CliToolDataManagerMock::Reset()
     toolPermissions.clear();
     subCommandPermissions.clear();
     subCommandIsLongRunningHint = false;
+    subCommandVisibility = "private";
+    extraSubCommandVisibilities.clear();
     getAllToolsResult = ERR_OK;
     allTools.clear();
     toolVisibility = "private";
+    subCommandIgnoreFlag = false;
 }
 
 // CliFunctionDataManagerMock
@@ -132,7 +138,9 @@ int32_t CliToolDataManager::GetToolByName(const std::string &name, ToolInfo &too
     toolInfo.cancelable = CliToolDataManagerMock::toolCancelable;
     toolInfo.isLongRunningHint = CliToolDataManagerMock::toolIsLongRunningHint;
     toolInfo.visibility = CliToolDataManagerMock::toolVisibility;
-    if (toolInfo.hasSubCommand) {
+    // subCommandIgnoreFlag (TC-7.8 fixture): fill subcommands even when hasSubCommand is
+    // false, producing the contradictory state a buggy data source could emit.
+    if (toolInfo.hasSubCommand || CliToolDataManagerMock::subCommandIgnoreFlag) {
         SubCommandInfo subCommand;
         subCommand.description = "mock subcommand";
         subCommand.requirePermissions = CliToolDataManagerMock::subCommandPermissions;
@@ -140,7 +148,16 @@ int32_t CliToolDataManager::GetToolByName(const std::string &name, ToolInfo &too
         subCommand.outputSchema = "{}";
         subCommand.cancelable = CliToolDataManagerMock::subCommandCancelable;
         subCommand.isLongRunningHint = CliToolDataManagerMock::subCommandIsLongRunningHint;
+        subCommand.visibility = CliToolDataManagerMock::subCommandVisibility;
         toolInfo.subcommands[CliToolDataManagerMock::subCommandName] = subCommand;
+        for (const auto &[name, visibility] : CliToolDataManagerMock::extraSubCommandVisibilities) {
+            SubCommandInfo extra;
+            extra.description = "mock subcommand " + name;
+            extra.inputSchema = "{}";
+            extra.outputSchema = "{}";
+            extra.visibility = visibility;
+            toolInfo.subcommands[name] = extra;
+        }
     }
     return ERR_OK;
 }

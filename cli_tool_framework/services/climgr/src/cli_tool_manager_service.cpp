@@ -125,8 +125,31 @@ constexpr const char* PERMISSION_REGISTER_CLI_TOOL = "ohos.permission.REGISTER_C
 constexpr const char* PERMISSION_ACCESS_FUNCTION = "ohos.permission.ACCESS_FUNCTION";
 constexpr const char* PERMISSION_ACCESS_PUBLIC_FUNCTION = "ohos.permission.ACCESS_PUBLIC_FUNCTION";
 constexpr const char* PERMISSION_REGISTER_AGENT_HOOK = "ohos.permission.REGISTER_AGENT_HOOK";
-// Only the exact string "public" opens a tool to QUERY_PUBLIC_CLI_TOOL callers (REQ 20260812019200).
-constexpr const char* TOOL_VISIBILITY_PUBLIC = "public";
+
+// Subcommand-level visibility filter (REQ 20260812019200 v1.1): drops non-public subcommands
+// from a per-call copy of a ToolInfo for callers holding only QUERY_PUBLIC_CLI_TOOL. When
+// everything is filtered out, hasSubCommand is recomputed to false so the tool stays
+// indistinguishable from one without subcommands (no existence leak at the subcommand level).
+// The full-permission path never calls this, and the filtered copy never leaks back into the
+// KVStore cache.
+// Input precondition: the incoming ToolInfo is well-formed ((hasSubCommand=true implies a
+// non-empty subcommands map, as guaranteed by ToolInfo::ParseFromJson/Unmarshalling and the
+// query data path). The recompute below only narrows the declared flag — it never flips a
+// contradictory (hasSubCommand=false, non-empty map) input to true.
+void FilterSubCommandsForPublic(ToolInfo &tool)
+{
+    auto &subCommands = tool.subcommands;
+    for (auto it = subCommands.begin(); it != subCommands.end();) {
+        if (it->second.visibility != TOOL_VISIBILITY_PUBLIC) {
+            it = subCommands.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (tool.hasSubCommand) {
+        tool.hasSubCommand = !subCommands.empty();
+    }
+}
 
 // Cooperative cancel signals (INV-5): values must stay in sync with the CancellationSignal enum
 // declared in ICliToolData.idl (SIGINT = 2, SIGTERM = 15); the service whitelists exactly these.
@@ -1023,6 +1046,11 @@ int32_t CliToolManagerService::GetAllToolInfos(ToolsRawData &tools)
         allTools.erase(std::remove_if(allTools.begin(), allTools.end(),
             [](const ToolInfo &tool) { return tool.visibility != TOOL_VISIBILITY_PUBLIC; }),
             allTools.end());
+        // Subcommand-level filter (v1.1): within each visible public tool, keep only public
+        // subcommands; an empty result recomputes hasSubCommand to false.
+        for (auto &tool : allTools) {
+            FilterSubCommandsForPublic(tool);
+        }
     }
     ToolsRawData::FromToolInfoVec(allTools, tools);
     return ERR_OK;
@@ -1080,6 +1108,11 @@ int32_t CliToolManagerService::GetToolInfoByName(const std::string &name, ToolIn
         // Do not log the tool name: a private tool must stay indistinguishable from an absent one.
         TAG_LOGE(AAFwkTag::CLI_TOOL, "GetToolInfoByName: Tool not exist");
         return ERR_TOOL_NOT_EXIST;
+    }
+    if (!isFullPermitted) {
+        // Subcommand-level filter (v1.1): the out-param is a per-call copy, so filtering it
+        // keeps only public subcommands without touching the KVStore cache.
+        FilterSubCommandsForPublic(tool);
     }
     return ERR_OK;
 }
