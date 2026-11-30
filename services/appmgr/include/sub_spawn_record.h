@@ -22,7 +22,7 @@
 #include <set>
 #include <string>
 
-#include "appspawn_client.h"
+#include "appspawn.h"
 #include "nocopyable.h"
 
 namespace OHOS {
