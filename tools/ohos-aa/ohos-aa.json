@@ -4,6 +4,8 @@
     "description": "ohos-aa - Ability management utility for starting an ability or stopping an application on the system.",
     "executablePath": "/system/bin/cli_tool/executable/ohos-aa",
     "requirePermissions": [],
+    "visibility": "public",
+    "supportedDevices": ["default"],
     "inputSchema": {
         "type": "object",
         "description": "Sub-options of the ohos-aa command.",
@@ -48,6 +50,7 @@
     "hasSubCommand": true,
     "subcommands": {
         "start": {
+            "visibility": "public",
             "description": "ohos-aa start - Start an ability on the system",
             "requirePermissions": [
                 "ohos.permission.cli.START_ABILITY"
@@ -156,6 +159,7 @@
             }
         },
         "force-stop": {
+            "visibility": "private",
             "description": "ohos-aa force-stop - Stop an application on the system.",
             "requirePermissions": [
                 "ohos.permission.cli.KILL_APP_PROCESSES"
