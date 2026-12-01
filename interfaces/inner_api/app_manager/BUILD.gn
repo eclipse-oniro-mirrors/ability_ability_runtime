@@ -90,6 +90,7 @@ ohos_shared_library("app_manager") {
     "src/appmgr/ability_info_callback_proxy.cpp",
     "src/appmgr/ability_info_callback_stub.cpp",
     "src/appmgr/ability_state_data.cpp",
+    "src/appmgr/agent_task_options.cpp",
     "src/appmgr/ams_mgr_proxy.cpp",
     "src/appmgr/ams_mgr_stub.cpp",
     "src/appmgr/app_cjheap_mem_info.cpp",

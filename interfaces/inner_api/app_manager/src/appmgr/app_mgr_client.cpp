@@ -2331,7 +2331,7 @@ int32_t AppMgrClient::NotifyChildProcessState(int32_t pid, int32_t state)
     return service->NotifyChildProcessState(pid, state);
 }
 
-int32_t AppMgrClient::StartTask(const std::string &taskId)
+int32_t AppMgrClient::StartTask(const std::string &taskId, const AppExecFwk::AgentTaskOptions &options)
 {
     if (mgrHolder_ == nullptr) {
         TAG_LOGE(AAFwkTag::APPMGR, "mgrHolder is nullptr.");
@@ -2342,7 +2342,7 @@ int32_t AppMgrClient::StartTask(const std::string &taskId)
         TAG_LOGE(AAFwkTag::APPMGR, "Service is nullptr.");
         return AppMgrResultCode::ERROR_SERVICE_NOT_CONNECTED;
     }
-    return service->StartTask(taskId);
+    return service->StartTask(taskId, options);
 }
 
 int32_t AppMgrClient::FinishTask(const std::string &taskId)

@@ -18,6 +18,7 @@
 
 #include "ability_foreground_state_observer_interface.h"
 #include "ability_info.h"
+#include "agent_task_options.h"
 #include "ams_mgr_interface.h"
 #include "app_foreground_state_observer_interface.h"
 #include "app_malloc_info.h"
@@ -1453,11 +1454,14 @@ public:
     /**
      * @brief Starts a task with the specified task id.
      * @param taskId Indicates the attribution key of the task.
+     * @param options Indicates the task options: timeout is the optional task timeout
+     *        window in seconds (0 means unspecified, the system parameter window
+     *        applies; otherwise [1, 86400]).
      * @return Returns ERR_OK on success; INVALID_PARAMETERS_ERR on invalid parameters;
      *         ERR_NOT_SYSTEM_APP if the caller is not a system app;
      *         ERR_TASK_ALREADY_EXISTS if the task already exists.
      */
-    virtual int32_t StartTask(const std::string &taskId)
+    virtual int32_t StartTask(const std::string &taskId, const AppExecFwk::AgentTaskOptions &options)
     {
         return ERR_OK;
     }

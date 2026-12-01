@@ -27,6 +27,7 @@
 #include "ets_error_utils.h"
 #include "hilog_tag_wrapper.h"
 #include "appmgr/app_mgr_client.h"
+#include "appmgr/agent_task_options.h"
 #include "singleton.h"
 
 namespace OHOS {
@@ -51,6 +52,31 @@ bool ConvertTaskId(ani_env *env, ani_string aniTaskId, std::string &taskId)
     return true;
 }
 
+// Parses the taskOptions object: timeout is optional and stays 0 = unspecified
+// when absent. The int typing is compile-time enforced in static mode; only
+// the range can still be violated at runtime.
+bool ParseTaskOptions(ani_env *env, ani_object taskOptions, AppExecFwk::AgentTaskOptions &options)
+{
+    ani_ref timeoutRef = nullptr;
+    ani_boolean isTimeoutUndefined = true;
+    if (!AppExecFwk::GetPropertyRef(env, taskOptions, "timeout", timeoutRef, isTimeoutUndefined)) {
+        TAG_LOGE(AAFwkTag::ETSRUNTIME, "timeout parse failed");
+        return false;
+    }
+    if (isTimeoutUndefined) {
+        return true; // options.timeout stays 0: the system parameter window applies
+    }
+    int32_t timeoutValue = 0;
+    if (!AppExecFwk::GetIntPropertyValue(env, taskOptions, "timeout", timeoutValue) ||
+        timeoutValue < AppExecFwk::TASK_TIMEOUT_MIN_SECONDS ||
+        timeoutValue > AppExecFwk::TASK_TIMEOUT_MAX_SECONDS) {
+        TAG_LOGE(AAFwkTag::ETSRUNTIME, "invalid timeout: %{public}d", timeoutValue);
+        return false;
+    }
+    options.timeout = timeoutValue;
+    return true;
+}
+
 void CallbackInvalidParam(ani_env *env, ani_object callback)
 {
     AppExecFwk::AsyncCallback(env, callback,
@@ -64,12 +90,12 @@ public:
     EtsTaskManager() = delete;
     ~EtsTaskManager() = delete;
 
-    static void NativeStartTask(ani_env *env, ani_string aniTaskId, ani_object callback);
+    static void NativeStartTask(ani_env *env, ani_string aniTaskId, ani_object taskOptions, ani_object callback);
 
     static void NativeFinishTask(ani_env *env, ani_string aniTaskId, ani_object callback);
 };
 
-void EtsTaskManager::NativeStartTask(ani_env *env, ani_string aniTaskId, ani_object callback)
+void EtsTaskManager::NativeStartTask(ani_env *env, ani_string aniTaskId, ani_object taskOptions, ani_object callback)
 {
     TAG_LOGD(AAFwkTag::ETSRUNTIME, "called");
     if (env == nullptr || callback == nullptr) {
@@ -77,7 +103,10 @@ void EtsTaskManager::NativeStartTask(ani_env *env, ani_string aniTaskId, ani_obj
         return;
     }
     std::string taskId;
-    if (!ConvertTaskId(env, aniTaskId, taskId)) {
+    AppExecFwk::AgentTaskOptions parsedOptions;
+    if (aniTaskId == nullptr || taskOptions == nullptr || !ConvertTaskId(env, aniTaskId, taskId) ||
+        !ParseTaskOptions(env, taskOptions, parsedOptions)) {
+        TAG_LOGW(AAFwkTag::ETSRUNTIME, "invalid startTask params");
         CallbackInvalidParam(env, callback);
         return;
     }
@@ -88,7 +117,7 @@ void EtsTaskManager::NativeStartTask(ani_env *env, ani_string aniTaskId, ani_obj
             AbilityRuntime::EtsErrorUtil::CreateErrorByNativeErr(env, AAFwk::INNER_ERR), nullptr);
         return;
     }
-    int32_t ret = appMgrClient->StartTask(taskId);
+    int32_t ret = appMgrClient->StartTask(taskId, parsedOptions);
     if (ret != ERR_OK) {
         TAG_LOGE(AAFwkTag::ETSRUNTIME, "startTask failed: %{public}d", ret);
         AppExecFwk::AsyncCallback(env, callback,

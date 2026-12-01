@@ -187,12 +187,16 @@ TaskManagerService &TaskManagerService::GetInstance()
     return instance;
 }
 
-int32_t TaskManagerService::StartTask(const std::string &taskId)
+int32_t TaskManagerService::StartTask(const std::string &taskId, const AppExecFwk::AgentTaskOptions &options)
 {
     HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
     TAG_LOGD(AAFwkTag::APPMGR, "called");
     if (!CheckParam(taskId)) {
         TAG_LOGW(AAFwkTag::APPMGR, "invalid param, taskId size: %{public}zu", taskId.size());
+        return INVALID_PARAMETERS_ERR;
+    }
+    if (!CheckAgentTaskTimeout(options.timeout)) {
+        TAG_LOGW(AAFwkTag::APPMGR, "invalid param, timeout: %{public}d", options.timeout);
         return INVALID_PARAMETERS_ERR;
     }
     TaskCallerInfo caller = GetCallerInfo();
@@ -202,7 +206,7 @@ int32_t TaskManagerService::StartTask(const std::string &taskId)
     int32_t priority = judge.JudgeLevel(caller.pid);
     TAG_LOGI(AAFwkTag::APPMGR, "judged priority: %{public}d for caller uid: %{public}d",
         priority, caller.uid);
-    return StartTaskInner(caller, taskId, priority);
+    return StartTaskInner(caller, taskId, priority, options.timeout);
 }
 
 int32_t TaskManagerService::FinishTask(const std::string &taskId)
@@ -218,7 +222,7 @@ int32_t TaskManagerService::FinishTask(const std::string &taskId)
 }
 
 int32_t TaskManagerService::StartTaskInner(const TaskCallerInfo &caller, const std::string &taskId,
-    int32_t priority)
+    int32_t priority, int32_t timeout)
 {
     std::lock_guard<ffrt::mutex> lock(tasksMutex_);
     if (tasks_.size() >= TASK_MAX_ACTIVE_TASKS) {
@@ -229,7 +233,6 @@ int32_t TaskManagerService::StartTaskInner(const TaskCallerInfo &caller, const s
         TAG_LOGW(AAFwkTag::APPMGR, "task already exists, taskId: %{public}s", taskId.c_str());
         return ERR_TASK_ALREADY_EXISTS;
     }
-    int32_t timeoutSeconds = GetTimeoutSeconds();
     TaskRecord record;
     record.taskId = taskId;
     record.priority = priority;
@@ -238,7 +241,9 @@ int32_t TaskManagerService::StartTaskInner(const TaskCallerInfo &caller, const s
     record.creatorTokenId = caller.tokenId;
     record.userId = caller.userId;
     record.creatorBundleName = caller.bundleName;
+    record.timeoutSeconds = timeout;
     record.createTimeMillis = NowMillis();
+    int32_t timeoutSeconds = GetTaskTimeoutSeconds(record);
     record.deadlineMillis = record.createTimeMillis + static_cast<int64_t>(timeoutSeconds) * MILLIS_PER_SECOND;
     record.timeoutCtx = StartTimeoutTimer(taskId, record.deadlineMillis);
     if (record.timeoutCtx == nullptr) {
@@ -813,7 +818,7 @@ std::unique_ptr<TimeoutContext> TaskManagerService::RestartTimeoutWindow(const s
     TaskRecord &record)
 {
     std::unique_ptr<TimeoutContext> previousCtx = std::move(record.timeoutCtx);
-    int64_t newDeadline = NowMillis() + static_cast<int64_t>(GetTimeoutSeconds()) * MILLIS_PER_SECOND;
+    int64_t newDeadline = NowMillis() + static_cast<int64_t>(GetTaskTimeoutSeconds(record)) * MILLIS_PER_SECOND;
     record.timeoutCtx = StartTimeoutTimer(taskId, newDeadline);
     if (record.timeoutCtx == nullptr) {
         TAG_LOGE(AAFwkTag::APPMGR, "restart timeout window failed, taskId: %{public}s", taskId.c_str());
@@ -965,6 +970,11 @@ int32_t TaskManagerService::GetTimeoutSeconds() const
         return TASK_DEFAULT_TIMEOUT_SECONDS;
     }
     return seconds;
+}
+
+int32_t TaskManagerService::GetTaskTimeoutSeconds(const TaskRecord &record) const
+{
+    return record.timeoutSeconds != 0 ? record.timeoutSeconds : GetTimeoutSeconds();
 }
 }  // namespace AppExecFwk
 }  // namespace OHOS

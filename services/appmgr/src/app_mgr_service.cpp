@@ -286,13 +286,13 @@ void AppMgrService::SetInnerService(const std::shared_ptr<AppMgrServiceInner> &i
     appMgrServiceInner_ = innerService;
 }
 
-int32_t AppMgrService::StartTask(const std::string &taskId)
+int32_t AppMgrService::StartTask(const std::string &taskId, const AppExecFwk::AgentTaskOptions &options)
 {
     if (!AAFwk::PermissionVerification::GetInstance()->IsSystemAppCall()) {
         TAG_LOGW(AAFwkTag::APPMGR, "caller is not system app, rejected");
         return AAFwk::ERR_NOT_SYSTEM_APP;
     }
-    return TaskManagerService::GetInstance().StartTask(taskId);
+    return TaskManagerService::GetInstance().StartTask(taskId, options);
 }
 
 int32_t AppMgrService::FinishTask(const std::string &taskId)

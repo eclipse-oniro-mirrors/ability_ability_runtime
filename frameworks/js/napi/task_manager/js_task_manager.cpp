@@ -15,6 +15,7 @@
 
 #include "js_task_manager.h"
 
+#include <cmath>
 #include <cstddef>
 #include <memory>
 #include <string>
@@ -25,6 +26,7 @@
 #include "js_error_utils.h"
 #include "js_runtime_utils.h"
 #include "appmgr/app_mgr_client.h"
+#include "appmgr/agent_task_options.h"
 #include "singleton.h"
 
 namespace OHOS {
@@ -34,8 +36,51 @@ constexpr size_t TASK_ID_MIN_LEN = 1;
 constexpr size_t TASK_ID_MAX_LEN = 256;
 constexpr size_t INDEX_ZERO = 0;
 constexpr size_t INDEX_ONE = 1;
+constexpr size_t INDEX_TWO = 2;
 constexpr size_t ARGC_ONE = 1;
 constexpr size_t ARGC_TWO = 2;
+constexpr size_t ARGC_THREE = 3;
+
+// Parses the optional taskOptions argument: timeout is an optional integer in
+// [1, 86400] seconds and stays 0 = unspecified when absent.
+bool ParseTaskOptions(napi_env env, napi_value jsTaskOptions, AppExecFwk::AgentTaskOptions &options,
+    std::string &errMsg)
+{
+    napi_valuetype taskOptionsType = napi_undefined;
+    napi_typeof(env, jsTaskOptions, &taskOptionsType);
+    if (taskOptionsType == napi_undefined) {
+        return true; // omitted slot: the system parameter window applies
+    }
+    if (taskOptionsType != napi_object) {
+        TAG_LOGW(AAFwkTag::JSNAPI, "taskOptions parse failed");
+        errMsg = "taskOptions must be an object";
+        return false;
+    }
+    bool hasTimeout = false;
+    napi_has_named_property(env, jsTaskOptions, "timeout", &hasTimeout);
+    if (!hasTimeout) {
+        return true;
+    }
+    napi_value jsTimeout = nullptr;
+    napi_get_named_property(env, jsTaskOptions, "timeout", &jsTimeout);
+    napi_valuetype timeoutType = napi_undefined;
+    napi_typeof(env, jsTimeout, &timeoutType);
+    if (timeoutType == napi_undefined) {
+        return true;
+    }
+    double timeoutValue = 0.0;
+    // Read the double first: NaN, non-integers and out-of-range values are all
+    // rejected here instead of being silently truncated by an int getter.
+    if (timeoutType != napi_number || napi_get_value_double(env, jsTimeout, &timeoutValue) != napi_ok ||
+        std::isnan(timeoutValue) || timeoutValue < AppExecFwk::TASK_TIMEOUT_MIN_SECONDS ||
+        timeoutValue > AppExecFwk::TASK_TIMEOUT_MAX_SECONDS || timeoutValue != std::floor(timeoutValue)) {
+        TAG_LOGW(AAFwkTag::JSNAPI, "timeout parse failed");
+        errMsg = "timeout must be an integer within [1, 86400]";
+        return false;
+    }
+    options.timeout = static_cast<int32_t>(timeoutValue);
+    return true;
+}
 
 class JsTaskManager final {
 public:
@@ -75,15 +120,23 @@ private:
             ThrowInvalidParamError(env, "taskId must be a string of 1~256 characters");
             return handleEscape.Escape(CreateJsUndefined(env));
         }
-        napi_value lastParam = (info.argc >= ARGC_TWO) ? info.argv[INDEX_ONE] : nullptr;
+        AppExecFwk::AgentTaskOptions taskOptions;
+        if (info.argc >= ARGC_TWO) {
+            std::string errMsg;
+            if (!ParseTaskOptions(env, info.argv[INDEX_ONE], taskOptions, errMsg)) {
+                ThrowInvalidParamError(env, errMsg);
+                return handleEscape.Escape(CreateJsUndefined(env));
+            }
+        }
+        napi_value lastParam = (info.argc >= ARGC_THREE) ? info.argv[INDEX_TWO] : nullptr;
         auto innerErrCode = std::make_shared<int32_t>(ERR_OK);
-        NapiAsyncTask::ExecuteCallback execute = [taskId, innerErrCode]() {
+        NapiAsyncTask::ExecuteCallback execute = [taskId, taskOptions, innerErrCode]() {
             auto appMgrClient = DelayedSingleton<AppExecFwk::AppMgrClient>::GetInstance();
             if (appMgrClient == nullptr) {
                 *innerErrCode = AAFwk::INNER_ERR;
                 return;
             }
-            *innerErrCode = appMgrClient->StartTask(taskId);
+            *innerErrCode = appMgrClient->StartTask(taskId, taskOptions);
         };
         NapiAsyncTask::CompleteCallback complete = [innerErrCode](napi_env env, NapiAsyncTask &task,
             int32_t status) {
