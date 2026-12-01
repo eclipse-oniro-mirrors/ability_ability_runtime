@@ -3613,7 +3613,7 @@ HWTEST_F(AbilityManagerClientBranchTest,
             return reply.WriteInt32(ERR_OK) ? 0 : -1;
         }));
 
-    EXPECT_EQ(client_->NotifyInsightIntentExecute(123), ERR_OK);
+    EXPECT_EQ(client_->NotifyInsightIntentExecute(123, mock_->AsObject()), ERR_OK);
 }
 
 /**
@@ -3629,7 +3629,7 @@ HWTEST_F(AbilityManagerClientBranchTest,
         static_cast<uint32_t>(AbilityManagerInterfaceCode::NOTIFY_INSIGHT_INTENT_EXECUTE), _, _, _))
         .WillOnce(Return(INNER_ERR));
 
-    EXPECT_EQ(client_->NotifyInsightIntentExecute(123), INNER_ERR);
+    EXPECT_EQ(client_->NotifyInsightIntentExecute(123, mock_->AsObject()), INNER_ERR);
 }
 
 /**

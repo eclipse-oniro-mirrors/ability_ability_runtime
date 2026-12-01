@@ -132,6 +132,7 @@ uint32_t InsightIntentUtils::ConvertExtractInsightIntentGenericInfo(
     queryInfo.displayName = genericInfo.displayName;
     queryInfo.intentType = genericInfo.decoratorType;
     queryInfo.develoType = INSIGHT_INTENTS_DEVELOP_TYPE_DECORATOR;
+    queryInfo.cancellable = genericInfo.cancellable;
     if (genericInfo.decoratorType == INSIGHT_INTENTS_DECORATOR_TYPE_LINK) {
         auto linkInfo = genericInfo.get<InsightIntentLinkInfo>();
         queryInfo.linkInfo.uri = linkInfo.uri;
@@ -184,6 +185,7 @@ uint32_t InsightIntentUtils::ConvertExtractInsightIntentInfo(
     for (auto &permission : intentInfo.permissions) {
         queryInfo.permissions.emplace_back(permission);
     }
+    queryInfo.cancellable = intentInfo.cancellable;
 
     if (getEntity) {
         for (auto &entityInfo : intentInfo.entities) {
@@ -222,6 +224,7 @@ uint32_t InsightIntentUtils::ConvertConfigInsightIntentInfo(
     for (auto &permission : intentInfo.permissions) {
         queryInfo.permissions.emplace_back(permission);
     }
+    queryInfo.cancellable = intentInfo.cancellable;
     for (auto &inputParams : intentInfo.inputParams) {
         queryInfo.inputParams.emplace_back(inputParams);
     }
@@ -246,6 +249,7 @@ uint32_t InsightIntentUtils::ConvertExtractInsightIntentEntityInfo(
     ExtractInsightIntentInfo &intentInfo, InsightIntentInfoForQuery &queryInfo)
 {
     ConvertExtractInsightIntentGenericInfo(intentInfo.genericInfo, queryInfo);
+    queryInfo.cancellable = intentInfo.cancellable;
 
     for (auto &entityInfo : intentInfo.entities) {
         EntityInfoForQuery insightInfo;

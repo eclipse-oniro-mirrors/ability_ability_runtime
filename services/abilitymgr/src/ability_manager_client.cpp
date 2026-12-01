@@ -2926,12 +2926,20 @@ ErrCode AbilityManagerClient::NotifySkillFunctionInvoked(sptr<IRemoteObject> tok
     return abms->NotifySkillFunctionInvoked(token, requestCode);
 }
 
-ErrCode AbilityManagerClient::NotifyInsightIntentExecute(uint64_t intentId)
+ErrCode AbilityManagerClient::NotifyInsightIntentExecute(uint64_t intentId, const sptr<IRemoteObject> &cancelListener)
 {
     TAG_LOGD(AAFwkTag::ABILITYMGR, "called");
     auto abms = GetAbilityManager();
     CHECK_POINTER_RETURN_NOT_CONNECTED(abms);
-    return abms->NotifyInsightIntentExecute(intentId);
+    return abms->NotifyInsightIntentExecute(intentId, cancelListener);
+}
+
+ErrCode AbilityManagerClient::CancelInsightIntent(const std::string &signalId)
+{
+    TAG_LOGD(AAFwkTag::ABILITYMGR, "called");
+    auto abms = GetAbilityManager();
+    CHECK_POINTER_RETURN_NOT_CONNECTED(abms);
+    return abms->CancelInsightIntent(signalId);
 }
 
 ErrCode AbilityManagerClient::GetDynamicAgentCardsForMigration(std::string &jsonStr)

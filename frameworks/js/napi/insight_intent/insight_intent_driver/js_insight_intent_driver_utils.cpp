@@ -17,6 +17,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <random>
 
 #include "ability_state.h"
 #include "insight_intent_execute_result.h"
@@ -28,6 +29,58 @@
 
 namespace OHOS {
 namespace AbilityRuntime {
+namespace {
+// UUID v4 layout constants (RFC 4122): a 16-byte random value formatted as a
+// 36-char string with hyphens after the 4th, 6th, 8th and 10th byte. The version
+// nibble lives in byte 6 and the variant nibble in byte 8.
+constexpr size_t UUID_BYTE_COUNT = 16;
+constexpr size_t UUID_STR_LEN = 36;
+constexpr size_t BITS_PER_BYTE = 8;
+constexpr size_t NIBBLE_BITS = 4;
+constexpr uint8_t LOW_NIBBLE_MASK = 0x0F;
+constexpr size_t VERSION_BYTE_INDEX = 6;
+constexpr size_t VARIANT_BYTE_INDEX = 8;
+constexpr uint8_t VERSION_BITS = 0x40;
+constexpr uint8_t VARIANT_MASK = 0x3F;
+constexpr uint8_t VARIANT_BITS = 0x80;
+constexpr size_t HYPHEN_POS_FIRST = 4;
+constexpr size_t HYPHEN_POS_SECOND = 6;
+constexpr size_t HYPHEN_POS_THIRD = 8;
+constexpr size_t HYPHEN_POS_FOURTH = 10;
+
+bool IsUuidHyphenPosition(size_t index)
+{
+    return index == HYPHEN_POS_FIRST || index == HYPHEN_POS_SECOND ||
+        index == HYPHEN_POS_THIRD || index == HYPHEN_POS_FOURTH;
+}
+} // namespace
+
+std::string GenerateSignalId()
+{
+    static thread_local std::mt19937_64 generator { std::random_device{}() };
+    static constexpr char hexDigits[] = "0123456789abcdef";
+    uint8_t bytes[UUID_BYTE_COUNT];
+    for (size_t i = 0; i < UUID_BYTE_COUNT; i += sizeof(uint64_t)) {
+        uint64_t word = generator();
+        for (size_t j = 0; j < sizeof(uint64_t); ++j) {
+            bytes[i + j] = static_cast<uint8_t>(word >> (BITS_PER_BYTE * j));
+        }
+    }
+    // RFC 4122 version 4 and variant bits.
+    bytes[VERSION_BYTE_INDEX] = static_cast<uint8_t>((bytes[VERSION_BYTE_INDEX] & LOW_NIBBLE_MASK) | VERSION_BITS);
+    bytes[VARIANT_BYTE_INDEX] = static_cast<uint8_t>((bytes[VARIANT_BYTE_INDEX] & VARIANT_MASK) | VARIANT_BITS);
+    std::string uuid;
+    uuid.reserve(UUID_STR_LEN);
+    for (size_t i = 0; i < UUID_BYTE_COUNT; ++i) {
+        if (IsUuidHyphenPosition(i)) {
+            uuid += '-';
+        }
+        uuid += hexDigits[bytes[i] >> NIBBLE_BITS];
+        uuid += hexDigits[bytes[i] & LOW_NIBBLE_MASK];
+    }
+    return uuid;
+}
+
 static void SetInteractionUIJsProperties(napi_env env, napi_value uiObj,
     const std::shared_ptr<AppExecFwk::InteractionUI> &ui)
 {
@@ -343,6 +396,27 @@ napi_value CreateInsightIntentConfigEntities(napi_env env, const std::string &en
     return handleEscape.Escape(CreateInsightIntentInfoWithJson(env, jsonObject));
 }
 
+static void SetSubIntentInfo(napi_env env, napi_value objValue, const InsightIntentInfoForQuery &info)
+{
+    if (info.intentType == INSIGHT_INTENTS_TYPE_LINK) {
+        napi_set_named_property(env, objValue, "subIntentInfo", CreateLinkInfoForQuery(env, info.linkInfo));
+    } else if (info.intentType == INSIGHT_INTENTS_TYPE_PAGE) {
+        napi_set_named_property(env, objValue, "subIntentInfo", CreatePageInfoForQuery(env, info.pageInfo));
+    } else if (info.intentType == INSIGHT_INTENTS_TYPE_ENTRY) {
+        napi_set_named_property(env, objValue, "subIntentInfo", CreateEntryInfoForQuery(env, info.entryInfo));
+    } else if (info.intentType == INSIGHT_INTENTS_TYPE_FUNCTION) {
+        napi_set_named_property(env, objValue, "subIntentInfo", CreateFunctionInfoForQuery(env, info.functionInfo));
+    } else if (info.intentType == INSIGHT_INTENTS_TYPE_FORM) {
+        napi_set_named_property(env, objValue, "subIntentInfo", CreateFormInfoForQuery(env, info.formInfo));
+    } else if (info.isConfig) {
+        napi_set_named_property(env, objValue, "subIntentInfo", CreateEntryInfoForQuery(env, info.entryInfo));
+    } else {
+        napi_value objVal = nullptr;
+        napi_create_object(env, &objVal);
+        napi_set_named_property(env, objValue, "subIntentInfo", objVal);
+    }
+}
+
 napi_value CreateInsightIntentInfoForQuery(napi_env env, const InsightIntentInfoForQuery &info)
 {
     HandleEscape handleEscape(env);
@@ -368,27 +442,12 @@ napi_value CreateInsightIntentInfoForQuery(napi_env env, const InsightIntentInfo
     napi_set_named_property(env, objValue, "result", CreateInsightIntentInfoResult(env, info.result));
     napi_set_named_property(env, objValue, "keywords", CreateNativeArray(env, info.keywords));
     napi_set_named_property(env, objValue, "permissions", CreateNativeArray(env, info.permissions));
+    napi_set_named_property(env, objValue, "cancellable", CreateJsValue(env, info.cancellable));
     if (!info.develoType.empty()) {
         napi_set_named_property(env, objValue, "developType", CreateJsValue(env, info.develoType));
     }
     napi_set_named_property(env, objValue, "entities", CreateEntityInfoForArray(env, info.entities));
-    if (info.intentType == INSIGHT_INTENTS_TYPE_LINK) {
-        napi_set_named_property(env, objValue, "subIntentInfo", CreateLinkInfoForQuery(env, info.linkInfo));
-    } else if (info.intentType == INSIGHT_INTENTS_TYPE_PAGE) {
-        napi_set_named_property(env, objValue, "subIntentInfo", CreatePageInfoForQuery(env, info.pageInfo));
-    } else if (info.intentType == INSIGHT_INTENTS_TYPE_ENTRY) {
-        napi_set_named_property(env, objValue, "subIntentInfo", CreateEntryInfoForQuery(env, info.entryInfo));
-    } else if (info.intentType == INSIGHT_INTENTS_TYPE_FUNCTION) {
-        napi_set_named_property(env, objValue, "subIntentInfo", CreateFunctionInfoForQuery(env, info.functionInfo));
-    } else if (info.intentType == INSIGHT_INTENTS_TYPE_FORM) {
-        napi_set_named_property(env, objValue, "subIntentInfo", CreateFormInfoForQuery(env, info.formInfo));
-    } else if (info.isConfig) {
-        napi_set_named_property(env, objValue, "subIntentInfo", CreateEntryInfoForQuery(env, info.entryInfo));
-    } else {
-        napi_value objVal = nullptr;
-        napi_create_object(env, &objValue);
-        napi_set_named_property(env, objValue, "subIntentInfo", objVal);
-    }
+    SetSubIntentInfo(env, objValue, info);
     
     if (info.isConfig) {
         napi_set_named_property(env, objValue, "subIntentInfoForConfiguration", CreateConfigIntentInfo(env, info));

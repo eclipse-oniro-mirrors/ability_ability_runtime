@@ -16096,6 +16096,7 @@ int32_t AbilityManagerService::DispatchFunctionCallExecute(uint64_t key,
     AbilityRuntime::ExtractInsightIntentInfo extractInfo;
     AbilityRuntime::InsightIntentInfo configInfo;
     GetInsightIntentExecuteInfo(*param, extractInfo, configInfo);
+    param->cancellable_ = configInfo.bundleName.empty() ? extractInfo.cancellable : configInfo.cancellable;
 
     AbilityRuntime::ExecuteIntentCommonOptions options(parseResult.ignoreAbilityName, parseResult.matchedInfo, key);
     options.extractInfo = std::move(extractInfo);
@@ -16121,6 +16122,13 @@ int32_t AbilityManagerService::ExecuteIntentByFunctionCall(uint64_t key,
 
     const auto toolCallId = cleanedWantParam.GetStringParam(AppExecFwk::INSIGHT_INTENT_TOOL_CALL_ID);
     const auto taskId = cleanedWantParam.GetStringParam(AppExecFwk::INSIGHT_INTENT_TASK_ID);
+    // The cancellation signal id rides the wantParams for invokeFunction (there is no
+    // parcelable InsightIntentExecuteParam on this path, unlike execute()). Capture it
+    // here because PrepareFunctionCallParam strips the reserved key via
+    // RemoveInsightIntent, and the rebuilt param otherwise ends up with an empty
+    // signalId_ -> AddRecord never indexes the record -> cancel() reports
+    // "unknown signalId".
+    const auto signalId = cleanedWantParam.GetStringParam(AppExecFwk::INSIGHT_INTENT_EXECUTE_SIGNAL_ID);
     TAG_LOGI(AAFwkTag::INTENT, "called, bundleName: %{public}s, intentName: %{public}s, "
         "toolCallId: %{public}s, taskId: %{public}s, wantParam: %{public}s",
         funcCallParam.bundleName.c_str(), funcCallParam.intentName.c_str(), toolCallId.c_str(), taskId.c_str(),
@@ -16142,6 +16150,11 @@ int32_t AbilityManagerService::ExecuteIntentByFunctionCall(uint64_t key,
     param->toolCallId_ = toolCallId;
     // Reuse the consent pre-registered record; 0 allocates a fresh one.
     param->insightIntentId_ = intentId;
+    // Restore the caller-provided cancellation signal id onto the param so that
+    // AddRecord can index the record by signalId (enabling cancel()) and so the
+    // cancellable check in GenerateWant can reject a signal attached to a
+    // non-cancellable intent with 401.
+    param->signalId_ = signalId;
     // Extract the task attribution id for system-side use and strip it from
     // the params before any downstream consumer merges them into the target Want.
     HandleTaskIdAttribution(param);
@@ -16519,8 +16532,11 @@ int32_t AbilityManagerService::ExecuteIntent(uint64_t key, const sptr<IRemoteObj
         TAG_LOGE(AAFwkTag::INTENT, "param null");
         return ERR_INVALID_VALUE;
     }
-    // Strip the task attribution id before it reaches the target Want (covers the
-    // service-match path since paramPtr->insightIntentParam_ aliases param's).
+    paramPtr->cancellable_ = configInfo.bundleName.empty() ? extractInfo.cancellable : configInfo.cancellable;
+    // Extract the task attribution id for system-side use and strip it from
+    // the params before any downstream consumer merges them into the target Want.
+    // paramPtr->insightIntentParam_ aliases param.insightIntentParam_, so the
+    // strip also covers the StartAbilityWithServiceMatch(param) path below.
     HandleTaskIdAttribution(paramPtr);
 
     // Validate once before routing (perform the null / required-field checks
@@ -16548,52 +16564,8 @@ int32_t AbilityManagerService::ExecuteIntent(uint64_t key, const sptr<IRemoteObj
         param.deviceId_.c_str(), param.toolCallId_.c_str());
 
     if (!param.deviceId_.empty()) {
-        // Distributed route. All checks run before the record is acquired, so a failed
-        // attempt cannot leave a stale record behind.
-        ret = executeManager->CheckCallerPermission(0, callerBundlename, paramPtr->bundleName_);
-        if (ret != ERR_OK) {
-            return ret;
-        }
-        if (IsFloodAttackByCallerUid(IPCSkeleton::GetCallingUid())) {
-            TAG_LOGW(AAFwkTag::INTENT, "distributed intent flood attack");
-            return INNER_ERR;
-        }
-        bool hasDistributedPermission = PermissionVerification::GetInstance()->VerifyCallingPermission(
-            PermissionConstants::PERMISSION_EXECUTE_DISTRIBUTED_INTENT);
-        if (!hasDistributedPermission) {
-            TAG_LOGE(AAFwkTag::INTENT, "distributed intent permission denied");
-            return CHECK_PERMISSION_FAILED;
-        }
-        ret = executeManager->AcquireExecuteRecord(key, callerToken, paramPtr, execParam);
-        if (ret != ERR_OK) {
-            return ret;
-        }
-        paramPtr->callerBundleName_ = callerBundlename;
-        paramPtr->callerTokenId_ = std::to_string(static_cast<uint32_t>(IPCSkeleton::GetCallingTokenID()));
-        paramPtr->callerUid_ = IPCSkeleton::GetCallingUid();
-        Want want;
-        ret = InsightIntentExecuteManager::GenerateWant(paramPtr, infos, extractInfo, want);
-        auto element = want.GetElement();
-        if (ret != ERR_OK) {
-            TAG_LOGE(AAFwkTag::INTENT, "GenerateWant failed: %{public}d", ret);
-            executeManager->RemoveExecuteIntent(paramPtr->insightIntentId_);
-            return ret;
-        }
-        TAG_LOGI(AAFwkTag::INTENT, "GenerateWant success");
-        IntentCallerInfo callerInfo;
-        callerInfo.callerUid = IPCSkeleton::GetCallingUid();
-        callerInfo.requestCode = paramPtr->insightIntentId_;
-        callerInfo.accessToken = IPCSkeleton::GetCallingTokenID();
-        sptr<IRemoteObject> callback = new (std::nothrow) AAFwk::RemoteIntentResultCallback();
-        DistributedClient dmsClient;
-        want.SetDeviceId(param.deviceId_);
-        if (dmsClient.StartRemoteIntent(want, callerInfo, callback) != ERR_OK) {
-            TAG_LOGE(AAFwkTag::INTENT, "StartRemoteIntent failed");
-            executeManager->RemoveExecuteIntent(paramPtr->insightIntentId_);
-            return ERR_INTENT_CONNECTION_FAILED;
-        }
-        SetRemoteIntentTimeout(paramPtr->insightIntentId_);
-        return ERR_OK;
+        return ExecuteDistributedIntent(key, callerToken, paramPtr, callerBundlename, ignoreAbilityName,
+            param.deviceId_, infos, extractInfo);
     }
 
     if (param.isServiceMatch_) {
@@ -16615,6 +16587,83 @@ int32_t AbilityManagerService::ExecuteIntent(uint64_t key, const sptr<IRemoteObj
     options.configInfo = std::move(configInfo);
     options.callerAbilityToken = paramPtr->callerAbilityToken_;
     return ExecuteIntentCommon(callerToken, paramPtr, callerBundlename, options);
+}
+
+int32_t AbilityManagerService::ValidateDistributedIntent(
+    const std::shared_ptr<InsightIntentExecuteParam> &param, const std::string &callerBundlename)
+{
+    auto executeManager = DelayedSingleton<InsightIntentExecuteManager>::GetInstance();
+    // Distributed route. All checks run before the record is acquired, so a failed
+    // attempt cannot leave a stale record behind.
+    int32_t ret = executeManager->CheckCallerPermission(0, callerBundlename, param->bundleName_);
+    if (ret != ERR_OK) {
+        return ret;
+    }
+    if (IsFloodAttackByCallerUid(IPCSkeleton::GetCallingUid())) {
+        TAG_LOGW(AAFwkTag::INTENT, "distributed intent flood attack");
+        return INNER_ERR;
+    }
+    bool hasDistributedPermission = PermissionVerification::GetInstance()->VerifyCallingPermission(
+        PermissionConstants::PERMISSION_EXECUTE_DISTRIBUTED_INTENT);
+    if (!hasDistributedPermission) {
+        TAG_LOGE(AAFwkTag::INTENT, "distributed intent permission denied");
+        return CHECK_PERMISSION_FAILED;
+    }
+    // Distributed execution does not support caller-driven cancellation: a
+    // cancellation signal attached to a distributed intent is rejected up
+    // front (BusinessError 401) instead of being silently dropped or
+    // forwarded to a target where cancel is a no-op.
+    if (!param->signalId_.empty()) {
+        TAG_LOGE(AAFwkTag::INTENT, "cancellation signal not supported for distributed intent");
+        return INVALID_PARAMETERS_ERR;
+    }
+    return ERR_OK;
+}
+
+int32_t AbilityManagerService::ExecuteDistributedIntent(uint64_t key, const sptr<IRemoteObject> &callerToken,
+    const std::shared_ptr<InsightIntentExecuteParam> &param, const std::string &callerBundlename,
+    bool ignoreAbilityName, const std::string &deviceId,
+    const AbilityRuntime::ExtractInsightIntentGenericInfo &infos,
+    const AbilityRuntime::ExtractInsightIntentInfo &extractInfo)
+{
+    ExecuteParam execParam;
+    execParam.callerBundleName = callerBundlename;
+    execParam.ignoreAbilityName = ignoreAbilityName;
+    auto executeManager = DelayedSingleton<InsightIntentExecuteManager>::GetInstance();
+    int32_t ret = ValidateDistributedIntent(param, callerBundlename);
+    if (ret != ERR_OK) {
+        return ret;
+    }
+    ret = executeManager->AcquireExecuteRecord(key, callerToken, param, execParam);
+    if (ret != ERR_OK) {
+        return ret;
+    }
+    param->callerBundleName_ = callerBundlename;
+    param->callerTokenId_ = std::to_string(static_cast<uint32_t>(IPCSkeleton::GetCallingTokenID()));
+    param->callerUid_ = IPCSkeleton::GetCallingUid();
+    Want want;
+    ret = InsightIntentExecuteManager::GenerateWant(param, infos, extractInfo, want);
+    auto element = want.GetElement();
+    if (ret != ERR_OK) {
+        TAG_LOGE(AAFwkTag::INTENT, "GenerateWant failed: %{public}d", ret);
+        executeManager->RemoveExecuteIntent(param->insightIntentId_);
+        return ret;
+    }
+    TAG_LOGI(AAFwkTag::INTENT, "GenerateWant success");
+    IntentCallerInfo callerInfo;
+    callerInfo.callerUid = IPCSkeleton::GetCallingUid();
+    callerInfo.requestCode = param->insightIntentId_;
+    callerInfo.accessToken = IPCSkeleton::GetCallingTokenID();
+    sptr<IRemoteObject> callback = new (std::nothrow) AAFwk::RemoteIntentResultCallback();
+    DistributedClient dmsClient;
+    want.SetDeviceId(deviceId);
+    if (dmsClient.StartRemoteIntent(want, callerInfo, callback) != ERR_OK) {
+        TAG_LOGE(AAFwkTag::INTENT, "StartRemoteIntent failed");
+        executeManager->RemoveExecuteIntent(param->insightIntentId_);
+        return ERR_INTENT_CONNECTION_FAILED;
+    }
+    SetRemoteIntentTimeout(param->insightIntentId_);
+    return ERR_OK;
 }
 
 void AbilityManagerService::SetRemoteIntentTimeout(uint64_t insightIntentId)
@@ -17124,7 +17173,7 @@ int32_t AbilityManagerService::NotifySkillFunctionInvoked(const sptr<IRemoteObje
     return ERR_OK;
 }
 
-int32_t AbilityManagerService::NotifyInsightIntentExecute(uint64_t intentId)
+int32_t AbilityManagerService::NotifyInsightIntentExecute(uint64_t intentId, const sptr<IRemoteObject> &cancelListener)
 {
     TAG_LOGD(AAFwkTag::INTENT, "notify insight intent execute, intentId:%{public}" PRIu64, intentId);
     auto executeManager = DelayedSingleton<InsightIntentExecuteManager>::GetInstance();
@@ -17140,7 +17189,18 @@ int32_t AbilityManagerService::NotifyInsightIntentExecute(uint64_t intentId)
         return CHECK_PERMISSION_FAILED;
     }
     executeManager->SetTargetPid(intentId, IPCSkeleton::GetCallingPid());
-    return ERR_OK;
+    if (cancelListener == nullptr) {
+        return ERR_OK;
+    }
+    return executeManager->AttachCancelListener(intentId, cancelListener);
+}
+
+int32_t AbilityManagerService::CancelInsightIntent(const std::string &signalId)
+{
+    CHECK_CALLER_IS_SYSTEM_APP;
+    TAG_LOGD(AAFwkTag::INTENT, "cancel insight intent, signalId:%{public}s", signalId.c_str());
+    return DelayedSingleton<InsightIntentExecuteManager>::GetInstance()
+        ->CancelIntent(signalId);
 }
 
 int32_t AbilityManagerService::RegisterWillInsightIntentExecuteCallback(const sptr<IRemoteObject> &callback)

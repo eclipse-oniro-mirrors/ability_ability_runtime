@@ -2479,7 +2479,7 @@ HWTEST_F(AbilityManagerServiceFourteenthTest, NotifyInsightIntentExecute_0100, T
 {
     auto abilityMs = std::make_shared<AbilityManagerService>();
     ASSERT_NE(abilityMs, nullptr);
-    EXPECT_EQ(abilityMs->NotifyInsightIntentExecute(std::numeric_limits<uint64_t>::max()),
+    EXPECT_EQ(abilityMs->NotifyInsightIntentExecute(std::numeric_limits<uint64_t>::max(), nullptr),
         ERR_INVALID_VALUE);
 }
 
@@ -2503,7 +2503,7 @@ HWTEST_F(AbilityManagerServiceFourteenthTest, NotifyInsightIntentExecute_0200, T
     uint64_t intentId = 0;
     ASSERT_EQ(executeManager->RegisterExecuteRecord(1, nullptr, "com.test.target", ExecuteParam{}, intentId),
         ERR_OK);
-    EXPECT_EQ(abilityMs->NotifyInsightIntentExecute(intentId), CHECK_PERMISSION_FAILED);
+    EXPECT_EQ(abilityMs->NotifyInsightIntentExecute(intentId, nullptr), CHECK_PERMISSION_FAILED);
     (void)executeManager->RemoveExecuteIntent(intentId);
 }
 
@@ -2528,7 +2528,7 @@ HWTEST_F(AbilityManagerServiceFourteenthTest, NotifyInsightIntentExecute_0300, T
     uint64_t intentId = 0;
     ASSERT_EQ(executeManager->RegisterExecuteRecord(1, nullptr, "com.test.target", ExecuteParam{}, intentId),
         ERR_OK);
-    EXPECT_EQ(abilityMs->NotifyInsightIntentExecute(intentId), ERR_OK);
+    EXPECT_EQ(abilityMs->NotifyInsightIntentExecute(intentId, nullptr), ERR_OK);
     (void)executeManager->RemoveExecuteIntent(intentId);
 }
 

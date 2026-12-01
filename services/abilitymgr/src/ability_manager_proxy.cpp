@@ -8916,7 +8916,7 @@ int32_t AbilityManagerProxy::NotifySkillFunctionInvoked(const sptr<IRemoteObject
     return reply.ReadInt32();
 }
 
-int32_t AbilityManagerProxy::NotifyInsightIntentExecute(uint64_t intentId)
+int32_t AbilityManagerProxy::NotifyInsightIntentExecute(uint64_t intentId, const sptr<IRemoteObject> &cancelListener)
 {
     TAG_LOGD(AAFwkTag::INTENT, "notify insight intent execute proxy, intentId:%{public}" PRIu64, intentId);
     MessageParcel data;
@@ -8928,9 +8928,35 @@ int32_t AbilityManagerProxy::NotifyInsightIntentExecute(uint64_t intentId)
         TAG_LOGE(AAFwkTag::ABILITYMGR, "write intentId fail");
         return INNER_ERR;
     }
+    if (!data.WriteRemoteObject(cancelListener)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write cancelListener fail");
+        return INNER_ERR;
+    }
     MessageParcel reply;
     MessageOption option;
     auto ret = SendRequest(AbilityManagerInterfaceCode::NOTIFY_INSIGHT_INTENT_EXECUTE, data, reply, option);
+    if (ret != NO_ERROR) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "request fail:%{public}d", ret);
+        return ret;
+    }
+    return reply.ReadInt32();
+}
+
+int32_t AbilityManagerProxy::CancelInsightIntent(const std::string &signalId)
+{
+    TAG_LOGD(AAFwkTag::INTENT, "cancel insight intent proxy, signalId:%{public}s", signalId.c_str());
+    MessageParcel data;
+    if (!WriteInterfaceToken(data)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write interface token fail");
+        return INNER_ERR;
+    }
+    if (!data.WriteString(signalId)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write signalId fail");
+        return INNER_ERR;
+    }
+    MessageParcel reply;
+    MessageOption option;
+    auto ret = SendRequest(AbilityManagerInterfaceCode::CANCEL_INSIGHT_INTENT, data, reply, option);
     if (ret != NO_ERROR) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "request fail:%{public}d", ret);
         return ret;

@@ -68,6 +68,8 @@ struct InsightIntentInfo {
     // visible only to system applications; when `true` it is additionally exposed to
     // third-party agents. The field is declarative and never constitutes a permission gate.
     bool exported = false;
+    // Whether the intent supports cancellation, declared in the config profile.
+    bool cancellable = false;
 };
 
 class InsightIntentProfile {

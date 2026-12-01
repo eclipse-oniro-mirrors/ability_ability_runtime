@@ -25,6 +25,7 @@
 #include "cpp/mutex.h"
 #include "event_report.h"
 #include "extract_insight_intent_profile.h"
+#include "insight_intent_cancel_listener_interface.h"
 #include "insight_intent_execute_param.h"
 #include "insight_intent_execute_result.h"
 #include "insight_intent_execution_info.h"
@@ -47,7 +48,8 @@ enum class InsightIntentExecuteState {
     PENDING_CONSENT,
     EXECUTING,
     EXECUTE_DONE,
-    REMOTE_DIED
+    REMOTE_DIED,
+    CANCELED
 };
 
 struct InsightIntentExecuteRecord {
@@ -68,6 +70,24 @@ struct InsightIntentExecuteRecord {
     int64_t attributionId = 0;
     // Bundle uid of the caller that supplied the task id, used for ownership check on IPC delegation.
     int32_t callerUid = 0;
+    // Cancellation addressing id carried from the caller's CancellationSignal.
+    // Empty means no signal was passed, so no signal-based cancel is possible;
+    // the record is still tracked by the system-generated intentId.
+    std::string signalId;
+    // Cancellation listener registered by the target app via NotifyInsightIntentExecute.
+    sptr<IInsightIntentCancelListener> cancelListener = nullptr;
+    sptr<IRemoteObject::DeathRecipient> cancelListenerDeathRecipient = nullptr;
+    // Reason recorded when the intent is cancelled; used to close the cold-start
+    // gap when the listener is attached after the cancellation already happened.
+    InsightIntentCancelReason cancelReason = InsightIntentCancelReason::USER_CANCELLED;
+};
+
+// Sticky cancellation mark recorded when a cancel IPC arrives before the execute
+// IPC establishes the session. Bounded + TTL so a stale mark cannot reject an
+// unrelated future execution.
+struct StickyCancelMark {
+    InsightIntentCancelReason reason = InsightIntentCancelReason::USER_CANCELLED;
+    int64_t expireTimeMs = 0;
 };
 
 class InsightIntentExecuteConnection : public AbilityConnectionStub {
@@ -90,6 +110,19 @@ public:
     {}
 
     ~InsightIntentExecuteRecipient() override = default;
+
+    void OnRemoteDied(const wptr<IRemoteObject> &remote) override;
+
+private:
+    uint64_t intentId_ = 0;
+};
+
+class InsightIntentCancelListenerRecipient : public IRemoteObject::DeathRecipient {
+public:
+    explicit InsightIntentCancelListenerRecipient(uint64_t intentId) : intentId_(intentId)
+    {}
+
+    ~InsightIntentCancelListenerRecipient() override = default;
 
     void OnRemoteDied(const wptr<IRemoteObject> &remote) override;
 
@@ -150,6 +183,8 @@ public:
 
     int32_t RemoteDied(uint64_t intentId);
 
+    void OnCancelListenerDied(uint64_t intentId);
+
     int32_t GetBundleName(uint64_t intentId, std::string &bundleName) const;
 
     int32_t GetCallerBundleName(uint64_t intentId, std::string &callerBundleName) const;
@@ -166,7 +201,7 @@ public:
 
     static int32_t GenerateWant(const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
         const AbilityRuntime::ExtractInsightIntentGenericInfo &decoratorInfo,
-        AbilityRuntime::ExtractInsightIntentInfo &extractInfo,
+        const AbilityRuntime::ExtractInsightIntentInfo &extractInfo,
         Want &want);
 
     std::map<int32_t, int64_t> GetAllIntentExemptionInfo() const;
@@ -211,6 +246,10 @@ public:
 
     void SetTargetPid(uint64_t intentId, pid_t pid);
 
+    int32_t CancelIntent(const std::string &signalId);
+
+    int32_t AttachCancelListener(uint64_t intentId, const sptr<IRemoteObject> &listener);
+
     int32_t CheckAndUpdateQueryEntityParam(uint64_t key, const sptr<IRemoteObject> &callerToken,
         std::shared_ptr<OHOS::AppExecFwk::InsightIntentQueryParam> &param, const std::string &callerBundleName);
 
@@ -242,6 +281,10 @@ private:
     mutable ffrt::mutex intentExemptionLock_;
     uint64_t intentIdCount_ = 0;
     std::map<uint64_t, std::shared_ptr<InsightIntentExecuteRecord>> records_;
+    // signalId -> intentId, for O(1) cancellation addressing by caller signal.
+    std::map<std::string, uint64_t> signalIdToIntentId_;
+    // signalId -> sticky cancel mark. Bounded + TTL.
+    std::map<std::string, StickyCancelMark> stickyCanceledSignalIds_;
     std::map<int32_t, int64_t> intentExemptionDeadlineTime_;
 
     std::mutex insightIntentWillExecuteMutex_;
@@ -249,7 +292,34 @@ private:
 
     int32_t AddRecord(uint64_t key, const sptr<IRemoteObject> &callerToken, const std::string &bundleName,
         uint64_t &intentId, const ExecuteParam &execParam = ExecuteParam{}, const std::string &taskId = "",
-        InsightIntentExecuteState initialState = InsightIntentExecuteState::EXECUTING, int32_t callerUid = 0);
+        InsightIntentExecuteState initialState = InsightIntentExecuteState::EXECUTING, int32_t callerUid = 0,
+        const std::string &signalId = "");
+
+    // Records a sticky cancellation mark for the cancel-before-execute race.
+    // Caller must hold mutex_.
+    void RecordStickyCancel(const std::string &signalId, InsightIntentCancelReason reason);
+
+    // Consumes and returns true if a sticky mark exists for signalId. Caller must
+    // hold mutex_ (the entry is erased regardless of TTL).
+    bool ConsumeStickyCancelLocked(const std::string &signalId);
+
+    // Drops the oldest record once records_ exceeds INSIGHT_INTENT_EXECUTE_RECORDS_MAX_SIZE,
+    // removing its death recipient first. Caller must hold mutex_.
+    void EvictOverflowRecordLocked(uint64_t intentId);
+
+    // Builds an InsightIntentExecuteRecord from the AddRecord arguments and registers
+    // the death recipient for a non-null caller token.
+    std::shared_ptr<InsightIntentExecuteRecord> CreateExecuteRecord(uint64_t key,
+        const sptr<IRemoteObject> &callerToken, const std::string &bundleName, InsightIntentExecuteState initialState,
+        const ExecuteParam &execParam, const std::string &taskId, int32_t callerUid, const std::string &signalId,
+        uint64_t intentId);
+
+    // Resolves signalId -> record and transitions it to CANCELED under mutex_.
+    // Returns true when the caller's listener/callback must be notified; false
+    // for every idempotent no-op (empty/unknown/stale/distributed).
+    bool ResolveAndCancelIntentLocked(const std::string &signalId,
+        sptr<IInsightIntentCancelListener> &listener, sptr<IRemoteObject> &callerToken, uint64_t &key,
+        int32_t &reason);
 
     static int32_t IsValidCall(const Want &want);
 
@@ -257,14 +327,14 @@ private:
         const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param, Want &want);
     static int32_t CheckAndUpdateDecoratorParams(
         const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
-        AbilityRuntime::ExtractInsightIntentInfo &extractInfo,
+        const AbilityRuntime::ExtractInsightIntentInfo &extractInfo,
         Want &want);
     static int32_t UpdateFuncDecoratorParams(const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
-        AbilityRuntime::ExtractInsightIntentInfo &info, Want &want);
+        const AbilityRuntime::ExtractInsightIntentInfo &info, Want &want);
     static int32_t UpdatePageDecoratorParams(const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
-        AbilityRuntime::ExtractInsightIntentInfo &info, Want &want);
+        const AbilityRuntime::ExtractInsightIntentInfo &info, Want &want);
     static int32_t UpdateEntryDecoratorParams(const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
-        AbilityRuntime::ExtractInsightIntentInfo &info, Want &want);
+        const AbilityRuntime::ExtractInsightIntentInfo &info, Want &want);
     static int32_t UpdateEntryDecoratorParams(Want &want, AppExecFwk::ExecuteMode executeMode, int32_t userId);
     static std::string GetAbilityNameFromMatched(
         AbilityRuntime::ExtractInsightIntentGenericInfo &info);

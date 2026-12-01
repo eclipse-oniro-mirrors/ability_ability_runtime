@@ -842,6 +842,9 @@ enum class AbilityManagerInterfaceCode {
     // query the caller bundle name of the insight intent execution with the
     // given intent id (privacy-center ownership verification)
     GET_INSIGHT_INTENT_CALLER_BUNDLE_NAME = 6197,
+
+    // cancel a single in-flight insight intent by signal id
+    CANCEL_INSIGHT_INTENT = 6198,
 };
 }  // namespace AAFwk
 }  // namespace OHOS

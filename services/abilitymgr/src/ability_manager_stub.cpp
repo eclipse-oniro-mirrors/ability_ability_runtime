@@ -1124,6 +1124,9 @@ int AbilityManagerStub::OnRemoteRequestInnerTwentySecond(uint32_t code, MessageP
     if (interfaceCode == AbilityManagerInterfaceCode::NOTIFY_INSIGHT_INTENT_EXECUTE) {
         return NotifyInsightIntentExecuteInner(data, reply);
     }
+    if (interfaceCode == AbilityManagerInterfaceCode::CANCEL_INSIGHT_INTENT) {
+        return CancelInsightIntentInner(data, reply);
+    }
     if (interfaceCode == AbilityManagerInterfaceCode::REGISTER_WILL_INSIGHT_INTENT_EXECUTE_CALLBACK) {
         return RegisterWillInsightIntentExecuteCallbackInner(data, reply);
     }
@@ -6497,7 +6500,17 @@ int32_t AbilityManagerStub::NotifyInsightIntentExecuteInner(MessageParcel &data,
 {
     TAG_LOGD(AAFwkTag::INTENT, "notify insight intent execute stub");
     uint64_t intentId = data.ReadUint64();
-    int32_t ret = NotifyInsightIntentExecute(intentId);
+    sptr<IRemoteObject> cancelListener = data.ReadRemoteObject();
+    int32_t ret = NotifyInsightIntentExecute(intentId, cancelListener);
+    reply.WriteInt32(ret);
+    return NO_ERROR;
+}
+
+int32_t AbilityManagerStub::CancelInsightIntentInner(MessageParcel &data, MessageParcel &reply)
+{
+    TAG_LOGD(AAFwkTag::INTENT, "cancel insight intent stub");
+    std::string signalId = data.ReadString();
+    int32_t ret = CancelInsightIntent(signalId);
     reply.WriteInt32(ret);
     return NO_ERROR;
 }

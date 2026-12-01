@@ -17,6 +17,7 @@
 #include "json_safe_util.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cinttypes>
 #include <new>
 #include <unordered_map>
@@ -47,6 +48,10 @@ using AppExecFwk::ParamType;
 
 namespace {
 constexpr size_t INSIGHT_INTENT_EXECUTE_RECORDS_MAX_SIZE = 256;
+// Sticky cancel marks: bounded, with a short TTL so a stale mark cannot reject
+// an unrelated future execution that reuses a signalId.
+constexpr int64_t STICKY_CANCEL_MARK_TTL_MS = 10000;
+constexpr size_t STICKY_CANCEL_MARK_MAX_SIZE = 1024;
 constexpr char EXECUTE_INSIGHT_INTENT_PERMISSION[] = "ohos.permission.EXECUTE_INSIGHT_INTENT";
 constexpr char ACCESS_PUBLIC_FUNCTION_PERMISSION[] = "ohos.permission.ACCESS_PUBLIC_FUNCTION";
 constexpr char PERMISSION_GET_BUNDLE_INFO_PRIVILEGED[] = "ohos.permission.GET_BUNDLE_INFO_PRIVILEGED";
@@ -143,6 +148,17 @@ void InsightIntentExecuteRecipient::OnRemoteDied(const wptr<OHOS::IRemoteObject>
     DelayedSingleton<InsightIntentExecuteManager>::GetInstance()->RemoteDied(intentId_);
 }
 
+void InsightIntentCancelListenerRecipient::OnRemoteDied(const wptr<OHOS::IRemoteObject> &remote)
+{
+    TAG_LOGD(AAFwkTag::INTENT, "InsightIntentCancelListenerRecipient OnRemoteDied, %{public}" PRIu64, intentId_);
+    auto object = remote.promote();
+    if (object == nullptr) {
+        TAG_LOGE(AAFwkTag::INTENT, "null object");
+        return;
+    }
+    DelayedSingleton<InsightIntentExecuteManager>::GetInstance()->OnCancelListenerDied(intentId_);
+}
+
 InsightIntentExecuteManager::InsightIntentExecuteManager() = default;
 
 InsightIntentExecuteManager::~InsightIntentExecuteManager() = default;
@@ -220,7 +236,7 @@ int32_t InsightIntentExecuteManager::AcquireExecuteRecord(uint64_t key, const sp
     if (param->insightIntentId_ == 0) {
         // Fresh record: AddRecord allocates a new id and stamps it into param->insightIntentId_.
         return AddRecord(key, callerToken, param->bundleName_, param->insightIntentId_, execParam, param->taskId_,
-            InsightIntentExecuteState::EXECUTING, param->callerUid_);
+            InsightIntentExecuteState::EXECUTING, param->callerUid_, param->signalId_);
     }
     // Reuse the record pre-registered by PreRegisterIntentRecord: same bundle and
     // PENDING_CONSENT (promote) or EXECUTING (reuse); any other state is rejected.
@@ -354,12 +370,102 @@ int32_t InsightIntentExecuteManager::UpdateEntryDecoratorParams(Want &want, Exec
     return ERR_OK;
 }
 
+void InsightIntentExecuteManager::RecordStickyCancel(const std::string &signalId, InsightIntentCancelReason reason)
+{
+    if (signalId.empty()) {
+        return;
+    }
+    int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    // Prune expired marks to keep the map bounded.
+    auto it = stickyCanceledSignalIds_.begin();
+    while (it != stickyCanceledSignalIds_.end()) {
+        if (it->second.expireTimeMs <= nowMs) {
+            it = stickyCanceledSignalIds_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    // Bound the map size: evict the (arbitrarily) smallest-keyed entry when full.
+    if (stickyCanceledSignalIds_.size() >= STICKY_CANCEL_MARK_MAX_SIZE) {
+        stickyCanceledSignalIds_.erase(stickyCanceledSignalIds_.begin());
+    }
+    stickyCanceledSignalIds_[signalId] = StickyCancelMark { reason, nowMs + STICKY_CANCEL_MARK_TTL_MS };
+}
+
+bool InsightIntentExecuteManager::ConsumeStickyCancelLocked(const std::string &signalId)
+{
+    if (signalId.empty()) {
+        return false;
+    }
+    auto it = stickyCanceledSignalIds_.find(signalId);
+    if (it == stickyCanceledSignalIds_.end()) {
+        return false;
+    }
+    int64_t expireTimeMs = it->second.expireTimeMs;
+    stickyCanceledSignalIds_.erase(it);
+    // A mark past its TTL is treated as absent.
+    int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    return expireTimeMs > nowMs;
+}
+
 int32_t InsightIntentExecuteManager::AddRecord(uint64_t key, const sptr<IRemoteObject> &callerToken,
     const std::string &bundleName, uint64_t &intentId, const ExecuteParam &execParam, const std::string &taskId,
-    InsightIntentExecuteState initialState, int32_t callerUid)
+    InsightIntentExecuteState initialState, int32_t callerUid, const std::string &signalId)
 {
     std::lock_guard<ffrt::mutex> lock(mutex_);
+    // A cancel that arrived before this execute IPC must reject the execution
+    // instead of letting it run (sticky mark consumption).
+    if (ConsumeStickyCancelLocked(signalId)) {
+        TAG_LOGW(AAFwkTag::INTENT, "execute rejected by sticky cancel, signalId: %{public}s", signalId.c_str());
+        return INTENT_CANCELED;
+    }
+    // ExecuteIntent re-enters AddRecord via ExecuteIntentCommon with the same
+    // signalId; reuse the already-created record instead of leaking a duplicate.
+    // Re-check the state so a cancel that landed between the two AddRecord calls
+    // rejects the follow-up instead of letting the intent run after it was already
+    // settled as cancelled.
+    if (!signalId.empty()) {
+        auto idIt = signalIdToIntentId_.find(signalId);
+        if (idIt != signalIdToIntentId_.end()) {
+            intentId = idIt->second;
+            auto recIt = records_.find(intentId);
+            if (recIt == records_.end() || recIt->second == nullptr) {
+                // Stale mapping (record already removed): drop it and fall through
+                // to create a fresh record.
+                signalIdToIntentId_.erase(idIt);
+            } else if (recIt->second->state != InsightIntentExecuteState::EXECUTING) {
+                // The record was already cancelled (cancel landed between the two
+                // AddRecord calls): reject the follow-up instead of re-executing.
+                TAG_LOGW(AAFwkTag::INTENT, "execute rejected, signal already cancelled, signalId: %{public}s",
+                    signalId.c_str());
+                return INTENT_CANCELED;
+            } else {
+                TAG_LOGD(AAFwkTag::INTENT, "reuse existing record, signalId: %{public}s, intentId: %{public}" PRIu64,
+                    signalId.c_str(), intentId);
+                return ERR_OK;
+            }
+        }
+    }
     intentId = ++intentIdCount_;
+    auto record = CreateExecuteRecord(key, callerToken, bundleName, initialState, execParam, taskId, callerUid,
+        signalId, intentId);
+
+    // replace
+    records_[intentId] = record;
+    if (!signalId.empty()) {
+        signalIdToIntentId_[signalId] = intentId;
+    }
+    EvictOverflowRecordLocked(intentId);
+    return ERR_OK;
+}
+
+std::shared_ptr<InsightIntentExecuteRecord> InsightIntentExecuteManager::CreateExecuteRecord(uint64_t key,
+    const sptr<IRemoteObject> &callerToken, const std::string &bundleName, InsightIntentExecuteState initialState,
+    const ExecuteParam &execParam, const std::string &taskId, int32_t callerUid, const std::string &signalId,
+    uint64_t intentId)
+{
     auto record = std::make_shared<InsightIntentExecuteRecord>();
     record->key = key;
     record->state = initialState;
@@ -372,25 +478,28 @@ int32_t InsightIntentExecuteManager::AddRecord(uint64_t key, const sptr<IRemoteO
     record->requestCode = execParam.requestCode;
     record->taskId = taskId;
     record->callerUid = callerUid;
+    record->signalId = signalId;
     if (callerToken != nullptr) {
         record->deathRecipient = sptr<InsightIntentExecuteRecipient>::MakeSptr(intentId);
         callerToken->AddDeathRecipient(record->deathRecipient);
     }
+    return record;
+}
 
-    // replace
-    records_[intentId] = record;
-    if (intentId > INSIGHT_INTENT_EXECUTE_RECORDS_MAX_SIZE) {
-        // save the latest INSIGHT_INTENT_EXECUTE_RECORDS_MAX_SIZE records
-        auto oldIt = records_.find(intentId - INSIGHT_INTENT_EXECUTE_RECORDS_MAX_SIZE);
-        if (oldIt != records_.end() && oldIt->second != nullptr) {
-            auto &oldRecord = oldIt->second;
-            if (oldRecord->callerToken != nullptr && oldRecord->deathRecipient != nullptr) {
-                oldRecord->callerToken->RemoveDeathRecipient(oldRecord->deathRecipient);
-            }
-        }
-        records_.erase(intentId - INSIGHT_INTENT_EXECUTE_RECORDS_MAX_SIZE);
+void InsightIntentExecuteManager::EvictOverflowRecordLocked(uint64_t intentId)
+{
+    if (intentId <= INSIGHT_INTENT_EXECUTE_RECORDS_MAX_SIZE) {
+        return;
     }
-    return ERR_OK;
+    // Keep only the latest INSIGHT_INTENT_EXECUTE_RECORDS_MAX_SIZE records.
+    auto oldIt = records_.find(intentId - INSIGHT_INTENT_EXECUTE_RECORDS_MAX_SIZE);
+    if (oldIt != records_.end() && oldIt->second != nullptr) {
+        auto &oldRecord = oldIt->second;
+        if (oldRecord->callerToken != nullptr && oldRecord->deathRecipient != nullptr) {
+            oldRecord->callerToken->RemoveDeathRecipient(oldRecord->deathRecipient);
+        }
+    }
+    records_.erase(intentId - INSIGHT_INTENT_EXECUTE_RECORDS_MAX_SIZE);
 }
 
 int32_t InsightIntentExecuteManager::RemoveExecuteIntent(uint64_t intentId)
@@ -405,6 +514,9 @@ int32_t InsightIntentExecuteManager::RemoveExecuteIntent(uint64_t intentId)
             taskId = it->second->taskId;
             attributionId = it->second->attributionId;
             callerUid = it->second->callerUid;
+            if (!it->second->signalId.empty()) {
+                signalIdToIntentId_.erase(it->second->signalId);
+            }
         }
         records_.erase(intentId);
         TAG_LOGI(AAFwkTag::INTENT, "remove intentId: %{public}" PRIu64 ", records_ size: %{public}zu",
@@ -572,6 +684,136 @@ int32_t InsightIntentExecuteManager::RemoteDied(uint64_t intentId)
     return ERR_OK;
 }
 
+void InsightIntentExecuteManager::OnCancelListenerDied(uint64_t intentId)
+{
+    std::lock_guard<ffrt::mutex> lock(mutex_);
+    auto it = records_.find(intentId);
+    if (it == records_.end() || it->second == nullptr) {
+        TAG_LOGD(AAFwkTag::INTENT, "cancel listener died on missing record, intentId: %{public}" PRIu64, intentId);
+        return;
+    }
+    TAG_LOGD(AAFwkTag::INTENT, "cancel listener died, intentId: %{public}" PRIu64, intentId);
+    it->second->cancelListener = nullptr;
+    it->second->cancelListenerDeathRecipient = nullptr;
+}
+
+int32_t InsightIntentExecuteManager::CancelIntent(const std::string &signalId)
+{
+    TAG_LOGI(AAFwkTag::INTENT, "cancel intent start, signalId: %{public}s", signalId.c_str());
+    sptr<IInsightIntentCancelListener> listener = nullptr;
+    sptr<IRemoteObject> callerToken = nullptr;
+    uint64_t key = 0;
+    int32_t reason = static_cast<int32_t>(InsightIntentCancelReason::USER_CANCELLED);
+    bool shouldNotify = false;
+    {
+        std::lock_guard<ffrt::mutex> lock(mutex_);
+        shouldNotify = ResolveAndCancelIntentLocked(signalId, listener, callerToken, key, reason);
+    }
+    if (!shouldNotify) {
+        return ERR_OK;
+    }
+    if (listener != nullptr) {
+        listener->OnCanceled(reason);
+    }
+    sptr<IInsightIntentExecuteCallback> callerCallback = iface_cast<IInsightIntentExecuteCallback>(callerToken);
+    if (callerCallback != nullptr) {
+        AppExecFwk::InsightIntentExecuteResult cancelResult{};
+        cancelResult.innerErr = INTENT_CANCELED;
+        callerCallback->OnExecuteDone(key, INTENT_CANCELED, cancelResult);
+    }
+    TAG_LOGI(AAFwkTag::INTENT, "cancel intent done, signalId: %{public}s", signalId.c_str());
+    return ERR_OK;
+}
+
+bool InsightIntentExecuteManager::ResolveAndCancelIntentLocked(const std::string &signalId,
+    sptr<IInsightIntentCancelListener> &listener, sptr<IRemoteObject> &callerToken, uint64_t &key,
+    int32_t &reason)
+{
+    if (signalId.empty()) {
+        TAG_LOGW(AAFwkTag::INTENT, "cancel on empty signalId, no-op");
+        return false;
+    }
+    auto idIt = signalIdToIntentId_.find(signalId);
+    if (idIt == signalIdToIntentId_.end()) {
+        TAG_LOGW(AAFwkTag::INTENT, "cancel on unknown signalId, record sticky, no-op: %{public}s",
+            signalId.c_str());
+        RecordStickyCancel(signalId, InsightIntentCancelReason::USER_CANCELLED);
+        return false;
+    }
+    uint64_t intentId = idIt->second;
+    auto it = records_.find(intentId);
+    if (it == records_.end() || it->second == nullptr) {
+        TAG_LOGW(AAFwkTag::INTENT, "cancel on missing record, no-op, signalId: %{public}s", signalId.c_str());
+        signalIdToIntentId_.erase(idIt);
+        return false;
+    }
+    std::shared_ptr<InsightIntentExecuteRecord> record = it->second;
+    if (record->isDistributed) {
+        TAG_LOGW(AAFwkTag::INTENT, "distributed intent cancel not supported, no-op, signalId: %{public}s",
+            signalId.c_str());
+        return false;
+    }
+    if (record->state != InsightIntentExecuteState::EXECUTING) {
+        TAG_LOGW(AAFwkTag::INTENT, "intent not executing, cancel no-op, signalId: %{public}s"
+            ", state: %{public}d", signalId.c_str(), static_cast<int>(record->state));
+        return false;
+    }
+    record->state = InsightIntentExecuteState::CANCELED;
+    record->cancelReason = InsightIntentCancelReason::USER_CANCELLED;
+    listener = record->cancelListener;
+    callerToken = record->callerToken;
+    key = record->key;
+    reason = static_cast<int32_t>(record->cancelReason);
+    if (record->callerToken != nullptr && record->deathRecipient != nullptr) {
+        record->callerToken->RemoveDeathRecipient(record->deathRecipient);
+        record->callerToken = nullptr;
+    }
+    return true;
+}
+
+int32_t InsightIntentExecuteManager::AttachCancelListener(uint64_t intentId, const sptr<IRemoteObject> &listener)
+{
+    TAG_LOGD(AAFwkTag::INTENT, "attach cancel listener, intentId: %{public}" PRIu64, intentId);
+    if (listener == nullptr) {
+        TAG_LOGE(AAFwkTag::INTENT, "null listener");
+        return ERR_INVALID_VALUE;
+    }
+    sptr<IInsightIntentCancelListener> cancelListener = iface_cast<IInsightIntentCancelListener>(listener);
+    if (cancelListener == nullptr) {
+        TAG_LOGE(AAFwkTag::INTENT, "invalid cancel listener");
+        return ERR_INVALID_VALUE;
+    }
+
+    bool alreadyCanceled = false;
+    int32_t reason = static_cast<int32_t>(InsightIntentCancelReason::USER_CANCELLED);
+    {
+        std::lock_guard<ffrt::mutex> lock(mutex_);
+        auto it = records_.find(intentId);
+        if (it == records_.end() || it->second == nullptr) {
+            TAG_LOGE(AAFwkTag::INTENT, "intent not found, id: %{public}" PRIu64, intentId);
+            return INTENT_NOT_EXIST;
+        }
+        std::shared_ptr<InsightIntentExecuteRecord> record = it->second;
+        if (record->cancelListener != nullptr) {
+            TAG_LOGW(AAFwkTag::INTENT, "cancel listener already attached, id: %{public}" PRIu64, intentId);
+            return ERR_OK;
+        }
+        record->cancelListener = cancelListener;
+        record->cancelListenerDeathRecipient =
+            sptr<InsightIntentCancelListenerRecipient>::MakeSptr(intentId);
+        listener->AddDeathRecipient(record->cancelListenerDeathRecipient);
+        if (record->state == InsightIntentExecuteState::CANCELED) {
+            alreadyCanceled = true;
+            reason = static_cast<int32_t>(record->cancelReason);
+        }
+    }
+    if (alreadyCanceled) {
+        TAG_LOGI(AAFwkTag::INTENT, "already canceled, notify listener, intentId: %{public}" PRIu64, intentId);
+        cancelListener->OnCanceled(reason);
+    }
+    return ERR_OK;
+}
+
 int32_t InsightIntentExecuteManager::GetBundleName(uint64_t intentId, std::string &bundleName) const
 {
     std::lock_guard<ffrt::mutex> lock(mutex_);
@@ -668,7 +910,7 @@ int32_t InsightIntentExecuteManager::AddWantUirsAndFlagsFromParam(
 
 int32_t InsightIntentExecuteManager::UpdateFuncDecoratorParams(
     const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
-    ExtractInsightIntentInfo &info, Want &want)
+    const ExtractInsightIntentInfo &info, Want &want)
 {
     if (param->executeMode_ != AppExecFwk::ExecuteMode::UI_ABILITY_BACKGROUND) {
         TAG_LOGE(AAFwkTag::INTENT, "invalid execute mode %{public}d", param->executeMode_);
@@ -743,7 +985,7 @@ std::string InsightIntentExecuteManager::GetMainElementName(const std::string &b
 
 int32_t InsightIntentExecuteManager::UpdatePageDecoratorParams(
     const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
-    ExtractInsightIntentInfo &info, Want &want)
+    const ExtractInsightIntentInfo &info, Want &want)
 {
     if (param->executeMode_ != AppExecFwk::ExecuteMode::UI_ABILITY_FOREGROUND) {
         TAG_LOGE(AAFwkTag::INTENT, "invalid execute mode %{public}d", param->executeMode_);
@@ -779,7 +1021,7 @@ int32_t InsightIntentExecuteManager::UpdatePageDecoratorParams(
 
 int32_t InsightIntentExecuteManager::UpdateEntryDecoratorParams(
     const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
-    ExtractInsightIntentInfo &info, Want &want)
+    const ExtractInsightIntentInfo &info, Want &want)
 {
     TAG_LOGD(AAFwkTag::INTENT, "update entry params");
     std::string srcEntrance = info.decoratorFile;
@@ -801,7 +1043,7 @@ int32_t InsightIntentExecuteManager::UpdateEntryDecoratorParams(
 
 int32_t InsightIntentExecuteManager::CheckAndUpdateDecoratorParams(
     const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
-    AbilityRuntime::ExtractInsightIntentInfo &extractInfo,
+    const AbilityRuntime::ExtractInsightIntentInfo &extractInfo,
     Want &want)
 {
     InsightIntentType type = InsightIntentType::DECOR_NONE;
@@ -845,12 +1087,20 @@ int32_t InsightIntentExecuteManager::CheckAndUpdateDecoratorParams(
 int32_t InsightIntentExecuteManager::GenerateWant(
     const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
     const AbilityRuntime::ExtractInsightIntentGenericInfo &decoratorInfo,
-    AbilityRuntime::ExtractInsightIntentInfo &extractInfo,
+    const AbilityRuntime::ExtractInsightIntentInfo &extractInfo,
     Want &want)
 {
     if (param == nullptr) {
         TAG_LOGE(AAFwkTag::INTENT, "null param");
         return ERR_INVALID_VALUE;
+    }
+    // A caller-provided cancellation signal only makes sense for a cancellable
+    // intent. AbilityManagerService is the source of truth for cancellable_: reject the execution
+    // (BusinessError 401 INVALID_PARAMETERS_ERR) when a signal is attached to a
+    // non-cancellable intent, instead of silently dropping the signal.
+    if (!param->cancellable_ && !param->signalId_.empty()) {
+        TAG_LOGE(AAFwkTag::INTENT, "cancellation signal attached to non-cancellable intent");
+        return AAFwk::INVALID_PARAMETERS_ERR;
     }
     want.SetElementName("", param->bundleName_, param->abilityName_, param->moduleName_);
     SetInsightIntentExecuteParam(want, param);
@@ -904,6 +1154,7 @@ void InsightIntentExecuteManager::SetInsightIntentBaseParams(
     want.SetParam(INSIGHT_INTENT_CALLER_BUNDLE_NAME, param->callerBundleName_);
     want.SetParam(INSIGHT_INTENT_CALLER_TOKEN_ID, param->callerTokenId_);
     want.SetParam(INSIGHT_INTENT_CALLER_UID, param->callerUid_);
+    want.SetParam(INSIGHT_INTENT_EXECUTE_PARAM_CANCELLABLE, param->cancellable_);
     if (param->displayId_ != INVALID_DISPLAY_ID) {
         want.SetParam(Want::PARAM_RESV_DISPLAY_ID, param->displayId_);
         TAG_LOGD(AAFwkTag::INTENT, "Generate want with displayId: %{public}d", param->displayId_);

@@ -36,6 +36,28 @@ export default namespace insightIntentDriver {
     userId?: int;
     deviceId?: string;
     toolCallId?: string;
+    cancellationSignal?: CancellationSignal;
+  }
+
+  export native function nativeCreateSignalId(): string;
+  export native function nativeCancelSignal(signalId: string): void;
+
+  export class CancellationSignal {
+    signalId: string = '';
+    canceled: boolean = false;
+
+    constructor() {
+      this.signalId = nativeCreateSignalId();
+    }
+
+    cancel(): void {
+      this.canceled = true;
+      nativeCancelSignal(this.signalId);
+    }
+
+    isCancelled(): boolean {
+      return this.canceled;
+    }
   }
 
   export interface InsightIntentInfoFilter {

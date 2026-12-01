@@ -65,6 +65,8 @@ public:
         std::unique_ptr<InsightIntentExecutorAsyncCallback> callback,
         bool& isAsync) override;
 
+    void Cancel(int32_t reason) override;
+
 private:
     bool LoadJsCode(const InsightIntentExecutorInfo& insightIntentInfo, JsRuntime& runtime);
 
@@ -90,6 +92,12 @@ private:
 
     void PrepareMethodParams(std::shared_ptr<InsightIntentExecuteParam> executeParam,
         std::unordered_map<std::string, size_t> &paramMap);
+
+    bool AppendExecutionContextIfCancellable(std::shared_ptr<InsightIntentExecuteParam> executeParam,
+        napi_env env, std::vector<napi_value> &argv, size_t &argc);
+
+    bool InvokeJsFunc(napi_env env, const std::string &srcEntrance, const std::string &className,
+        const std::string &methodName, size_t argc, std::vector<napi_value> &argv);
 
     JsRuntime& runtime_;
     State state_ = State::CREATED;
