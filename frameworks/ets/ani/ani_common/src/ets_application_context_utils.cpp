@@ -245,8 +245,7 @@ void EtsApplicationContextUtils::OffNativeSystemConfigurationUpdatedSync(
     }
     if (systemConfigurationUpdatedCallback_ == nullptr) {
         TAG_LOGE(AAFwkTag::APPKIT, "null applicationStateCallback_");
-        EtsErrorUtil::ThrowInvalidParamError(
-            env, "invalid paramter.");
+        EtsErrorUtil::ThrowInvalidParamError(env, "invalid paramter.");
         return;
     }
     ani_boolean isUndefined = true;
@@ -255,8 +254,7 @@ void EtsApplicationContextUtils::OffNativeSystemConfigurationUpdatedSync(
         systemConfigurationUpdatedCallback_->UnRegister();
     } else if (!systemConfigurationUpdatedCallback_->UnRegister(callback)) {
         TAG_LOGE(AAFwkTag::APPKIT, "call UnRegister failed");
-        EtsErrorUtil::ThrowInvalidParamError(
-            env, "Parse param call UnRegister failed, invalid paramter.");
+        EtsErrorUtil::ThrowInvalidParamError(env, "Parse param call UnRegister failed, invalid paramter.");
         return;
     }
     if (systemConfigurationUpdatedCallback_->IsEmpty()) {
@@ -543,7 +541,7 @@ ani_object EtsApplicationContextUtils::CreateWindowStageArray(
     status = env->Object_New(arrayCls, arrayCtor, &arrayObj, windowStageArray.size());
     if (status != ANI_OK) {
         TAG_LOGE(AAFwkTag::APPKIT, "Object_New array status: %{public}d", status);
-        return arrayObj;
+        return nullptr;
     }
     ani_size index = 0;
     for (auto &windowStage : windowStageArray) {
@@ -1393,7 +1391,7 @@ void EtsApplicationContextUtils::NativeOnApplicationStateChangeSync(ani_env *env
 void EtsApplicationContextUtils::NativeOnSystemConfigurationUpdatedSync(
     ani_env *env, ani_object aniObj, ani_object callback)
 {
-    TAG_LOGI(AAFwkTag::APPKIT, "wlh NativeOnSystemConfigurationUpdatedSync Call");
+    TAG_LOGI(AAFwkTag::APPKIT, "NativeOnSystemConfigurationUpdatedSync Call");
     auto etsContext = GeApplicationContext(env, aniObj);
     if (etsContext == nullptr) {
         TAG_LOGE(AAFwkTag::APPKIT, "null etsContext");
@@ -1405,7 +1403,7 @@ void EtsApplicationContextUtils::NativeOnSystemConfigurationUpdatedSync(
 void EtsApplicationContextUtils::NativeOffSystemConfigurationUpdatedSync(
     ani_env *env, ani_object aniObj, ani_object callback)
 {
-    TAG_LOGI(AAFwkTag::APPKIT, "wlh NativeOffSystemConfigurationUpdatedSync Call");
+    TAG_LOGI(AAFwkTag::APPKIT, "NativeOffSystemConfigurationUpdatedSync Call");
     auto etsContext = GeApplicationContext(env, aniObj);
     if (etsContext == nullptr) {
         TAG_LOGE(AAFwkTag::APPKIT, "null etsContext");
@@ -1642,10 +1640,10 @@ void EtsApplicationContextUtils::BindApplicationContextFunc(ani_env *aniEnv)
                 reinterpret_cast<void *>(EtsApplicationContextUtils::NativeOffInteropLifecycleCallbackSync)},
             ani_native_function {"nativeOnSystemConfigurationUpdatedSync",
                 "C{@ohos.app.ability.systemConfiguration.systemConfiguration.UpdatedCallback}:",
-                reinterpret_cast<void*>(EtsApplicationContextUtils::NativeOnSystemConfigurationUpdatedSync)},
+                reinterpret_cast<void *>(EtsApplicationContextUtils::NativeOnSystemConfigurationUpdatedSync)},
             ani_native_function {"nativeOffSystemConfigurationUpdatedSync",
                 "C{@ohos.app.ability.systemConfiguration.systemConfiguration.UpdatedCallback}:",
-                reinterpret_cast<void*>(EtsApplicationContextUtils::NativeOffSystemConfigurationUpdatedSync)},
+                reinterpret_cast<void *>(EtsApplicationContextUtils::NativeOffSystemConfigurationUpdatedSync)},
             ani_native_function {"nativeGetUIAbilityByInstanceId",
                 "C{std.core.String}:C{@ohos.app.ability.UIAbility.UIAbility}",
                 reinterpret_cast<void*>(EtsApplicationContextUtils::GetUIAbilityByInstanceId)},

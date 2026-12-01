@@ -51,10 +51,6 @@ struct ETSEnvFuncs {
     ani_env *(*GetAniEnv)() = nullptr;
     void (*HandleUncaughtError)() = nullptr;
     bool (*PreloadModule)(const std::string &modulePath) = nullptr;
-    bool (*LoadModule)(const std::string &modulePath, const std::string &srcEntrance, void *&cls,
-        void *&obj, void *&ref) = nullptr;
-    void (*SetAppLibPath)(const std::map<std::string, std::string> &abcPathsToBundleModuleNameMap,
-        std::function<bool(const std::string &bundleModuleName, std::string &namespaceName)> &cb) = nullptr;
     void (*FinishPreload)(napi_env jsEnv) = nullptr;
     void (*PostFork)(void *napiEnv, const std::string &aotPath,
         const std::vector<std::string> &appInnerHspPathList,
@@ -63,14 +59,18 @@ struct ETSEnvFuncs {
         const std::shared_ptr<OHOS::AppExecFwk::EventRunner> &eventRunner, const bool isBaseLineProfile,
         const std::vector<std::string> &staticPluginHspPathList, const std::string &bundleName) = nullptr;
     void (*PreloadSystemClass)(const char *className) = nullptr;
-    void (*SetExtensionApiCheckCallback)(
-        std::function<bool(const std::string &className, const std::string &fileName)> &cb) = nullptr;
+    bool (*LoadModule)(const std::string &modulePath, const std::string &srcEntrance, void *&cls,
+        void *&obj, void *&ref) = nullptr;
+    void (*SetAppLibPath)(const std::map<std::string, std::string> &abcPathsToBundleModuleNameMap,
+        std::function<bool(const std::string &bundleModuleName, std::string &namespaceName)> &cb) = nullptr;
     void (*RemoveInstance)(uint32_t instanceId) = nullptr;
     void (*StopDebugMode)(void *jsVm) = nullptr;
     void (*StartDebuggerForSocketPair)(std::string &option, int32_t socketFd) = nullptr;
     void (*NotifyDebugMode)(uint32_t tid, uint32_t instanceId, bool isStartWithDebug,
         void *jsVm, bool isDebugApp) = nullptr;
     void (*BroadcastAndConnect)(const std::string& bundleName, int socketFd) = nullptr;
+    void (*SetExtensionApiCheckCallback)(
+        std::function<bool(const std::string &className, const std::string &fileName)> &cb) = nullptr;
     bool (*StartProfiler)(int tid, int32_t instanceId, bool debugApp, void *jsVm,
         EtsProfilerType profiler, uint32_t interval) = nullptr;
     int32_t (*HotReload)(const std::string &target, const std::string &patch) = nullptr;

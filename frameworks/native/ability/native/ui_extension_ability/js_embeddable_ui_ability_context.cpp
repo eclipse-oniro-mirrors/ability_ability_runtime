@@ -695,7 +695,6 @@ void JsEmbeddableUIAbilityContext::WrapJsUIAbilityContext(napi_env env,
         TAG_LOGE(AAFwkTag::UI_EXT, "null uiAbiContext");
         return;
     }
-    HandleScope handleScope(env);
     objValue = CreateJsBaseContext(env, uiAbiContext);
     std::unique_ptr<JsEmbeddableUIAbilityContext> jsContext = std::make_unique<JsEmbeddableUIAbilityContext>(
         uiAbiContext, nullptr, screenMode);
@@ -719,7 +718,6 @@ void JsEmbeddableUIAbilityContext::WrapJsUIExtensionContext(napi_env env,
         TAG_LOGE(AAFwkTag::UI_EXT, "null uiExtContext");
         return;
     }
-    HandleScope handleScope(env);
     objValue = CreateJsBaseContext(env, uiExtContext);
     std::unique_ptr<JsEmbeddableUIAbilityContext> jsContext = std::make_unique<JsEmbeddableUIAbilityContext>(
         nullptr, uiExtContext, screenMode);
@@ -778,6 +776,7 @@ napi_value JsEmbeddableUIAbilityContext::CreateJsEmbeddableUIAbilityContext(napi
     BindNativeFunction(env, objValue, "reportDrawnCompleted", moduleName, ReportDrawnCompleted);
     BindNativeFunction(env, objValue, "setMissionContinueState", moduleName, SetMissionContinueState);
     BindNativeFunction(env, objValue, "startAbilityByType", moduleName, StartAbilityByType);
+    BindNativeFunction(env, objValue, "moveAbilityToBackground", moduleName, MoveAbilityToBackground);
     BindNativeFunction(env, objValue, "requestModalUIExtension", moduleName, RequestModalUIExtension);
     BindNativeFunction(env, objValue, "requestModalUIExtensionWithAccount", moduleName,
         RequestModalUIExtensionWithAccount);
@@ -794,7 +793,6 @@ napi_value JsEmbeddableUIAbilityContext::CreateJsEmbeddableUIAbilityContext(napi
 #ifdef SUPPORT_GRAPHICS
     BindNativeFunction(env, objValue, "setMissionLabel", moduleName, SetMissionLabel);
     BindNativeFunction(env, objValue, "setMissionIcon", moduleName, SetMissionIcon);
-    BindNativeFunction(env, objValue, "moveAbilityToBackground", moduleName, MoveAbilityToBackground);
 #endif
     return handleEscape.Escape(objValue);
 }

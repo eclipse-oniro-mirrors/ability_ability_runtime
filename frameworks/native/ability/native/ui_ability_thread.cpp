@@ -689,6 +689,7 @@ void UIAbilityThread::OnExecuteIntent(const Want &want)
         }
         if (abilityThread->abilityImpl_ != nullptr) {
             abilityThread->abilityImpl_->HandleExecuteInsightIntentBackground(want, true);
+            return;
         }
     };
     abilityHandler_->PostTask(task, "UIAbilityThread:OnExecuteIntent");

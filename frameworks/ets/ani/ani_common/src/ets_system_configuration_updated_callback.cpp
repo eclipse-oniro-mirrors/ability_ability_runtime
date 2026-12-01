@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023-2024 Huawei Device Co., Ltd.
+ * Copyright (c) 2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -211,8 +211,8 @@ void EtsSystemConfigurationUpdatedCallback::CallAniMethod(
     ani_status status = ANI_ERROR;
     std::array<ani_ref, 1> args = {aniValue};
     ani_ref fnReturnVal{};
-    if ((status = env->FunctionalObject_Call(static_cast<ani_fn_object>(method), args.size(),
-        args.data(), &fnReturnVal)) != ANI_OK) {
+    if ((status = env->FunctionalObject_Call(
+            static_cast<ani_fn_object>(method), args.size(), args.data(), &fnReturnVal)) != ANI_OK) {
         TAG_LOGE(AAFwkTag::APPKIT, "FunctionalObject_Call status: %{public}d", status);
         return;
     }
@@ -268,8 +268,10 @@ void EtsSystemConfigurationUpdatedCallback::NotifySystemConfigurationUpdated(
         }
         ani_ref method = {};
         auto colorMode = configuration.GetItem(AAFwk::GlobalConfigurationKey::SYSTEM_COLORMODE);
-        if (!colorMode.empty() && CheckAndGetAniMethod(env, callback,
-            SystemConfigurationUpdatedFunctionName::SYSTEM_COLOR_MODE_UPDATED_FUNCTION_NAME, method)) {
+        if (!colorMode.empty() && CheckAndGetAniMethod(env,
+                                      callback,
+                                      SystemConfigurationUpdatedFunctionName::SYSTEM_COLOR_MODE_UPDATED_FUNCTION_NAME,
+                                      method)) {
             NotifyColorModeUpdated(env, callback, method, colorMode);
         }
 

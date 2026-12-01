@@ -139,6 +139,7 @@ napi_value AttachAbilityStageContext(napi_env env, void *value, void *hint)
         env, contextObj, DetachNewAbilityStageContext, AttachAbilityStageContext, workContext, nullptr);
     if (status != napi_ok) {
         TAG_LOGW(AAFwkTag::APPKIT, "coerce ability stage context failed: %{public}d", status);
+        delete workContext;
         return nullptr;
     }
     napi_add_detached_finalizer(env, contextObj, DetachFinalizeAbilityStageContext, nullptr);

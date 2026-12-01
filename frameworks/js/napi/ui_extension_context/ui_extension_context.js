@@ -21,13 +21,6 @@ let TAG = 'JSENV';
 
 const ERROR_CODE_INVALID_PARAM = 401;
 const ERROR_MSG_INVALID_PARAM = 'Invalid input parameter.';
-class ParamError extends Error {
-  constructor() {
-    super(ERROR_MSG_INVALID_PARAM);
-    this.code = ERROR_CODE_INVALID_PARAM;
-  }
-}
-
 class UIExtensionContext extends ExtensionContext {
   constructor(obj) {
     super(obj);
