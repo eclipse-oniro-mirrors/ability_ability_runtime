@@ -25,7 +25,8 @@ class UIExtensionAbility extends ExtensionAbility {
   }
 
   onRequest(want, startId) {
-    hilog.sLogI(domainID, TAG, 'onRequest, want:' + want.abilityName + ', startId:' + startId);
+    hilog.sLogI(domainID, TAG, 'onRequest, want:' + (want && want.abilityName ? want.abilityName : 'unknown') +
+    ', startId:' + startId);
   }
 
   onDestroy() {

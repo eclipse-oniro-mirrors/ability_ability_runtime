@@ -92,13 +92,13 @@ export default class ApplicationContext extends Context {
   public native nativeOffEnvironmentSync(callbackId: int, callback: AsyncCallbackWrapper<void>): void;
   public native nativeOffEnvironmentCheck(): void;
   public native nativeOnApplicationStateChangeSync(callback: ApplicationStateChangeCallback): void;
-  public native nativeOnSystemConfigurationUpdatedSync(callback: systemConfiguration.UpdatedCallback): void;
-  public native nativeOffSystemConfigurationUpdatedSync(callback: systemConfiguration.UpdatedCallback): void;
   public native nativeOffApplicationStateChangeSync(callback?: ApplicationStateChangeCallback): void;
   public native nativeOnAppProcessStateChangeSync(observer: AppProcessStateObserver): void;
   public native nativeOffAppProcessStateChangeSync(observer?: AppProcessStateObserver): void;
   public native nativegetCurrentAppCloneIndex(): int;
   public native nativegetCurrentInstanceKey(): string;
+  public native nativeOnSystemConfigurationUpdatedSync(callback: systemConfiguration.UpdatedCallback): void;
+  public native nativeOffSystemConfigurationUpdatedSync(callback: systemConfiguration.UpdatedCallback): void;
   public native nativeEnableDelayedProcessExitSync(callback: AsyncCallbackWrapper<void>): void;
   public native nativeDisableDelayedProcessExitSync(callback: AsyncCallbackWrapper<void>): void;
   public native nativeStartSelfUIAbilitySync(want: Want, callback: AsyncCallbackWrapper<void>): void;

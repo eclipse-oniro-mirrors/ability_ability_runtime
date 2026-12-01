@@ -366,18 +366,18 @@ void JsAbilityStage::OnAboutToCreateAbility(bool &isAsyncCallback,
         napi_value result = CallObjectMethod("onAboutToCreateAbilityAsync", hasCaughtException, nullptr, 0);
         FreezeUtil::GetInstance().AddAppLifecycleEvent(0, "JsAbilityStage::OnAboutToCreateAbilityAsync end");
         if (!CheckPromise(result)) {
-            TAG_LOGI(AAFwkTag::APPKIT, "OnAboutToCreateAbilityAsync check promise false");
+            TAG_LOGW(AAFwkTag::APPKIT, "OnAboutToCreateAbilityAsync check promise false");
             return;
         }
         napi_value then = nullptr;
         napi_get_named_property(env, result, "then", &then);
         if (then == nullptr) {
-            TAG_LOGI(AAFwkTag::APPKIT, "OnAboutToCreateAbilityAsync null then for promise");
+            TAG_LOGW(AAFwkTag::APPKIT, "OnAboutToCreateAbilityAsync null then for promise");
             return;
         }
         auto *callbackInfo = AppExecFwk::AbilityTransactionCallbackInfo<void>::Create();
         if (callbackInfo == nullptr) {
-            TAG_LOGI(AAFwkTag::APPKIT, "OnAboutToCreateAbilityAsync null callbackInfo");
+            TAG_LOGW(AAFwkTag::APPKIT, "OnAboutToCreateAbilityAsync null callbackInfo");
             return;
         }
         callbackInfo->Push([callback, context = GetContext()](void) {

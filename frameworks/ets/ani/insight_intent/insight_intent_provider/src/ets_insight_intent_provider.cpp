@@ -62,8 +62,8 @@ private:
         ani_object errorObject = nullptr;
         if (!UnwrapExecuteResult(env, aniResult, *nativeResult, isDecorator)) {
             TAG_LOGE(AAFwkTag::INTENT, " failed to UnwrapExecuteResult");
-            errorObject =
-                EtsErrorUtil::CreateErrorByNativeErr(env, static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER));
+            errorObject = EtsErrorUtil::CreateErrorByNativeErr(env,
+                static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER));
             AppExecFwk::AsyncCallback(env, callback, errorObject, nullptr);
             return;
         }

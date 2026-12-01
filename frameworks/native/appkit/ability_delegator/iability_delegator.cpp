@@ -18,6 +18,7 @@
 #include "cj_ability_delegator_impl.h"
 #endif
 #include "ability_delegator.h"
+#include "hilog_tag_wrapper.h"
 
 namespace OHOS {
 namespace AppExecFwk {
@@ -63,13 +64,15 @@ void IAbilityDelegator::Prepare() {}
 
 void IAbilityDelegator::OnRun() {}
 
-uint32_t IAbilityDelegator::GetApiTargetVersion()
+int32_t IAbilityDelegator::GetApiTargetVersion()
 {
+    TAG_LOGI(AAFwkTag::DELEGATOR, "Entry");
     return apiTargetVersion_;
 }
 
-void IAbilityDelegator::SetApiTargetVersion(uint32_t apiTargetVersion)
+void IAbilityDelegator::SetApiTargetVersion(int32_t apiTargetVersion)
 {
+    TAG_LOGI(AAFwkTag::DELEGATOR, "Entry");
     apiTargetVersion_ = apiTargetVersion;
 }
 

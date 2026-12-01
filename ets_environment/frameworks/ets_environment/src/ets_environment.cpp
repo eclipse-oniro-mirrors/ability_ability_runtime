@@ -33,7 +33,7 @@
 #include "ets/runtime/ets_namespace_manager.h"
 #include "ark_vm_api.h"
 #include "ets_ani_expo.h"
-#include "tooling/inspector/debugger_arkapi.h"
+#include "static_core/runtime/tooling/inspector/debugger_arkapi.h"
 #ifdef LIKELY
 #undef LIKELY
 #endif
@@ -75,7 +75,7 @@ using DebuggerPostTask = std::function<void(std::function<void()> &&)>;
 const char ETS_SDK_NSNAME[] = "ets_sdk";
 const char ETS_SYS_NSNAME[] = "ets_system";
 
-constexpr const char* CLASSNAME_LINKER = "std.core.AbcRuntimeLinker";
+constexpr const char *CLASSNAME_LINKER = "std.core.AbcRuntimeLinker";
 constexpr const int32_t ARG_ZERO = 0;
 constexpr const int32_t ARG_ONE = 1;
 } // namespace
@@ -278,9 +278,9 @@ bool ETSEnvironment::Initialize(const std::shared_ptr<AppExecFwk::EventRunner> e
     std::string processPackageNameOption = "";
     options.push_back(ani_option { bootString.data(), nullptr });
     options.push_back(ani_option { "--ext:--compiler-enable-jit=false", nullptr });
-    options.push_back(ani_option { "--ext:--verification-mode=ahead-of-time", nullptr });
     options.push_back(ani_option { "--ext:--log-level=info", nullptr });
     options.push_back(ani_option { "--ext:taskpool-support-interop=true", nullptr });
+    options.push_back(ani_option { "--ext:--verification-mode=disabled", nullptr });
     if (!bundleName.empty()) {
         processPackageNameOption = "--ext:--process-package-name=" + bundleName;
         options.push_back(ani_option { processPackageNameOption.data(), nullptr });
@@ -680,6 +680,7 @@ bool ETSEnvironment::PostFork(void *napiEnv, const std::string &aotPath,
     if (!bundleName.empty()) {
         processPackageNameOption = "--ext:--process-package-name=" + bundleName;
         options.push_back(ani_option { processPackageNameOption.data(), nullptr });
+        TAG_LOGD(AAFwkTag::ETSRUNTIME, "processName: %{public}s", processPackageNameOption.c_str());
     }
 
     options.push_back(ani_option { "--ext:interop", napiEnv });
@@ -864,14 +865,6 @@ ETSEnvFuncs *ETSEnvironment::RegisterFuncs()
         .PreloadModule = [](const std::string &modulePath) {
             return ETSEnvironment::GetInstance()->PreloadModule(modulePath);
         },
-        .LoadModule = [](const std::string &modulePath, const std::string &srcEntrance, void *&cls,
-             void *&obj,  void *&ref) {
-            return ETSEnvironment::GetInstance()->LoadModule(modulePath, srcEntrance, cls, obj, ref);
-        },
-        .SetAppLibPath = [](const std::map<std::string, std::string> &abcPathsToBundleModuleNameMap,
-            std::function<bool(const std::string &bundleModuleName, std::string &namespaceName)> &cb) {
-            ark::ets::EtsNamespaceManager::SetAppLibPaths(abcPathsToBundleModuleNameMap, cb);
-        },
         .FinishPreload = [](napi_env jsEnv) {
             ETSEnvironment::GetInstance()->FinishPreload(jsEnv);
         },
@@ -887,9 +880,13 @@ ETSEnvFuncs *ETSEnvironment::RegisterFuncs()
         .PreloadSystemClass = [](const char *className) {
             ETSEnvironment::GetInstance()->PreloadSystemClass(className);
         },
-        .SetExtensionApiCheckCallback = [](
-            std::function<bool(const std::string &className, const std::string &fileName)> &cb) {
-            ark::ets::EtsNamespaceManager::SetExtensionApiCheckCallback(cb);
+        .LoadModule = [](const std::string &modulePath, const std::string &srcEntrance, void *&cls,
+             void *&obj,  void *&ref) {
+            return ETSEnvironment::GetInstance()->LoadModule(modulePath, srcEntrance, cls, obj, ref);
+        },
+        .SetAppLibPath = [](const std::map<std::string, std::string> &abcPathsToBundleModuleNameMap,
+            std::function<bool(const std::string &bundleModuleName, std::string &namespaceName)> &cb) {
+            ark::ets::EtsNamespaceManager::SetAppLibPaths(abcPathsToBundleModuleNameMap, cb);
         },
         .RemoveInstance = [](uint32_t instanceId) {
             return ETSEnvironment::GetInstance()->RemoveInstance(instanceId);
@@ -905,6 +902,10 @@ ETSEnvFuncs *ETSEnvironment::RegisterFuncs()
         },
         .BroadcastAndConnect = [](const std::string& bundleName, int socketFd) {
             return ETSEnvironment::GetInstance()->BroadcastAndConnect(bundleName, socketFd);
+        },
+        .SetExtensionApiCheckCallback = [](
+            std::function<bool(const std::string &className, const std::string &fileName)> &cb) {
+            ark::ets::EtsNamespaceManager::SetExtensionApiCheckCallback(cb);
         },
         .StartProfiler = [](int tid, int32_t instanceId, bool debugApp, void *jsVm,
             EtsProfilerType profiler, uint32_t interval) {

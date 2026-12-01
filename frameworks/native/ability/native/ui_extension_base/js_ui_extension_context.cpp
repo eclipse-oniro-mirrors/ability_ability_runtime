@@ -288,8 +288,9 @@ napi_value JsUIExtensionContext::OnStartAbility(napi_env env, NapiCallbackInfo& 
         return CreateJsUndefined(env);
     }
     if ((want.GetFlags() & Want::FLAG_INSTALL_ON_DEMAND) == Want::FLAG_INSTALL_ON_DEMAND) {
-        std::string startTime = std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::system_clock::now().time_since_epoch()).count());
+        std::string startTime = std::to_string(
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+                .count());
         want.SetParam(Want::PARAM_RESV_START_TIME, startTime);
     }
 #ifdef SUPPORT_SCREEN
@@ -542,8 +543,9 @@ napi_value JsUIExtensionContext::OnStartAbilityForResult(napi_env env, NapiCallb
         return CreateJsUndefined(env);
     }
     if ((want.GetFlags() & Want::FLAG_INSTALL_ON_DEMAND) == Want::FLAG_INSTALL_ON_DEMAND) {
-        std::string startTime = std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::system_clock::now().time_since_epoch()).count());
+        std::string startTime = std::to_string(
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+                .count());
         want.SetParam(Want::PARAM_RESV_START_TIME, startTime);
     }
 #ifdef SUPPORT_SCREEN
@@ -739,8 +741,9 @@ napi_value JsUIExtensionContext::OnStartAbilityForResultAsCaller(napi_env env, N
         return CreateJsUndefined(env);
     }
     if ((want.GetFlags() & Want::FLAG_INSTALL_ON_DEMAND) == Want::FLAG_INSTALL_ON_DEMAND) {
-        std::string startTime = std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::system_clock::now().time_since_epoch()).count());
+        std::string startTime = std::to_string(
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+                .count());
         want.SetParam(Want::PARAM_RESV_START_TIME, startTime);
     }
 #ifdef SUPPORT_SCREEN
@@ -2131,11 +2134,11 @@ std::pair<OnAtomicRequestSuccess, OnAtomicRequestFailure> JsUIExtensionContext::
         napi_value onRequestSuccFunc = onRequestSuccRef->GetNapiValue();
         napi_valuetype type = napi_undefined;
         if (napi_typeof(env, onRequestSuccFunc, &type) != napi_ok || type != napi_function) {
-            TAG_LOGE(AAFwkTag::UI_EXT, "onRequestSuccFunc is not function");
+            TAG_LOGE(AAFwkTag::CONTEXT, "onRequestSuccFunc is not function");
             return;
         }
         if (napi_typeof(env, completionHandlerForAtomicService, &type) != napi_ok || type != napi_object) {
-            TAG_LOGE(AAFwkTag::UI_EXT, "completionHandlerForAtomicService is not napi_object");
+            TAG_LOGE(AAFwkTag::CONTEXT, "completionHandlerForAtomicService is not napi_object");
             return;
         }
         napi_status status = napi_call_function(
@@ -2152,11 +2155,11 @@ std::pair<OnAtomicRequestSuccess, OnAtomicRequestFailure> JsUIExtensionContext::
         napi_value onRequestFailFunc = onRequestFailRef->GetNapiValue();
         napi_valuetype type = napi_undefined;
         if (napi_typeof(env, onRequestFailFunc, &type) != napi_ok || type != napi_function) {
-            TAG_LOGE(AAFwkTag::UI_EXT, "onRequestFailFunc is not function");
+            TAG_LOGE(AAFwkTag::CONTEXT, "onRequestFailFunc is not function");
             return;
         }
         if (napi_typeof(env, completionHandlerForAtomicService, &type) != napi_ok || type != napi_object) {
-            TAG_LOGE(AAFwkTag::UI_EXT, "completionHandlerForAtomicService is not napi_object");
+            TAG_LOGE(AAFwkTag::CONTEXT, "completionHandlerForAtomicService is not napi_object");
             return;
         }
         napi_status status = napi_call_function(
@@ -2174,7 +2177,7 @@ void JsUIExtensionContext::UnWrapCompletionHandlerForAtomicService(
     std::shared_ptr<NativeReference> atomicServiceRef = AppExecFwk::CreateNativeRef(env, param,
         "completionHandlerForAtomicService", napi_object);
     if (atomicServiceRef == nullptr) {
-        TAG_LOGE(AAFwkTag::UI_EXT, "create reference failed");
+        TAG_LOGE(AAFwkTag::CONTEXT, "create reference failed");
         return;
     }
     TAG_LOGI(AAFwkTag::UI_EXT, "completionHandlerForAtomicService exists");
@@ -2183,7 +2186,7 @@ void JsUIExtensionContext::UnWrapCompletionHandlerForAtomicService(
     std::shared_ptr<NativeReference> onRequestFailRef = AppExecFwk::CreateNativeRef(
         env, atomicServiceRef->GetNapiValue(), "onAtomicServiceRequestFailure", napi_function);
     if (onRequestSuccRef == nullptr || onRequestFailRef == nullptr) {
-        TAG_LOGE(AAFwkTag::UI_EXT, "create onRequestSuccRef or onRequestFailRef failed");
+        TAG_LOGE(AAFwkTag::CONTEXT, "create onRequestSuccRef or onRequestFailRef failed");
         return;
     }
     auto atomicRequestCallback = CreateAtomicServiceCallBack(

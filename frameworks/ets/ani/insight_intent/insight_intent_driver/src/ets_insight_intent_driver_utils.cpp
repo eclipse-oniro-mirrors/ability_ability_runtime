@@ -480,7 +480,7 @@ ani_object CreateInsightIntentInfoWithJson(ani_env *env, const nlohmann::json &j
 {
     ani_object recordObject = nullptr;
     if (!AppExecFwk::CreateAniRecordFromJson(env, jsonObject, recordObject)) {
-        TAG_LOGE(AAFwkTag::INTENT, "failed to create InsightIntent record object from JSON");
+        TAG_LOGE(AAFwkTag::INTENT, "failed to create record object from json");
         return nullptr;
     }
     return recordObject;
