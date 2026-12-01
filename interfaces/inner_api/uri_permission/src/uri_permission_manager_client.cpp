@@ -463,7 +463,8 @@ bool UriPermissionManagerClient::LoadUriPermService()
             TAG_LOGW(AAFwkTag::URIPERMMGR, "check uriperm status %{public}d times", i);
         }
         auto currentTime = std::chrono::steady_clock::now();
-        auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(currentTime - startTime).count();
+        uint32_t elapsed = static_cast<uint32_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(currentTime - startTime).count());
         uint32_t sleepTime = BASE_SLEEP_TIME * (1 << (i / LOG_CHECK_INTERVAL));
         if (elapsed + sleepTime >= TOTAL_TIMEOUT_MS) {
             remoteObject = systemAbilityMgr->CheckSystemAbility(URI_PERMISSION_MGR_SERVICE_ID, exist);

@@ -37,15 +37,13 @@ EtsQueryERMSObserver::~EtsQueryERMSObserver()
         TAG_LOGE(AAFwkTag::QUERY_ERMS, "null env");
         return;
     }
-    std::vector<ani_object> callbacks;
+    std::vector<EtsQueryERMSObserverObject> objects;
     {
         std::unique_lock<std::mutex> lock(etsObserverObjectListLock_);
-        for (auto &item : etsObserverObjectList_) {
-            callbacks.emplace_back(item.callback);
-        }
+        objects = std::move(etsObserverObjectList_);
     }
-    for (const auto &callback : callbacks) {
-        env->GlobalReference_Delete(callback);
+    for (const auto &item : objects) {
+        env->GlobalReference_Delete(item.callback);
     }
     AppExecFwk::DetachAniEnv(etsVm_, isAttachThread);
 }
