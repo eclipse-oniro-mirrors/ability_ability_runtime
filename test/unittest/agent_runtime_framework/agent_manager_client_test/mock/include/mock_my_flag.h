@@ -47,9 +47,12 @@ public:
     static int retVerifyAgentDisconnectRequests;
     static int retConnectAgentExtensionAbilityForCli;
     static int retDisconnectAgentExtensionAbilityForCli;
+    static int retAttributeTaskForA2AReusedConnectionRecord;
     static AAFwk::Want lastForCliConnectWant;
     static sptr<AAFwk::IAbilityConnection> lastForCliConnection;
     static std::string lastForCliCallerIdentity;
+    static AAFwk::Want lastAttributeTaskWant;
+    static sptr<AAFwk::IAbilityConnection> lastAttributeTaskConnection;
     static std::vector<AgentCard> convertedCards;
     static AgentCard lastRegisterCard;
     static AgentCard lastUpdateCard;

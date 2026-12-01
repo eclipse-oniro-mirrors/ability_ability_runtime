@@ -22,6 +22,7 @@
 #include "mock_ability_token.h"
 #include "runtime.h"
 #include "service_extension.h"
+#include "service_extension_context.h"
 
 #include "iremote_object.h"
 
@@ -48,6 +49,148 @@ void AbilityServiceExtensionTest::SetUp()
 
 void AbilityServiceExtensionTest::TearDown()
 {}
+
+/*
+ * Minimal Runtime implementation: ServiceExtension::Create only reaches the creator/language switch
+ * with a non-null runtime, so SetCreator tests need an instantiable Runtime.
+ */
+class MockRuntime : public Runtime {
+public:
+    MockRuntime() = default;
+    ~MockRuntime() override = default;
+
+    Language GetLanguage() const override
+    {
+        return Language::UNKNOWN;
+    }
+
+    void StartDebugMode(const DebugOption debugOption) override {}
+    void DumpHeapSnapshot(bool isPrivate) override {}
+    void DumpCpuProfile() override {}
+    void DestroyHeapProfiler() override {}
+    void ForceFullGC() override {}
+    void ForceFullGC(uint32_t tid) override {}
+    void DumpHeapSnapshot(uint32_t tid, bool isFullGC, bool isBinary = false) override {}
+    void AllowCrossThreadExecution() override {}
+    void GetHeapPrepare() override {}
+    void NotifyApplicationState(bool isBackground) override {}
+    bool SuspendVM(uint32_t tid) override
+    {
+        return false;
+    }
+    void ResumeVM(uint32_t tid) override {}
+    void PreloadSystemModule(const std::string& moduleName) override {}
+    void PreloadMainAbility(const std::string& moduleName, const std::string& srcPath,
+        const std::string& hapPath, bool isEsMode, const std::string& srcEntrance) override {}
+    void PreloadModule(const std::string& moduleName, const std::string& srcPath,
+        const std::string& hapPath, bool isEsMode, bool useCommonTrunk) override {}
+    void FinishPreload() override {}
+    bool LoadRepairPatch(const std::string& patchFile, const std::string& baseFile) override
+    {
+        return false;
+    }
+    bool NotifyHotReloadPage() override
+    {
+        return false;
+    }
+    bool UnLoadRepairPatch(const std::string& patchFile) override
+    {
+        return false;
+    }
+    void RegisterQuickFixQueryFunc(const std::map<std::string, std::string>& moduleAndPath) override {}
+    void StartProfiler(const DebugOption debugOption) override {}
+    void SetDeviceDisconnectCallback(const std::function<bool()> &cb) override {}
+};
+
+/*
+ * creator_ is a static member of ServiceExtension: restore it no matter how a test exits so the
+ * default Create path of the other cases in this binary stays intact.
+ */
+struct CreatorResetGuard {
+    ~CreatorResetGuard()
+    {
+        ServiceExtension::SetCreator(nullptr);
+    }
+};
+
+/*
+ * Feature: ServiceExtension
+ * Function: SetCreator
+ * SubFunction: NA
+ * FunctionPoints: SetCreator
+ * EnvConditions: NA
+ * CaseDescription: Test that Create uses the creator registered by SetCreator when runtime is valid.
+ */
+HWTEST_F(AbilityServiceExtensionTest, SetCreator_0100, TestSize.Level1)
+{
+    CreatorResetGuard guard;
+    bool creatorInvoked = false;
+    ServiceExtension* creatorResult = new ServiceExtension();
+    ServiceExtension::SetCreator(
+        [&creatorInvoked, creatorResult](const std::unique_ptr<Runtime>& runtime) {
+            creatorInvoked = (runtime != nullptr);
+            return creatorResult;
+        });
+
+    std::unique_ptr<Runtime> runtime = std::unique_ptr<Runtime>(new MockRuntime());
+    ServiceExtension* serviceExtension = ServiceExtension::Create(runtime);
+    EXPECT_EQ(serviceExtension, creatorResult);
+    EXPECT_TRUE(creatorInvoked);
+
+    delete serviceExtension;
+}
+
+/*
+ * Feature: ServiceExtension
+ * Function: SetCreator
+ * SubFunction: NA
+ * FunctionPoints: SetCreator
+ * EnvConditions: NA
+ * CaseDescription: Test that Create falls back to the default branch after SetCreator(nullptr).
+ */
+HWTEST_F(AbilityServiceExtensionTest, SetCreator_0200, TestSize.Level1)
+{
+    CreatorResetGuard guard;
+    ServiceExtension::SetCreator(nullptr);
+
+    std::unique_ptr<Runtime> runtime = std::unique_ptr<Runtime>(new MockRuntime());
+    ServiceExtension* serviceExtension = ServiceExtension::Create(runtime);
+    EXPECT_NE(serviceExtension, nullptr);
+
+    delete serviceExtension;
+}
+
+/*
+ * Feature: ServiceExtension
+ * Function: SetCreator
+ * SubFunction: NA
+ * FunctionPoints: SetCreator
+ * EnvConditions: NA
+ * CaseDescription: Test that SetCreator(nullptr) takes effect after a creator was registered.
+ */
+HWTEST_F(AbilityServiceExtensionTest, SetCreator_0300, TestSize.Level1)
+{
+    CreatorResetGuard guard;
+    bool creatorInvoked = false;
+    ServiceExtension::SetCreator(
+        [&creatorInvoked](const std::unique_ptr<Runtime>& runtime) {
+            creatorInvoked = true;
+            return new ServiceExtension();
+        });
+
+    std::unique_ptr<Runtime> runtime = std::unique_ptr<Runtime>(new MockRuntime());
+    ServiceExtension* first = ServiceExtension::Create(runtime);
+    EXPECT_NE(first, nullptr);
+    EXPECT_TRUE(creatorInvoked);
+    delete first;
+
+    ServiceExtension::SetCreator(nullptr);
+    creatorInvoked = false;
+    ServiceExtension* second = ServiceExtension::Create(runtime);
+    EXPECT_NE(second, nullptr);
+    EXPECT_FALSE(creatorInvoked);
+    delete second;
+}
 
 /*
  * Feature: ServiceExtension

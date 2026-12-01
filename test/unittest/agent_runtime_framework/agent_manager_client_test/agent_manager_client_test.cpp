@@ -80,6 +80,7 @@ void AgentManagerClientTest::SetUp(void)
     MyFlag::retVerifyAgentDisconnectRequests = ERR_OK;
     MyFlag::retConnectAgentExtensionAbilityForCli = ERR_OK;
     MyFlag::retDisconnectAgentExtensionAbilityForCli = ERR_OK;
+    MyFlag::retAttributeTaskForA2AReusedConnectionRecord = ERR_OK;
     MyFlag::nullSystemAbility = false;
     MyFlag::retRegisterAgentCard = ERR_OK;
     MyFlag::retUpdateAgentCard = ERR_OK;
@@ -95,6 +96,8 @@ void AgentManagerClientTest::SetUp(void)
     MyFlag::lastForCliConnectWant = AAFwk::Want();
     MyFlag::lastForCliConnection = nullptr;
     MyFlag::lastForCliCallerIdentity.clear();
+    MyFlag::lastAttributeTaskWant = AAFwk::Want();
+    MyFlag::lastAttributeTaskConnection = nullptr;
     MyFlag::resolvedAgentCardType = static_cast<int32_t>(AgentCardType::APP);
     MyFlag::resolvedPreflightNonce = 1000000001L;
 }
@@ -1563,6 +1566,66 @@ HWTEST_F(AgentManagerClientTest, DisconnectAgentExtensionAbilityForCli_003, Test
     MyFlag::retDisconnectAgentExtensionAbilityForCli = 201;
     auto result = client.DisconnectAgentExtensionAbilityForCli(nullptr, "callerA");
     EXPECT_EQ(result, 201);
+}
+
+/**
+* @tc.name  : AttributeTaskForA2AReusedConnectionRecord_ShouldReturnError_WhenProxyIsNull
+* @tc.number: AttributeTaskForA2AReusedConnectionRecord_001
+* @tc.desc  : AttributeTaskForA2AReusedConnectionRecord returns ERR_NULL_AGENT_MGR_PROXY when the
+*             agent manager proxy is null.
+*/
+HWTEST_F(AgentManagerClientTest, AttributeTaskForA2AReusedConnectionRecord_001, TestSize.Level1)
+{
+    AgentManagerClient client;
+    MyFlag::nullSystemAbility = true;
+
+    AAFwk::Want want;
+    sptr<MockAbilityConnection> connection = new MockAbilityConnection();
+    int32_t result = client.AttributeTaskForA2AReusedConnectionRecord(want, connection);
+    EXPECT_EQ(result, ERR_NULL_AGENT_MGR_PROXY);
+}
+
+/**
+* @tc.name  : AttributeTaskForA2AReusedConnectionRecord_ShouldReturnServiceError_OnDelegateFailure
+* @tc.number: AttributeTaskForA2AReusedConnectionRecord_002
+* @tc.desc  : AttributeTaskForA2AReusedConnectionRecord returns the service error code (pass-through)
+*             when the oneway send fails.
+*/
+HWTEST_F(AgentManagerClientTest, AttributeTaskForA2AReusedConnectionRecord_002, TestSize.Level1)
+{
+    AgentManagerClient client;
+    MyFlag::nullSystemAbility = false;
+    auto mockAgentMgr = sptr<MockAgentManagerService>::MakeSptr();
+    client.agentMgr_ = mockAgentMgr;
+    MyFlag::retAttributeTaskForA2AReusedConnectionRecord = ERR_INVALID_VALUE;
+
+    AAFwk::Want want;
+    sptr<MockAbilityConnection> connection = new MockAbilityConnection();
+    int32_t result = client.AttributeTaskForA2AReusedConnectionRecord(want, connection);
+    EXPECT_EQ(result, ERR_INVALID_VALUE);
+}
+
+/**
+* @tc.name  : AttributeTaskForA2AReusedConnectionRecord_ShouldReturnOk_AndForwardArgs_WhenProxyValid
+* @tc.number: AttributeTaskForA2AReusedConnectionRecord_003
+* @tc.desc  : AttributeTaskForA2AReusedConnectionRecord returns ERR_OK and forwards the want and
+*             connection to the service proxy.
+*/
+HWTEST_F(AgentManagerClientTest, AttributeTaskForA2AReusedConnectionRecord_003, TestSize.Level1)
+{
+    AgentManagerClient client;
+    MyFlag::nullSystemAbility = false;
+    auto mockAgentMgr = sptr<MockAgentManagerService>::MakeSptr();
+    client.agentMgr_ = mockAgentMgr;
+    MyFlag::retAttributeTaskForA2AReusedConnectionRecord = ERR_OK;
+
+    AAFwk::Want want;
+    want.SetParam("attribute.task.key", std::string("taskId-100"));
+    sptr<MockAbilityConnection> connection = new MockAbilityConnection();
+    int32_t result = client.AttributeTaskForA2AReusedConnectionRecord(want, connection);
+    EXPECT_EQ(result, ERR_OK);
+    EXPECT_EQ(MyFlag::lastAttributeTaskWant.GetStringParam("attribute.task.key"), "taskId-100");
+    EXPECT_EQ(MyFlag::lastAttributeTaskConnection.GetRefPtr(), connection.GetRefPtr());
 }
 } // namespace AgentRuntime
 } // namespace OHOS
