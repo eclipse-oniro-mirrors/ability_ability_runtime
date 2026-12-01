@@ -11979,6 +11979,7 @@ int AbilityManagerService::GetExtensionRunningInfos(int upperLimit, std::vector<
         auto ret = GetServiceMapByUserId(serviceMap, *iter);
         if (ret != ERR_OK) {
             TAG_LOGW(AAFwkTag::ABILITYMGR, "GetServiceMapByUserId failed, ret:%{public}d", ret);
+            iter++;
             continue;
         }
         AbilityConnectManager::GetExtensionRunningInfos(serviceMap, upperLimit, info, *iter, isPerm);
@@ -15571,7 +15572,6 @@ int32_t AbilityManagerService::QueryAllAutoStartupApplications(std::vector<AutoS
         int32_t result = abilityAutoStartupService_->QueryAllAutoStartupApplications(infoList, *iter);
         if (result != ERR_OK) {
             TAG_LOGW(AAFwkTag::ABILITYMGR, "QueryAllAutoStartupApplications failed, ret:%{public}d", result);
-            continue;
         }
         iter++;
     }
