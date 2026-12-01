@@ -30,6 +30,24 @@ namespace ApplicationContextCJ {
 using namespace OHOS::FFI;
 using namespace OHOS::AbilityRuntime;
 
+namespace {
+template<typename Method, typename... Args>
+void DispatchSnapshot(const std::vector<std::shared_ptr<CjAbilityLifecycleCallback>> &callbacks,
+    std::recursive_mutex &callbackLock, Method method, Args&&... args)
+{
+    std::vector<std::shared_ptr<CjAbilityLifecycleCallback>> snapshot;
+    {
+        std::lock_guard<std::recursive_mutex> lock(callbackLock);
+        snapshot = callbacks;
+    }
+    for (const auto &callback : snapshot) {
+        if (callback != nullptr) {
+            (callback.get()->*method)(args...);
+        }
+    }
+}
+} // namespace
+
 std::vector<std::shared_ptr<CjAbilityLifecycleCallback>> CJApplicationContext::callbacks_;
 CJApplicationContext* CJApplicationContext::cjApplicationContext_ = nullptr;
 std::mutex CJApplicationContext::contexMutex_;
@@ -42,11 +60,9 @@ CJApplicationContext* CJApplicationContext::GetInstance()
 CJApplicationContext* CJApplicationContext::GetCJApplicationContext(
     std::weak_ptr<AbilityRuntime::ApplicationContext> &&applicationContext)
 {
+    std::lock_guard<std::mutex> lock(contexMutex_);
     if (cjApplicationContext_ == nullptr) {
-        std::lock_guard<std::mutex> lock(contexMutex_);
-        if (cjApplicationContext_ == nullptr) {
-            cjApplicationContext_ = FFIData::Create<CJApplicationContext>(applicationContext);
-        }
+        cjApplicationContext_ = FFIData::Create<CJApplicationContext>(applicationContext);
     }
     return cjApplicationContext_;
 }
@@ -106,12 +122,7 @@ void CJApplicationContext::DispatchOnAbilityCreate(const int64_t &ability)
         TAG_LOGE(AAFwkTag::CONTEXT, "ability is null");
         return;
     }
-    std::lock_guard<std::recursive_mutex> lock(callbackLock_);
-    for (auto callback : callbacks_) {
-        if (callback != nullptr) {
-            callback->OnAbilityCreate(ability);
-        }
-    }
+    DispatchSnapshot(callbacks_, callbackLock_, &CjAbilityLifecycleCallback::OnAbilityCreate, ability);
 }
 
 void CJApplicationContext::DispatchOnWindowStageCreate(const int64_t &ability, WindowStagePtr windowStage)
@@ -121,12 +132,7 @@ void CJApplicationContext::DispatchOnWindowStageCreate(const int64_t &ability, W
         TAG_LOGE(AAFwkTag::CONTEXT, "ability or windowStage is nullptr");
         return;
     }
-    std::lock_guard<std::recursive_mutex> lock(callbackLock_);
-    for (auto callback : callbacks_) {
-        if (callback != nullptr) {
-            callback->OnWindowStageCreate(ability, windowStage);
-        }
-    }
+    DispatchSnapshot(callbacks_, callbackLock_, &CjAbilityLifecycleCallback::OnWindowStageCreate, ability, windowStage);
 }
 
 void CJApplicationContext::DispatchWindowStageFocus(const int64_t &ability, WindowStagePtr windowStage)
@@ -136,12 +142,7 @@ void CJApplicationContext::DispatchWindowStageFocus(const int64_t &ability, Wind
         TAG_LOGE(AAFwkTag::APPKIT, "ability or windowStage is null");
         return;
     }
-    std::lock_guard<std::recursive_mutex> lock(callbackLock_);
-    for (auto callback : callbacks_) {
-        if (callback != nullptr) {
-            callback->OnWindowStageActive(ability, windowStage);
-        }
-    }
+    DispatchSnapshot(callbacks_, callbackLock_, &CjAbilityLifecycleCallback::OnWindowStageActive, ability, windowStage);
 }
 
 void CJApplicationContext::DispatchWindowStageUnfocus(const int64_t &ability, WindowStagePtr windowStage)
@@ -151,12 +152,8 @@ void CJApplicationContext::DispatchWindowStageUnfocus(const int64_t &ability, Wi
         TAG_LOGE(AAFwkTag::APPKIT, "ability or windowStage is nullptr");
         return;
     }
-    std::lock_guard<std::recursive_mutex> lock(callbackLock_);
-    for (auto callback : callbacks_) {
-        if (callback != nullptr) {
-            callback->OnWindowStageInactive(ability, windowStage);
-        }
-    }
+    DispatchSnapshot(callbacks_, callbackLock_, &CjAbilityLifecycleCallback::OnWindowStageInactive, ability,
+        windowStage);
 }
 
 void CJApplicationContext::DispatchOnWindowStageDestroy(const int64_t &ability, WindowStagePtr windowStage)
@@ -166,12 +163,8 @@ void CJApplicationContext::DispatchOnWindowStageDestroy(const int64_t &ability, 
         TAG_LOGE(AAFwkTag::CONTEXT, "ability or windowStage is nullptr");
         return;
     }
-    std::lock_guard<std::recursive_mutex> lock(callbackLock_);
-    for (auto callback : callbacks_) {
-        if (callback != nullptr) {
-            callback->OnWindowStageDestroy(ability, windowStage);
-        }
-    }
+    DispatchSnapshot(callbacks_, callbackLock_, &CjAbilityLifecycleCallback::OnWindowStageDestroy, ability,
+        windowStage);
 }
 
 void CJApplicationContext::DispatchOnAbilityDestroy(const int64_t &ability)
@@ -181,12 +174,7 @@ void CJApplicationContext::DispatchOnAbilityDestroy(const int64_t &ability)
         TAG_LOGE(AAFwkTag::APPKIT, "ability is null");
         return;
     }
-    std::lock_guard<std::recursive_mutex> lock(callbackLock_);
-    for (auto callback : callbacks_) {
-        if (callback != nullptr) {
-            callback->OnAbilityDestroy(ability);
-        }
-    }
+    DispatchSnapshot(callbacks_, callbackLock_, &CjAbilityLifecycleCallback::OnAbilityDestroy, ability);
 }
 
 void CJApplicationContext::DispatchOnAbilityForeground(const int64_t &ability)
@@ -196,12 +184,7 @@ void CJApplicationContext::DispatchOnAbilityForeground(const int64_t &ability)
         TAG_LOGE(AAFwkTag::CONTEXT, "ability is null");
         return;
     }
-    std::lock_guard<std::recursive_mutex> lock(callbackLock_);
-    for (auto callback : callbacks_) {
-        if (callback != nullptr) {
-            callback->OnAbilityForeground(ability);
-        }
-    }
+    DispatchSnapshot(callbacks_, callbackLock_, &CjAbilityLifecycleCallback::OnAbilityForeground, ability);
 }
 
 void CJApplicationContext::DispatchOnAbilityBackground(const int64_t &ability)
@@ -211,12 +194,7 @@ void CJApplicationContext::DispatchOnAbilityBackground(const int64_t &ability)
         TAG_LOGE(AAFwkTag::CONTEXT, "ability is null");
         return;
     }
-    std::lock_guard<std::recursive_mutex> lock(callbackLock_);
-    for (auto callback : callbacks_) {
-        if (callback != nullptr) {
-            callback->OnAbilityBackground(ability);
-        }
-    }
+    DispatchSnapshot(callbacks_, callbackLock_, &CjAbilityLifecycleCallback::OnAbilityBackground, ability);
 }
 
 void CJApplicationContext::DispatchOnAbilityContinue(const int64_t &ability)
@@ -226,12 +204,7 @@ void CJApplicationContext::DispatchOnAbilityContinue(const int64_t &ability)
         TAG_LOGE(AAFwkTag::APPKIT, "ability is null");
         return;
     }
-    std::lock_guard<std::recursive_mutex> lock(callbackLock_);
-    for (auto callback : callbacks_) {
-        if (callback != nullptr) {
-            callback->OnAbilityContinue(ability);
-        }
-    }
+    DispatchSnapshot(callbacks_, callbackLock_, &CjAbilityLifecycleCallback::OnAbilityContinue, ability);
 }
 
 void CJApplicationContext::DispatchOnAbilityWillCreate(const int64_t &ability)
@@ -241,12 +214,7 @@ void CJApplicationContext::DispatchOnAbilityWillCreate(const int64_t &ability)
         TAG_LOGE(AAFwkTag::APPKIT, "ability is null");
         return;
     }
-    std::lock_guard<std::recursive_mutex> lock(callbackLock_);
-    for (auto callback : callbacks_) {
-        if (callback != nullptr) {
-            callback->OnAbilityWillCreate(ability);
-        }
-    }
+    DispatchSnapshot(callbacks_, callbackLock_, &CjAbilityLifecycleCallback::OnAbilityWillCreate, ability);
 }
 
 void CJApplicationContext::DispatchOnWindowStageWillCreate(const int64_t &ability, WindowStagePtr windowStage)
@@ -256,12 +224,8 @@ void CJApplicationContext::DispatchOnWindowStageWillCreate(const int64_t &abilit
         TAG_LOGE(AAFwkTag::APPKIT, "ability or windowStage is null");
         return;
     }
-    std::lock_guard<std::recursive_mutex> lock(callbackLock_);
-    for (auto callback : callbacks_) {
-        if (callback != nullptr) {
-            callback->OnWindowStageWillCreate(ability, windowStage);
-        }
-    }
+    DispatchSnapshot(callbacks_, callbackLock_, &CjAbilityLifecycleCallback::OnWindowStageWillCreate, ability,
+        windowStage);
 }
 
 void CJApplicationContext::DispatchOnWindowStageWillDestroy(const int64_t &ability, WindowStagePtr windowStage)
@@ -271,12 +235,8 @@ void CJApplicationContext::DispatchOnWindowStageWillDestroy(const int64_t &abili
         TAG_LOGE(AAFwkTag::APPKIT, "ability or windowStage is null");
         return;
     }
-    std::lock_guard<std::recursive_mutex> lock(callbackLock_);
-    for (auto callback : callbacks_) {
-        if (callback != nullptr) {
-            callback->OnWindowStageWillDestroy(ability, windowStage);
-        }
-    }
+    DispatchSnapshot(callbacks_, callbackLock_, &CjAbilityLifecycleCallback::OnWindowStageWillDestroy, ability,
+        windowStage);
 }
 
 void CJApplicationContext::DispatchOnAbilityWillDestroy(const int64_t &ability)
@@ -286,12 +246,7 @@ void CJApplicationContext::DispatchOnAbilityWillDestroy(const int64_t &ability)
         TAG_LOGE(AAFwkTag::APPKIT, "ability is null");
         return;
     }
-    std::lock_guard<std::recursive_mutex> lock(callbackLock_);
-    for (auto callback : callbacks_) {
-        if (callback != nullptr) {
-            callback->OnAbilityWillDestroy(ability);
-        }
-    }
+    DispatchSnapshot(callbacks_, callbackLock_, &CjAbilityLifecycleCallback::OnAbilityWillDestroy, ability);
 }
 
 void CJApplicationContext::DispatchOnAbilityWillForeground(const int64_t &ability)
@@ -301,12 +256,7 @@ void CJApplicationContext::DispatchOnAbilityWillForeground(const int64_t &abilit
         TAG_LOGE(AAFwkTag::APPKIT, "ability is null");
         return;
     }
-    std::lock_guard<std::recursive_mutex> lock(callbackLock_);
-    for (auto callback : callbacks_) {
-        if (callback != nullptr) {
-            callback->OnAbilityWillForeground(ability);
-        }
-    }
+    DispatchSnapshot(callbacks_, callbackLock_, &CjAbilityLifecycleCallback::OnAbilityWillForeground, ability);
 }
 
 void CJApplicationContext::DispatchOnAbilityWillBackground(const int64_t &ability)
@@ -316,12 +266,7 @@ void CJApplicationContext::DispatchOnAbilityWillBackground(const int64_t &abilit
         TAG_LOGE(AAFwkTag::APPKIT, "ability is null");
         return;
     }
-    std::lock_guard<std::recursive_mutex> lock(callbackLock_);
-    for (auto callback : callbacks_) {
-        if (callback != nullptr) {
-            callback->OnAbilityWillBackground(ability);
-        }
-    }
+    DispatchSnapshot(callbacks_, callbackLock_, &CjAbilityLifecycleCallback::OnAbilityWillBackground, ability);
 }
 
 void CJApplicationContext::DispatchOnNewWant(const int64_t &ability)
@@ -331,12 +276,7 @@ void CJApplicationContext::DispatchOnNewWant(const int64_t &ability)
         TAG_LOGE(AAFwkTag::APPKIT, "ability is null");
         return;
     }
-    std::lock_guard<std::recursive_mutex> lock(callbackLock_);
-    for (auto callback : callbacks_) {
-        if (callback != nullptr) {
-            callback->OnNewWant(ability);
-        }
-    }
+    DispatchSnapshot(callbacks_, callbackLock_, &CjAbilityLifecycleCallback::OnNewWant, ability);
 }
 
 void CJApplicationContext::DispatchOnWillNewWant(const int64_t &ability)
@@ -346,12 +286,7 @@ void CJApplicationContext::DispatchOnWillNewWant(const int64_t &ability)
         TAG_LOGE(AAFwkTag::APPKIT, "ability is null");
         return;
     }
-    std::lock_guard<std::recursive_mutex> lock(callbackLock_);
-    for (auto callback : callbacks_) {
-        if (callback != nullptr) {
-            callback->OnWillNewWant(ability);
-        }
-    }
+    DispatchSnapshot(callbacks_, callbackLock_, &CjAbilityLifecycleCallback::OnWillNewWant, ability);
 }
 
 void CJApplicationContext::DispatchOnAbilityWillContinue(const int64_t &ability)
@@ -362,12 +297,7 @@ void CJApplicationContext::DispatchOnAbilityWillContinue(const int64_t &ability)
         return;
     }
 
-    std::lock_guard<std::recursive_mutex> lock(callbackLock_);
-    for (auto callback : callbacks_) {
-        if (callback != nullptr) {
-            callback->OnAbilityWillContinue(ability);
-        }
-    }
+    DispatchSnapshot(callbacks_, callbackLock_, &CjAbilityLifecycleCallback::OnAbilityWillContinue, ability);
 }
 
 void CJApplicationContext::DispatchOnWindowStageWillRestore(const int64_t &ability, WindowStagePtr windowStage)
@@ -378,12 +308,8 @@ void CJApplicationContext::DispatchOnWindowStageWillRestore(const int64_t &abili
         return;
     }
 
-    std::lock_guard<std::recursive_mutex> lock(callbackLock_);
-    for (auto callback : callbacks_) {
-        if (callback != nullptr) {
-            callback->OnWindowStageWillRestore(ability, windowStage);
-        }
-    }
+    DispatchSnapshot(callbacks_, callbackLock_, &CjAbilityLifecycleCallback::OnWindowStageWillRestore, ability,
+        windowStage);
 }
 
 void CJApplicationContext::DispatchOnWindowStageRestore(const int64_t &ability, WindowStagePtr windowStage)
@@ -394,12 +320,8 @@ void CJApplicationContext::DispatchOnWindowStageRestore(const int64_t &ability, 
         return;
     }
 
-    std::lock_guard<std::recursive_mutex> lock(callbackLock_);
-    for (auto callback : callbacks_) {
-        if (callback != nullptr) {
-            callback->OnWindowStageRestore(ability, windowStage);
-        }
-    }
+    DispatchSnapshot(callbacks_, callbackLock_, &CjAbilityLifecycleCallback::OnWindowStageRestore, ability,
+        windowStage);
 }
 
 void CJApplicationContext::DispatchOnAbilityWillSaveState(const int64_t &ability)
@@ -410,12 +332,7 @@ void CJApplicationContext::DispatchOnAbilityWillSaveState(const int64_t &ability
         return;
     }
 
-    std::lock_guard<std::recursive_mutex> lock(callbackLock_);
-    for (auto callback : callbacks_) {
-        if (callback != nullptr) {
-            callback->OnAbilityWillSaveState(ability);
-        }
-    }
+    DispatchSnapshot(callbacks_, callbackLock_, &CjAbilityLifecycleCallback::OnAbilityWillSaveState, ability);
 }
 
 void CJApplicationContext::DispatchOnAbilitySaveState(const int64_t &ability)
@@ -426,12 +343,7 @@ void CJApplicationContext::DispatchOnAbilitySaveState(const int64_t &ability)
         return;
     }
 
-    std::lock_guard<std::recursive_mutex> lock(callbackLock_);
-    for (auto callback : callbacks_) {
-        if (callback != nullptr) {
-            callback->OnAbilitySaveState(ability);
-        }
-    }
+    DispatchSnapshot(callbacks_, callbackLock_, &CjAbilityLifecycleCallback::OnAbilitySaveState, ability);
 }
 
 int32_t CJApplicationContext::OnOnEnvironment(void (*cfgCallback)(CConfiguration),
@@ -443,6 +355,7 @@ int32_t CJApplicationContext::OnOnEnvironment(void (*cfgCallback)(CConfiguration
         errCode = ERR_ABILITY_RUNTIME_EXTERNAL_INVALID_PARAMETER;
         return -1;
     }
+    std::lock_guard<std::mutex> lock(envCallbackLock_);
     if (envCallback_ != nullptr) {
         TAG_LOGD(AAFwkTag::CONTEXT, "envCallback_ is not nullptr.");
         return envCallback_->Register(CJLambda::Create(cfgCallback), CJLambda::Create(memCallback), isSync);
@@ -463,6 +376,7 @@ int32_t CJApplicationContext::OnOnEnvironmentV2(void (*cfgCallback)(CConfigurati
         errCode = ERR_ABILITY_RUNTIME_EXTERNAL_INVALID_PARAMETER;
         return -1;
     }
+    std::lock_guard<std::mutex> lock(envCallbackLock_);
     if (envCallback_ != nullptr) {
         TAG_LOGD(AAFwkTag::CONTEXT, "envCallback_ is not nullptr.");
         return envCallback_->RegisterV2(CJLambda::Create(cfgCallback), CJLambda::Create(memCallback), isSync);
@@ -484,6 +398,7 @@ int32_t CJApplicationContext::OnOnAbilityLifecycle(std::vector<int64_t> &cFuncId
         errCode = ERR_ABILITY_RUNTIME_EXTERNAL_INVALID_PARAMETER;
         return -1;
     }
+    std::lock_guard<std::recursive_mutex> lock(callbackLock_);
     if (callback_ != nullptr) {
         TAG_LOGD(AAFwkTag::CONTEXT, "callback_ is not nullptr.");
         return callback_->Register(cFuncIds, isSync);
@@ -523,15 +438,14 @@ void CJApplicationContext::OnOffEnvironment(int32_t callbackId, int32_t &errCode
         errCode = ERR_ABILITY_RUNTIME_EXTERNAL_INVALID_PARAMETER;
         return;
     }
-    std::weak_ptr<CjEnvironmentCallback> envCallbackWeak(envCallback_);
-    auto env_callback = envCallbackWeak.lock();
-    if (env_callback == nullptr) {
+    std::lock_guard<std::mutex> lock(envCallbackLock_);
+    if (envCallback_ == nullptr) {
         TAG_LOGD(AAFwkTag::CONTEXT, "env_callback is not nullptr.");
         errCode = ERR_ABILITY_RUNTIME_EXTERNAL_INVALID_PARAMETER;
         return;
     }
     TAG_LOGD(AAFwkTag::CONTEXT, "OnOffEnvironment begin");
-    if (!env_callback->UnRegister(callbackId, false)) {
+    if (!envCallback_->UnRegister(callbackId, false)) {
         TAG_LOGE(AAFwkTag::CONTEXT, "call UnRegister failed");
         errCode = ERR_ABILITY_RUNTIME_EXTERNAL_INVALID_PARAMETER;
         return;

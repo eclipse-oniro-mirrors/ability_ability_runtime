@@ -16,9 +16,12 @@
 #ifndef OHOS_ABILITY_RUNTIME_CJ_CONTEXT_ABILITY_LIFECYCLE_CALLBACK_IMPL_H
 #define OHOS_ABILITY_RUNTIME_CJ_CONTEXT_ABILITY_LIFECYCLE_CALLBACK_IMPL_H
 
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <vector>
 
 #include "ability_lifecycle_callback.h"
 #include "cj_ability_lifecycle_callback.h"
@@ -62,9 +65,10 @@ public:
     int32_t Register(std::vector<int64_t> &cFuncIds, bool isSync = false);
     bool UnRegister(int32_t callbackId, bool isSync = false);
     bool IsEmpty() const;
-    static int32_t serialNumber_;
+    std::atomic<uint32_t> serialNumber_ {0};
 
 private:
+    mutable std::mutex mapMutex_;
     std::map<int32_t, std::function<void(int64_t)>> onAbilityCreatecallbacks_;
     std::map<int32_t, std::function<void(int64_t, WindowStagePtr)>> onWindowStageCreatecallbacks_;
     std::map<int32_t, std::function<void(int64_t, WindowStagePtr)>> onWindowStageActivecallbacks_;

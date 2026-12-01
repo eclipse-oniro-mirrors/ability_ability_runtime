@@ -15,6 +15,8 @@
 
 #include "cj_environment_callback.h"
 
+#include <vector>
+
 #include "hilog_tag_wrapper.h"
 
 namespace OHOS {
@@ -23,105 +25,118 @@ CjEnvironmentCallback::CjEnvironmentCallback()
 {
 }
 
-int32_t CjEnvironmentCallback::serialNumber_ = 0;
+namespace {
+int32_t GenerateCallbackId(std::atomic<uint32_t> &serialNumber)
+{
+    return static_cast<int32_t>(serialNumber.fetch_add(1) & 0x7FFFFFFFu);
+}
+} // namespace
 
 void CjEnvironmentCallback::CallConfigurationUpdatedInner(const AppExecFwk::Configuration &config,
-    const std::map<int32_t, std::function<void(CConfiguration)>> &callbacks)
+    const std::vector<std::function<void(CConfiguration)>> &callbacks)
 {
     TAG_LOGD(AAFwkTag::APPKIT, "methodName = onConfiguration");
-    for (auto &callback : callbacks) {
-        if (!callback.second) {
+    for (const auto &callback : callbacks) {
+        if (!callback) {
             TAG_LOGE(AAFwkTag::APPKIT, " Invalid cjCallback");
             return;
         }
         auto cfg = CreateCConfiguration(config);
-        callback.second(cfg);
+        callback(cfg);
     }
 }
 
 void CjEnvironmentCallback::CallConfigurationUpdatedInnerV2(const AppExecFwk::Configuration &config,
-    const std::map<int32_t, std::function<void(CConfigurationV2)>> &callbacks)
+    const std::vector<std::function<void(CConfigurationV2)>> &callbacks)
 {
     TAG_LOGD(AAFwkTag::APPKIT, "methodName = onConfigurationV2");
     auto cfg = CreateCConfigurationV2(config);
-    for (auto &callback : callbacks) {
-        if (!callback.second) {
+    for (const auto &callback : callbacks) {
+        if (!callback) {
             TAG_LOGE(AAFwkTag::APPKIT, " Invalid cjCallback");
             break;
         }
-        callback.second(cfg);
+        callback(cfg);
     }
     FreeCConfigurationV2(&cfg);
 }
 
 void CjEnvironmentCallback::OnConfigurationUpdated(const AppExecFwk::Configuration &config)
 {
-    std::weak_ptr<CjEnvironmentCallback> thisWeakPtr(shared_from_this());
-    std::shared_ptr<CjEnvironmentCallback> cjEnvCallback = thisWeakPtr.lock();
-    if (cjEnvCallback) {
+    std::shared_ptr<CjEnvironmentCallback> cjEnvCallback = shared_from_this();
+    std::vector<std::function<void(CConfigurationV2)>> v2Callbacks;
+    std::vector<std::function<void(CConfiguration)>> v1Callbacks;
+    {
+        std::lock_guard<std::mutex> lock(mapMutex_);
         if (!onConfigurationUpdatedCallbacksV2_.empty()) {
-            cjEnvCallback->CallConfigurationUpdatedInnerV2(config, onConfigurationUpdatedCallbacksV2_);
+            v2Callbacks.reserve(onConfigurationUpdatedCallbacksV2_.size());
+            for (const auto &entry : onConfigurationUpdatedCallbacksV2_) {
+                v2Callbacks.push_back(entry.second);
+            }
         } else {
-            cjEnvCallback->CallConfigurationUpdatedInner(config, onConfigurationUpdatedCallbacks_);
+            v1Callbacks.reserve(onConfigurationUpdatedCallbacks_.size());
+            for (const auto &entry : onConfigurationUpdatedCallbacks_) {
+                v1Callbacks.push_back(entry.second);
+            }
         }
+    }
+    if (!v2Callbacks.empty()) {
+        cjEnvCallback->CallConfigurationUpdatedInnerV2(config, v2Callbacks);
+    } else {
+        cjEnvCallback->CallConfigurationUpdatedInner(config, v1Callbacks);
     }
 }
 
 void CjEnvironmentCallback::CallMemoryLevelInner(const int level,
-    const std::map<int32_t, std::function<void(int32_t)>> &callbacks)
+    const std::vector<std::function<void(int32_t)>> &callbacks)
 {
     TAG_LOGD(AAFwkTag::APPKIT, "onMemoryLevel");
-    for (auto &callback : callbacks) {
-        if (!callback.second) {
+    for (const auto &callback : callbacks) {
+        if (!callback) {
             TAG_LOGE(AAFwkTag::APPKIT, "Invalid jsCallback");
             return;
         }
-        callback.second(static_cast<int32_t>(level));
+        callback(static_cast<int32_t>(level));
     }
 }
 
 void CjEnvironmentCallback::OnMemoryLevel(const int level)
 {
-    std::weak_ptr<CjEnvironmentCallback> thisWeakPtr(shared_from_this());
-    std::shared_ptr<CjEnvironmentCallback> cjEnvCallback = thisWeakPtr.lock();
-    if (cjEnvCallback) {
-        cjEnvCallback->CallMemoryLevelInner(level, onMemoryLevelCallbacks_);
+    std::shared_ptr<CjEnvironmentCallback> cjEnvCallback = shared_from_this();
+    std::vector<std::function<void(int32_t)>> callbacks;
+    {
+        std::lock_guard<std::mutex> lock(mapMutex_);
+        callbacks.reserve(onMemoryLevelCallbacks_.size());
+        for (const auto &entry : onMemoryLevelCallbacks_) {
+            callbacks.push_back(entry.second);
+        }
     }
+    cjEnvCallback->CallMemoryLevelInner(level, callbacks);
 }
 
 int32_t CjEnvironmentCallback::Register(std::function<void(CConfiguration)> cfgCallback,
     std::function<void(int32_t)> memCallback, bool isSync)
 {
-    int32_t callbackId = serialNumber_;
-    if (serialNumber_ < INT32_MAX) {
-        serialNumber_++;
-    } else {
-        serialNumber_ = 0;
-    }
     if (isSync) {
         return -1;
-    } else {
-        onConfigurationUpdatedCallbacks_.emplace(callbackId, cfgCallback);
-        onMemoryLevelCallbacks_.emplace(callbackId, memCallback);
     }
+    int32_t callbackId = GenerateCallbackId(serialNumber_);
+    std::lock_guard<std::mutex> lock(mapMutex_);
+    onConfigurationUpdatedCallbacks_.emplace(callbackId, cfgCallback);
+    onMemoryLevelCallbacks_.emplace(callbackId, memCallback);
     return callbackId;
 }
 
 int32_t CjEnvironmentCallback::RegisterV2(std::function<void(CConfigurationV2)> cfgCallback,
     std::function<void(int32_t)> memCallback, bool isSync)
 {
-    int32_t callbackId = serialNumber_;
-    if (serialNumber_ < INT32_MAX) {
-        serialNumber_++;
-    } else {
-        serialNumber_ = 0;
-    }
     if (isSync) {
         return -1;
-    } else {
-        onConfigurationUpdatedCallbacksV2_.emplace(callbackId, cfgCallback);
-        onMemoryLevelCallbacks_.emplace(callbackId, memCallback);
     }
+    int32_t callbackId = GenerateCallbackId(serialNumber_);
+    std::lock_guard<std::mutex> lock(mapMutex_);
+    onConfigurationUpdatedCallbacksV2_.emplace(callbackId, cfgCallback);
+    onMemoryLevelCallbacks_.emplace(callbackId, memCallback);
     return callbackId;
 }
 
@@ -131,23 +146,24 @@ bool CjEnvironmentCallback::UnRegister(int32_t callbackId, bool isSync)
     if (isSync) {
         return false;
     }
+    std::lock_guard<std::mutex> lock(mapMutex_);
     bool found = false;
     auto itCfg = onConfigurationUpdatedCallbacks_.find(callbackId);
     if (itCfg != onConfigurationUpdatedCallbacks_.end()) {
         TAG_LOGD(AAFwkTag::APPKIT, "callbacks_.callbackId : %{public}d", itCfg->first);
-        onConfigurationUpdatedCallbacks_.erase(callbackId);
+        onConfigurationUpdatedCallbacks_.erase(itCfg);
         found = true;
     }
     auto itCfgV2 = onConfigurationUpdatedCallbacksV2_.find(callbackId);
     if (itCfgV2 != onConfigurationUpdatedCallbacksV2_.end()) {
         TAG_LOGD(AAFwkTag::APPKIT, "callbacksV2_.callbackId : %{public}d", itCfgV2->first);
-        onConfigurationUpdatedCallbacksV2_.erase(callbackId);
+        onConfigurationUpdatedCallbacksV2_.erase(itCfgV2);
         found = true;
     }
     auto itMem = onMemoryLevelCallbacks_.find(callbackId);
     if (itMem != onMemoryLevelCallbacks_.end()) {
         TAG_LOGD(AAFwkTag::APPKIT, "callbacks_.callbackId : %{public}d", itMem->first);
-        onMemoryLevelCallbacks_.erase(callbackId);
+        onMemoryLevelCallbacks_.erase(itMem);
         found = true;
     }
     if (!found) {
@@ -159,6 +175,7 @@ bool CjEnvironmentCallback::UnRegister(int32_t callbackId, bool isSync)
 
 bool CjEnvironmentCallback::IsEmpty() const
 {
+    std::lock_guard<std::mutex> lock(mapMutex_);
     return onConfigurationUpdatedCallbacks_.empty() && onConfigurationUpdatedCallbacksV2_.empty() &&
         onMemoryLevelCallbacks_.empty();
 }
