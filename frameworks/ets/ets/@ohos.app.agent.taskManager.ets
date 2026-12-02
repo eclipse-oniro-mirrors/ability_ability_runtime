@@ -22,8 +22,8 @@ export interface TaskOptions {
     timeout?: int;
 }
 
-export native function nativeStartTask(taskId: string, taskOptions: TaskOptions,
-    callback: AsyncCallbackWrapper<void>): void;
+export native function nativeStartTask(taskId: string, callback: AsyncCallbackWrapper<void>,
+    taskOptions?: TaskOptions): void;
 export function startTask(taskId: string, taskOptions?: TaskOptions): Promise<void> {
     return new Promise<void>((resolve, reject) => {
         let call = new AsyncCallbackWrapper<void>((err: BusinessError | null) => {
@@ -33,15 +33,9 @@ export function startTask(taskId: string, taskOptions?: TaskOptions): Promise<vo
                 reject(err);
             }
         });
-        // the native binding always receives an object: an omitted taskOptions
-        // becomes an empty one whose absent timeout means the system default
-        let options: TaskOptions = {};
-        if (taskOptions != undefined) {
-            options = taskOptions;
-        }
         taskpool.execute((): void => {
             try {
-                taskManager.nativeStartTask(taskId, options, call);
+                taskManager.nativeStartTask(taskId, call, taskOptions);
             } catch (err) {
                 reject(err as BusinessError);
             }

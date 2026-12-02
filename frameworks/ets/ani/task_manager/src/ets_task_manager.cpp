@@ -53,22 +53,16 @@ bool ConvertTaskId(ani_env *env, ani_string aniTaskId, std::string &taskId)
 }
 
 // Parses the taskOptions object: timeout is optional and stays 0 = unspecified
-// when absent. The int typing is compile-time enforced in static mode; only
-// the range can still be violated at runtime.
+// when absent. GetIntPropertyObject (ref + toInt) is the house pattern for
+// optional numeric fields (cf. StartOptions flags); the int typing is
+// compile-time enforced in static mode, only the range can still be violated.
 bool ParseTaskOptions(ani_env *env, ani_object taskOptions, AppExecFwk::AgentTaskOptions &options)
 {
-    ani_ref timeoutRef = nullptr;
-    ani_boolean isTimeoutUndefined = true;
-    if (!AppExecFwk::GetPropertyRef(env, taskOptions, "timeout", timeoutRef, isTimeoutUndefined)) {
-        TAG_LOGE(AAFwkTag::ETSRUNTIME, "timeout parse failed");
-        return false;
+    ani_int timeoutValue = 0;
+    if (!AppExecFwk::GetIntPropertyObject(env, taskOptions, "timeout", timeoutValue)) {
+        return true; // timeout absent: options.timeout stays 0, the system parameter window applies
     }
-    if (isTimeoutUndefined) {
-        return true; // options.timeout stays 0: the system parameter window applies
-    }
-    int32_t timeoutValue = 0;
-    if (!AppExecFwk::GetIntPropertyValue(env, taskOptions, "timeout", timeoutValue) ||
-        timeoutValue < AppExecFwk::TASK_TIMEOUT_MIN_SECONDS ||
+    if (timeoutValue < AppExecFwk::TASK_TIMEOUT_MIN_SECONDS ||
         timeoutValue > AppExecFwk::TASK_TIMEOUT_MAX_SECONDS) {
         TAG_LOGE(AAFwkTag::ETSRUNTIME, "invalid timeout: %{public}d", timeoutValue);
         return false;
@@ -90,12 +84,12 @@ public:
     EtsTaskManager() = delete;
     ~EtsTaskManager() = delete;
 
-    static void NativeStartTask(ani_env *env, ani_string aniTaskId, ani_object taskOptions, ani_object callback);
+    static void NativeStartTask(ani_env *env, ani_string aniTaskId, ani_object callback, ani_object taskOptions);
 
     static void NativeFinishTask(ani_env *env, ani_string aniTaskId, ani_object callback);
 };
 
-void EtsTaskManager::NativeStartTask(ani_env *env, ani_string aniTaskId, ani_object taskOptions, ani_object callback)
+void EtsTaskManager::NativeStartTask(ani_env *env, ani_string aniTaskId, ani_object callback, ani_object taskOptions)
 {
     TAG_LOGD(AAFwkTag::ETSRUNTIME, "called");
     if (env == nullptr || callback == nullptr) {
@@ -104,8 +98,15 @@ void EtsTaskManager::NativeStartTask(ani_env *env, ani_string aniTaskId, ani_obj
     }
     std::string taskId;
     AppExecFwk::AgentTaskOptions parsedOptions;
-    if (aniTaskId == nullptr || taskOptions == nullptr || !ConvertTaskId(env, aniTaskId, taskId) ||
-        !ParseTaskOptions(env, taskOptions, parsedOptions)) {
+    ani_boolean isTaskOptionsUndefined = false;
+    ani_status status = env->Reference_IsUndefined(taskOptions, &isTaskOptionsUndefined);
+    if (status != ANI_OK) {
+        TAG_LOGE(AAFwkTag::ETSRUNTIME, "Reference_IsUndefined status: %{public}d", status);
+        CallbackInvalidParam(env, callback);
+        return;
+    }
+    if (!ConvertTaskId(env, aniTaskId, taskId) ||
+        (!isTaskOptionsUndefined && !ParseTaskOptions(env, taskOptions, parsedOptions))) {
         TAG_LOGW(AAFwkTag::ETSRUNTIME, "invalid startTask params");
         CallbackInvalidParam(env, callback);
         return;
