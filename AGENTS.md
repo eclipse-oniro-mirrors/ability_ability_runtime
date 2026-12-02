@@ -111,6 +111,12 @@
    - **执行归 3.2 Verify**：生成的专用 UT 目标与其他 UT 一起纳入模拟器执行集，结果按 skill 要求回填测试目录下的 `ut_report.md`；
    - **mock 维护**：若该 InnerAPI 接口新增了虚函数（带默认体或纯虚），需同步为既有完整接口 mock（如 `mock_iabilitymanager.h`）补齐 override，保持 mock 完整性。
 
+5）**C/C++ 通用单元测试自动生成**（触发判定：变更涉及 InnerAPI 客户端接口之外的 C/C++ 功能代码且需补充/更新单元测试——含 `P8-2.31` 新增接口参数补测试、模块 `test/unittest/` 存量用例维护、为公开方法补 HWTEST 用例；InnerAPI 客户端接口走上一条，不适用本条）：
+
+   - **生成时机在本阶段（与代码同步编写）**：自动加载 `ohos-test-ut-generation` skill（opencode 全局技能，来源 openharmonyinsight/openharmony-skills；安装命令 `npx skills add openharmonyinsight/openharmony-skills --skill ohos-test-ut-generation`，要求 node ≥22，npx 不可用时从 `https://gitcode.com/openharmonyinsight/openharmony-skills` 克隆后将 `skills/ohos-test-ut-generation/` 拷贝到 opencode skills 目录等效安装），按其步骤（环境确认→源码分析→测试策略→场景设计→用例规划→编码→BUILD.gn→编译验证）生成 HWTEST/HWTEST_F 用例（`using namespace testing::ext;`、TestSize 等级、@tc 注释、`module_output_path` 规范）与 test/ 目录 BUILD.gn，并完成编译验证；
+   - **存量风格对齐**：目标模块已有 `test/unittest/` 存量用例时，先用该 skill 的 `analyze-existing-tests.py` 分析存量风格（宏选择/等级格式/命名模式/注释格式）再生成，禁止风格混排；
+   - **执行归 3.2 Verify**：生成的 ohos_unittest 目标与其他 UT 一起纳入模拟器执行集，结果回填测试目录下的验证报告。
+
 ### 3.2 功能验证：Verify
 
 **触发条件**：完成编码后**自动触发**（无需等待用户显式要求；SDD 流程中由 Verify 阶段承接）；用户主动要求验证时可随时提前触发。
@@ -118,6 +124,8 @@
 **定位**：模拟器验证（模式 B：构建变更库 → 热替换 → UT + IPC 冒烟 + 原路径回归）是 Verify 的**默认必做环节与整个交付循环的组成部分**，不是可条件跳过的探测项；**不设降级决策树**——跑不起来就修，直到跑通。在模拟器验证执行完成后，需要提醒用户进行真机复测。
 
 **执行规则**：使用 abilitykit_sdd/suits/simulator_use Skill进行系统编译、UT及XTS测试用例编译、系统烧录和测试，输出测试报告（UT 集合包含 3.1 第 3 条由 ohos-innerapi-ut-gen 生成的专用目标，结果回填其测试目录下 ut_report.md）。优先走 simulator_use 的**模式 B（增量热替换验证）**：只构建变更库并热替换到既有镜像（含 UT 执行与 IPC 冒烟），全量镜像构建仅在模式 B 前置不满足时使用。
+
+**受控验证目标（需要目标应用参与的场景）**：验证需要可控的目标组件时（如 `aa connect` 的 ServiceExtensionAbility 连接目标、start/stop 的目标 UIAbility，或需要目标侧 onConnect/onDisconnect 等回调证据），用 abilitykit_sdd/suits/ohos-hap-gen 生成对应 demo HAP（生命周期回调内埋 hilog；SERVICE/DATASHARE/UI_SERVICE 特权扩展按其 build-sign-deploy.md §3.1.2 特权 profile 配方签名，否则 BMS 以 9568344 拒装）部署后验证。仅环境确实受限时可临时用系统预装应用充当目标（如 formrenderservice 做连接冒烟），并在验证记录登记"目标侧不可观测/不可控"移交项；禁止以"省事"为由只用预装应用。
 
 **遇障处置（修复优先——以下都是把验证跑起来的手段，按故障类型对号入座依次尝试）**：
 
