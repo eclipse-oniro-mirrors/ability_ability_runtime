@@ -72,6 +72,10 @@ ohos_shared_library("app_manager") {
   ]
 
   sources = [
+    "${ability_runtime_innerkits_path}/daemon_service_manager/src/launch_service_connection_proxy.cpp",
+    "${ability_runtime_innerkits_path}/daemon_service_manager/src/launch_service_info.cpp",
+    "${ability_runtime_innerkits_path}/daemon_service_manager/src/launch_service_observer.cpp",
+    "${ability_runtime_innerkits_path}/daemon_service_manager/src/launch_service_operation_callback.cpp",
     "${ability_runtime_services_path}/appdfr/src/app_recovery_mgr.cpp",
     "${ability_runtime_services_path}/appdfr/src/appfreeze_binder_collector.cpp",
     "${ability_runtime_services_path}/appdfr/src/appfreeze_cpu_freq_manager.cpp",
@@ -107,10 +111,6 @@ ohos_shared_library("app_manager") {
     "src/appmgr/app_mgr_client.cpp",
     "src/appmgr/app_mgr_proxy.cpp",
     "src/appmgr/app_mgr_stub.cpp",
-    "${ability_runtime_innerkits_path}/daemon_service_manager/src/launch_service_info.cpp",
-    "${ability_runtime_innerkits_path}/daemon_service_manager/src/launch_service_observer.cpp",
-    "${ability_runtime_innerkits_path}/daemon_service_manager/src/launch_service_operation_callback.cpp",
-    "${ability_runtime_innerkits_path}/daemon_service_manager/src/launch_service_connection_proxy.cpp",
     "src/appmgr/app_process_data.cpp",
     "src/appmgr/app_record_id.cpp",
     "src/appmgr/app_running_status_proxy.cpp",
