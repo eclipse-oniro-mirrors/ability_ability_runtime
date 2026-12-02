@@ -431,7 +431,7 @@ constexpr int32_t BOOTEVENT_COMPLETED_DELAY_TIME = 1000;
 constexpr int32_t BOOTEVENT_BOOT_ANIMATION_READY_SIZE = 6;
 constexpr const char* BUNDLE_NAME_KEY = "bundleName";
 constexpr const char* DM_PKG_NAME = "ohos.distributedhardware.devicemanager";
-constexpr const char* ACTION_CHOOSE = "ohos.want.action.select";
+constexpr const char* ACTION_SELECT = "ohos.want.action.select";
 constexpr const char* HIGHEST_PRIORITY_ABILITY_ENTITY = "flag.home.intent.from.system";
 constexpr const char* DMS_API_VERSION = "dmsApiVersion";
 constexpr const char* DMS_IS_CALLER_BACKGROUND = "dmsIsCallerBackGround";
@@ -1785,7 +1785,7 @@ int AbilityManagerService::StartAbilityInner(StartAbilityWrapParam &param)
         }
         return AbilityErrorUtil::ConvertToOriginErrorCode(result);
     }
-    if (param.want.GetActionRef().compare(ACTION_CHOOSE) == 0) {
+    if (param.want.GetActionRef().compare(ACTION_SELECT) == 0) {
         result = ShowPickerDialog(param.want, validUserId, param.callerToken);
         AbilityEventUtil::SendStartAbilityErrorEvent(*eventInfo, result, "ShowPickerDialog failed");
         return result;
@@ -2487,7 +2487,7 @@ int AbilityManagerService::StartAbilityDetails(const Want &want, const AbilitySt
         }
         return AbilityErrorUtil::ConvertToOriginErrorCode(result);
     }
-    if (want.GetActionRef().compare(ACTION_CHOOSE) == 0) {
+    if (want.GetActionRef().compare(ACTION_SELECT) == 0) {
         result = ShowPickerDialog(want, validUserId, callerToken);
         AbilityEventUtil::SendStartAbilityErrorEvent(*eventInfo, result, "ShowPickerDialog failed");
         return result;
@@ -2947,7 +2947,7 @@ int AbilityManagerService::StartAbilityForOptionInner(const Want &want, const St
         }
         return AbilityErrorUtil::ConvertToOriginErrorCode(result);
     }
-    if (want.GetActionRef().compare(ACTION_CHOOSE) == 0) {
+    if (want.GetActionRef().compare(ACTION_SELECT) == 0) {
         result = ShowPickerDialog(want, validUserId, callerToken);
         AbilityEventUtil::SendStartAbilityErrorEvent(*eventInfo, result, "ShowPickerDialog failed");
         return result;
@@ -13690,7 +13690,7 @@ int32_t AbilityManagerService::ShowPickerDialog(
     newWant.SetParam(TOKEN_KEY, callerToken);
     // note: clear actions
     newWant.SetAction("");
-    return IN_PROCESS_CALL(StartAbility(newWant, DEFAULT_INVAL_VALUE, userId));
+    return IN_PROCESS_CALL(StartAbility(newWant, userId, DEFAULT_INVAL_VALUE));
 }
 
 bool AbilityManagerService::CheckWindowMode(int32_t windowMode,
