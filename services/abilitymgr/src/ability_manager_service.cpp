@@ -9843,10 +9843,8 @@ void AbilityManagerService::OnAbilityDied(std::shared_ptr<AbilityRecord> ability
         abilityRecord->GetAbilityRecordId());
     if (abilityRecord->GetToken()) {
         FreezeUtil::GetInstance().DeleteLifecycleEvent(abilityRecord->GetToken()->AsObject());
-        if (KioskManager::GetInstance().IsInKioskMode() &&
-            KioskManager::GetInstance().IsKioskBundleUid(abilityRecord->GetAbilityInfo().uid)) {
-            KioskManager::GetInstance().ExitKioskMode(abilityRecord->GetToken()->AsObject(), true);
-        }
+        KioskManager::GetInstance().OnAbilityDied(
+            abilityRecord->GetPid(), abilityRecord->GetAbilityInfo().uid);
     }
     FreezeUtil::GetInstance().DeleteAppLifecycleEvent(abilityRecord->GetPid());
     if (abilityRecord->IsSceneBoard()) {
@@ -20562,6 +20560,14 @@ int32_t AbilityManagerService::UpdateKioskApplicationList(const std::vector<std:
 {
     TAG_LOGD(AAFwkTag::ABILITYMGR, "request UpdateKioskApplicationList");
     return KioskManager::GetInstance().UpdateKioskApplicationList(appList);
+}
+
+int32_t AbilityManagerService::EnterKioskModeWithExitPolicy(
+    sptr<IRemoteObject> callerToken, int32_t exitPolicy)
+{
+    TAG_LOGD(AAFwkTag::ABILITYMGR, "request EnterKioskModeWithExitPolicy");
+    return KioskManager::GetInstance().EnterKioskModeWithExitPolicy(callerToken,
+        static_cast<KioskExitPolicy>(exitPolicy));
 }
 
 int32_t AbilityManagerService::EnterKioskMode(sptr<IRemoteObject> callerToken, int32_t kioskType)

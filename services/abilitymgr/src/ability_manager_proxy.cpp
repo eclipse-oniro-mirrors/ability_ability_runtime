@@ -8101,6 +8101,42 @@ int32_t AbilityManagerProxy::UpdateKioskApplicationList(const std::vector<std::s
     return reply.ReadInt32();
 }
 
+int32_t AbilityManagerProxy::EnterKioskModeWithExitPolicy(
+    sptr<IRemoteObject> callerToken, int32_t exitPolicy)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option;
+
+    if (callerToken == nullptr) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "null token");
+        return ERR_INVALID_CONTEXT;
+    }
+
+    if (!WriteInterfaceToken(data)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "writeInterfaceToken failed");
+        return ERR_WRITE_INTERFACE_TOKEN_FAILED;
+    }
+
+    if (!data.WriteRemoteObject(callerToken)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write callerToken fail");
+        return ERR_WRITE_CALLER_TOKEN_FAILED;
+    }
+
+    if (!data.WriteInt32(exitPolicy)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write exitPolicy fail");
+        return ERR_INVALID_VALUE;
+    }
+
+    auto error = SendRequest(AbilityManagerInterfaceCode::ENTER_KIOSK_MODE_WITH_EXIT_POLICY, data, reply, option);
+    if (error != NO_ERROR) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "request error:%{public}d", error);
+        return error;
+    }
+
+    return reply.ReadInt32();
+}
+
 int32_t AbilityManagerProxy::EnterKioskMode(sptr<IRemoteObject> callerToken, int32_t kioskType)
 {
     MessageParcel data;

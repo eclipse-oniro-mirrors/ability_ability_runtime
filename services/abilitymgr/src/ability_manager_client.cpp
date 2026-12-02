@@ -2686,6 +2686,15 @@ ErrCode AbilityManagerClient::EnterKioskMode(sptr<IRemoteObject> callerToken, in
     return abms->EnterKioskMode(callerToken, kioskType);
 }
 
+ErrCode AbilityManagerClient::EnterKioskModeWithExitPolicy(
+    sptr<IRemoteObject> callerToken, int32_t exitPolicy)
+{
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "enter Kiosk mode with exit policy");
+    auto abms = GetAbilityManager();
+    CHECK_POINTER_RETURN_NOT_CONNECTED(abms);
+    return abms->EnterKioskModeWithExitPolicy(callerToken, exitPolicy);
+}
+
 ErrCode AbilityManagerClient::ExitKioskMode(sptr<IRemoteObject> callerToken)
 {
     TAG_LOGI(AAFwkTag::ABILITYMGR, "exit Kiosk mode");

@@ -31,7 +31,7 @@ pid_t IPCSkeleton::GetCallingUid()
 
 pid_t IPCSkeleton::GetCallingPid()
 {
-    return 1;
+    return static_cast<pid_t>(AAFwk::MyStatus::GetInstance().ipcGetCallingPid_);
 }
 
 void IPCSkeleton::SetCallingUid(pid_t uid)

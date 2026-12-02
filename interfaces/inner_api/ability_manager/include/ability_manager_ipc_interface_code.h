@@ -845,6 +845,9 @@ enum class AbilityManagerInterfaceCode {
 
     // cancel a single in-flight insight intent by signal id
     CANCEL_INSIGHT_INTENT = 6198,
+
+    // enter kiosk mode with exit policy
+    ENTER_KIOSK_MODE_WITH_EXIT_POLICY = 6199,
 };
 }  // namespace AAFwk
 }  // namespace OHOS

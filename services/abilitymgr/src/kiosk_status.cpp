@@ -72,6 +72,8 @@ void KioskStatus::Clear()
     kioskType_ = 0; // Rosen::KioskType::DEFAULT
     kioskCallerUid_ = 0;
     isProxyEnter_ = false;
+    exitPolicy_ = KioskExitPolicy::DEFAULT;
+    kioskCallerPid_ = 0;
 }
 } // namespace AAFwk
 } // namespace OHOS

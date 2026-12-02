@@ -1018,6 +1018,9 @@ int AbilityManagerStub::OnRemoteRequestInnerTwentyFirst(uint32_t code, MessagePa
     if (interfaceCode == AbilityManagerInterfaceCode::ENTER_KIOSK_MODE) {
         return EnterKioskModeInner(data, reply);
     }
+    if (interfaceCode == AbilityManagerInterfaceCode::ENTER_KIOSK_MODE_WITH_EXIT_POLICY) {
+        return EnterKioskModeWithExitPolicyInner(data, reply);
+    }
     if (interfaceCode == AbilityManagerInterfaceCode::EXIT_KIOSK_MODE) {
         return ExitKioskModeInner(data, reply);
     }
@@ -6149,6 +6152,32 @@ int32_t AbilityManagerStub::EnterKioskModeInner(MessageParcel &data, MessageParc
     int32_t kioskType = static_cast<int32_t>(Rosen::KioskType::DEFAULT);
     data.ReadInt32(kioskType);
     auto result = EnterKioskMode(token, kioskType);
+    if (!reply.WriteInt32(result)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write result fail");
+        return ERR_WRITE_RESULT_CODE_FAILED;
+    }
+    return NO_ERROR;
+}
+
+int32_t AbilityManagerStub::EnterKioskModeWithExitPolicyInner(MessageParcel &data, MessageParcel &reply)
+{
+    sptr<IRemoteObject> token = data.ReadRemoteObject();
+    if (!token) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "token null");
+        return IPC_STUB_ERR;
+    }
+    int32_t exitPolicy = static_cast<int32_t>(AAFwk::KioskExitPolicy::DEFAULT);
+    data.ReadInt32(exitPolicy);
+    if (exitPolicy != static_cast<int32_t>(AAFwk::KioskExitPolicy::DEFAULT) &&
+        exitPolicy != static_cast<int32_t>(AAFwk::KioskExitPolicy::CALLER_ONLY)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "invalid exitPolicy from ipc: %{public}d", exitPolicy);
+        if (!reply.WriteInt32(INVALID_PARAMETERS_ERR)) {
+            TAG_LOGE(AAFwkTag::ABILITYMGR, "write result fail");
+            return ERR_WRITE_RESULT_CODE_FAILED;
+        }
+        return NO_ERROR;
+    }
+    auto result = EnterKioskModeWithExitPolicy(token, exitPolicy);
     if (!reply.WriteInt32(result)) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "write result fail");
         return ERR_WRITE_RESULT_CODE_FAILED;

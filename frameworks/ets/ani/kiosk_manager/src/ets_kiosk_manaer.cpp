@@ -20,6 +20,7 @@
 #include "ability_manager_client.h"
 #include "ani_base_context.h"
 #include "ani_common_util.h"
+#include "ani_enum_convert.h"
 #include "ets_error_utils.h"
 #include "hilog_tag_wrapper.h"
 #include "kiosk_status.h"
@@ -37,6 +38,13 @@ constexpr const char* SIGNATURE_UIABILITY_CALLBACK =
     "C{application.UIAbilityContext.UIAbilityContext}C{utils.AbilityUtils.AsyncCallbackWrapper}:";
 constexpr const char* SIGNATURE_UIABILITY = "C{application.UIAbilityContext.UIAbilityContext}:";
 constexpr const char* SIGNATURE_CALLBACK = "C{utils.AbilityUtils.AsyncCallbackWrapper}:";
+constexpr const char* SIGNATURE_UIABILITY_ENUM =
+    "C{application.UIAbilityContext.UIAbilityContext}"
+    "C{@ohos.app.ability.kioskManager.kioskManager.KioskExitPolicy}:";
+constexpr const char* SIGNATURE_UIABILITY_ENUM_CALLBACK =
+    "C{application.UIAbilityContext.UIAbilityContext}"
+    "C{@ohos.app.ability.kioskManager.kioskManager.KioskExitPolicy}"
+    "C{utils.AbilityUtils.AsyncCallbackWrapper}:";
 
 void EnterKioskModeSyncCheck(ani_env *env, ani_object contextObj)
 {
@@ -93,6 +101,85 @@ void EnterKioskModeSync(ani_env *env, ani_object contextObj, ani_object callback
         return;
     }
     auto errCode = AbilityManagerClient::GetInstance()->EnterKioskMode(token);
+    if (errCode != ERR_OK) {
+        AppExecFwk::AsyncCallback(
+            env, callback, EtsErrorUtil::CreateErrorByNativeErr(env, static_cast<int32_t>(errCode)), nullptr);
+        return;
+    }
+    AppExecFwk::AsyncCallback(env, callback, nullptr, nullptr);
+}
+
+void EnterKioskModeWithExitPolicySyncCheck(ani_env *env, ani_object contextObj, ani_enum_item exitPolicy)
+{
+    if (env == nullptr) {
+        TAG_LOGE(AAFwkTag::APPKIT, "null env");
+        return;
+    }
+    auto context = OHOS::AbilityRuntime::GetStageModeContext(env, contextObj);
+    if (context == nullptr) {
+        TAG_LOGE(AAFwkTag::APPKIT, "null context");
+        EtsErrorUtil::ThrowInvalidParamError(
+            env, "Failed to get context, context must not be nullptr.");
+        return;
+    }
+    auto uiAbilityContext = AbilityRuntime::Context::ConvertTo<AbilityRuntime::AbilityContext>(context);
+    if (uiAbilityContext == nullptr) {
+        TAG_LOGE(AAFwkTag::APPKIT, "null UIAbilityContext");
+        EtsErrorUtil::ThrowInvalidParamError(
+            env, "Failed to get uiAbilityContext, uiAbilityContext must not be nullptr.");
+        return;
+    }
+    auto token = uiAbilityContext->GetToken();
+    if (token == nullptr) {
+        TAG_LOGE(AAFwkTag::APPKIT, "null token");
+        EtsErrorUtil::ThrowInvalidParamError(env, "Failed to get token, token must not be nullptr.");
+        return;
+    }
+    int32_t policy = 0;
+    if (!AAFwk::AniEnumConvertUtil::EnumConvert_EtsToNative(env, exitPolicy, policy) ||
+        (policy != static_cast<int32_t>(AAFwk::KioskExitPolicy::DEFAULT) &&
+        policy != static_cast<int32_t>(AAFwk::KioskExitPolicy::CALLER_ONLY))) {
+        TAG_LOGE(AAFwkTag::APPKIT, "invalid exitPolicy");
+        EtsErrorUtil::ThrowInvalidParamError(env, "exitPolicy must be 0 or 1.");
+        return;
+    }
+}
+
+void EnterKioskModeWithExitPolicySync(ani_env *env, ani_object contextObj, ani_enum_item exitPolicy,
+    ani_object callback)
+{
+    if (env == nullptr) {
+        TAG_LOGE(AAFwkTag::APPKIT, "null env");
+        return;
+    }
+    auto context = OHOS::AbilityRuntime::GetStageModeContext(env, contextObj);
+    if (context == nullptr) {
+        TAG_LOGE(AAFwkTag::APPKIT, "null context");
+        EtsErrorUtil::ThrowInvalidParamError(
+            env, "Failed to get context, context must not be nullptr.");
+        return;
+    }
+    auto uiAbilityContext = AbilityRuntime::Context::ConvertTo<AbilityRuntime::AbilityContext>(context);
+    if (uiAbilityContext == nullptr) {
+        TAG_LOGE(AAFwkTag::APPKIT, "null UIAbilityContext");
+        EtsErrorUtil::ThrowInvalidParamError(
+            env, "Failed to get uiAbilityContext, uiAbilityContext must not be nullptr.");
+        return;
+    }
+    auto token = uiAbilityContext->GetToken();
+    if (token == nullptr) {
+        TAG_LOGE(AAFwkTag::APPKIT, "null token");
+        EtsErrorUtil::ThrowInvalidParamError(env, "Failed to get token, token must not be nullptr.");
+        return;
+    }
+    int32_t policy = 0;
+    if (!AAFwk::AniEnumConvertUtil::EnumConvert_EtsToNative(env, exitPolicy, policy)) {
+        TAG_LOGE(AAFwkTag::APPKIT, "invalid exitPolicy");
+        AppExecFwk::AsyncCallback(env, callback,
+            EtsErrorUtil::CreateErrorByNativeErr(env, static_cast<int32_t>(AAFwk::INVALID_PARAMETERS_ERR)), nullptr);
+        return;
+    }
+    auto errCode = AbilityManagerClient::GetInstance()->EnterKioskModeWithExitPolicy(token, policy);
     if (errCode != ERR_OK) {
         AppExecFwk::AsyncCallback(
             env, callback, EtsErrorUtil::CreateErrorByNativeErr(env, static_cast<int32_t>(errCode)), nullptr);
@@ -252,6 +339,14 @@ void EtsKioskManagerInit(ani_env *env)
         ani_native_function {
             "nativeEnterKioskModeCheck", SIGNATURE_UIABILITY,
             reinterpret_cast<void*>(EnterKioskModeSyncCheck)
+        },
+        ani_native_function {
+            "nativeEnterKioskModeWithExitPolicy", SIGNATURE_UIABILITY_ENUM_CALLBACK,
+            reinterpret_cast<void*>(EnterKioskModeWithExitPolicySync)
+        },
+        ani_native_function {
+            "nativeEnterKioskModeWithExitPolicyCheck", SIGNATURE_UIABILITY_ENUM,
+            reinterpret_cast<void*>(EnterKioskModeWithExitPolicySyncCheck)
         },
         ani_native_function {
             "nativeExitKioskMode", SIGNATURE_UIABILITY_CALLBACK,
