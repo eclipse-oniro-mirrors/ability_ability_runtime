@@ -41,6 +41,7 @@ ohos_unittest("sub_spawn_manager_test") {
     "${ability_runtime_services_path}/appmgr/src/sub_spawn_state_observer_manager.cpp",
     "${ability_runtime_innerkits_path}/app_manager/src/appmgr/sub_spawn_state_data.cpp",
     "${ability_runtime_innerkits_path}/app_manager/src/appmgr/sub_spawn_state_observer_proxy.cpp",
+    "${ability_runtime_innerkits_path}/app_manager/src/appmgr/sub_spawn_state_observer_stub.cpp",
     "app_pidfd_manager_stub.cpp",
     "appspawn_stub.cpp",
     "sub_spawn_manager_test.cpp",
