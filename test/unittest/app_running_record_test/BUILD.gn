@@ -30,7 +30,10 @@ ohos_unittest("app_running_record_test") {
     "${ability_runtime_innerkits_path}/ability_manager/include/insight_intent",
   ]
 
-  sources = [ "app_running_record_test.cpp" ]
+  sources = [
+    "app_running_record_second_test.cpp",
+    "app_running_record_test.cpp",
+  ]
 
   deps = [
     "${ability_runtime_innerkits_path}/app_manager:app_manager",
