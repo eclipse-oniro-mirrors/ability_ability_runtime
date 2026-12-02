@@ -8240,5 +8240,224 @@ HWTEST_F(AppMgrServiceInnerTest, PreloadApplication_PCTabletIndex_PassesRangeChe
     TAG_LOGI(AAFwkTag::TEST, "PreloadApplication_PCTabletIndex_PassesRangeCheck end");
 }
 
+/**
+ * @tc.name: HandleFaultDisposition_001
+ * @tc.desc: Test HandleFaultDisposition with invalid pid (ValidateFreezeTargetSnapshot returns false, early return)
+ * @tc.type: FUNC
+ * @tc.Function: HandleFaultDisposition
+ * @tc.SubFunction: NA
+ * @tc.EnvConditions: NA
+ */
+HWTEST_F(AppMgrServiceInnerTest, HandleFaultDisposition_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "HandleFaultDisposition_001 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    ASSERT_NE(appMgrServiceInner, nullptr);
+    appMgrServiceInner->Init();
+    std::shared_ptr<ApplicationInfo> appInfo = std::make_shared<ApplicationInfo>();
+    auto appRecord = std::make_shared<AppRunningRecord>(appInfo, 100, "test_process");
+    ASSERT_NE(appRecord, nullptr);
+    FaultData faultData;
+    faultData.errorObject.name = AppFreezeType::THREAD_BLOCK_6S;
+    faultData.faultType = FaultDataType::APP_FREEZE;
+    faultData.isInForeground = false;
+    EXPECT_NO_FATAL_FAILURE(
+        appMgrServiceInner->HandleFaultDisposition(faultData, appRecord, false, false));
+    TAG_LOGI(AAFwkTag::TEST, "HandleFaultDisposition_001 end");
+}
+
+/**
+ * @tc.name: HandleFaultDisposition_002
+ * @tc.desc: Test HandleFaultDisposition with saTimeout=false and isExit=false (no kill, just logs)
+ * @tc.type: FUNC
+ * @tc.Function: HandleFaultDisposition
+ * @tc.SubFunction: NA
+ * @tc.EnvConditions: NA
+ */
+HWTEST_F(AppMgrServiceInnerTest, HandleFaultDisposition_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "HandleFaultDisposition_002 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    ASSERT_NE(appMgrServiceInner, nullptr);
+    appMgrServiceInner->Init();
+    appMgrServiceInner->remoteClientManager_ = nullptr;
+    std::shared_ptr<ApplicationInfo> appInfo = std::make_shared<ApplicationInfo>();
+    auto appRecord = std::make_shared<AppRunningRecord>(appInfo, 101, "test_noexit_process");
+    ASSERT_NE(appRecord, nullptr);
+    FaultData faultData;
+    faultData.errorObject.name = AppFreezeType::THREAD_BLOCK_6S;
+    faultData.faultType = FaultDataType::APP_FREEZE;
+    faultData.isInForeground = false;
+    faultData.waitSaveState = false;
+    EXPECT_NO_FATAL_FAILURE(
+        appMgrServiceInner->HandleFaultDisposition(faultData, appRecord, false, false));
+    TAG_LOGI(AAFwkTag::TEST, "HandleFaultDisposition_002 end");
+}
+
+/**
+ * @tc.name: HandleFaultDisposition_003
+ * @tc.desc: Test HandleFaultDisposition with non-APP_FREEZE faultType and saTimeout=false
+ * @tc.type: FUNC
+ * @tc.Function: HandleFaultDisposition
+ * @tc.SubFunction: NA
+ * @tc.EnvConditions: NA
+ */
+HWTEST_F(AppMgrServiceInnerTest, HandleFaultDisposition_003, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "HandleFaultDisposition_003 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    ASSERT_NE(appMgrServiceInner, nullptr);
+    appMgrServiceInner->Init();
+    appMgrServiceInner->remoteClientManager_ = nullptr;
+    std::shared_ptr<ApplicationInfo> appInfo = std::make_shared<ApplicationInfo>();
+    auto appRecord = std::make_shared<AppRunningRecord>(appInfo, 102, "test_cpp_crash_process");
+    ASSERT_NE(appRecord, nullptr);
+    FaultData faultData;
+    faultData.errorObject.name = AppFreezeType::THREAD_BLOCK_6S;
+    faultData.faultType = FaultDataType::CPP_CRASH;
+    faultData.isInForeground = false;
+    EXPECT_NO_FATAL_FAILURE(
+        appMgrServiceInner->HandleFaultDisposition(faultData, appRecord, false, false));
+    TAG_LOGI(AAFwkTag::TEST, "HandleFaultDisposition_003 end");
+}
+
+/**
+ * @tc.name: GetAppfreezeAppInfo_001
+ * @tc.desc: Test GetAppfreezeAppInfo with nullptr record
+ * @tc.type: FUNC
+ * @tc.Function: GetAppfreezeAppInfo
+ * @tc.SubFunction: NA
+ * @tc.EnvConditions: NA
+ */
+HWTEST_F(AppMgrServiceInnerTest, GetAppfreezeAppInfo_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "GetAppfreezeAppInfo_001 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    ASSERT_NE(appMgrServiceInner, nullptr);
+    appMgrServiceInner->Init();
+    auto info = appMgrServiceInner->GetAppfreezeAppInfo(nullptr);
+    EXPECT_TRUE(info.refresh != nullptr);
+    EXPECT_TRUE(info.handleFault != nullptr);
+    AppfreezeAppInfo current;
+    EXPECT_FALSE(info.refresh(current, false));
+    TAG_LOGI(AAFwkTag::TEST, "GetAppfreezeAppInfo_001 end");
+}
+
+/**
+ * @tc.name: GetAppfreezeAppInfo_002
+ * @tc.desc: Test GetAppfreezeAppInfo with valid record, verify refresh callback
+ * @tc.type: FUNC
+ * @tc.Function: GetAppfreezeAppInfo
+ * @tc.SubFunction: NA
+ * @tc.EnvConditions: NA
+ */
+HWTEST_F(AppMgrServiceInnerTest, GetAppfreezeAppInfo_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "GetAppfreezeAppInfo_002 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    ASSERT_NE(appMgrServiceInner, nullptr);
+    appMgrServiceInner->Init();
+    std::shared_ptr<ApplicationInfo> appInfo = std::make_shared<ApplicationInfo>();
+    auto appRecord = std::make_shared<AppRunningRecord>(appInfo, 200, "test_getappfreeze_info");
+    ASSERT_NE(appRecord, nullptr);
+    auto info = appMgrServiceInner->GetAppfreezeAppInfo(appRecord);
+    EXPECT_TRUE(info.refresh != nullptr);
+    EXPECT_TRUE(info.handleFault != nullptr);
+    AppfreezeAppInfo current;
+    current.pid = appRecord->GetPid();
+    current.uid = appRecord->GetUid();
+    current.instanceId = appRecord->GetRecordId();
+    current.bundleName = appRecord->GetBundleName();
+    current.processName = appRecord->GetProcessName();
+    EXPECT_NO_FATAL_FAILURE(info.handleFault(FaultData{}, current, false));
+    TAG_LOGI(AAFwkTag::TEST, "GetAppfreezeAppInfo_002 end");
+}
+
+/**
+ * @tc.name: SubmitAppFault_001
+ * @tc.desc: Test SubmitAppFault with CPP_CRASH faultType (non-APP_FREEZE path, no kill)
+ * @tc.type: FUNC
+ * @tc.Function: SubmitAppFault
+ * @tc.SubFunction: NA
+ * @tc.EnvConditions: NA
+ */
+HWTEST_F(AppMgrServiceInnerTest, SubmitAppFault_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "SubmitAppFault_001 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    ASSERT_NE(appMgrServiceInner, nullptr);
+    appMgrServiceInner->Init();
+    appMgrServiceInner->remoteClientManager_ = nullptr;
+    std::shared_ptr<ApplicationInfo> appInfo = std::make_shared<ApplicationInfo>();
+    auto appRecord = std::make_shared<AppRunningRecord>(appInfo, 300, "test_submit_appfault");
+    ASSERT_NE(appRecord, nullptr);
+    FaultData faultData;
+    faultData.errorObject.name = AppFreezeType::THREAD_BLOCK_6S;
+    faultData.faultType = FaultDataType::CPP_CRASH;
+    faultData.isInForeground = false;
+    int32_t pid = getpid();
+    int64_t receiveTime = 0;
+    int32_t result = appMgrServiceInner->SubmitAppFault(faultData, appRecord, pid, receiveTime);
+    EXPECT_EQ(result, ERR_OK);
+    TAG_LOGI(AAFwkTag::TEST, "SubmitAppFault_001 end");
+}
+
+/**
+ * @tc.name: SubmitAppFault_002
+ * @tc.desc: Test SubmitAppFault with APP_FREEZE faultType and empty timeoutMarkers
+ * @tc.type: FUNC
+ * @tc.Function: SubmitAppFault
+ * @tc.SubFunction: NA
+ * @tc.EnvConditions: NA
+ */
+HWTEST_F(AppMgrServiceInnerTest, SubmitAppFault_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "SubmitAppFault_002 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    ASSERT_NE(appMgrServiceInner, nullptr);
+    appMgrServiceInner->Init();
+    std::shared_ptr<ApplicationInfo> appInfo = std::make_shared<ApplicationInfo>();
+    auto appRecord = std::make_shared<AppRunningRecord>(appInfo, 301, "test_submit_appfault_freeze");
+    ASSERT_NE(appRecord, nullptr);
+    FaultData faultData;
+    faultData.errorObject.name = AppFreezeType::THREAD_BLOCK_6S;
+    faultData.faultType = FaultDataType::APP_FREEZE;
+    faultData.isInForeground = false;
+    int32_t pid = getpid();
+    int64_t receiveTime = 0;
+    appMgrServiceInner->SubmitAppFault(faultData, appRecord, pid, receiveTime);
+    AppfreezeManager::GetInstance()->CloseAppfreezeEvents();
+    TAG_LOGI(AAFwkTag::TEST, "SubmitAppFault_002 end");
+}
+
+/**
+ * @tc.name: SubmitAppFault_003
+ * @tc.desc: Test SubmitAppFault with APP_FREEZE and THREAD_BLOCK_3S (isThreadBlock=true, ipcLatency=0)
+ * @tc.type: FUNC
+ * @tc.Function: SubmitAppFault
+ * @tc.SubFunction: NA
+ * @tc.EnvConditions: NA
+ */
+HWTEST_F(AppMgrServiceInnerTest, SubmitAppFault_003, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "SubmitAppFault_003 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    ASSERT_NE(appMgrServiceInner, nullptr);
+    appMgrServiceInner->Init();
+    std::shared_ptr<ApplicationInfo> appInfo = std::make_shared<ApplicationInfo>();
+    auto appRecord = std::make_shared<AppRunningRecord>(appInfo, 302, "test_submit_threadblock");
+    ASSERT_NE(appRecord, nullptr);
+    FaultData faultData;
+    faultData.errorObject.name = AppFreezeType::THREAD_BLOCK_3S;
+    faultData.faultType = FaultDataType::APP_FREEZE;
+    faultData.isInForeground = false;
+    int32_t pid = getpid();
+    int64_t receiveTime = 0;
+    appMgrServiceInner->SubmitAppFault(faultData, appRecord, pid, receiveTime);
+    EXPECT_EQ(faultData.ipcLatency, 0);
+    AppfreezeManager::GetInstance()->CloseAppfreezeEvents();
+    TAG_LOGI(AAFwkTag::TEST, "SubmitAppFault_003 end");
+}
+
 } // namespace AppExecFwk
 } // namespace OHOS

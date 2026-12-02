@@ -16,6 +16,7 @@ group("unittest") {
   deps = []
 
   deps += [
+    "appfreeze_binder_collector_test:unittest",
     "appfreeze_cpu_freq_manager_test:unittest",
     "appfreeze_inner_test:unittest",
     "appfreeze_manager_test:unittest",

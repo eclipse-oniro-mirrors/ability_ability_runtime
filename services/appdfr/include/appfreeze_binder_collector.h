@@ -88,7 +88,7 @@ public:
     FaultData GetFaultNotifyData(const FaultData& faultData, int pid);
     std::pair<std::string, std::string> CollectSyncBinderAttachment(const std::set<int>& syncPids,
         TerminalBinder& terminalBinder, int32_t pid, const std::function<bool()>& cancelled, std::string& binderInfo);
-    __attribute__((visibility("hidden"))) std::string CollectBinderAttachment(const FaultData& faultData,
+    std::string CollectBinderAttachment(const FaultData& faultData,
         int32_t pid, const std::function<bool()>& cancelled);
     bool IsAncoProc(int pid);
     std::string CatchASyncByPid(const std::set<int>& asyncPids, const std::set<int>& syncPids, int pid);
