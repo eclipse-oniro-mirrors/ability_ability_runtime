@@ -468,7 +468,9 @@ ErrCode AbilityContextImpl::BackToCallerAbilityWithResult(const AAFwk::Want& wan
 {
     ErrCode err = AAFwk::AbilityManagerClient::GetInstance()->BackToCallerAbilityWithResult(
         token_, resultCode, want, requestCode, isBackToCallerApp);
-    TAG_LOGI(AAFwkTag::CONTEXT, "ret:%{public}d", err);
+    if (err != ERR_OK) {
+        TAG_LOGE(AAFwkTag::CONTEXT, "BackToCallerAbilityWithResult failed, ret=%{public}d", err);
+    }
     return err;
 }
 
