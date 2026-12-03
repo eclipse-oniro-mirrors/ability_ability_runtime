@@ -784,6 +784,9 @@ int32_t AppMgrService::ClearUpApplicationData(const std::string &bundleName, int
         TAG_LOGE(AAFwkTag::APPMGR, "null bundleMgrHelper");
         return ERR_INVALID_OPERATION;
     }
+    if (appCloneIndex == 0) {
+        bundleMgrHelper->GetDualModeBundleInfo(bundleName, userId, appCloneIndex);
+    }
     int32_t callingUid = IPCSkeleton::GetCallingUid();
     bool isCheckDebugApp = false;
     if ((callingUid != 0 && callingUid != USER_UID) || userId < 0) {
