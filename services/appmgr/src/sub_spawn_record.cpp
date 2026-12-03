@@ -103,6 +103,26 @@ void SubSpawnRecord::RemoveChildPid(pid_t pid)
     childPids_.erase(pid);
 }
 
+void SubSpawnRecord::AddFallbackPid(pid_t pid)
+{
+    fallbackPids_.insert(pid);
+}
+
+bool SubSpawnRecord::RemoveFallbackPid(pid_t pid)
+{
+    return fallbackPids_.erase(pid) != 0;
+}
+
+size_t SubSpawnRecord::GetFallbackChildCount() const
+{
+    return fallbackPids_.size();
+}
+
+bool SubSpawnRecord::HasFallbackChildren() const
+{
+    return !fallbackPids_.empty();
+}
+
 size_t SubSpawnRecord::GetChildProcessCount() const
 {
     return childPids_.size();

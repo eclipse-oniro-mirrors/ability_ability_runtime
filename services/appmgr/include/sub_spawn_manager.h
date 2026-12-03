@@ -54,6 +54,8 @@ public:
 
     void OnChildProcessExited(int32_t uid, pid_t childPid);
 
+    void OnChildFallbackToNativeSpawn(int32_t uid, pid_t childPid);
+
     void KillSubSpawnForApp(int32_t uid);
 
 private:

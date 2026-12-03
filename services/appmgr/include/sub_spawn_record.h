@@ -88,6 +88,11 @@ public:
     size_t GetChildProcessCount() const;
     bool HasChildProcesses() const;
 
+    void AddFallbackPid(pid_t pid);
+    bool RemoveFallbackPid(pid_t pid);
+    size_t GetFallbackChildCount() const;
+    bool HasFallbackChildren() const;
+
     bool IsIdleTimerActive() const;
     void SetIdleTimerActive(bool active);
 
@@ -108,6 +113,7 @@ private:
     std::string bundleName_;
     std::string socketName_;
     std::set<pid_t> childPids_;
+    std::set<pid_t> fallbackPids_;
     bool idleTimerActive_ = false;
     std::atomic<SubSpawnState> state_ {SubSpawnState::NONE};
     std::chrono::system_clock::time_point startTime_;

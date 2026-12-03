@@ -338,18 +338,43 @@ void SubSpawnManager::OnChildProcessCreated(int32_t uid, pid_t childPid)
     }
 }
 
+void SubSpawnManager::OnChildFallbackToNativeSpawn(int32_t uid, pid_t childPid)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto it = subSpawnMap_.find(uid);
+    if (it == subSpawnMap_.end()) {
+        return;
+    }
+    // An eligible child that fell back to nativespawn is live subspawn demand:
+    // keep the template from counting down while it runs.
+    it->second->AddFallbackPid(childPid);
+    CancelIdleTimer(it->second);
+    TAG_LOGD(AAFwkTag::APPMGR, "OnChildFallbackToNativeSpawn: uid:%{public}d, childPid:%{public}d, "
+        "fallbackCount:%{public}zu", uid, childPid, it->second->GetFallbackChildCount());
+}
+
 void SubSpawnManager::OnChildProcessExited(int32_t uid, pid_t childPid)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     auto it = subSpawnMap_.find(uid);
-    if (it != subSpawnMap_.end() && it->second->IsReady()) {
-        it->second->RemoveChildPid(childPid);
+    if (it == subSpawnMap_.end()) {
+        return;
+    }
+    const auto &record = it->second;
+    if (record->IsReady()) {
+        record->RemoveChildPid(childPid);
         TAG_LOGD(AAFwkTag::APPMGR, "OnChildProcessExited: uid:%{public}d, childPid:%{public}d, count:%{public}zu",
-            uid, childPid, it->second->GetChildProcessCount());
-        if (!it->second->HasChildProcesses()) {
-            StartIdleTimer(it->second);
-            TAG_LOGD(AAFwkTag::APPMGR, "OnChildProcessExited: start idle timer, uid:%{public}d", uid);
-        }
+            uid, childPid, record->GetChildProcessCount());
+    }
+    // Fallback pids can be tracked while the record is still creating, so their
+    // removal must not depend on the ready state.
+    if (record->RemoveFallbackPid(childPid)) {
+        TAG_LOGD(AAFwkTag::APPMGR, "OnChildProcessExited: fallback child gone, uid:%{public}d, "
+            "childPid:%{public}d, fallbackCount:%{public}zu", uid, childPid, record->GetFallbackChildCount());
+    }
+    if (record->IsReady() && !record->HasChildProcesses() && !record->HasFallbackChildren()) {
+        StartIdleTimer(record);
+        TAG_LOGD(AAFwkTag::APPMGR, "OnChildProcessExited: start idle timer, uid:%{public}d", uid);
     }
 }
 
@@ -391,6 +416,11 @@ void SubSpawnManager::StartIdleTimer(const std::shared_ptr<SubSpawnRecord> &reco
     if (!record || record->IsIdleTimerActive()) {
         return;
     }
+    // Idle means no live subspawn demand: neither hatched children nor eligible
+    // children that fell back to nativespawn.
+    if (record->HasChildProcesses() || record->HasFallbackChildren()) {
+        return;
+    }
     record->SetIdleTimerActive(true);
     int32_t uid = record->GetUid();
     std::string taskName = std::string(IDLE_TIMER_PREFIX) + std::to_string(uid);
@@ -422,9 +452,10 @@ void SubSpawnManager::HandleIdleTimeout(int32_t uid)
             return;
         }
         record = it->second;
-        if (record->HasChildProcesses() || !record->IsIdleTimerActive()) {
-            TAG_LOGD(AAFwkTag::APPMGR, "HandleIdleTimeout: skip, count:%{public}zu, active:%{public}d",
-                record->GetChildProcessCount(), record->IsIdleTimerActive());
+        if (record->HasChildProcesses() || record->HasFallbackChildren() || !record->IsIdleTimerActive()) {
+            TAG_LOGD(AAFwkTag::APPMGR, "HandleIdleTimeout: skip, count:%{public}zu, fallbackCount:%{public}zu, "
+                "active:%{public}d", record->GetChildProcessCount(), record->GetFallbackChildCount(),
+                record->IsIdleTimerActive());
             return;
         }
         record->SetKillReason("idle timeout");

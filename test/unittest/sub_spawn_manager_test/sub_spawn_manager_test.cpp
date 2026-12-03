@@ -402,6 +402,115 @@ HWTEST_F(SubSpawnManagerTest, AsyncCreateSubSpawn_001, TestSize.Level1)
     CleanupMaps();
 }
 
+// ======================== eligible fallback children tests ========================
+
+/**
+ * @tc.name: OnChildFallbackToNativeSpawn_001
+ * @tc.desc: A live fallback child keeps the ready template through an idle timeout fire
+ */
+HWTEST_F(SubSpawnManagerTest, OnChildFallbackToNativeSpawn_001, TestSize.Level1)
+{
+    CleanupMaps();
+    auto record = MakeReadyRecord(20030, "com.test.fallback");
+    ASSERT_NE(record, nullptr);
+    InsertRecord(20030, record);
+    SubSpawnManager::GetInstance().StartIdleTimer(record);
+    EXPECT_TRUE(record->IsIdleTimerActive());
+
+    SubSpawnManager::GetInstance().OnChildFallbackToNativeSpawn(20030, 60001);
+    // A pending timer is dropped while the fallback child runs, mirroring the
+    // hatched-child handling.
+    EXPECT_FALSE(record->IsIdleTimerActive());
+
+    SubSpawnManager::GetInstance().HandleIdleTimeout(20030);
+    EXPECT_NE(SubSpawnManager::GetInstance().subSpawnMap_.find(20030),
+        SubSpawnManager::GetInstance().subSpawnMap_.end());
+
+    SubSpawnManager::GetInstance().OnChildProcessExited(20030, 60001);
+    EXPECT_TRUE(record->IsIdleTimerActive());
+    SubSpawnManager::GetInstance().HandleIdleTimeout(20030);
+    EXPECT_EQ(SubSpawnManager::GetInstance().subSpawnMap_.find(20030),
+        SubSpawnManager::GetInstance().subSpawnMap_.end());
+    CleanupMaps();
+}
+
+/**
+ * @tc.name: OnChildFallbackToNativeSpawn_002
+ * @tc.desc: A fallback child tracked while creating suppresses the ready-time arm
+ */
+HWTEST_F(SubSpawnManagerTest, OnChildFallbackToNativeSpawn_002, TestSize.Level1)
+{
+    CleanupMaps();
+    auto record = SubSpawnRecord::CreateSubSpawnRecord(20031, "com.test.creatingfb");
+    ASSERT_NE(record, nullptr);
+    record->SetState(SubSpawnState::CREATING);
+    InsertRecord(20031, record);
+
+    SubSpawnManager::GetInstance().OnChildFallbackToNativeSpawn(20031, 60002);
+    EXPECT_EQ(record->GetFallbackChildCount(), 1U);
+
+    EXPECT_TRUE(SubSpawnManager::GetInstance().MarkRecordReady(20031, 5100, -1, "test_socket"));
+    // The cold-path child is still alive: ready must not arm the timer.
+    EXPECT_FALSE(record->IsIdleTimerActive());
+
+    SubSpawnManager::GetInstance().OnChildProcessExited(20031, 60002);
+    EXPECT_TRUE(record->IsIdleTimerActive());
+    CleanupMaps();
+}
+
+/**
+ * @tc.name: OnChildFallbackToNativeSpawn_003
+ * @tc.desc: A nativespawn child never reported as fallback is not tracked and does not pin
+ */
+HWTEST_F(SubSpawnManagerTest, OnChildFallbackToNativeSpawn_003, TestSize.Level1)
+{
+    CleanupMaps();
+    auto record = MakeReadyRecord(20032, "com.test.ineligible");
+    ASSERT_NE(record, nullptr);
+    InsertRecord(20032, record);
+    SubSpawnManager::GetInstance().StartIdleTimer(record);
+    EXPECT_TRUE(record->IsIdleTimerActive());
+
+    // This pid was never reported through OnChildFallbackToNativeSpawn.
+    SubSpawnManager::GetInstance().OnChildProcessExited(20032, 60003);
+    EXPECT_EQ(record->GetFallbackChildCount(), 0U);
+
+    SubSpawnManager::GetInstance().HandleIdleTimeout(20032);
+    EXPECT_EQ(SubSpawnManager::GetInstance().subSpawnMap_.find(20032),
+        SubSpawnManager::GetInstance().subSpawnMap_.end());
+    CleanupMaps();
+}
+
+/**
+ * @tc.name: OnChildFallbackToNativeSpawn_004
+ * @tc.desc: Hatched and fallback children keep the template until both are gone
+ */
+HWTEST_F(SubSpawnManagerTest, OnChildFallbackToNativeSpawn_004, TestSize.Level1)
+{
+    CleanupMaps();
+    auto record = MakeReadyRecord(20033, "com.test.mixed");
+    ASSERT_NE(record, nullptr);
+    InsertRecord(20033, record);
+
+    SubSpawnManager::GetInstance().OnChildProcessCreated(20033, 60004);
+    EXPECT_FALSE(record->IsIdleTimerActive());
+    SubSpawnManager::GetInstance().OnChildFallbackToNativeSpawn(20033, 60005);
+
+    SubSpawnManager::GetInstance().OnChildProcessExited(20033, 60004);
+    // The fallback child is still alive: no re-arm.
+    EXPECT_FALSE(record->IsIdleTimerActive());
+    SubSpawnManager::GetInstance().HandleIdleTimeout(20033);
+    EXPECT_NE(SubSpawnManager::GetInstance().subSpawnMap_.find(20033),
+        SubSpawnManager::GetInstance().subSpawnMap_.end());
+
+    SubSpawnManager::GetInstance().OnChildProcessExited(20033, 60005);
+    EXPECT_TRUE(record->IsIdleTimerActive());
+    SubSpawnManager::GetInstance().HandleIdleTimeout(20033);
+    EXPECT_EQ(SubSpawnManager::GetInstance().subSpawnMap_.find(20033),
+        SubSpawnManager::GetInstance().subSpawnMap_.end());
+    CleanupMaps();
+}
+
 // ======================== SerializePreloadSoList tests ========================
 
 // NOTE: SerializePreloadSoList is a file-local function in app_spawn_client.cpp

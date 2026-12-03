@@ -11187,9 +11187,11 @@ int32_t AppMgrServiceInner::StartChildProcessImpl(const std::shared_ptr<ChildPro
         if (appInfo) {
             nativeLibraryPath = appInfo->nativeLibraryPath;
         }
+        bool subspawnEligible = false;
         if (SubSpawnManager::GetInstance().ShouldUseSubSpawn(
                 childProcessRecord->GetChildProcessType(), preloadSoList, nativeLibraryPath,
                 options.isolationMode)) {
+            subspawnEligible = true;
             startMsg.preloadSoList = preloadSoList;
             if (appInfo) {
                 startMsg.appLibPath = GetDefaultAppLibPath(appInfo->nativeLibraryPath);
@@ -11238,6 +11240,11 @@ int32_t AppMgrServiceInner::StartChildProcessImpl(const std::shared_ptr<ChildPro
         childProcessRecord->SetPid(pid);
         childProcessRecord->SetUid(startMsg.uid);
         appRecord->AddChildProcessRecord(pid, childProcessRecord);
+        if (subspawnEligible) {
+            // This child passed the subspawn eligibility gates but started via
+            // nativespawn: track it so the template is not recycled while it runs.
+            SubSpawnManager::GetInstance().OnChildFallbackToNativeSpawn(appRecord->GetUid(), pid);
+        }
     }
     AppPidFdManager::GetInstance().AddWatcher(pid, PidFdType::CHILD);
     TAG_LOGI(AAFwkTag::APPMGR, "start childProcess success,pid:%{public}d,hostPid:%{public}d,uid:%{public}d,"
