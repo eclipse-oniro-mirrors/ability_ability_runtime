@@ -240,6 +240,26 @@ HWTEST_F(SubSpawnManagerTest, SubSpawnRecord_ChildPids_001, TestSize.Level1)
 }
 
 /**
+ * @tc.name: SubSpawnRecord_FallbackPids_001
+ * @tc.desc: Test SubSpawnRecord fallback pid tracking is idempotent
+ */
+HWTEST_F(SubSpawnManagerTest, SubSpawnRecord_FallbackPids_001, TestSize.Level1)
+{
+    auto record = SubSpawnRecord::CreateSubSpawnRecord(20035, "com.test.app");
+    ASSERT_NE(record, nullptr);
+    EXPECT_EQ(record->GetFallbackChildCount(), 0u);
+    EXPECT_FALSE(record->HasFallbackChildren());
+    record->AddFallbackPid(60008);
+    record->AddFallbackPid(60008);
+    EXPECT_EQ(record->GetFallbackChildCount(), 1u);
+    EXPECT_TRUE(record->HasFallbackChildren());
+    EXPECT_TRUE(record->RemoveFallbackPid(60008));
+    EXPECT_FALSE(record->RemoveFallbackPid(60008));
+    EXPECT_EQ(record->GetFallbackChildCount(), 0u);
+    EXPECT_FALSE(record->HasFallbackChildren());
+}
+
+/**
  * @tc.name: SubSpawnRecord_Diagnostics_001
  * @tc.desc: Test SubSpawnRecord kill reason default empty and set
  */
@@ -508,6 +528,18 @@ HWTEST_F(SubSpawnManagerTest, OnChildFallbackToNativeSpawn_004, TestSize.Level1)
     SubSpawnManager::GetInstance().HandleIdleTimeout(20033);
     EXPECT_EQ(SubSpawnManager::GetInstance().subSpawnMap_.find(20033),
         SubSpawnManager::GetInstance().subSpawnMap_.end());
+    CleanupMaps();
+}
+
+/**
+ * @tc.name: OnChildFallbackToNativeSpawn_005
+ * @tc.desc: Test OnChildFallbackToNativeSpawn with unknown uid does not crash
+ */
+HWTEST_F(SubSpawnManagerTest, OnChildFallbackToNativeSpawn_005, TestSize.Level1)
+{
+    CleanupMaps();
+    SubSpawnManager::GetInstance().OnChildFallbackToNativeSpawn(99999, 88888);
+    EXPECT_EQ(SubSpawnManager::GetInstance().subSpawnMap_.count(99999), 0u);
     CleanupMaps();
 }
 
@@ -784,6 +816,31 @@ HWTEST_F(SubSpawnManagerTest, KillSubSpawnForApp_004, TestSize.Level1)
 
     EXPECT_EQ(SubSpawnManager::GetInstance().subSpawnMap_.find(20014),
         SubSpawnManager::GetInstance().subSpawnMap_.end());
+    EXPECT_EQ(record->GetKillReason(), "app died");
+    CleanupMaps();
+}
+
+/**
+ * @tc.name: KillSubSpawnForApp_005
+ * @tc.desc: READY record with live fallback child -> still killed, record erased from both maps
+ */
+HWTEST_F(SubSpawnManagerTest, KillSubSpawnForApp_005, TestSize.Level1)
+{
+    CleanupMaps();
+    auto record = MakeReadyRecord(20034, "com.test.appdiedfallback");
+    ASSERT_NE(record, nullptr);
+    InsertRecord(20034, record);
+    SubSpawnManager::GetInstance().OnChildFallbackToNativeSpawn(20034, 60007);
+    EXPECT_TRUE(record->HasFallbackChildren());
+
+    // App death ends all subspawn demand: the kill ignores live fallback
+    // children, unlike the idle timeout which keeps the template for them.
+    SubSpawnManager::GetInstance().KillSubSpawnForApp(20034);
+
+    EXPECT_EQ(SubSpawnManager::GetInstance().subSpawnMap_.find(20034),
+        SubSpawnManager::GetInstance().subSpawnMap_.end());
+    EXPECT_EQ(SubSpawnManager::GetInstance().pidToRecordMap_.find(5000),
+        SubSpawnManager::GetInstance().pidToRecordMap_.end());
     EXPECT_EQ(record->GetKillReason(), "app died");
     CleanupMaps();
 }
