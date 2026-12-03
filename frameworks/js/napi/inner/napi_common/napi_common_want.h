@@ -16,6 +16,7 @@
 #ifndef OHOS_ABILITY_RUNTIME_NAPI_COMMON_WANT_H
 #define OHOS_ABILITY_RUNTIME_NAPI_COMMON_WANT_H
 
+#include <cstdint>
 #include <map>
 #include <string>
 #include <vector>
@@ -26,6 +27,10 @@
 
 namespace OHOS {
 namespace AppExecFwk {
+
+constexpr uint32_t WANT_UNWRAP_FLAG_NONE = 0U;
+constexpr uint32_t WANT_UNWRAP_FLAG_REMOVE_REMOTE_OBJECT = 1U << 0;
+constexpr uint32_t WANT_UNWRAP_FLAG_DEFAULT = WANT_UNWRAP_FLAG_REMOVE_REMOTE_OBJECT;
 
 napi_value WrapElementName(napi_env env, const ElementName &elementName);
 bool UnwrapElementName(napi_env env, napi_value param, ElementName &elementName);
@@ -39,6 +44,7 @@ bool BlackListFilter(const std::string &strProName, const std::string &proNameNo
 napi_value WrapWant(napi_env env, const AAFwk::Want &want);
 bool UnwrapWant(napi_env env, napi_value param, AAFwk::Want &want);
 bool UnwrapWant(napi_env env, napi_value param, AAFwk::Want &want, const std::string &proNameNotFilter);
+bool UnwrapWant(napi_env env, napi_value param, AAFwk::Want &want, uint32_t flags);
 void SetUriWithPassThroughFlag(const std::string &uriString, AAFwk::Want &want);
 
 napi_value WrapWantParamsFD(napi_env env, const AAFwk::WantParams &wantParams);
