@@ -53,6 +53,18 @@ int32_t GetAppIndexByRecord(std::shared_ptr<AAFwk::AbilityRecord> abilityRecord,
     }
     return processAppIndex;
 }
+
+int32_t GetRequestDefaultAppIndex(const AAFwk::AbilityRequest &abilityRequest, int32_t userId)
+{
+    int32_t defaultAppIndex = 0;
+    auto bundleMgrHelper = AAFwk::AbilityUtil::GetBundleManagerHelper();
+    if (bundleMgrHelper == nullptr) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "bundleMgrHelper is nullptr");
+        return defaultAppIndex;
+    }
+    bundleMgrHelper->GetDualModeBundleInfo(abilityRequest.abilityInfo.bundleName, userId, defaultAppIndex);
+    return defaultAppIndex;
+}
 }
 std::atomic_int32_t ExtensionRecordManager::extensionRecordId_ = INVALID_EXTENSION_RECORD_ID;
 
@@ -376,6 +388,7 @@ bool ExtensionRecordManager::IsHostSpecifiedProcessValid(const AAFwk::AbilityReq
     std::shared_ptr<ExtensionRecord> &record, const std::string &process)
 {
     std::lock_guard<std::mutex> lock(mutex_);
+    int32_t requestDefaultAppIndex = GetRequestDefaultAppIndex(abilityRequest, userId_);
     for (const auto &iter: extensionRecords_) {
         if (iter.second == nullptr || iter.second->abilityRecord_ == nullptr) {
             continue;
@@ -397,9 +410,12 @@ bool ExtensionRecordManager::IsHostSpecifiedProcessValid(const AAFwk::AbilityReq
             GetAbilityRecordByToken(abilityRequest.callerToken);
         if (callerRecord != nullptr && callerRecord->GetApplicationInfo().bundleName ==
             AAFwk::AbilityConfig::SCENEBOARD_BUNDLE_NAME) {
-            if (abilityRequest.want.GetIntParam(AAFwk::Want::PARAM_APP_CLONE_INDEX_KEY, 0) !=
-                iter.second->abilityRecord_->GetAppIndex()) {
-                TAG_LOGE(AAFwkTag::ABILITYMGR, "appIndex not match by scb");
+            int32_t requestAppIndex = abilityRequest.want.GetIntParam(AAFwk::Want::PARAM_APP_CLONE_INDEX_KEY,
+                requestDefaultAppIndex);
+            if (requestAppIndex != iter.second->abilityRecord_->GetAppIndex()) {
+                TAG_LOGE(AAFwkTag::ABILITYMGR, "appIndex not match by scb, requestAppIndex:%{public}d, "
+                    "recordAppIndex:%{public}d", requestAppIndex,
+                    iter.second->abilityRecord_->GetAppIndex());
                 return false;
             }
         } else if (record->abilityRecord_->GetAppIndex() != iter.second->abilityRecord_->GetAppIndex()) {
