@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <poll.h>
 #include <string>
@@ -290,17 +291,19 @@ bool RunCommandLoop(const sptr<CliAgentConnection> &connection,
             return true;  // fatal: caller exits non-zero
         }
         // fd errors would otherwise make poll ready forever without a matching branch -> busy spin.
-        if ((pfds[0].revents & (POLLERR | POLLNVAL)) != 0 ||
-            (wakeupFd >= 0 && (pfds[1].revents & (POLLERR | POLLNVAL)) != 0)) {
+        if ((static_cast<uint32_t>(pfds[0].revents) & static_cast<uint32_t>(POLLERR | POLLNVAL)) != 0 ||
+            (wakeupFd >= 0 &&
+            (static_cast<uint32_t>(pfds[1].revents) & static_cast<uint32_t>(POLLERR | POLLNVAL)) != 0)) {
             EmitAgentEvent(BuildErrorEvent("stdin-read-error", "poll revents error", true));
             return true;  // fatal
         }
         // Peer disconnect -> normal exit (disconnect-done already emitted by OnAbilityDisconnectDone).
-        if (wakeupFd >= 0 && (pfds[1].revents & (POLLIN | POLLHUP))) {
+        if (wakeupFd >= 0 &&
+            (static_cast<uint32_t>(pfds[1].revents) & static_cast<uint32_t>(POLLIN | POLLHUP)) != 0) {
             return false;
         }
         // POLLHUP without POLLIN marks a pipe at EOF; without it the loop would busy-spin on EOF.
-        if (pfds[0].revents & (POLLIN | POLLHUP)) {
+        if ((static_cast<uint32_t>(pfds[0].revents) & static_cast<uint32_t>(POLLIN | POLLHUP)) != 0) {
             char buf[4096];
             ssize_t n = read(STDIN_FILENO, buf, sizeof(buf));
             if (n < 0) {
