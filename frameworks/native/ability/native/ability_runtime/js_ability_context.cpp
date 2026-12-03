@@ -1421,7 +1421,8 @@ napi_value JsAbilityContext::OnStartAbilityForResult(napi_env env, NapiCallbackI
     }
 
     AAFwk::Want want;
-    if (!AppExecFwk::UnwrapWant(env, info.argv[INDEX_ZERO], want)) {
+    if (!AppExecFwk::UnwrapWant(
+        env, info.argv[INDEX_ZERO], want, AppExecFwk::WANT_UNWRAP_FLAG_NONE)) {
         TAG_LOGE(AAFwkTag::CONTEXT, "parse want failed");
         ThrowInvalidParamError(env, "Parse param want failed, want must be Want.");
         return CreateJsUndefined(env);

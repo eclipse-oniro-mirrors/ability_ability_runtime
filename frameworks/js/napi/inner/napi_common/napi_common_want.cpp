@@ -38,6 +38,9 @@ namespace OHOS {
 namespace AppExecFwk {
 using namespace OHOS::AbilityRuntime;
 const int PROPERTIES_SIZE = 2;
+
+static bool UnwrapWantParams(napi_env env, napi_value param, AAFwk::WantParams &wantParams,
+    const std::string &proNameNotFilter, uint32_t flags);
 /**
  * @brief Init param of wantOptions.
  *
@@ -697,14 +700,14 @@ napi_value WrapWantParams(napi_env env, const AAFwk::WantParams &wantParams)
 }
 
 bool InnerSetWantParamsArrayObject(napi_env env, const std::string &key,
-    const std::vector<napi_value> &value, AAFwk::WantParams &wantParams)
+    const std::vector<napi_value> &value, AAFwk::WantParams &wantParams, uint32_t flags)
 {
     size_t size = value.size();
     sptr<AAFwk::IArray> ao = new (std::nothrow) AAFwk::Array(size, AAFwk::g_IID_IWantParams);
     if (ao != nullptr) {
         for (size_t i = 0; i < size; i++) {
             AAFwk::WantParams wp;
-            UnwrapWantParams(env, value[i], wp);
+            UnwrapWantParams(env, value[i], wp, "", flags);
             ao->Set(i, AAFwk::WantParamWrapper::Box(wp));
         }
         wantParams.SetParam(key, ao);
@@ -792,7 +795,8 @@ bool InnerSetWantParamsArrayDouble(
     }
 }
 
-bool InnerUnwrapWantParamsArray(napi_env env, const std::string &key, napi_value param, AAFwk::WantParams &wantParams)
+bool InnerUnwrapWantParamsArray(napi_env env, const std::string &key, napi_value param,
+    AAFwk::WantParams &wantParams, uint32_t flags)
 {
     TAG_LOGD(AAFwkTag::JSNAPI, "called");
     ComplexArrayData natArrayValue;
@@ -800,7 +804,7 @@ bool InnerUnwrapWantParamsArray(napi_env env, const std::string &key, napi_value
         return false;
     }
     if (natArrayValue.objectList.size() > 0) {
-        return InnerSetWantParamsArrayObject(env, key, natArrayValue.objectList, wantParams);
+        return InnerSetWantParamsArrayObject(env, key, natArrayValue.objectList, wantParams, flags);
     }
     if (natArrayValue.stringList.size() > 0) {
         return InnerSetWantParamsArrayString(key, natArrayValue.stringList, wantParams);
@@ -821,12 +825,13 @@ bool InnerUnwrapWantParamsArray(napi_env env, const std::string &key, napi_value
     return false;
 }
 
-bool InnerUnwrapWantParams(napi_env env, const std::string &key, napi_value param, AAFwk::WantParams &wantParams)
+bool InnerUnwrapWantParams(napi_env env, const std::string &key, napi_value param,
+    AAFwk::WantParams &wantParams, uint32_t flags)
 {
     TAG_LOGD(AAFwkTag::JSNAPI, "called");
     AAFwk::WantParams wp;
 
-    if (UnwrapWantParams(env, param, wp)) {
+    if (UnwrapWantParams(env, param, wp, "", flags)) {
         sptr<AAFwk::IWantParams> pWantParams = AAFwk::WantParamWrapper::Box(wp);
         if (pWantParams != nullptr) {
             wantParams.SetParam(key, pWantParams);
@@ -879,11 +884,42 @@ bool BlackListFilter(const std::string &strProName, const std::string &proNameNo
 
 bool UnwrapWantParams(napi_env env, napi_value param, AAFwk::WantParams &wantParams)
 {
-    return UnwrapWantParams(env, param, wantParams, "");
+    return UnwrapWantParams(env, param, wantParams, "", WANT_UNWRAP_FLAG_DEFAULT);
 }
 
 bool UnwrapWantParams(napi_env env, napi_value param, AAFwk::WantParams &wantParams,
     const std::string &proNameNotFilter)
+{
+    return UnwrapWantParams(env, param, wantParams, proNameNotFilter, WANT_UNWRAP_FLAG_DEFAULT);
+}
+
+void HandleNapiObjectWithFlags(napi_env env, napi_value param, napi_value jsProValue, std::string &strProName,
+    AAFwk::WantParams &wantParams, uint32_t flags)
+{
+    if (IsSpecialObject(env, param, strProName, FD, napi_number)) {
+        HandleFdObject(env, param, strProName, wantParams);
+    } else if (IsSpecialObject(env, param, strProName, REMOTE_OBJECT, napi_object)) {
+        bool removeRemoteObject = (flags & WANT_UNWRAP_FLAG_REMOVE_REMOTE_OBJECT) != 0;
+        auto selfToken = IPCSkeleton::GetSelfTokenID();
+        if (!removeRemoteObject || Security::AccessToken::TokenIdKit::IsSystemAppByFullTokenID(selfToken)) {
+            HandleRemoteObject(env, param, strProName, wantParams);
+        } else {
+            TAG_LOGW(AAFwkTag::JSNAPI, "not system app");
+        }
+    } else {
+        bool isArray = false;
+        if (napi_is_array(env, jsProValue, &isArray) == napi_ok) {
+            if (isArray) {
+                InnerUnwrapWantParamsArray(env, strProName, jsProValue, wantParams, flags);
+            } else {
+                InnerUnwrapWantParams(env, strProName, jsProValue, wantParams, flags);
+            }
+        }
+    }
+}
+
+static bool UnwrapWantParams(napi_env env, napi_value param, AAFwk::WantParams &wantParams,
+    const std::string &proNameNotFilter, uint32_t flags)
 {
     if (!IsTypeForNapiValue(env, param, napi_object)) {
         return false;
@@ -928,7 +964,7 @@ bool UnwrapWantParams(napi_env env, napi_value param, AAFwk::WantParams &wantPar
                 break;
             }
             case napi_object: {
-                HandleNapiObject(env, param, jsProValue, strProName, wantParams);
+                HandleNapiObjectWithFlags(env, param, jsProValue, strProName, wantParams, flags);
                 break;
             }
             default:
@@ -942,25 +978,7 @@ bool UnwrapWantParams(napi_env env, napi_value param, AAFwk::WantParams &wantPar
 void HandleNapiObject(napi_env env, napi_value param, napi_value jsProValue, std::string &strProName,
     AAFwk::WantParams &wantParams)
 {
-    if (IsSpecialObject(env, param, strProName, FD, napi_number)) {
-        HandleFdObject(env, param, strProName, wantParams);
-    } else if (IsSpecialObject(env, param, strProName, REMOTE_OBJECT, napi_object)) {
-        auto selfToken = IPCSkeleton::GetSelfTokenID();
-        if (Security::AccessToken::TokenIdKit::IsSystemAppByFullTokenID(selfToken)) {
-            HandleRemoteObject(env, param, strProName, wantParams);
-        } else {
-            TAG_LOGW(AAFwkTag::JSNAPI, "not system app");
-        }
-    } else {
-        bool isArray = false;
-        if (napi_is_array(env, jsProValue, &isArray) == napi_ok) {
-            if (isArray) {
-                InnerUnwrapWantParamsArray(env, strProName, jsProValue, wantParams);
-            } else {
-                InnerUnwrapWantParams(env, strProName, jsProValue, wantParams);
-            }
-        }
-    }
+    HandleNapiObjectWithFlags(env, param, jsProValue, strProName, wantParams, WANT_UNWRAP_FLAG_DEFAULT);
 }
 
 bool IsSpecialObject(napi_env env, napi_value param, std::string &strProName, std::string type,
@@ -1205,11 +1223,6 @@ napi_value WrapWantParamsFD(napi_env env, const AAFwk::WantParams &wantParams)
     return handleEscape.Escape(WrapWantParams(env, fds));
 }
 
-bool UnwrapWant(napi_env env, napi_value param, Want &want)
-{
-    return UnwrapWant(env, param, want, "");
-}
-
 void SetUriWithPassThroughFlag(const std::string &uriString, Want &want)
 {
     if (!want.GetBoolParam(Want::PARAM_SET_URI_WITH_ORIGIN_STRING, false)) {
@@ -1228,7 +1241,8 @@ void SetUriWithPassThroughFlag(const std::string &uriString, Want &want)
     }
 }
 
-bool UnwrapWant(napi_env env, napi_value param, Want &want, const std::string &proNameNotFilter)
+bool UnwrapWantImpl(napi_env env, napi_value param, Want &want, const std::string &proNameNotFilter,
+    uint32_t flags)
 {
     AbilityRuntime::HandleScope handleScope(env);
     if (!IsTypeForNapiValue(env, param, napi_object)) {
@@ -1239,7 +1253,7 @@ bool UnwrapWant(napi_env env, napi_value param, Want &want, const std::string &p
     napi_value jsValue = GetPropertyValueByPropertyName(env, param, "parameters", napi_object);
     if (jsValue != nullptr) {
         AAFwk::WantParams wantParams;
-        if (UnwrapWantParams(env, jsValue, wantParams, proNameNotFilter)) {
+        if (UnwrapWantParams(env, jsValue, wantParams, proNameNotFilter, flags)) {
             want.SetParams(wantParams);
         }
     }
@@ -1261,9 +1275,9 @@ bool UnwrapWant(napi_env env, napi_value param, Want &want, const std::string &p
         SetUriWithPassThroughFlag(natValueString, want);
     }
 
-    int32_t flags = 0;
-    if (UnwrapInt32ByPropertyName(env, param, "flags", flags)) {
-        want.SetFlags(flags);
+    int32_t wantFlags = 0;
+    if (UnwrapInt32ByPropertyName(env, param, "flags", wantFlags)) {
+        want.SetFlags(wantFlags);
     }
 
     ElementName natElementName;
@@ -1277,6 +1291,21 @@ bool UnwrapWant(napi_env env, napi_value param, Want &want, const std::string &p
     }
 
     return true;
+}
+
+bool UnwrapWant(napi_env env, napi_value param, Want &want)
+{
+    return UnwrapWantImpl(env, param, want, "", WANT_UNWRAP_FLAG_DEFAULT);
+}
+
+bool UnwrapWant(napi_env env, napi_value param, Want &want, const std::string &proNameNotFilter)
+{
+    return UnwrapWantImpl(env, param, want, proNameNotFilter, WANT_UNWRAP_FLAG_DEFAULT);
+}
+
+bool UnwrapWant(napi_env env, napi_value param, Want &want, uint32_t flags)
+{
+    return UnwrapWantImpl(env, param, want, "", flags);
 }
 
 napi_value WrapAbilityResult(napi_env env, const int &resultCode, const AAFwk::Want &want)

@@ -48,6 +48,7 @@ ohos_unittest("napi_common_want_test") {
     "googletest:gtest_main",
     "hilog:libhilog",
     "ipc:ipc_core",
+    "ipc:ipc_napi",
     "libuv:uv",
     "napi:ace_napi",
   ]

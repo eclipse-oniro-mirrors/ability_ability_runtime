@@ -19,10 +19,12 @@
 #include "access_token.h"
 #include "bool_wrapper.h"
 #include "hilog_tag_wrapper.h"
+#include "ipc_object_stub.h"
 #include "js_runtime_lite.h"
 #include "napi_common_util.h"
 #include "napi_common_want.h"
 #include "napi/native_api.h"
+#include "napi_remote_object.h"
 #include "token_setproc.h"
 #include "want_params_wrapper.h"
 
@@ -64,6 +66,13 @@ void NapiCommonWantTest::TearDown()
     TAG_LOGI(AAFwkTag::TEST, "NapiCommonWantTest TearDown start");
     TAG_LOGI(AAFwkTag::TEST, "NapiCommonWantTest TearDown end");
 }
+
+class MockRemoteObject : public IPCObjectStub {
+public:
+    MockRemoteObject() : IPCObjectStub(u"mock_remote_object") {}
+
+    ~MockRemoteObject() override = default;
+};
 
 /**
  * @tc.name: BlackListFilter_NotFilter_0100
@@ -410,6 +419,179 @@ HWTEST_F(NapiCommonWantTest, WrapWantParams_NestedKeepsPassThroughFlag_0100, Fun
     ASSERT_NE(jsNested, nullptr);
     EXPECT_TRUE(IsExistsByPropertyName(env, jsNested,
         AAFwk::Want::PARAM_SET_URI_WITH_ORIGIN_STRING.c_str()));
+
+    AbilityRuntime::JsRuntimeLite::GetInstance().RemoveJsEnv(env);
+    SetSelfTokenID(originalToken);
+}
+
+bool InitIpcRemoteObject(napi_env env)
+{
+    napi_value exports = nullptr;
+    if (napi_create_object(env, &exports) != napi_ok) {
+        return false;
+    }
+    return NAPIRemoteObjectExport(env, exports) != nullptr;
+}
+
+napi_value CreateJsWantWithRemoteObject(napi_env env, const std::string &key)
+{
+    if (!InitIpcRemoteObject(env)) {
+        return nullptr;
+    }
+    AAFwk::Want want;
+    want.SetElementName("", "com.example.napi", "MainAbility", "");
+    sptr<IRemoteObject> remoteObject = sptr<MockRemoteObject>::MakeSptr();
+    want.SetParam(key, remoteObject);
+    return WrapWant(env, want);
+}
+
+/**
+ * @tc.name: UnwrapWant_RemoteObjectDroppedByDefault_0100
+ * @tc.desc: Non-system app drops remote object when the default unwrap flags are used.
+ */
+HWTEST_F(NapiCommonWantTest, UnwrapWant_RemoteObjectDroppedByDefault_0100, Function | MediumTest | Level1)
+{
+    uint64_t originalToken = GetSelfTokenID();
+    SetSelfTokenID(0);
+
+    AbilityRuntime::Runtime::Options options;
+    std::shared_ptr<JsEnv::JsEnvironment> jsEnv = nullptr;
+    AbilityRuntime::JsRuntimeLite::GetInstance().CreateJsEnv(options, jsEnv);
+    ASSERT_NE(jsEnv, nullptr);
+    napi_env env = reinterpret_cast<napi_env>(jsEnv->GetNativeEngine());
+    ASSERT_NE(env, nullptr);
+
+    const std::string key = "remoteObjectKey";
+    napi_value jsWant = CreateJsWantWithRemoteObject(env, key);
+    ASSERT_NE(jsWant, nullptr);
+
+    AAFwk::Want want;
+    EXPECT_TRUE(UnwrapWant(env, jsWant, want));
+    EXPECT_EQ(want.GetRemoteObject(key).GetRefPtr(), nullptr);
+
+    AbilityRuntime::JsRuntimeLite::GetInstance().RemoveJsEnv(env);
+    SetSelfTokenID(originalToken);
+}
+
+/**
+ * @tc.name: UnwrapWant_KeepRemoteObjectFlag_0100
+ * @tc.desc: Non-system app keeps remote object when the remove flag bit is cleared.
+ */
+HWTEST_F(NapiCommonWantTest, UnwrapWant_KeepRemoteObjectFlag_0100, Function | MediumTest | Level1)
+{
+    uint64_t originalToken = GetSelfTokenID();
+    SetSelfTokenID(0);
+
+    AbilityRuntime::Runtime::Options options;
+    std::shared_ptr<JsEnv::JsEnvironment> jsEnv = nullptr;
+    AbilityRuntime::JsRuntimeLite::GetInstance().CreateJsEnv(options, jsEnv);
+    ASSERT_NE(jsEnv, nullptr);
+    napi_env env = reinterpret_cast<napi_env>(jsEnv->GetNativeEngine());
+    ASSERT_NE(env, nullptr);
+
+    const std::string key = "remoteObjectKey";
+    napi_value jsWant = CreateJsWantWithRemoteObject(env, key);
+    ASSERT_NE(jsWant, nullptr);
+
+    AAFwk::Want want;
+    EXPECT_TRUE(UnwrapWant(env, jsWant, want, WANT_UNWRAP_FLAG_NONE));
+    EXPECT_NE(want.GetRemoteObject(key).GetRefPtr(), nullptr);
+
+    AbilityRuntime::JsRuntimeLite::GetInstance().RemoveJsEnv(env);
+    SetSelfTokenID(originalToken);
+}
+
+/**
+ * @tc.name: UnwrapWant_RemoveRemoteObjectFlag_0100
+ * @tc.desc: Non-system app drops remote object when the remove flag bit is set.
+ */
+HWTEST_F(NapiCommonWantTest, UnwrapWant_RemoveRemoteObjectFlag_0100, Function | MediumTest | Level1)
+{
+    uint64_t originalToken = GetSelfTokenID();
+    SetSelfTokenID(0);
+
+    AbilityRuntime::Runtime::Options options;
+    std::shared_ptr<JsEnv::JsEnvironment> jsEnv = nullptr;
+    AbilityRuntime::JsRuntimeLite::GetInstance().CreateJsEnv(options, jsEnv);
+    ASSERT_NE(jsEnv, nullptr);
+    napi_env env = reinterpret_cast<napi_env>(jsEnv->GetNativeEngine());
+    ASSERT_NE(env, nullptr);
+
+    const std::string key = "remoteObjectKey";
+    napi_value jsWant = CreateJsWantWithRemoteObject(env, key);
+    ASSERT_NE(jsWant, nullptr);
+
+    AAFwk::Want want;
+    EXPECT_TRUE(UnwrapWant(env, jsWant, want, WANT_UNWRAP_FLAG_REMOVE_REMOTE_OBJECT));
+    EXPECT_EQ(want.GetRemoteObject(key).GetRefPtr(), nullptr);
+
+    AbilityRuntime::JsRuntimeLite::GetInstance().RemoveJsEnv(env);
+    SetSelfTokenID(originalToken);
+}
+
+/**
+ * @tc.name: UnwrapWant_SystemAppKeepsRemoteObject_0100
+ * @tc.desc: System app keeps remote object regardless of the remove flag bit.
+ */
+HWTEST_F(NapiCommonWantTest, UnwrapWant_SystemAppKeepsRemoteObject_0100, Function | MediumTest | Level1)
+{
+    uint64_t originalToken = GetSelfTokenID();
+    uint64_t systemAppMask = (static_cast<uint64_t>(1) << 32);
+    uint32_t tokenID = Security::AccessToken::DEFAULT_TOKEN_VERSION;
+    Security::AccessToken::AccessTokenIDInner *idInner =
+        reinterpret_cast<Security::AccessToken::AccessTokenIDInner *>(&tokenID);
+    idInner->type = Security::AccessToken::TOKEN_HAP;
+    SetSelfTokenID(systemAppMask | tokenID);
+
+    AbilityRuntime::Runtime::Options options;
+    std::shared_ptr<JsEnv::JsEnvironment> jsEnv = nullptr;
+    AbilityRuntime::JsRuntimeLite::GetInstance().CreateJsEnv(options, jsEnv);
+    ASSERT_NE(jsEnv, nullptr);
+    napi_env env = reinterpret_cast<napi_env>(jsEnv->GetNativeEngine());
+    ASSERT_NE(env, nullptr);
+
+    const std::string key = "remoteObjectKey";
+    napi_value jsWant = CreateJsWantWithRemoteObject(env, key);
+    ASSERT_NE(jsWant, nullptr);
+
+    AAFwk::Want wantByDefault;
+    EXPECT_TRUE(UnwrapWant(env, jsWant, wantByDefault));
+    EXPECT_NE(wantByDefault.GetRemoteObject(key).GetRefPtr(), nullptr);
+
+    AAFwk::Want wantByRemoveFlag;
+    EXPECT_TRUE(UnwrapWant(env, jsWant, wantByRemoveFlag, WANT_UNWRAP_FLAG_REMOVE_REMOTE_OBJECT));
+    EXPECT_NE(wantByRemoveFlag.GetRemoteObject(key).GetRefPtr(), nullptr);
+
+    AbilityRuntime::JsRuntimeLite::GetInstance().RemoveJsEnv(env);
+    SetSelfTokenID(originalToken);
+}
+
+/**
+ * @tc.name: UnwrapWantParams_PublicKeepsDefaultRemove_0100
+ * @tc.desc: Public UnwrapWantParams compatibility shell still drops remote object for non-system app.
+ */
+HWTEST_F(NapiCommonWantTest, UnwrapWantParams_PublicKeepsDefaultRemove_0100, Function | MediumTest | Level1)
+{
+    uint64_t originalToken = GetSelfTokenID();
+    SetSelfTokenID(0);
+
+    AbilityRuntime::Runtime::Options options;
+    std::shared_ptr<JsEnv::JsEnvironment> jsEnv = nullptr;
+    AbilityRuntime::JsRuntimeLite::GetInstance().CreateJsEnv(options, jsEnv);
+    ASSERT_NE(jsEnv, nullptr);
+    napi_env env = reinterpret_cast<napi_env>(jsEnv->GetNativeEngine());
+    ASSERT_NE(env, nullptr);
+
+    const std::string key = "remoteObjectKey";
+    AAFwk::Want source;
+    source.SetParam(key, sptr<IRemoteObject>(sptr<MockRemoteObject>::MakeSptr()));
+    ASSERT_TRUE(InitIpcRemoteObject(env));
+    napi_value jsParams = WrapWantParams(env, source.GetParams());
+    ASSERT_NE(jsParams, nullptr);
+
+    AAFwk::WantParams wantParams;
+    EXPECT_TRUE(UnwrapWantParams(env, jsParams, wantParams));
+    EXPECT_EQ(wantParams.GetParam(key).GetRefPtr(), nullptr);
 
     AbilityRuntime::JsRuntimeLite::GetInstance().RemoveJsEnv(env);
     SetSelfTokenID(originalToken);
