@@ -16,8 +16,8 @@
 #include "app_pidfd_manager.h"
 
 #include <cerrno>
+#include <csignal>
 #include <fcntl.h>
-#include <signal.h>
 #include <sys/epoll.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -191,6 +191,43 @@ int32_t AppPidFdManager::IsWatchedProcessAlive(pid_t pid)
         }
     }
     return ESRCH;
+}
+
+int32_t AppPidFdManager::GetWatchedPidFdUnsafe(pid_t pid)
+{
+    std::lock_guard<std::mutex> lock(mapMutex_);
+    auto it = pidfdMap_.find(pid);
+    if (it == pidfdMap_.end()) {
+        return -1;
+    }
+    return it->second.pidfd;
+}
+
+bool AppPidFdManager::KillWatchedProcess(pid_t pid, int32_t pidfd)
+{
+    if (pidfd < 0) {
+        // -1 is a normal outcome, not an error: AddWatcher reports an ESRCH exit
+        // as success without a fd.
+        TAG_LOGW(AAFwkTag::APPMGR, "no pidfd (already exited), pid:%{public}d", pid);
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(mapMutex_);
+    // Signal only on an exact (pid, pidfd) match: the entry is removed by
+    // OnPidfdFired on exit, and an fd mismatch means the number was reused
+    // by a newer watcher.
+    auto it = pidfdMap_.find(pid);
+    if (it == pidfdMap_.end() || it->second.pidfd != pidfd) {
+        TAG_LOGW(AAFwkTag::APPMGR, "no watcher for pid:%{public}d, pidfd:%{public}d (already cleaned)",
+            pid, pidfd);
+        return false;
+    }
+    int ret = syscall(SYS_pidfd_send_signal, pidfd, SIGKILL, nullptr, 0);
+    if (ret == 0) {
+        TAG_LOGI(AAFwkTag::APPMGR, "kill by pidfd, pid:%{public}d, pidfd:%{public}d", pid, pidfd);
+        return true;
+    }
+    TAG_LOGW(AAFwkTag::APPMGR, "pidfd_send_signal fail, pid:%{public}d, errno:%{public}d", pid, errno);
+    return false;
 }
 
 bool AppPidFdManager::KillWatchedProcess(pid_t pid)

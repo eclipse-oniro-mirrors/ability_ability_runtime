@@ -83,7 +83,7 @@ struct AppSpawnStartMsg {
     int32_t gid;
     int32_t appUid;
     int32_t pid;
-    int32_t code = 0; // 0: MSG_APP_SPAWN; 1: MSG_SPAWN_NATIVE_PROCESS; 2: MSG_GET_RENDER_TERMINATION_STATUS; 19: MSG_SUBSPAWN_CREATE
+    int32_t code = 0; // message type of AppSpawnMsgType, default MSG_APP_SPAWN
     int32_t bundleIndex;   // when dlp launch another app used, default is 0
     int32_t maxChildProcess = 0;
 #ifdef SUPPORT_CHILD_PROCESS
@@ -283,6 +283,16 @@ public:
      * @param pid, pid of app process, get from appSpawn.
      */
     virtual int32_t StartProcess(const AppSpawnStartMsg &startMsg, pid_t &pid);
+
+    /**
+     * Create the app-specific subspawn through appspawn. It then forks
+     * isolated child processes for this app.
+     *
+     * @param startMsg, request message, uid/gid carry the app uid and the
+     * preload so list is sent as ext info.
+     * @param subSpawnPid, pid of the subspawn process, get from appSpawn.
+     */
+    virtual int32_t StartSubSpawn(const AppSpawnStartMsg &startMsg, pid_t &subSpawnPid);
 
     virtual int32_t StartImageProcess(const AppSpawnStartMsg &startMsg, pid_t &pid, uint64_t &checkpointId);
 

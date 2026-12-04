@@ -31,6 +31,7 @@
 #include "hitrace_meter.h"
 #include "killing_process_manager.h"
 #include "os_account_manager_wrapper.h"
+#include "sub_spawn_manager.h"
 #include "perf_profile.h"
 #include "parameters.h"
 #include "quick_fix_callback_with_record.h"
@@ -763,6 +764,9 @@ std::shared_ptr<AppRunningRecord> AppRunningManager::OnRemoteDied(const wptr<IRe
         appRecord = iter->second;
         appRunningRecordMap_.erase(iter);
     }
+    if (appRecord != nullptr && !CheckAppRunningRecordIsExistByUid(appRecord->GetUid())) {
+        SubSpawnManager::GetInstance().KillSubSpawnForApp(appRecord->GetUid());
+    }
     if (appRecord != nullptr) {
         TaskManagerService::GetInstance().OnProcessDied(appRecord->GetPid(), appRecord->GetUid());
     }
@@ -810,6 +814,11 @@ void AppRunningManager::RemoveAppRunningRecordById(const int32_t recordId)
     {
         std::lock_guard guard(updateConfigurationDelayedLock_);
         updateConfigurationDelayedMap_.erase(recordId);
+    }
+
+    // the app may have no live process left: release its subspawn
+    if (appRecord != nullptr && !CheckAppRunningRecordIsExistByUid(appRecord->GetUid())) {
+        SubSpawnManager::GetInstance().KillSubSpawnForApp(appRecord->GetUid());
     }
 
     if (appRecord != nullptr) {

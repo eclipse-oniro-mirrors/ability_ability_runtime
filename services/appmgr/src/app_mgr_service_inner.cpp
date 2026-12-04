@@ -3453,11 +3453,6 @@ void AppMgrServiceInner::ApplicationTerminated(const int32_t recordId)
     appRecord->SetProcessChangeReason(ProcessChangeReason::REASON_APP_TERMINATED);
     OnAppStateChanged(appRecord, ApplicationState::APP_STATE_TERMINATED, false, false, false);
     appRunningManager_->RemoveAppRunningRecordById(recordId);
-    if (!appRunningManager_->CheckAppRunningRecordIsExistByUid(appRecord->GetUid())) {
-        SubSpawnManager::GetInstance().OnAppProcessDied(appRecord->GetUid());
-    } else {
-        TAG_LOGD(AAFwkTag::APPMGR, "keep subspawn, other live process with uid:%{public}d", appRecord->GetUid());
-    }
     AAFwk::EventInfo eventInfo;
     auto applicationInfo = appRecord->GetApplicationInfo();
     if (!applicationInfo) {
@@ -6802,11 +6797,6 @@ void AppMgrServiceInner::ClearAppRunningData(const std::shared_ptr<AppRunningRec
     KillChildProcess(appRecord);
     KillAttachedChildProcess(appRecord);
 #endif // SUPPORT_CHILD_PROCESS
-    if (!appRunningManager_->CheckAppRunningRecordIsExistByUid(appRecord->GetUid())) {
-        SubSpawnManager::GetInstance().OnAppProcessDied(appRecord->GetUid());
-    } else {
-        TAG_LOGD(AAFwkTag::APPMGR, "keep subspawn, other live process with uid:%{public}d", appRecord->GetUid());
-    }
 
     SendProcessExitEvent(appRecord);
 
@@ -11197,30 +11187,44 @@ int32_t AppMgrServiceInner::StartChildProcessImpl(const std::shared_ptr<ChildPro
         if (appInfo) {
             nativeLibraryPath = appInfo->nativeLibraryPath;
         }
+        bool subspawnEligible = false;
         if (SubSpawnManager::GetInstance().ShouldUseSubSpawn(
                 childProcessRecord->GetChildProcessType(), preloadSoList, nativeLibraryPath,
                 options.isolationMode)) {
+            subspawnEligible = true;
             startMsg.preloadSoList = preloadSoList;
             if (appInfo) {
                 startMsg.appLibPath = GetDefaultAppLibPath(appInfo->nativeLibraryPath);
             }
             startMsg.bundleName = appRecord->GetBundleName();
-            pid_t subSpawnChildPid = SubSpawnManager::GetInstance().StartChildViaSubSpawn(
-                appRecord->GetUid(), startMsg);
-            if (subSpawnChildPid > 0) {
-                childPid = subSpawnChildPid;
-                childProcessRecord->SetPid(subSpawnChildPid);
-                childProcessRecord->SetUid(startMsg.uid);
-                appRecord->AddChildProcessRecord(subSpawnChildPid, childProcessRecord);
-                SubSpawnManager::GetInstance().OnChildProcessCreated(appRecord->GetUid(), subSpawnChildPid);
-                AppPidFdManager::GetInstance().AddWatcher(subSpawnChildPid, PidFdType::CHILD);
-                DelayedSingleton<AppStateObserverManager>::GetInstance()
-                    ->OnChildProcessCreated(childProcessRecord);
-                PostChildProcessAttachTimeoutTask(childProcessRecord);
-                TAG_LOGI(AAFwkTag::APPMGR, "child started via subspawn, pid:%{public}d", subSpawnChildPid);
-                return ERR_OK;
+            if (SubSpawnManager::GetInstance().IsSubSpawnReady(appRecord->GetUid())) {
+                pid_t subSpawnChildPid = SubSpawnManager::GetInstance().StartChildViaSubSpawn(
+                    appRecord->GetUid(), startMsg, remoteClientManager_->GetSpawnClient());
+                if (subSpawnChildPid > 0) {
+                    childPid = subSpawnChildPid;
+                    childProcessRecord->SetPid(subSpawnChildPid);
+                    childProcessRecord->SetUid(startMsg.uid);
+                    appRecord->AddChildProcessRecord(subSpawnChildPid, childProcessRecord);
+                    SubSpawnManager::GetInstance().OnChildProcessCreated(appRecord->GetUid(), subSpawnChildPid);
+                    AppPidFdManager::GetInstance().AddWatcher(subSpawnChildPid, PidFdType::CHILD);
+                    DelayedSingleton<AppStateObserverManager>::GetInstance()
+                        ->OnChildProcessCreated(childProcessRecord);
+                    PostChildProcessAttachTimeoutTask(childProcessRecord);
+                    TAG_LOGI(AAFwkTag::APPMGR, "child started via subspawn, pid:%{public}d", subSpawnChildPid);
+                    return ERR_OK;
+                }
+                // The ready subspawn is kept as-is: a fork failure neither tears it
+                // down nor re-creates it. Only this child falls back to nativespawn.
+                TAG_LOGW(AAFwkTag::APPMGR, "subspawn fork fail, fallback to nativespawn");
+            } else {
+                // First eligible child without a ready subspawn: start its async
+                // creation so later children get the preloaded fast path, and fall
+                // back to nativespawn for this child.
+                SubSpawnManager::GetInstance().AsyncCreateSubSpawn(
+                    appRecord->GetUid(), appRecord->GetBundleName(), startMsg,
+                    remoteClientManager_->GetSpawnClient());
+                TAG_LOGD(AAFwkTag::APPMGR, "subspawn not ready, fallback to nativespawn");
             }
-            TAG_LOGW(AAFwkTag::APPMGR, "subspawn not available, fallback to nativespawn");
         }
         ErrCode errCode = spawnClient->StartProcess(startMsg, pid);
         if (FAILED(errCode)) {
@@ -11236,6 +11240,11 @@ int32_t AppMgrServiceInner::StartChildProcessImpl(const std::shared_ptr<ChildPro
         childProcessRecord->SetPid(pid);
         childProcessRecord->SetUid(startMsg.uid);
         appRecord->AddChildProcessRecord(pid, childProcessRecord);
+        if (subspawnEligible) {
+            // This child passed the subspawn eligibility gates but started via
+            // nativespawn: track it so the template is not recycled while it runs.
+            SubSpawnManager::GetInstance().OnChildFallbackToNativeSpawn(appRecord->GetUid(), pid);
+        }
     }
     AppPidFdManager::GetInstance().AddWatcher(pid, PidFdType::CHILD);
     TAG_LOGI(AAFwkTag::APPMGR, "start childProcess success,pid:%{public}d,hostPid:%{public}d,uid:%{public}d,"

@@ -21,7 +21,7 @@ config("test_exception_config") {
 }
 
 ohos_unittest("sub_spawn_manager_test") {
-  module_output_path = module_output_path
+  module_out_path = module_output_path
 
   include_dirs = [
     "${ability_runtime_services_path}/appmgr/include",
@@ -38,6 +38,7 @@ ohos_unittest("sub_spawn_manager_test") {
   sources = [
     "${ability_runtime_services_path}/appmgr/src/sub_spawn_manager.cpp",
     "${ability_runtime_services_path}/appmgr/src/sub_spawn_record.cpp",
+    "app_pidfd_manager_stub.cpp",
     "appspawn_stub.cpp",
     "sub_spawn_manager_test.cpp",
   ]
@@ -48,6 +49,7 @@ ohos_unittest("sub_spawn_manager_test") {
   ]
 
   external_deps = [
+    "appspawn:appspawn_client",
     "bundle_framework:appexecfwk_base",
     "bundle_framework:appexecfwk_core",
     "c_utils:utils",
@@ -60,7 +62,11 @@ ohos_unittest("sub_spawn_manager_test") {
     "samgr:samgr_proxy",
   ]
 
-  cflags_cc = []
+  cflags_cc = [
+    "-fexceptions",
+    "-Dprivate=public",
+    "-Dprotected=public",
+  ]
 }
 
 group("unittest") {

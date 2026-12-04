@@ -70,12 +70,37 @@ public:
     bool AddWatcher(pid_t pid, PidFdType type);
 
     /**
-     * @brief Kill a process by pidfd (pidfd_send_signal), safe against pid reuse.
+     * @brief Return the registered watcher pidfd for the given pid, or -1.
      *
-     * Uses the registered watcher pidfd when available; otherwise opens a
-     * transient pidfd. Returns false if the process is already gone.
+     * Unsafe against pid reuse: the registry is keyed by pid, so a recycled pid
+     * re-registered by a newer watcher returns the newer fd, which may point to
+     * an unrelated process. Only meaningful immediately after the caller's own
+     * AddWatcher for the same pid, before any exit or reuse can interleave.
+     * The fd is owned by the manager; the caller must not close it. A -1 result
+     * means the process is not being watched (already exited and cleaned).
+     */
+    int32_t GetWatchedPidFdUnsafe(pid_t pid);
+
+    /**
+     * @brief Kill a watched process by pidfd (pidfd_send_signal), safe against pid reuse.
+     *
+     * Matches the (pid, pidfd) pair captured when the caller stored the fd.
+     * The signal is always sent through the pidfd, never by pid. A lookup miss
+     * or an fd mismatch means the watcher entry is already gone (the process
+     * exited and OnPidfdFired closed the fd), in which case the fd number may
+     * have been reused by a new watcher and must not be signaled.
+     */
+    bool KillWatchedProcess(pid_t pid, int32_t pidfd);
+
+    /**
+     * @brief Kill a process by pid: prefer the registered watcher pidfd,
+     * fall back to a transient pidfd_open for processes never watched.
+     *
+     * Used by the launch-service stop path, which may run before a watcher
+     * is registered; the transient fallback keeps that upstream behavior.
      */
     bool KillWatchedProcess(pid_t pid);
+
     int32_t IsWatchedProcessAlive(pid_t pid);
 
 private:

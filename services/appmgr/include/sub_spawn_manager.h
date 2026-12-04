@@ -13,8 +13,8 @@
  * limitations under the License.
  */
 
-#ifndef OHOS_SUB_SPAWN_MANAGER_H
-#define OHOS_SUB_SPAWN_MANAGER_H
+#ifndef OHOS_ABILITY_RUNTIME_SUB_SPAWN_MANAGER_H
+#define OHOS_ABILITY_RUNTIME_SUB_SPAWN_MANAGER_H
 
 #include <chrono>
 #include <map>
@@ -39,10 +39,14 @@ public:
     bool ShouldUseSubSpawn(int32_t childProcessType, const std::vector<std::string> &preloadSoList,
         const std::string &nativeLibraryPath, bool isolationMode);
 
-    pid_t StartChildViaSubSpawn(int32_t uid, const AppSpawnStartMsg &startMsg);
+    bool IsSubSpawnReady(int32_t uid);
+
+    pid_t StartChildViaSubSpawn(int32_t uid, const AppSpawnStartMsg &startMsg,
+        const std::shared_ptr<AppSpawnClient> &spawnClient);
 
     void AsyncCreateSubSpawn(int32_t uid, const std::string &bundleName,
-                             const AppSpawnStartMsg &startMsg);
+                             const AppSpawnStartMsg &startMsg,
+                             const std::shared_ptr<AppSpawnClient> &spawnClient);
 
     void OnSubSpawnExited(pid_t subSpawnPid);
 
@@ -50,7 +54,9 @@ public:
 
     void OnChildProcessExited(int32_t uid, pid_t childPid);
 
-    void OnAppProcessDied(int32_t uid);
+    void OnChildFallbackToNativeSpawn(int32_t uid, pid_t childPid);
+
+    void KillSubSpawnForApp(int32_t uid);
 
 private:
     SubSpawnManager();
@@ -65,15 +71,22 @@ private:
 
     std::string QuerySocketNameByUid(int32_t uid);
 
-    pid_t DoCreateSubSpawn(int32_t uid, const std::string &bundleName,
-                           const AppSpawnStartMsg &startMsg);
+    pid_t DoCreateSubSpawn(int32_t uid, AppSpawnStartMsg startMsg,
+        const std::shared_ptr<AppSpawnClient> &spawnClient);
+
+    bool AddSubSpawnRecord(int32_t uid, const std::string &bundleName);
+
+    void HandleCreateFailure(int32_t uid, pid_t subSpawnPid, const std::string &failureReason);
+
+    bool MarkRecordReady(int32_t uid, pid_t subSpawnPid, int32_t pidfd, const std::string &socketName);
 
     std::map<int32_t /*uid*/, std::shared_ptr<SubSpawnRecord>> subSpawnMap_;
     std::map<pid_t /*subSpawnPid*/, std::shared_ptr<SubSpawnRecord>> pidToRecordMap_;
     std::mutex mutex_;
+    std::mutex createMutex_;
 };
 
 } // namespace AppExecFwk
 } // namespace OHOS
 
-#endif // OHOS_SUB_SPAWN_MANAGER_H
+#endif // OHOS_ABILITY_RUNTIME_SUB_SPAWN_MANAGER_H

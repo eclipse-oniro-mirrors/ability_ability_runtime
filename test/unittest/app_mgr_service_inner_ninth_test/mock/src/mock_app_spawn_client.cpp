@@ -102,6 +102,11 @@ int32_t AppSpawnClient::StartProcess(const AppSpawnStartMsg &startMsg, pid_t &pi
     return AAFwk::MyStatus::GetInstance().startProcess_;
 }
 
+int32_t AppSpawnClient::StartSubSpawn(const AppSpawnStartMsg &startMsg, pid_t &subSpawnPid)
+{
+    return AAFwk::MyStatus::GetInstance().startProcess_;
+}
+
 int32_t AppSpawnClient::StartImageProcess(const AppSpawnStartMsg &startMsg, pid_t &pid, uint64_t &checkpointId)
 {
     return 0;

@@ -13,8 +13,8 @@
  * limitations under the License.
  */
 
-#ifndef OHOS_SUB_SPAWN_RECORD_H
-#define OHOS_SUB_SPAWN_RECORD_H
+#ifndef OHOS_ABILITY_RUNTIME_SUB_SPAWN_RECORD_H
+#define OHOS_ABILITY_RUNTIME_SUB_SPAWN_RECORD_H
 
 #include <atomic>
 #include <chrono>
@@ -22,7 +22,7 @@
 #include <set>
 #include <string>
 
-#include "app_spawn_client.h"
+#include "appspawn.h"
 #include "nocopyable.h"
 
 namespace OHOS {
@@ -32,7 +32,6 @@ enum class SubSpawnState : int32_t {
     NONE,
     CREATING,
     READY,
-    TERMINATING,
 };
 
 enum class SubSpawnErrorCode : int32_t {
@@ -41,7 +40,6 @@ enum class SubSpawnErrorCode : int32_t {
     ERR_PRELOAD_SO_LIST_EMPTY,
     ERR_NOT_ISOLATED_MODE,
     ERR_CREATING,
-    ERR_TERMINATING,
     ERR_SOCKET_NAME_EMPTY,
     ERR_SOCKET_CONNECT_FAILED,
     ERR_MSG_CREATE_FAILED,
@@ -52,13 +50,28 @@ enum class SubSpawnErrorCode : int32_t {
     ERR_APP_DIED_DURING_CREATE,
 };
 
+/*
+ * Threading contract:
+ * - uid_, bundleName_ and startTime_ are immutable after construction and can
+ *   be read from any thread.
+ * - state_ is atomic and safe from any thread.
+ * - forkHandle_ is only accessed from the child-process start path, which the
+ *   caller serializes with startChildProcessLock_, and from the destructor.
+ * - every other member is guarded by SubSpawnManager::mutex_.
+ */
 class SubSpawnRecord {
 public:
+    SubSpawnRecord(int32_t uid, const std::string &bundleName);
+
+    ~SubSpawnRecord();
+
     static std::shared_ptr<SubSpawnRecord> CreateSubSpawnRecord(int32_t uid,
-        const std::string &bundleName, const AppSpawnStartMsg &startMsg);
+        const std::string &bundleName);
 
     pid_t GetSubSpawnPid() const;
     void SetSubSpawnPid(pid_t pid);
+    int32_t GetPidFd() const;
+    void SetPidFd(int32_t pidfd);
     int32_t GetUid() const;
     std::string GetBundleName() const;
 
@@ -66,7 +79,6 @@ public:
     void SetState(SubSpawnState state);
     bool IsReady() const;
     bool IsCreating() const;
-    bool IsTerminating() const;
 
     std::string GetSocketName() const;
     void SetSocketName(const std::string &name);
@@ -76,36 +88,39 @@ public:
     size_t GetChildProcessCount() const;
     bool HasChildProcesses() const;
 
+    void AddFallbackPid(pid_t pid);
+    bool RemoveFallbackPid(pid_t pid);
+    size_t GetFallbackChildCount() const;
+    bool HasFallbackChildren() const;
+
     bool IsIdleTimerActive() const;
     void SetIdleTimerActive(bool active);
 
-    bool IsCreatedNotified() const;
-    void SetCreatedNotified(bool notified);
-
     std::chrono::system_clock::time_point GetStartTime() const;
-    const AppSpawnStartMsg &GetStartMsg() const;
 
     void SetKillReason(const std::string &reason);
     std::string GetKillReason() const;
 
+    AppSpawnClientHandle GetForkHandle() const;
+    void SetForkHandle(AppSpawnClientHandle handle);
+
 private:
-    SubSpawnRecord(int32_t uid, const std::string &bundleName,
-        const AppSpawnStartMsg &startMsg);
     DISALLOW_COPY_AND_MOVE(SubSpawnRecord);
 
     pid_t subSpawnPid_ = 0;
+    int32_t pidfd_ = -1;
     int32_t uid_ = 0;
     std::string bundleName_;
     std::string socketName_;
     std::set<pid_t> childPids_;
+    std::set<pid_t> fallbackPids_;
     bool idleTimerActive_ = false;
-    std::atomic<bool> createdNotified_ {false};
     std::atomic<SubSpawnState> state_ {SubSpawnState::NONE};
     std::chrono::system_clock::time_point startTime_;
-    AppSpawnStartMsg startMsg_;
     std::string killReason_;
+    AppSpawnClientHandle forkHandle_ = nullptr;
 };
 
 } // namespace AppExecFwk
 } // namespace OHOS
-#endif // OHOS_SUB_SPAWN_RECORD_H
+#endif // OHOS_ABILITY_RUNTIME_SUB_SPAWN_RECORD_H
