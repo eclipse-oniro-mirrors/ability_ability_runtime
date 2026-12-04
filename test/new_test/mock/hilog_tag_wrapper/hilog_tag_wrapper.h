@@ -13,8 +13,8 @@
  * limitations under the License.
  */
 
-#ifndef MOCK_OHOS_AAFWK_HILOG_TAG_WRAPPER_H
-#define MOCK_OHOS_AAFWK_HILOG_TAG_WRAPPER_H
+#ifndef OHOS_AAFWK_HILOG_TAG_WRAPPER_H
+#define OHOS_AAFWK_HILOG_TAG_WRAPPER_H
 
 #include <cinttypes>
 #include <map>

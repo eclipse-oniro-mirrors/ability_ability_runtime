@@ -232,6 +232,7 @@ FreeInstallInfo FreeInstallManager::BuildFreeInstallInfo(const Want &want, int32
     }
     FreeInstallInfo info = {
         .isOpenAtomicServiceShortUrl = param->isOpenAtomicServiceShortUrl,
+        .isFromOpenLink = param->isFromOpenLink,
         .specifyTokenId = param->specifyTokenId,
         .accessTokenId = param->accessTokenId,
         .userId = userId,
@@ -437,6 +438,9 @@ void FreeInstallManager::StartAbilityByFreeInstall(FreeInstallInfo &info, const 
                 .userId = info.userId,
                 .hideFailureTipDialog = false,
                 .isFreeInstallFromService = info.isFreeInstallFromService,
+                // Restore the openLink origin so the free-install re-entry keeps the same
+                // isFromOpenLink semantics as the original entry.
+                .isFromOpenLink = info.isFromOpenLink,
             };
             result = DelayedSingleton<AbilityManagerService>::GetInstance()->StartAbilityByFreeInstall(param);
         } else {

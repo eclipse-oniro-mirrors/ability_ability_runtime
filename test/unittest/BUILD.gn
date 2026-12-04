@@ -306,6 +306,7 @@ group("unittest") {
       "background_task_observer_test:unittest",
       "bindable_sub_thread_test:unittest",
       "block_all_app_start_interceptor_test:unittest",
+      "broker_update_want_utils_test:unittest",
       "bundle_mgr_helper_second_test:unittest",
       "bundle_mgr_helper_test:unittest",
       "bundle_mgr_helper_third_test:unittest",

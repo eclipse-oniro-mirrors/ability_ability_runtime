@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024-2025 Huawei Device Co., Ltd.
+ * Copyright (c) 2024-2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -37,6 +37,7 @@ namespace AAFwk {
 namespace {
 constexpr const char* PARAM_RESV_ANCO_CALLER_UID = "ohos.anco.param.callerUid";
 constexpr const char* PARAM_RESV_ANCO_CALLER_BUNDLENAME = "ohos.anco.param.callerBundleName";
+constexpr const char* PARAM_RESV_ANCO_CALLER_SIGNINFO = "ohos.anco.param.callerSignInfo";
 
 bool HasAppInstanceSelector(const Want &want)
 {
@@ -169,6 +170,8 @@ void StartAbilityUtils::ResolveAndCacheStartAbilityInfo(StartAbilityContext &ctx
         TAG_LOGD(AAFwkTag::ABILITYMGR, "not call from anco or broker.");
         localWant.RemoveParam(PARAM_RESV_ANCO_CALLER_UID);
         localWant.RemoveParam(PARAM_RESV_ANCO_CALLER_BUNDLENAME);
+        // callerSignInfo is only trusted the anco shell/broker.
+        localWant.RemoveParam(PARAM_RESV_ANCO_CALLER_SIGNINFO);
         localWant.RemoveParam(Want::PARAM_RESV_CALLER_TOKEN);
         localWant.RemoveParam(Want::PARAM_RESV_CALLER_UID);
         localWant.RemoveParam(Want::PARAM_RESV_CALLER_BUNDLE_NAME);
