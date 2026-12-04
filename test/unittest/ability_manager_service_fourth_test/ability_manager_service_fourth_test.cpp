@@ -946,8 +946,9 @@ HWTEST_F(AbilityManagerServiceFourthTest, StartAbilityByInsightIntent_001, TestS
     uint64_t intentId{1};
     int32_t userId{0};
     std::string callerBundleName = "com.example.TDDTest";
-    DelayedSingleton<InsightIntentExecuteManager>::GetInstance()->AddRecord(key, callerToken, bundleName, intentId,
-        ExecuteParam{.callerBundleName = callerBundleName});
+    DelayedSingleton<InsightIntentExecuteManager>::GetInstance()->AddRecord(
+        InsightIntentExecuteRecordParam{.key = key, .callerToken = callerToken, .bundleName = bundleName,
+            .execParam = ExecuteParam{.callerBundleName = callerBundleName}}, intentId);
     auto abilityMs_ = std::make_shared<AbilityManagerService>();
     auto ret = abilityMs_->StartAbilityByInsightIntent(want, callerToken, intentId, userId);
     EXPECT_EQ(ret, ERR_INVALID_VALUE);

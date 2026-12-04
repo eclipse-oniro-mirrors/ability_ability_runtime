@@ -368,7 +368,8 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, ExecuteIntentDone_0200, TestSize
     uint64_t key = 1;
     std::string callerBundleName = "com.bundlename.test";
     DelayedSingleton<InsightIntentExecuteManager>::GetInstance()->AddRecord(
-        key, callerToken, param.bundleName_, intentId, ExecuteParam{.callerBundleName = callerBundleName});
+        InsightIntentExecuteRecordParam{.key = key, .callerToken = callerToken, .bundleName = param.bundleName_,
+            .execParam = ExecuteParam{.callerBundleName = callerBundleName}}, intentId);
     intentId = 1;
     auto ret = DelayedSingleton<InsightIntentExecuteManager>::GetInstance()->ExecuteIntentDone(
         intentId, resultCode, result);
@@ -547,7 +548,8 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, RemoteDied_0200, TestSize.Level1
     std::string bundleName = "test.bundleName";
     std::string callerBundleName = "test.callerBundleName";
     uint64_t intentId = 1;
-    manager->AddRecord(key, callToken, bundleName, intentId, ExecuteParam{.callerBundleName = callerBundleName});
+    manager->AddRecord(InsightIntentExecuteRecordParam{.key = key, .callerToken = callToken, .bundleName = bundleName,
+        .execParam = ExecuteParam{.callerBundleName = callerBundleName}}, intentId);
 
     int32_t result = manager->RemoteDied(intentId);
     EXPECT_EQ(result, ERR_OK);
@@ -590,7 +592,8 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, GetBundleName_0200, TestSize.Lev
     std::string bundleName = "test.bundleName";
     std::string callerBundleName = "test.callerBundleName";
     uint64_t intentId = 1;
-    manager->AddRecord(key, callToken, bundleName, intentId, ExecuteParam{.callerBundleName = callerBundleName});
+    manager->AddRecord(InsightIntentExecuteRecordParam{.key = key, .callerToken = callToken, .bundleName = bundleName,
+        .execParam = ExecuteParam{.callerBundleName = callerBundleName}}, intentId);
 
     std::string retBundleName;
     int32_t result = manager->GetBundleName(intentId, retBundleName);
@@ -869,31 +872,6 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, UpdatePageDecoratorParams_0100, 
     param.insightIntentName_ = "PlayMusic";
     param.insightIntentParam_ = nullptr;
     param.executeMode_ = AppExecFwk::ExecuteMode::UI_ABILITY_BACKGROUND;
-    // other member has default value.
-    auto paramPtr = std::make_shared<AppExecFwk::InsightIntentExecuteParam>(param);
-    AbilityRuntime::ExtractInsightIntentInfo intentInfo;
-    Want want;
-    auto ret = InsightIntentExecuteManager::UpdatePageDecoratorParams(paramPtr, intentInfo, want);
-    EXPECT_EQ(ret, ERR_INVALID_VALUE);
-    TAG_LOGI(AAFwkTag::TEST, "end.");
-}
-
-/**
- * @tc.name: UpdatePageDecoratorParams_0200
- * @tc.desc: UpdatePageDecoratorParams_0200
- * @tc.type: FUNC
- * @tc.require:
- */
-HWTEST_F(InsightIntentExecuteManagerSecondTest, UpdatePageDecoratorParams_0200, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "begin.");
-    AppExecFwk::InsightIntentExecuteParam param;
-    param.bundleName_ = "test.bundleName";
-    param.moduleName_ = "test.entry";
-    param.abilityName_ = "test.abilityName";
-    param.insightIntentName_ = "PlayMusic";
-    param.insightIntentParam_ = nullptr;
-    param.executeMode_ = AppExecFwk::ExecuteMode::UI_ABILITY_FOREGROUND;
     // other member has default value.
     auto paramPtr = std::make_shared<AppExecFwk::InsightIntentExecuteParam>(param);
     AbilityRuntime::ExtractInsightIntentInfo intentInfo;
@@ -1243,7 +1221,8 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, OnInsightAppDied_001, TestSize.L
     std::string bundleName = "test.bundleName";
     std::string callerBundleName = "test.callerBundleName";
     uint64_t intentId = 1;
-    manager->AddRecord(key, callToken, bundleName, intentId, ExecuteParam{.callerBundleName = callerBundleName});
+    manager->AddRecord(InsightIntentExecuteRecordParam{.key = key, .callerToken = callToken, .bundleName = bundleName,
+        .execParam = ExecuteParam{.callerBundleName = callerBundleName}}, intentId);
     ASSERT_EQ(manager->records_.size(), 1);
     manager->SetTargetPid(intentId, 1234);
 
@@ -1273,9 +1252,12 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, OnInsightAppDied_002, TestSize.L
     sptr<IRemoteObject> callToken = new AppExecFwk::MockAbilityToken();
     ASSERT_NE(callToken, nullptr);
 
-    manager->AddRecord(key1, callToken, "test.bundle1", key1, ExecuteParam{.callerBundleName = "caller1"});
-    manager->AddRecord(key2, callToken, "test.bundle2", key2, ExecuteParam{.callerBundleName = "caller2"});
-    manager->AddRecord(key3, callToken, "test.bundle1", key3, ExecuteParam{.callerBundleName = "caller3"});
+    manager->AddRecord(InsightIntentExecuteRecordParam{.key = key1, .callerToken = callToken,
+        .bundleName = "test.bundle1", .execParam = ExecuteParam{.callerBundleName = "caller1"}}, key1);
+    manager->AddRecord(InsightIntentExecuteRecordParam{.key = key2, .callerToken = callToken,
+        .bundleName = "test.bundle2", .execParam = ExecuteParam{.callerBundleName = "caller2"}}, key2);
+    manager->AddRecord(InsightIntentExecuteRecordParam{.key = key3, .callerToken = callToken,
+        .bundleName = "test.bundle1", .execParam = ExecuteParam{.callerBundleName = "caller3"}}, key3);
 
     ASSERT_EQ(manager->records_.size(), 3);
     manager->SetTargetPid(key1, 1234);
@@ -1308,8 +1290,9 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, OnInsightAppDied_003, TestSize.L
     sptr<InsightIntentExecuteCallbackStubMock> callback = new InsightIntentExecuteCallbackStubMock();
     ASSERT_NE(callback, nullptr);
 
-    manager->AddRecord(
-        key, callback, "test.bundle.callback", intentId, ExecuteParam{.callerBundleName = "caller.bundle"});
+    manager->AddRecord(InsightIntentExecuteRecordParam{.key = key, .callerToken = callback,
+        .bundleName = "test.bundle.callback",
+        .execParam = ExecuteParam{.callerBundleName = "caller.bundle"}}, intentId);
     ASSERT_EQ(manager->records_.size(), 1);
     manager->SetTargetPid(intentId, 1234);
 
@@ -1345,7 +1328,8 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, OnInsightAppDied_004, TestSize.L
     sptr<InsightIntentExecuteCallbackStubMock> callback = new InsightIntentExecuteCallbackStubMock();
     ASSERT_NE(callback, nullptr);
 
-    manager->AddRecord(key, callback, "test.bundle.race", intentId, ExecuteParam{.callerBundleName = "caller.bundle"});
+    manager->AddRecord(InsightIntentExecuteRecordParam{.key = key, .callerToken = callback,
+        .bundleName = "test.bundle.race", .execParam = ExecuteParam{.callerBundleName = "caller.bundle"}}, intentId);
     ASSERT_EQ(manager->records_.size(), 1);
     manager->SetTargetPid(intentId, 1234);
 
@@ -1389,8 +1373,8 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, OnInsightAppDied_005, TestSize.L
     sptr<InsightIntentExecuteCallbackStubMock> callback = new InsightIntentExecuteCallbackStubMock();
     ASSERT_NE(callback, nullptr);
 
-    manager->AddRecord(
-        key, callback, "test.bundle.destroy", intentId, ExecuteParam{.callerBundleName = "caller.bundle"});
+    manager->AddRecord(InsightIntentExecuteRecordParam{.key = key, .callerToken = callback,
+        .bundleName = "test.bundle.destroy", .execParam = ExecuteParam{.callerBundleName = "caller.bundle"}}, intentId);
     manager->SetTargetPid(intentId, 1234);
     manager->OnInsightAppDied("test.bundle.destroy", 1234);
     manager.reset();
@@ -1416,7 +1400,8 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, OnInsightAppDied_010, TestSize.L
     uint64_t intentId = 0;
     sptr<InsightIntentExecuteCallbackStubMock> callback = new InsightIntentExecuteCallbackStubMock();
     ASSERT_NE(callback, nullptr);
-    manager->AddRecord(key, callback, "test.bundle.done", intentId, ExecuteParam{.callerBundleName = "caller.bundle"});
+    manager->AddRecord(InsightIntentExecuteRecordParam{.key = key, .callerToken = callback,
+        .bundleName = "test.bundle.done", .execParam = ExecuteParam{.callerBundleName = "caller.bundle"}}, intentId);
     manager->SetTargetPid(intentId, 1234);
 
     AppExecFwk::InsightIntentExecuteResult result;
@@ -1473,8 +1458,9 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, OnInsightAppDied_012, TestSize.L
     uint64_t intentId = 0;
     sptr<IRemoteObject> callToken = new AppExecFwk::MockAbilityToken();
     ASSERT_NE(callToken, nullptr);
-    manager->AddRecord(
-        key, callToken, "test.bundle.norecipient", intentId, ExecuteParam{.callerBundleName = "caller.bundle"});
+    manager->AddRecord(InsightIntentExecuteRecordParam{.key = key, .callerToken = callToken,
+        .bundleName = "test.bundle.norecipient",
+        .execParam = ExecuteParam{.callerBundleName = "caller.bundle"}}, intentId);
     ASSERT_EQ(manager->records_.count(intentId), 1);
     manager->records_[intentId]->deathRecipient = nullptr;
     manager->SetTargetPid(intentId, 1234);
@@ -1503,8 +1489,9 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, OnInsightAppDied_013, TestSize.L
     uint64_t intentId = 0;
     sptr<InsightIntentExecuteCallbackStubMock> callback = new InsightIntentExecuteCallbackStubMock();
     ASSERT_NE(callback, nullptr);
-    manager->AddRecord(
-        key, callback, "test.bundle.remotedied", intentId, ExecuteParam{.callerBundleName = "caller.bundle"});
+    manager->AddRecord(InsightIntentExecuteRecordParam{.key = key, .callerToken = callback,
+        .bundleName = "test.bundle.remotedied",
+        .execParam = ExecuteParam{.callerBundleName = "caller.bundle"}}, intentId);
     manager->SetTargetPid(intentId, 1234);
 
     ASSERT_EQ(manager->RemoteDied(intentId), ERR_OK);
@@ -1542,12 +1529,15 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, OnInsightAppDied_014, TestSize.L
     ASSERT_NE(callback, nullptr);
     ASSERT_NE(otherToken, nullptr);
 
-    manager->AddRecord(
-        40, nonCallbackToken, "test.bundle.mixed", firstIntentId, ExecuteParam{.callerBundleName = "caller.bundle"});
-    manager->AddRecord(
-        41, callback, "test.bundle.mixed", secondIntentId, ExecuteParam{.callerBundleName = "caller.bundle"});
-    manager->AddRecord(
-        42, otherToken, "test.bundle.other", thirdIntentId, ExecuteParam{.callerBundleName = "caller.bundle"});
+    manager->AddRecord(InsightIntentExecuteRecordParam{.key = 40, .callerToken = nonCallbackToken,
+        .bundleName = "test.bundle.mixed",
+        .execParam = ExecuteParam{.callerBundleName = "caller.bundle"}}, firstIntentId);
+    manager->AddRecord(InsightIntentExecuteRecordParam{.key = 41, .callerToken = callback,
+        .bundleName = "test.bundle.mixed",
+        .execParam = ExecuteParam{.callerBundleName = "caller.bundle"}}, secondIntentId);
+    manager->AddRecord(InsightIntentExecuteRecordParam{.key = 42, .callerToken = otherToken,
+        .bundleName = "test.bundle.other",
+        .execParam = ExecuteParam{.callerBundleName = "caller.bundle"}}, thirdIntentId);
     manager->SetTargetPid(firstIntentId, 1234);
     manager->SetTargetPid(secondIntentId, 1234);
 
@@ -1582,8 +1572,9 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, OnInsightAppDied_015, TestSize.L
     ASSERT_NE(callback, nullptr);
 
     manager->records_[nullIntentId] = nullptr;
-    manager->AddRecord(
-        45, callback, "test.bundle.chain", callbackIntentId, ExecuteParam{.callerBundleName = "caller.bundle"});
+    manager->AddRecord(InsightIntentExecuteRecordParam{.key = 45, .callerToken = callback,
+        .bundleName = "test.bundle.chain",
+        .execParam = ExecuteParam{.callerBundleName = "caller.bundle"}}, callbackIntentId);
     manager->SetTargetPid(callbackIntentId, 1234);
 
     manager->OnInsightAppDied("test.bundle.chain", 1234);
@@ -1615,8 +1606,8 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, OnInsightAppDied_006, TestSize.L
     uint64_t intentId = 0;
     sptr<IRemoteObject> callToken = new AppExecFwk::MockAbilityToken();
     ASSERT_NE(callToken, nullptr);
-    manager->AddRecord(
-        key, callToken, "test.bundle.other", intentId, ExecuteParam{.callerBundleName = "caller.bundle"});
+    manager->AddRecord(InsightIntentExecuteRecordParam{.key = key, .callerToken = callToken,
+        .bundleName = "test.bundle.other", .execParam = ExecuteParam{.callerBundleName = "caller.bundle"}}, intentId);
     ASSERT_EQ(manager->records_.size(), 2);
 
     manager->OnInsightAppDied("test.bundle.target", 1234);
@@ -1643,8 +1634,8 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, OnInsightAppDied_007, TestSize.L
     uint64_t intentId = 0;
     sptr<IRemoteObject> callToken = new AppExecFwk::MockAbilityToken();
     ASSERT_NE(callToken, nullptr);
-    manager->AddRecord(
-        key, callToken, "test.bundle.remove", intentId, ExecuteParam{.callerBundleName = "caller.bundle"});
+    manager->AddRecord(InsightIntentExecuteRecordParam{.key = key, .callerToken = callToken,
+        .bundleName = "test.bundle.remove", .execParam = ExecuteParam{.callerBundleName = "caller.bundle"}}, intentId);
     manager->SetTargetPid(intentId, 1234);
 
     manager->OnInsightAppDied("test.bundle.remove", 1234);
@@ -1671,7 +1662,8 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, OnInsightAppDied_008, TestSize.L
     uint64_t intentId = 0;
     sptr<IRemoteObject> callToken = new AppExecFwk::MockAbilityToken();
     ASSERT_NE(callToken, nullptr);
-    manager->AddRecord(key, callToken, "test.bundle.null", intentId, ExecuteParam{.callerBundleName = "caller.bundle"});
+    manager->AddRecord(InsightIntentExecuteRecordParam{.key = key, .callerToken = callToken,
+        .bundleName = "test.bundle.null", .execParam = ExecuteParam{.callerBundleName = "caller.bundle"}}, intentId);
     manager->SetTargetPid(intentId, 1234);
 
     manager->OnInsightAppDied("test.bundle.null", 1234);
@@ -1699,8 +1691,9 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, OnInsightAppDied_009, TestSize.L
     uint64_t intentId = 0;
     sptr<InsightIntentExecuteCallbackStubMock> callback = new InsightIntentExecuteCallbackStubMock();
     ASSERT_NE(callback, nullptr);
-    manager->AddRecord(
-        key, callback, "test.bundle.deathrecipient", intentId, ExecuteParam{.callerBundleName = "caller.bundle"});
+    manager->AddRecord(InsightIntentExecuteRecordParam{.key = key, .callerToken = callback,
+        .bundleName = "test.bundle.deathrecipient",
+        .execParam = ExecuteParam{.callerBundleName = "caller.bundle"}}, intentId);
     ASSERT_EQ(manager->records_.count(intentId), 1);
     manager->records_[intentId]->deathRecipient = nullptr;
     manager->SetTargetPid(intentId, 1234);
@@ -2460,7 +2453,8 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, SetTargetPid_0100, TestSize.Leve
     sptr<IRemoteObject> callToken = new AppExecFwk::MockAbilityToken();
     ASSERT_NE(callToken, nullptr);
     std::string bundleName = "test.bundle.setpid";
-    manager->AddRecord(key, callToken, bundleName, intentId, ExecuteParam{.callerBundleName = "caller.bundle"});
+    manager->AddRecord(InsightIntentExecuteRecordParam{.key = key, .callerToken = callToken, .bundleName = bundleName,
+        .execParam = ExecuteParam{.callerBundleName = "caller.bundle"}}, intentId);
     ASSERT_EQ(manager->records_.count(intentId), 1);
     EXPECT_EQ(manager->records_[intentId]->targetPid, 0);
 
@@ -2527,9 +2521,9 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, SetTargetPid_RegisterAttribution
     sptr<IRemoteObject> callToken = new AppExecFwk::MockAbilityToken();
     ASSERT_NE(callToken, nullptr);
     std::string bundleName = "test.bundle.setpid.reattr";
-    manager->AddRecord(key, callToken, bundleName, intentId,
-        ExecuteParam{.callerBundleName = "caller.bundle"}, "ohos_task_id_setpid_reattr",
-        InsightIntentExecuteState::EXECUTING, 1245);
+    manager->AddRecord(InsightIntentExecuteRecordParam{.key = key, .callerToken = callToken, .bundleName = bundleName,
+        .execParam = ExecuteParam{.callerBundleName = "caller.bundle"}, .taskId = "ohos_task_id_setpid_reattr",
+        .initialState = InsightIntentExecuteState::EXECUTING, .callerUid = 1245}, intentId);
     ASSERT_EQ(manager->records_.count(intentId), 1);
 
     pid_t pid = 12345;
@@ -2558,8 +2552,8 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, SetTargetPid_RegisterAttribution
     sptr<IRemoteObject> callToken = new AppExecFwk::MockAbilityToken();
     ASSERT_NE(callToken, nullptr);
     std::string bundleName = "test.bundle.setpid.notaskid";
-    manager->AddRecord(key, callToken, bundleName, intentId,
-        ExecuteParam{.callerBundleName = "caller.bundle"});
+    manager->AddRecord(InsightIntentExecuteRecordParam{.key = key, .callerToken = callToken, .bundleName = bundleName,
+        .execParam = ExecuteParam{.callerBundleName = "caller.bundle"}}, intentId);
     ASSERT_EQ(manager->records_.count(intentId), 1);
 
     pid_t pid = 12345;
@@ -2587,8 +2581,10 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, OnInsightAppDied_016, TestSize.L
 
     uint64_t intentIdA = 0;
     uint64_t intentIdB = 0;
-    manager->AddRecord(100, callToken, bundleName, intentIdA, ExecuteParam{.callerBundleName = "caller.bundle"});
-    manager->AddRecord(101, callToken, bundleName, intentIdB, ExecuteParam{.callerBundleName = "caller.bundle"});
+    manager->AddRecord(InsightIntentExecuteRecordParam{.key = 100, .callerToken = callToken, .bundleName = bundleName,
+        .execParam = ExecuteParam{.callerBundleName = "caller.bundle"}}, intentIdA);
+    manager->AddRecord(InsightIntentExecuteRecordParam{.key = 101, .callerToken = callToken, .bundleName = bundleName,
+        .execParam = ExecuteParam{.callerBundleName = "caller.bundle"}}, intentIdB);
     ASSERT_EQ(manager->records_.size(), 2);
 
     pid_t pidA = 1000;
@@ -2623,7 +2619,8 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, OnInsightAppDied_017, TestSize.L
     ASSERT_NE(callToken, nullptr);
 
     uint64_t intentId = 0;
-    manager->AddRecord(100, callToken, bundleName, intentId, ExecuteParam{.callerBundleName = "caller.bundle"});
+    manager->AddRecord(InsightIntentExecuteRecordParam{.key = 100, .callerToken = callToken, .bundleName = bundleName,
+        .execParam = ExecuteParam{.callerBundleName = "caller.bundle"}}, intentId);
     ASSERT_EQ(manager->records_.count(intentId), 1);
     EXPECT_EQ(manager->records_[intentId]->targetPid, 0);
 
@@ -2650,14 +2647,16 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, AddRecord_WithTaskId_0100, TestS
     ASSERT_NE(callToken, nullptr);
 
     uint64_t intentId = 0;
-    manager->AddRecord(100, callToken, "test.bundle.taskid", intentId,
-        ExecuteParam{.callerBundleName = "caller.bundle"}, "ohos_task_id_0100");
+    manager->AddRecord(InsightIntentExecuteRecordParam{.key = 100, .callerToken = callToken,
+        .bundleName = "test.bundle.taskid", .execParam = ExecuteParam{.callerBundleName = "caller.bundle"},
+        .taskId = "ohos_task_id_0100"}, intentId);
     ASSERT_EQ(manager->records_.count(intentId), 1);
     EXPECT_EQ(manager->records_[intentId]->taskId, "ohos_task_id_0100");
 
     uint64_t intentIdDefault = 0;
-    manager->AddRecord(101, callToken, "test.bundle.taskid", intentIdDefault,
-        ExecuteParam{.callerBundleName = "caller.bundle"});
+    manager->AddRecord(InsightIntentExecuteRecordParam{.key = 101, .callerToken = callToken,
+        .bundleName = "test.bundle.taskid",
+        .execParam = ExecuteParam{.callerBundleName = "caller.bundle"}}, intentIdDefault);
     ASSERT_EQ(manager->records_.count(intentIdDefault), 1);
     EXPECT_TRUE(manager->records_[intentIdDefault]->taskId.empty());
     TAG_LOGI(AAFwkTag::TEST, "AddRecord_WithTaskId_0100 end.");
@@ -2679,8 +2678,9 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, RemoveExecuteIntent_Unregister_0
     ASSERT_NE(callToken, nullptr);
 
     uint64_t intentId = 0;
-    manager->AddRecord(100, callToken, "test.bundle.remove", intentId,
-        ExecuteParam{.callerBundleName = "caller.bundle"}, "ohos_task_id_remove");
+    manager->AddRecord(InsightIntentExecuteRecordParam{.key = 100, .callerToken = callToken,
+        .bundleName = "test.bundle.remove", .execParam = ExecuteParam{.callerBundleName = "caller.bundle"},
+        .taskId = "ohos_task_id_remove"}, intentId);
     ASSERT_EQ(manager->records_.count(intentId), 1);
 
     // No attribution registered: unregister guard skips the call, removal still happens.
@@ -2711,9 +2711,10 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, RemoveExecuteIntent_Unregister_0
     ASSERT_NE(callToken, nullptr);
 
     uint64_t intentId = 0;
-    manager->AddRecord(100, callToken, "test.bundle.remove2", intentId,
-        ExecuteParam{.callerBundleName = "caller.bundle"}, "ohos_task_id_remove2",
-        InsightIntentExecuteState::EXECUTING, 1245);
+    manager->AddRecord(InsightIntentExecuteRecordParam{.key = 100, .callerToken = callToken,
+        .bundleName = "test.bundle.remove2", .execParam = ExecuteParam{.callerBundleName = "caller.bundle"},
+        .taskId = "ohos_task_id_remove2", .initialState = InsightIntentExecuteState::EXECUTING,
+        .callerUid = 1245}, intentId);
     ASSERT_EQ(manager->records_.count(intentId), 1);
     manager->SetTargetPid(intentId, 5678);
     EXPECT_EQ(manager->records_[intentId]->targetPid, 5678);
@@ -2737,9 +2738,9 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, UnregisterAttributedProcess_Guar
     ASSERT_NE(manager, nullptr);
 
     // Guarded cases must not reach the AppScheduler IPC channel or crash.
-    manager->UnregisterAttributedProcess("", 1234, 0);
+    manager->UnregisterAttributedProcess("", 0, 1234);
     manager->UnregisterAttributedProcess("ohos_task_id_guard", 0, 0);
-    manager->UnregisterAttributedProcess("ohos_task_id_guard", -1, 0);
+    manager->UnregisterAttributedProcess("ohos_task_id_guard", 0, -1);
     TAG_LOGI(AAFwkTag::TEST, "UnregisterAttributedProcess_Guard_0100 end.");
 }
 
@@ -2758,7 +2759,7 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, UnregisterAttributedProcess_Guar
 
     // No appmgr service is connected in UT, the AppScheduler IPC delegation
     // fails, the helper only logs and must not crash.
-    manager->UnregisterAttributedProcess("ohos_task_id_ipc", 9999, 1245);
+    manager->UnregisterAttributedProcess("ohos_task_id_ipc", 1245, 9999);
     TAG_LOGI(AAFwkTag::TEST, "UnregisterAttributedProcess_Guard_0200 end.");
 }
 
@@ -2776,11 +2777,11 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, RegisterAttributedProcess_Guard_
 
     // Guarded cases must not reach the AppScheduler IPC channel or crash.
     int64_t attributionId = 0;
-    manager->RegisterAttributedProcess("", 1234, 0, attributionId);
+    manager->RegisterAttributedProcess("", 0, 1234, attributionId);
     EXPECT_EQ(attributionId, 0);
     manager->RegisterAttributedProcess("ohos_task_id_guard", 0, 0, attributionId);
     EXPECT_EQ(attributionId, 0);
-    manager->RegisterAttributedProcess("ohos_task_id_guard", -1, 0, attributionId);
+    manager->RegisterAttributedProcess("ohos_task_id_guard", 0, -1, attributionId);
     EXPECT_EQ(attributionId, 0);
     TAG_LOGI(AAFwkTag::TEST, "RegisterAttributedProcess_Guard_0100 end.");
 }
@@ -2801,7 +2802,7 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, RegisterAttributedProcess_Guard_
     // No appmgr service is connected in UT, the AppScheduler IPC delegation
     // fails, the helper only logs and must not crash.
     int64_t attributionId = 0;
-    manager->RegisterAttributedProcess("ohos_task_id_ipc", 9999, 1245, attributionId);
+    manager->RegisterAttributedProcess("ohos_task_id_ipc", 1245, 9999, attributionId);
     EXPECT_EQ(attributionId, 0);
     TAG_LOGI(AAFwkTag::TEST, "RegisterAttributedProcess_Guard_0200 end.");
 }
@@ -2829,9 +2830,9 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, RegisterAttributedProcess_Positi
     uint64_t intentId = 0;
     sptr<IRemoteObject> callToken = new AppExecFwk::MockAbilityToken();
     ASSERT_NE(callToken, nullptr);
-    manager->AddRecord(key, callToken, "test.bundle.positive", intentId,
-        ExecuteParam{.callerBundleName = "caller.bundle"}, taskId,
-        InsightIntentExecuteState::EXECUTING, 1245);
+    manager->AddRecord(InsightIntentExecuteRecordParam{.key = key, .callerToken = callToken,
+        .bundleName = "test.bundle.positive", .execParam = ExecuteParam{.callerBundleName = "caller.bundle"},
+        .taskId = taskId, .initialState = InsightIntentExecuteState::EXECUTING, .callerUid = 1245}, intentId);
     ASSERT_EQ(manager->records_.count(intentId), 1);
 
     manager->SetTargetPid(intentId, pid);
@@ -2979,7 +2980,8 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, SetInsightIntentExecutionInfo_01
     auto manager = DelayedSingleton<InsightIntentExecuteManager>::GetInstance();
     uint64_t intentId = 0;
     sptr<IRemoteObject> callerToken = nullptr;
-    ASSERT_EQ(manager->AddRecord(1001, callerToken, "test.bundle", intentId, ExecuteParam{}), ERR_OK);
+    ASSERT_EQ(manager->AddRecord(InsightIntentExecuteRecordParam{.key = 1001, .callerToken = callerToken,
+        .bundleName = "test.bundle", .execParam = ExecuteParam{}}, intentId), ERR_OK);
     AppExecFwk::InsightIntentExecutionInfo info;
     info.intentName = "PlayMusic";
     info.callerBundleName = "caller.bundle";

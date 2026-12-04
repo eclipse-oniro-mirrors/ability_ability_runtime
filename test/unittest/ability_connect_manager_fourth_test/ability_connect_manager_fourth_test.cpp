@@ -1009,7 +1009,7 @@ HWTEST_F(AbilityConnectManagerFourthTest, TryAttributeTargetAgentForA2A_005, Tes
     ASSERT_NE(abilityRecord, nullptr);
     abilityRecord->abilityInfo_.extensionAbilityType = AppExecFwk::ExtensionAbilityType::AGENT;
     Want want;
-    want.SetParam("ohos.aafwk.param.agent.taskId", std::string("testTaskId"));
+    want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("testTaskId"));
     abilityRecord->SetWant(want);
     abilityRecord->SetPid(0);
 
@@ -1041,7 +1041,7 @@ HWTEST_F(AbilityConnectManagerFourthTest, TryAttributeTargetAgentForA2A_006, Tes
     ASSERT_NE(abilityRecord, nullptr);
     abilityRecord->abilityInfo_.extensionAbilityType = AppExecFwk::ExtensionAbilityType::AGENT;
     Want want;
-    want.SetParam("ohos.aafwk.param.agent.taskId", std::string("testTaskId"));
+    want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("testTaskId"));
     abilityRecord->SetWant(want);
     abilityRecord->SetPid(1000);
 
@@ -1075,7 +1075,7 @@ HWTEST_F(AbilityConnectManagerFourthTest, TryAttributeTargetAgentForA2A_007, Tes
     ASSERT_NE(abilityRecord, nullptr);
     abilityRecord->abilityInfo_.extensionAbilityType = AppExecFwk::ExtensionAbilityType::AGENT;
     Want want;
-    want.SetParam("ohos.aafwk.param.agent.taskId", std::string("testTaskId"));
+    want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("testTaskId"));
     abilityRecord->SetWant(want);
     abilityRecord->SetPid(1000);
 
@@ -1126,7 +1126,7 @@ HWTEST_F(AbilityConnectManagerFourthTest, AttributeSameConnectionRecordTaskID_00
     ASSERT_NE(connectManager, nullptr);
 
     AbilityRequest request = abilityRequest_;
-    request.want.RemoveParam("ohos.aafwk.param.agent.taskId");
+    request.want.RemoveParam(Want::PARAM_RESV_AGENT_TASK_ID);
     auto ret = connectManager->AttributeTaskForA2AReusedConnectionRecord(request, callbackA_);
     EXPECT_EQ(ret, ERR_INVALID_VALUE);
     TAG_LOGI(AAFwkTag::TEST, "AttributeSameConnectionRecordTaskID_002 end");
@@ -1149,7 +1149,7 @@ HWTEST_F(AbilityConnectManagerFourthTest, AttributeSameConnectionRecordTaskID_00
 
     AbilityRequest request = abilityRequest_;
     request.abilityInfo.extensionAbilityType = AppExecFwk::ExtensionAbilityType::AGENT;
-    request.want.SetParam("ohos.aafwk.param.agent.taskId", std::string("testTaskId"));
+    request.want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("testTaskId"));
     request.want.SetParam(AgentRuntime::AGENTID_KEY, std::string("testAgentId"));
     request.want.SetParam(AgentRuntime::AGENT_CARD_TYPE_KEY,
         static_cast<int32_t>(AgentRuntime::AgentCardType::APP));
@@ -1176,7 +1176,7 @@ HWTEST_F(AbilityConnectManagerFourthTest, AttributeSameConnectionRecordTaskID_00
 
     AbilityRequest request = abilityRequest_;
     request.abilityInfo.extensionAbilityType = AppExecFwk::ExtensionAbilityType::AGENT;
-    request.want.SetParam("ohos.aafwk.param.agent.taskId", std::string("testTaskId"));
+    request.want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("testTaskId"));
     request.want.SetParam(AgentRuntime::AGENTID_KEY, std::string("testAgentId"));
     request.want.SetParam(AgentRuntime::AGENT_CARD_TYPE_KEY,
         static_cast<int32_t>(AgentRuntime::AgentCardType::APP));
@@ -1210,7 +1210,7 @@ HWTEST_F(AbilityConnectManagerFourthTest, AttributeSameConnectionRecordTaskID_00
 
     AbilityRequest request = abilityRequest_;
     request.abilityInfo.extensionAbilityType = AppExecFwk::ExtensionAbilityType::AGENT;
-    request.want.SetParam("ohos.aafwk.param.agent.taskId", std::string("testTaskId"));
+    request.want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("testTaskId"));
     request.want.SetParam(AgentRuntime::AGENTID_KEY, std::string("testAgentId"));
     request.want.SetParam(AgentRuntime::AGENT_CARD_TYPE_KEY,
         static_cast<int32_t>(AgentRuntime::AgentCardType::APP));
@@ -1262,7 +1262,7 @@ HWTEST_F(AbilityConnectManagerFourthTest, AttributeSameConnectionRecordTaskID_00
 
     AbilityRequest request = abilityRequest_;
     request.abilityInfo.extensionAbilityType = AppExecFwk::ExtensionAbilityType::AGENT;
-    request.want.SetParam("ohos.aafwk.param.agent.taskId", std::string("testTaskId"));
+    request.want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("testTaskId"));
     request.want.SetParam(AgentRuntime::AGENTID_KEY, std::string("testAgentId"));
     request.want.SetParam(AgentRuntime::AGENT_CARD_TYPE_KEY,
         static_cast<int32_t>(AgentRuntime::AgentCardType::APP));
@@ -1310,7 +1310,7 @@ HWTEST_F(AbilityConnectManagerFourthTest, AttributeSameConnectionRecordTaskID_00
 
     AbilityRequest request = abilityRequest_;
     request.abilityInfo.extensionAbilityType = AppExecFwk::ExtensionAbilityType::AGENT;
-    request.want.SetParam("ohos.aafwk.param.agent.taskId", std::string("testTaskId"));
+    request.want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("testTaskId"));
     request.want.SetParam(AgentRuntime::AGENTID_KEY, std::string("lowCodeAgentId"));
     request.want.SetParam(AgentRuntime::AGENT_CARD_TYPE_KEY,
         static_cast<int32_t>(AgentRuntime::AgentCardType::LOW_CODE));
@@ -1361,7 +1361,7 @@ HWTEST_F(AbilityConnectManagerFourthTest, AttributeSameConnectionRecordTaskID_00
 
     AbilityRequest request = abilityRequest_;
     request.abilityInfo.extensionAbilityType = AppExecFwk::ExtensionAbilityType::AGENT;
-    request.want.SetParam("ohos.aafwk.param.agent.taskId", std::string("testTaskId"));
+    request.want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, std::string("testTaskId"));
     request.want.SetParam(AgentRuntime::AGENTID_KEY, std::string("testAgentId"));
     request.want.SetParam(AgentRuntime::AGENT_CARD_TYPE_KEY,
         static_cast<int32_t>(AgentRuntime::AgentCardType::APP));

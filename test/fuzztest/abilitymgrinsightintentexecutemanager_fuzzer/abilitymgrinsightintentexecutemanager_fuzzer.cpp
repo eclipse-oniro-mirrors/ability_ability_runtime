@@ -100,8 +100,8 @@ bool DoSomethingInterestingWithMyAPI(const char* data, size_t size)
     std::string jsonStr(data, size);
     Minfos->GetBundleName(intentId, jsonStr);
     std::string callerBundleName = "com.example.fuzzTest";
-    Minfos->AddRecord(key, callerToken, jsonStr, intentId,
-        ExecuteParam{.callerBundleName = callerBundleName});
+    Minfos->AddRecord(InsightIntentExecuteRecordParam{.key = key, .callerToken = callerToken, .bundleName = jsonStr,
+        .execParam = ExecuteParam{.callerBundleName = callerBundleName}}, intentId);
     AbilityRuntime::ExtractInsightIntentGenericInfo decoratorInfo;
     AbilityRuntime::ExtractInsightIntentInfo extractInfo;
     Minfos->GenerateWant(paramPtr, decoratorInfo, extractInfo, want);

@@ -139,6 +139,19 @@ struct ExecuteParam {
     uint64_t specifiedFullTokenId = 0;
 };
 
+// Aggregated arguments for AddRecord/CreateExecuteRecord. Field defaults match
+// the historical default arguments (EXECUTING state, empty taskId/signalId, uid 0).
+struct InsightIntentExecuteRecordParam {
+    uint64_t key = 0;
+    sptr<IRemoteObject> callerToken;
+    std::string bundleName;
+    ExecuteParam execParam;
+    std::string taskId;
+    InsightIntentExecuteState initialState = InsightIntentExecuteState::EXECUTING;
+    int32_t callerUid = 0;
+    std::string signalId;
+};
+
 class InsightIntentExecuteManager : public std::enable_shared_from_this<InsightIntentExecuteManager> {
     DECLARE_DELAYED_SINGLETON(InsightIntentExecuteManager)
 public:
@@ -290,10 +303,9 @@ private:
     std::mutex insightIntentWillExecuteMutex_;
     std::map<pid_t, sptr<IInsightIntentWillExecuteCallback>> insightIntentWillExecuteCallbacks_;
 
-    int32_t AddRecord(uint64_t key, const sptr<IRemoteObject> &callerToken, const std::string &bundleName,
-        uint64_t &intentId, const ExecuteParam &execParam = ExecuteParam{}, const std::string &taskId = "",
-        InsightIntentExecuteState initialState = InsightIntentExecuteState::EXECUTING, int32_t callerUid = 0,
-        const std::string &signalId = "");
+    // Allocates a fresh execute record (or reuses the one indexed by a non-empty
+    // param.signalId) and returns the record id through intentId.
+    int32_t AddRecord(const InsightIntentExecuteRecordParam &param, uint64_t &intentId);
 
     // Records a sticky cancellation mark for the cancel-before-execute race.
     // Caller must hold mutex_.
@@ -309,10 +321,8 @@ private:
 
     // Builds an InsightIntentExecuteRecord from the AddRecord arguments and registers
     // the death recipient for a non-null caller token.
-    std::shared_ptr<InsightIntentExecuteRecord> CreateExecuteRecord(uint64_t key,
-        const sptr<IRemoteObject> &callerToken, const std::string &bundleName, InsightIntentExecuteState initialState,
-        const ExecuteParam &execParam, const std::string &taskId, int32_t callerUid, const std::string &signalId,
-        uint64_t intentId);
+    std::shared_ptr<InsightIntentExecuteRecord> CreateExecuteRecord(const InsightIntentExecuteRecordParam &param,
+                                                                    uint64_t intentId);
 
     // Resolves signalId -> record and transitions it to CANCELED under mutex_.
     // Returns true when the caller's listener/callback must be notified; false
@@ -346,9 +356,9 @@ private:
 
     void SendIntentReport(EventInfo &eventInfo, int32_t errCode);
 
-    void UnregisterAttributedProcess(const std::string &taskId, int64_t attributionId, int32_t callerUid);
+    void UnregisterAttributedProcess(const std::string &taskId, int32_t callerUid, int64_t attributionId);
 
-    void RegisterAttributedProcess(const std::string &taskId, pid_t pid, int32_t callerUid, int64_t &attributionId);
+    void RegisterAttributedProcess(const std::string &taskId, int32_t callerUid, pid_t pid, int64_t &attributionId);
 
     void HandleDiedRecordsCleanup(const std::vector<uint64_t> &toRemove,
         const AppExecFwk::InsightIntentExecuteResult &errorResult);
