@@ -421,14 +421,6 @@ private:
     int32_t GetTimeoutSeconds() const;
 
     /**
-     * @brief Single read point of the effective timeout window: the per-task value
-     *        wins; 0 falls back to the system parameter window.
-     * @param record Indicates the task record whose configured timeout is read.
-     * @return Returns the effective timeout in seconds.
-     */
-    int32_t GetTaskTimeoutSeconds(const TaskRecord &record) const;
-
-    /**
      * @brief Checks the pid against the wired validator outside tasksMutex_; an
      *        unwired validator accepts every pid.
      * @param pid Indicates the pid to check.

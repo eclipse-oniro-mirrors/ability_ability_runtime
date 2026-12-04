@@ -241,10 +241,10 @@ int32_t TaskManagerService::StartTaskInner(const TaskCallerInfo &caller, const s
     record.creatorTokenId = caller.tokenId;
     record.userId = caller.userId;
     record.creatorBundleName = caller.bundleName;
-    record.timeoutSeconds = timeout;
+    record.timeoutSeconds = timeout != 0 ? timeout : GetTimeoutSeconds();
     record.createTimeMillis = NowMillis();
-    int32_t timeoutSeconds = GetTaskTimeoutSeconds(record);
-    record.deadlineMillis = record.createTimeMillis + static_cast<int64_t>(timeoutSeconds) * MILLIS_PER_SECOND;
+    record.deadlineMillis = record.createTimeMillis +
+        static_cast<int64_t>(record.timeoutSeconds) * MILLIS_PER_SECOND;
     record.timeoutCtx = StartTimeoutTimer(taskId, record.deadlineMillis);
     if (record.timeoutCtx == nullptr) {
         TAG_LOGE(AAFwkTag::APPMGR, "start timeout timer failed, taskId: %{public}s", taskId.c_str());
@@ -254,7 +254,7 @@ int32_t TaskManagerService::StartTaskInner(const TaskCallerInfo &caller, const s
     TAG_LOGI(AAFwkTag::APPMGR,
         "task started, taskId: %{public}s, priority: %{public}d, creator uid: %{public}d, pid: %{public}d, "
         "bundle: %{public}s, timeout(s): %{public}d",
-        taskId.c_str(), priority, caller.uid, caller.pid, caller.bundleName.c_str(), timeoutSeconds);
+        taskId.c_str(), priority, caller.uid, caller.pid, caller.bundleName.c_str(), record.timeoutSeconds);
     return ERR_OK;
 }
 
@@ -818,7 +818,7 @@ std::unique_ptr<TimeoutContext> TaskManagerService::RestartTimeoutWindow(const s
     TaskRecord &record)
 {
     std::unique_ptr<TimeoutContext> previousCtx = std::move(record.timeoutCtx);
-    int64_t newDeadline = NowMillis() + static_cast<int64_t>(GetTaskTimeoutSeconds(record)) * MILLIS_PER_SECOND;
+    int64_t newDeadline = NowMillis() + static_cast<int64_t>(record.timeoutSeconds) * MILLIS_PER_SECOND;
     record.timeoutCtx = StartTimeoutTimer(taskId, newDeadline);
     if (record.timeoutCtx == nullptr) {
         TAG_LOGE(AAFwkTag::APPMGR, "restart timeout window failed, taskId: %{public}s", taskId.c_str());
@@ -970,11 +970,6 @@ int32_t TaskManagerService::GetTimeoutSeconds() const
         return TASK_DEFAULT_TIMEOUT_SECONDS;
     }
     return seconds;
-}
-
-int32_t TaskManagerService::GetTaskTimeoutSeconds(const TaskRecord &record) const
-{
-    return record.timeoutSeconds != 0 ? record.timeoutSeconds : GetTimeoutSeconds();
 }
 }  // namespace AppExecFwk
 }  // namespace OHOS

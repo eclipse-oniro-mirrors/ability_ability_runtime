@@ -412,8 +412,8 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_StartTask_0800, TestSize.Lev
 /**
  * @tc.number: TaskManagerService_StartTask_0900
  * @tc.name: start task without a timeout keeps the system parameter window
- * @tc.desc: timeout 0 means unspecified: the record keeps 0 and the creation window
- *           is computed from the system parameter (default 600 seconds).
+ * @tc.desc: timeout 0 means unspecified: the record stores the resolved system
+ *           parameter window (default 600 seconds) at creation.
  */
 HWTEST_F(TaskManagerServiceTest, TaskManagerService_StartTask_0900, TestSize.Level1)
 {
@@ -424,7 +424,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_StartTask_0900, TestSize.Lev
     EXPECT_EQ(service.StartTask(taskId, MakeTaskOptions(0)), ERR_OK);
     {
         std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
-        EXPECT_EQ(service.tasks_[taskId].timeoutSeconds, 0);
+        EXPECT_EQ(service.tasks_[taskId].timeoutSeconds, service.GetTimeoutSeconds());
         int64_t windowMillis = service.tasks_[taskId].deadlineMillis - service.tasks_[taskId].createTimeMillis;
         EXPECT_GT(windowMillis, (TASK_DEFAULT_TIMEOUT_SECONDS - 1) * 1000);
         EXPECT_LT(windowMillis, (TASK_DEFAULT_TIMEOUT_SECONDS + 1) * 1000);
