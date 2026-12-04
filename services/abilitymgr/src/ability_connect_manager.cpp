@@ -41,9 +41,11 @@
 #include "multi_instance_utils.h"
 #include "modular_object_manager.h"
 #include "modular_object_utils.h"
+#include "os_account_manager.h"
 #include "param.h"
 #include "request_id_util.h"
 #include "res_sched_util.h"
+#include "server_constant.h"
 #include "session/host/include/zidl/session_interface.h"
 #include "startup_util.h"
 #include "string_wrapper.h"
@@ -2342,7 +2344,17 @@ void AbilityConnectManager::KeepAbilityAlive(const std::shared_ptr<BaseExtension
     }
 
     int32_t restart = OHOS::system::GetIntParameter<int32_t>("persist.sceneboard.restart", 0);
-    if (restart <= 0 && abilityRecord->IsSceneBoard() &&
+    bool isMainDisplayScb = true;
+#ifdef ENABLE_CLONE_FOR_ACCOUNT
+    int32_t foregroundUserId = -1;
+    auto foregroundRet = AccountSA::OsAccountManager::GetForegroundOsAccountLocalId(
+        AbilityRuntime::ServerConstant::DEFAULT_DISPLAY_ID, foregroundUserId);
+    if (foregroundRet != ERR_OK) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "get foreground user of main display failed, ret: %{public}d", foregroundRet);
+    }
+    isMainDisplayScb = foregroundRet == ERR_OK && userId_ == foregroundUserId;
+#endif
+    if (restart <= 0 && abilityRecord->IsSceneBoard() && isMainDisplayScb &&
         AmsConfigurationParameter::GetInstance().IsSupportSCBCrashReboot()) {
         static int sceneBoardCrashCount = 0;
         static int64_t tickCount = GetTickCount();
