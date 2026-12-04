@@ -235,8 +235,16 @@ int32_t InsightIntentExecuteManager::AcquireExecuteRecord(uint64_t key, const sp
         key, param->insightIntentId_);
     if (param->insightIntentId_ == 0) {
         // Fresh record: AddRecord allocates a new id and stamps it into param->insightIntentId_.
-        return AddRecord(key, callerToken, param->bundleName_, param->insightIntentId_, execParam, param->taskId_,
-            InsightIntentExecuteState::EXECUTING, param->callerUid_, param->signalId_);
+        InsightIntentExecuteRecordParam addParam;
+        addParam.key = key;
+        addParam.callerToken = callerToken;
+        addParam.bundleName = param->bundleName_;
+        addParam.execParam = execParam;
+        addParam.taskId = param->taskId_;
+        addParam.initialState = InsightIntentExecuteState::EXECUTING;
+        addParam.callerUid = param->callerUid_;
+        addParam.signalId = param->signalId_;
+        return AddRecord(addParam, param->insightIntentId_);
     }
     // Reuse the record pre-registered by PreRegisterIntentRecord: same bundle and
     // PENDING_CONSENT (promote) or EXECUTING (reuse); any other state is rejected.
@@ -286,8 +294,13 @@ int32_t InsightIntentExecuteManager::RegisterExecuteRecord(uint64_t key, const s
     TAG_LOGD(AAFwkTag::INTENT, "called, bundleName: %{public}s", bundleName.c_str());
     // Park in PENDING_CONSENT: queryable while the consent dialog shows, consumed only
     // after UpdateRecordState moves it to EXECUTING.
-    return AddRecord(key, callerToken, bundleName, intentId, execParam, "",
-        InsightIntentExecuteState::PENDING_CONSENT);
+    InsightIntentExecuteRecordParam addParam;
+    addParam.key = key;
+    addParam.callerToken = callerToken;
+    addParam.bundleName = bundleName;
+    addParam.execParam = execParam;
+    addParam.initialState = InsightIntentExecuteState::PENDING_CONSENT;
+    return AddRecord(addParam, intentId);
 }
 
 int32_t InsightIntentExecuteManager::CheckAndUpdateWant(Want &want, ExecuteMode executeMode, int32_t userId,
@@ -309,7 +322,10 @@ int32_t InsightIntentExecuteManager::CheckAndUpdateWant(Want &want, ExecuteMode 
     ElementName elementName = want.GetElement();
     ExecuteParam execParam;
     execParam.callerBundleName = callerBundleName;
-    result = AddRecord(0, nullptr, want.GetBundleNameRef(), intentId, execParam);
+    InsightIntentExecuteRecordParam addParam;
+    addParam.bundleName = want.GetBundleNameRef();
+    addParam.execParam = execParam;
+    result = AddRecord(addParam, intentId);
     if (result != ERR_OK) {
         return result;
     }
@@ -410,15 +426,14 @@ bool InsightIntentExecuteManager::ConsumeStickyCancelLocked(const std::string &s
     return expireTimeMs > nowMs;
 }
 
-int32_t InsightIntentExecuteManager::AddRecord(uint64_t key, const sptr<IRemoteObject> &callerToken,
-    const std::string &bundleName, uint64_t &intentId, const ExecuteParam &execParam, const std::string &taskId,
-    InsightIntentExecuteState initialState, int32_t callerUid, const std::string &signalId)
+int32_t InsightIntentExecuteManager::AddRecord(const InsightIntentExecuteRecordParam &param, uint64_t &intentId)
 {
     std::lock_guard<ffrt::mutex> lock(mutex_);
     // A cancel that arrived before this execute IPC must reject the execution
     // instead of letting it run (sticky mark consumption).
-    if (ConsumeStickyCancelLocked(signalId)) {
-        TAG_LOGW(AAFwkTag::INTENT, "execute rejected by sticky cancel, signalId: %{public}s", signalId.c_str());
+    if (ConsumeStickyCancelLocked(param.signalId)) {
+        TAG_LOGW(AAFwkTag::INTENT, "execute rejected by sticky cancel, signalId: %{public}s",
+            param.signalId.c_str());
         return INTENT_CANCELED;
     }
     // ExecuteIntent re-enters AddRecord via ExecuteIntentCommon with the same
@@ -426,8 +441,8 @@ int32_t InsightIntentExecuteManager::AddRecord(uint64_t key, const sptr<IRemoteO
     // Re-check the state so a cancel that landed between the two AddRecord calls
     // rejects the follow-up instead of letting the intent run after it was already
     // settled as cancelled.
-    if (!signalId.empty()) {
-        auto idIt = signalIdToIntentId_.find(signalId);
+    if (!param.signalId.empty()) {
+        auto idIt = signalIdToIntentId_.find(param.signalId);
         if (idIt != signalIdToIntentId_.end()) {
             intentId = idIt->second;
             auto recIt = records_.find(intentId);
@@ -439,49 +454,46 @@ int32_t InsightIntentExecuteManager::AddRecord(uint64_t key, const sptr<IRemoteO
                 // The record was already cancelled (cancel landed between the two
                 // AddRecord calls): reject the follow-up instead of re-executing.
                 TAG_LOGW(AAFwkTag::INTENT, "execute rejected, signal already cancelled, signalId: %{public}s",
-                    signalId.c_str());
+                    param.signalId.c_str());
                 return INTENT_CANCELED;
             } else {
                 TAG_LOGD(AAFwkTag::INTENT, "reuse existing record, signalId: %{public}s, intentId: %{public}" PRIu64,
-                    signalId.c_str(), intentId);
+                    param.signalId.c_str(), intentId);
                 return ERR_OK;
             }
         }
     }
     intentId = ++intentIdCount_;
-    auto record = CreateExecuteRecord(key, callerToken, bundleName, initialState, execParam, taskId, callerUid,
-        signalId, intentId);
+    auto record = CreateExecuteRecord(param, intentId);
 
     // replace
     records_[intentId] = record;
-    if (!signalId.empty()) {
-        signalIdToIntentId_[signalId] = intentId;
+    if (!param.signalId.empty()) {
+        signalIdToIntentId_[param.signalId] = intentId;
     }
     EvictOverflowRecordLocked(intentId);
     return ERR_OK;
 }
 
-std::shared_ptr<InsightIntentExecuteRecord> InsightIntentExecuteManager::CreateExecuteRecord(uint64_t key,
-    const sptr<IRemoteObject> &callerToken, const std::string &bundleName, InsightIntentExecuteState initialState,
-    const ExecuteParam &execParam, const std::string &taskId, int32_t callerUid, const std::string &signalId,
-    uint64_t intentId)
+std::shared_ptr<InsightIntentExecuteRecord> InsightIntentExecuteManager::CreateExecuteRecord(
+    const InsightIntentExecuteRecordParam &param, uint64_t intentId)
 {
     auto record = std::make_shared<InsightIntentExecuteRecord>();
-    record->key = key;
-    record->state = initialState;
-    record->callerToken = callerToken;
-    record->bundleName = bundleName;
-    record->callerBundleName = execParam.callerBundleName;
+    record->key = param.key;
+    record->state = param.initialState;
+    record->callerToken = param.callerToken;
+    record->bundleName = param.bundleName;
+    record->callerBundleName = param.execParam.callerBundleName;
     record->callerTokenId = IPCSkeleton::GetCallingTokenID();
-    record->isDistributed = execParam.isDistributed;
-    record->deviceId = execParam.srcDeviceId;
-    record->requestCode = execParam.requestCode;
-    record->taskId = taskId;
-    record->callerUid = callerUid;
-    record->signalId = signalId;
-    if (callerToken != nullptr) {
+    record->isDistributed = param.execParam.isDistributed;
+    record->deviceId = param.execParam.srcDeviceId;
+    record->requestCode = param.execParam.requestCode;
+    record->taskId = param.taskId;
+    record->callerUid = param.callerUid;
+    record->signalId = param.signalId;
+    if (param.callerToken != nullptr) {
         record->deathRecipient = sptr<InsightIntentExecuteRecipient>::MakeSptr(intentId);
-        callerToken->AddDeathRecipient(record->deathRecipient);
+        param.callerToken->AddDeathRecipient(record->deathRecipient);
     }
     return record;
 }
@@ -526,7 +538,7 @@ int32_t InsightIntentExecuteManager::RemoveExecuteIntent(uint64_t intentId)
     // unregister must live here as the single point: by this moment most
     // failures happened before SetTargetPid (attributionId 0 -> helper no-op,
     // the attribution was never registered), which is the expected safe net.
-    UnregisterAttributedProcess(taskId, attributionId, callerUid);
+    UnregisterAttributedProcess(taskId, callerUid, attributionId);
     return ERR_OK;
 }
 
@@ -557,7 +569,7 @@ int32_t InsightIntentExecuteManager::RemoveExecuteRecordIfCaller(uint64_t intent
         TAG_LOGI(AAFwkTag::INTENT, "caller removed own record, intentId: %{public}" PRIu64
             ", records_ size: %{public}zu", intentId, records_.size());
     }
-    UnregisterAttributedProcess(taskId, attributionId, callerUid);
+    UnregisterAttributedProcess(taskId, callerUid, attributionId);
     return ERR_OK;
 }
 
@@ -664,7 +676,7 @@ int32_t InsightIntentExecuteManager::ExecuteIntentDone(uint64_t intentId, int32_
         }
     }
 
-    UnregisterAttributedProcess(taskId, attributionId, recordCallerUid);
+    UnregisterAttributedProcess(taskId, recordCallerUid, attributionId);
     return ret;
 }
 int32_t InsightIntentExecuteManager::RemoteDied(uint64_t intentId)
@@ -1430,8 +1442,8 @@ void InsightIntentExecuteManager::SendIntentReport(EventInfo &eventInfo, int32_t
     EventReport::SendExecuteIntentEvent(EventName::EXECUTE_INSIGHT_INTENT_ERROR, HISYSEVENT_FAULT, eventInfo);
 }
 
-void InsightIntentExecuteManager::UnregisterAttributedProcess(const std::string &taskId, int64_t attributionId,
-    int32_t callerUid)
+void InsightIntentExecuteManager::UnregisterAttributedProcess(const std::string &taskId, int32_t callerUid,
+    int64_t attributionId)
 {
     // Failure paths mostly happen before SetTargetPid, leaving attributionId 0
     // and no attribution registered yet; guard here to avoid noisy no-op calls.
@@ -1452,8 +1464,8 @@ void InsightIntentExecuteManager::UnregisterAttributedProcess(const std::string 
     }
 }
 
-void InsightIntentExecuteManager::RegisterAttributedProcess(const std::string &taskId, pid_t pid,
-    int32_t callerUid, int64_t &attributionId)
+void InsightIntentExecuteManager::RegisterAttributedProcess(const std::string &taskId, int32_t callerUid,
+    pid_t pid, int64_t &attributionId)
 {
     attributionId = 0;
     // No anchor, no attribution: a non-positive callerUid (degraded value or
@@ -1537,7 +1549,7 @@ void InsightIntentExecuteManager::SetTargetPid(uint64_t intentId, pid_t pid)
     // outside mutex_: the server side takes its inner lock, and keeping that
     // ordering avoids any potential lock cycle.
     int64_t attributionId = 0;
-    RegisterAttributedProcess(taskId, pid, callerUid, attributionId);
+    RegisterAttributedProcess(taskId, callerUid, pid, attributionId);
     if (attributionId <= 0) {
         return;
     }
@@ -1549,7 +1561,7 @@ void InsightIntentExecuteManager::SetTargetPid(uint64_t intentId, pid_t pid)
         // The record was removed concurrently (RemoveExecuteIntent saw
         // attributionId 0 and skipped the unregister), so compensate here to
         // avoid leaking the attribution just registered.
-        UnregisterAttributedProcess(taskId, attributionId, callerUid);
+        UnregisterAttributedProcess(taskId, callerUid, attributionId);
         return;
     }
     it->second->attributionId = attributionId;
@@ -1608,7 +1620,12 @@ int32_t InsightIntentExecuteManager::CheckAndUpdateQueryEntityParam(uint64_t key
     uint64_t intentId = 0;
     ExecuteParam execParam;
     execParam.callerBundleName = callerBundleName;
-    result = AddRecord(key, callerToken, param->bundleName_, intentId, execParam);
+    InsightIntentExecuteRecordParam addParam;
+    addParam.key = key;
+    addParam.callerToken = callerToken;
+    addParam.bundleName = param->bundleName_;
+    addParam.execParam = execParam;
+    result = AddRecord(addParam, intentId);
     if (result != ERR_OK) {
         TAG_LOGE(AAFwkTag::INTENT, "add record failed, result:%{public}d", result);
         return result;

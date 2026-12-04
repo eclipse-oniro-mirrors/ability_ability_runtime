@@ -269,7 +269,7 @@ bool ParseInvokeFunctionParam(napi_env env, size_t argc, napi_value *argv, Invok
     // are dropped (forgery defense).
     out.args.Remove("ohos.insightIntent.toolCallId");
     out.args.Remove("ohos.insightIntent.dmSessionId");
-    out.args.Remove("ohos.task.id");
+    out.args.Remove(AppExecFwk::INSIGHT_INTENT_TASK_ID);
     out.args.Remove(AppExecFwk::INSIGHT_INTENT_EXECUTE_SIGNAL_ID);
     if (argc >= INDEX_FOUR) {
         std::string optionsMsg;
@@ -298,7 +298,8 @@ void InjectTransportExecutionIds(InvokeFunctionParam &param)
             AAFwk::String::Box(param.invokeOptions.dmSessionId));
     }
     if (!param.invokeOptions.taskId.empty()) {
-        param.args.SetParam("ohos.task.id", AAFwk::String::Box(param.invokeOptions.taskId));
+        param.args.SetParam(AppExecFwk::INSIGHT_INTENT_TASK_ID,
+            AAFwk::String::Box(param.invokeOptions.taskId));
     }
     if (!param.invokeOptions.cancellationSignal.empty()) {
         param.args.SetParam(AppExecFwk::INSIGHT_INTENT_EXECUTE_SIGNAL_ID,

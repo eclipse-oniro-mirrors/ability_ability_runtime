@@ -538,7 +538,7 @@ HWTEST_F(FunctionInvokerTest, FunctionInvoker_StampExecutionIds_1500, TestSize.L
 
 /**
  * @tc.name: FunctionInvoker_TaskIdInjected_1600
- * @tc.desc: A valid taskId provided at entry rides the reserved "ohos.task.id"
+ * @tc.desc: A valid taskId provided at entry rides the reserved "ohos.aafwk.param.agent.taskId"
  *           wantParam key into the intent execution with its value intact
  *           (authoritative injection point, ADR-8).
  * @tc.type: FUNC
@@ -559,7 +559,7 @@ HWTEST_F(FunctionInvokerTest, FunctionInvoker_TaskIdInjected_1600, TestSize.Leve
 
 /**
  * @tc.name: FunctionInvoker_TaskIdNotProvided_1700
- * @tc.desc: When no taskId is provided the reserved "ohos.task.id" key is absent
+ * @tc.desc: When no taskId is provided the reserved "ohos.aafwk.param.agent.taskId" key is absent
  *           from the wantParam handed to the intent execution (EX-4: missing
  *           key keeps the current behavior).
  * @tc.type: FUNC

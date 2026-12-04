@@ -30,7 +30,7 @@ namespace CliTool {
 // (the transport leg the NAPI layer injects from invokeOptions).
 constexpr const char *RESERVED_KEY_TOOL_CALL_ID = "ohos.insightIntent.toolCallId";
 constexpr const char *RESERVED_KEY_DM_SESSION_ID = "ohos.insightIntent.dmSessionId";
-constexpr const char *RESERVED_KEY_TASK_ID = "ohos.task.id";
+constexpr const char *RESERVED_KEY_TASK_ID = "ohos.aafwk.param.agent.taskId";
 
 /**
  * @class CliToolMGRClient

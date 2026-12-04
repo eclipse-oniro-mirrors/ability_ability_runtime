@@ -68,7 +68,7 @@ IntentFunctionExecutor::PreparedInvoke IntentFunctionExecutor::PrepareInvoke(con
     ExecutionIds &ids = prepared.executionIds;
     ids.toolCallId = GetWantParamString(prepared.hookParams, "ohos.insightIntent.toolCallId");
     ids.dmSessionId = GetWantParamString(prepared.hookParams, "ohos.insightIntent.dmSessionId");
-    ids.taskId = GetWantParamString(prepared.hookParams, "ohos.task.id");
+    ids.taskId = GetWantParamString(prepared.hookParams, AppExecFwk::INSIGHT_INTENT_TASK_ID);
     if (!IsValidTraceId(ids.toolCallId) || !IsValidTraceId(ids.dmSessionId)) {
         TAG_LOGW(AAFwkTag::CLI_TOOL,
             "invokeFunction execute: invalid hook-modified trace id dropped, length: %{public}zu/%{public}zu",
@@ -130,7 +130,8 @@ void IntentFunctionExecutor::BuildExecuteIntentParam(const PreparedInvoke &prepa
             AAFwk::String::Box(prepared.executionIds.dmSessionId));
     }
     if (!prepared.executionIds.taskId.empty()) {
-        execParam.wantParam.SetParam("ohos.task.id", AAFwk::String::Box(prepared.executionIds.taskId));
+        execParam.wantParam.SetParam(AppExecFwk::INSIGHT_INTENT_TASK_ID,
+            AAFwk::String::Box(prepared.executionIds.taskId));
     }
     if (callerAbilityToken != nullptr) {
         // Serialize the caller token through the WantParamWrapper envelope. A bare
