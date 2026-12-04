@@ -50,6 +50,7 @@ constexpr const char *MANAGER_NAMESPACE = "@ohos.app.ability.launchServiceManage
 constexpr const char *DESCRIPTOR_CLASS = "application.LaunchServiceDescriptor.LaunchServiceDescriptorInner";
 constexpr const char *INFORMATION_CLASS = "application.LaunchServiceInformation.LaunchServiceInformationInner";
 constexpr const char *OBSERVER_CLASS = "application.LaunchServiceObserver.LaunchServiceObserver";
+constexpr const char *CALLBACK_CLASS = "application.LaunchServiceConnectCallback.LaunchServiceConnectCallback";
 constexpr const char *STATE_DATA_CLASS = "application.LaunchServiceStateData.LaunchServiceStateDataInner";
 constexpr const char *PROCESS_STATE_DATA_CLASS =
     "application.LaunchServiceProcessStateData.LaunchServiceProcessStateDataInner";
@@ -609,17 +610,29 @@ private:
         if (env == nullptr || self == nullptr) {
             return;
         }
+        ani_object object = reinterpret_cast<ani_object>(self);
         ani_ref funRef = nullptr;
-        if (env->Object_GetPropertyByName_Ref(reinterpret_cast<ani_object>(self), methodName, &funRef) != ANI_OK) {
+        if (env->Object_GetPropertyByName_Ref(object, methodName, &funRef) == ANI_OK &&
+            AppExecFwk::IsValidProperty(env, funRef)) {
+            ani_ref result = nullptr;
+            ani_status status = env->FunctionalObject_Call(
+                reinterpret_cast<ani_fn_object>(funRef), argc, argv, &result);
+            if (status != ANI_OK) {
+                TAG_LOGE(AAFwkTag::ANI, "call connect callback %{public}s failed: %{public}d", methodName, status);
+            }
+            return;
+        }
+        ani_class cls = nullptr;
+        ani_method method = nullptr;
+        if (env->FindClass(CALLBACK_CLASS, &cls) != ANI_OK || cls == nullptr ||
+            env->Class_FindMethod(cls, methodName, nullptr, &method) != ANI_OK || method == nullptr) {
             TAG_LOGE(AAFwkTag::ANI, "get connect callback %{public}s failed", methodName);
             return;
         }
-        if (!AppExecFwk::IsValidProperty(env, funRef)) {
-            return;
-        }
-        ani_ref result = nullptr;
-        ani_status status = env->FunctionalObject_Call(
-            reinterpret_cast<ani_fn_object>(funRef), argc, argv, &result);
+        env->ResetError();
+        ani_status status = argc == ARGC_TWO ?
+            env->Object_CallMethod_Void(object, method, argv[0], argv[1]) :
+            env->Object_CallMethod_Void(object, method, argv[0]);
         if (status != ANI_OK) {
             TAG_LOGE(AAFwkTag::ANI, "call connect callback %{public}s failed: %{public}d", methodName, status);
         }
@@ -1098,9 +1111,18 @@ bool CheckConnectCallback(ani_env *env, ani_object callback)
     if (callback == nullptr) {
         return false;
     }
-    return HasConnectCallbackMethod(env, callback, "onConnect") &&
+    if (HasConnectCallbackMethod(env, callback, "onConnect") &&
         HasConnectCallbackMethod(env, callback, "onDisconnect") &&
-        HasConnectCallbackMethod(env, callback, "onFailed");
+        HasConnectCallbackMethod(env, callback, "onFailed")) {
+        return true;
+    }
+    ani_class cls = nullptr;
+    ani_boolean isInstance = ANI_FALSE;
+    if (env->FindClass(CALLBACK_CLASS, &cls) != ANI_OK || cls == nullptr ||
+        env->Object_InstanceOf(callback, cls, &isInstance) != ANI_OK) {
+        return false;
+    }
+    return isInstance == ANI_TRUE;
 }
 
 ani_int NativeConnectService(ani_env *env, ani_object descriptorObject, ani_object callback)
