@@ -197,8 +197,6 @@ enum class AppMgrInterfaceCode {
     DISCONNECT_LAUNCH_SERVICE = 172,
     ON_LAUNCH_SERVICE_STUB_READY = 173,
     IS_DELAYED_PROCESS_ENABLED = 174,
-    // Master's tail is 173 (launch-service codes PUBLISH/CONNECT/DISCONNECT/ON_STUB_READY);
-    // append new codes after it to avoid duplicate transact values at rebase.
     REGISTER_SUB_SPAWN_STATE_OBSERVER = 175,
     UNREGISTER_SUB_SPAWN_STATE_OBSERVER = 176,
 };
