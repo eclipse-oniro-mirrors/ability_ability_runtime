@@ -2176,6 +2176,23 @@ generate_static_abc("ability_runtime_kiosk_manager_abc") {
   device_dst_file = "/system/framework/ability_runtime_kiosk_manager_abc.abc"
 }
 
+generate_static_abc("ability_runtime_launch_service_connect_callback_abc") {
+  base_url = "./"
+  files = [ "./application/LaunchServiceConnectCallback.ets" ]
+  is_boot_abc = "True"
+  device_dst_file =
+      "/system/framework/ability_runtime_launch_service_connect_callback_abc.abc"
+}
+
+ohos_prebuilt_etc("ability_runtime_launch_service_connect_callback_abc_etc") {
+  source =
+      "$target_out_dir/ability_runtime_launch_service_connect_callback_abc.abc"
+  module_install_dir = "framework"
+  subsystem_name = "ability"
+  part_name = "ability_runtime"
+  deps = [ ":ability_runtime_launch_service_connect_callback_abc" ]
+}
+
 generate_static_abc("ability_runtime_launch_service_descriptor_abc") {
   base_url = "./"
   files = [ "./application/LaunchServiceDescriptor.ets" ]
@@ -2445,6 +2462,7 @@ group("ets_packages") {
     ":ability_runtime_interop_ability_lifecycle_callback_abc_etc",
     ":ability_runtime_kiosk_manager_abc_etc",
     ":ability_runtime_kiosk_status_abc_etc",
+    ":ability_runtime_launch_service_connect_callback_abc_etc",
     ":ability_runtime_launch_service_descriptor_abc_etc",
     ":ability_runtime_launch_service_information_abc_etc",
     ":ability_runtime_launch_service_manager_abc_etc",

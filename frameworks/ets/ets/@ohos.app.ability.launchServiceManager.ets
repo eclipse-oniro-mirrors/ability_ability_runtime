@@ -189,6 +189,10 @@ export default namespace launchServiceManager {
 
     export function disconnectService(connectionId: int): Promise<void>
     {
+        if (connectionId <= 0) {
+            throw AbilityUtils.createBusinessError(
+                ERROR_CODE_INVALID_PARAM, 'Parameter error. connectionId must be a positive integer.');
+        }
         return new Promise<void>((resolve: (data: undefined) => void,
             reject: (reason: BusinessError) => void): void => {
             const callback = new AsyncCallbackWrapper<void>((error: BusinessError | null): void => {

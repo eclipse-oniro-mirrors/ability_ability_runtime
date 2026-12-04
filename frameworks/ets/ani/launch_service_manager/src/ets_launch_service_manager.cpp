@@ -1168,12 +1168,6 @@ void NativeDisconnectService(ani_env *env, ani_int connectionIdVal, ani_object c
         return;
     }
     int64_t connectionId = connectionIdVal;
-    if (connectionId <= 0) {
-        AppExecFwk::AsyncCallback(env, callback,
-            EtsErrorUtil::CreateInvalidParamError(env, "Parameter error. connectionId must be a positive integer."),
-            nullptr);
-        return;
-    }
     ani_vm *vm = nullptr;
     if (env->GetVM(&vm) != ANI_OK || vm == nullptr) {
         AppExecFwk::AsyncCallback(env, callback,
