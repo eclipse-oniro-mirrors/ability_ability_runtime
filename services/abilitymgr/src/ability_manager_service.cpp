@@ -9713,13 +9713,6 @@ int AbilityManagerService::GenerateExtensionAbilityRequest(const Want &want, Abi
         (const_cast<Want &>(want)).SetParam(DLP_PARAMS_SECURITY_FLAG, abilityRecord->GetSecurityFlag());
         (const_cast<Want &>(want)).SetParam(DLP_PARAMS_CUSTOM_FLAG, abilityRecord->GetDlpCustomFlag());
     }
-    request.want = want;
-    request.callerToken = callerToken;
-    request.startSetting = nullptr;
-    if (AbilityRuntime::StartupUtil::IsStartPlugin(want)) {
-        request.isTargetPlugin = true;
-    }
-
     auto abilityInfo = ctx.startAbilityInfo;
     if (abilityInfo == nullptr || abilityInfo->GetAppBundleName() != want.GetBundleNameRef()) {
         int32_t appIndex = 0;
@@ -9737,6 +9730,12 @@ int AbilityManagerService::GenerateExtensionAbilityRequest(const Want &want, Abi
     if (ModalSystemDialogUtil::CheckDebugAppNotInDeveloperMode(abilityInfo->abilityInfo.applicationInfo)) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "not developer mode");
         return ERR_NOT_DEVELOPER_MODE;
+    }
+    request.want = want;
+    request.callerToken = callerToken;
+    request.startSetting = nullptr;
+    if (AbilityRuntime::StartupUtil::IsStartPlugin(want)) {
+        request.isTargetPlugin = true;
     }
     return InitialAbilityRequest(request, *abilityInfo);
 }
