@@ -62,7 +62,12 @@ int32_t GetRequestDefaultAppIndex(const AAFwk::AbilityRequest &abilityRequest, i
         TAG_LOGE(AAFwkTag::ABILITYMGR, "bundleMgrHelper is nullptr");
         return defaultAppIndex;
     }
-    bundleMgrHelper->GetDualModeBundleInfo(abilityRequest.abilityInfo.bundleName, userId, defaultAppIndex);
+    auto ret = bundleMgrHelper->GetDualModeBundleInfo(
+        abilityRequest.abilityInfo.bundleName, userId, defaultAppIndex);
+    if (ret != ERR_OK) {
+        TAG_LOGW(AAFwkTag::ABILITYMGR, "GetDualModeBundleInfo failed, ret:%{public}d, bundleName:%{public}s",
+            ret, abilityRequest.abilityInfo.bundleName.c_str());
+    }
     return defaultAppIndex;
 }
 }
@@ -387,8 +392,8 @@ void ExtensionRecordManager::ClearHostCallerCaches(
 bool ExtensionRecordManager::IsHostSpecifiedProcessValid(const AAFwk::AbilityRequest &abilityRequest,
     std::shared_ptr<ExtensionRecord> &record, const std::string &process)
 {
-    std::lock_guard<std::mutex> lock(mutex_);
     int32_t requestDefaultAppIndex = GetRequestDefaultAppIndex(abilityRequest, userId_);
+    std::lock_guard<std::mutex> lock(mutex_);
     for (const auto &iter: extensionRecords_) {
         if (iter.second == nullptr || iter.second->abilityRecord_ == nullptr) {
             continue;
