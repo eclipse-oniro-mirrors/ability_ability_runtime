@@ -26,6 +26,7 @@
 
 #include "i_task_state_callback.h"
 #include "task_mgr/task_record.h"
+#include "appmgr/agent_task_options.h"
 
 namespace OHOS {
 namespace AppExecFwk {
@@ -50,10 +51,12 @@ public:
      * @brief Starts a task: validate parameters, judge the priority from the caller state and
      *        the system load, then create the record under the mutex.
      * @param taskId Indicates the attribution key of the task.
+     * @param options Indicates the task options: timeout is the optional window in seconds
+     *        (0 means unspecified, the system parameter window applies; otherwise [1, 86400]).
      * @return Returns ERR_OK on success; INVALID_PARAMETERS_ERR on invalid parameters;
      *         ERR_TASK_ALREADY_EXISTS if the task already exists.
      */
-    int32_t StartTask(const std::string &taskId);
+    int32_t StartTask(const std::string &taskId, const AppExecFwk::AgentTaskOptions &options);
 
     /**
      * @brief Finishes a task: validate, then clean up under the mutex; the pending timeout
@@ -275,9 +278,12 @@ private:
      * @param caller Indicates the captured caller identity.
      * @param taskId Indicates the attribution key of the task.
      * @param priority Indicates the judged task level.
+     * @param timeout Indicates the optional task window in seconds (0 means unspecified,
+     *        the system parameter window applies; otherwise [1, 86400]).
      * @return Returns ERR_OK on success; ERR_TASK_ALREADY_EXISTS if the task already exists.
      */
-    int32_t StartTaskInner(const TaskCallerInfo &caller, const std::string &taskId, int32_t priority);
+    int32_t StartTaskInner(const TaskCallerInfo &caller, const std::string &taskId, int32_t priority,
+        int32_t timeout);
 
     /**
      * @brief Single-exit cleanup for all three finish paths (caller finish / timeout /

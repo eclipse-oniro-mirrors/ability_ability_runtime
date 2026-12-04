@@ -15,6 +15,7 @@
 
 #include "app_mgr_stub.h"
 #include "launch_service_operation_callback.h"
+#include "agent_task_options.h"
 
 #include "ability_info.h"
 #include "hyper_snap_error_record.h"
@@ -3066,7 +3067,12 @@ int32_t AppMgrStub::HandleStartTask(MessageParcel &data, MessageParcel &reply)
 {
     HITRACE_METER(HITRACE_TAG_APP);
     std::string taskId = Str16ToStr8(data.ReadString16());
-    auto result = StartTask(taskId);
+    std::unique_ptr<AppExecFwk::AgentTaskOptions> options(data.ReadParcelable<AppExecFwk::AgentTaskOptions>());
+    if (options == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "task options null");
+        return ERR_INVALID_VALUE;
+    }
+    auto result = StartTask(taskId, *options);
     if (!reply.WriteInt32(result)) {
         TAG_LOGE(AAFwkTag::APPMGR, "write result fail");
         return ERR_APPEXECFWK_PARCEL_ERROR;

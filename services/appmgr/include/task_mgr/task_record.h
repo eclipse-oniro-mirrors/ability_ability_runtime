@@ -47,6 +47,7 @@ struct TaskRecord {
     uint32_t creatorTokenId = 0;
     int32_t userId = -1;
     std::string creatorBundleName;
+    int32_t timeoutSeconds = 0;
     int64_t createTimeMillis = 0;
     int64_t deadlineMillis = 0;
     std::map<AttributionId, AttributionRecord> attributions;

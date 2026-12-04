@@ -18,8 +18,13 @@ import { BusinessError } from '@ohos.base';
 export default namespace taskManager {
 loadLibraryWithPermissionCheck("taskmanager_ani.z", "@ohos.app.agent.taskManager")
 
-export native function nativeStartTask(taskId: string, callback: AsyncCallbackWrapper<void>): void;
-export function startTask(taskId: string): Promise<void> {
+export interface TaskOptions {
+    timeout?: int;
+}
+
+export native function nativeStartTask(taskId: string, callback: AsyncCallbackWrapper<void>,
+    taskOptions?: TaskOptions): void;
+export function startTask(taskId: string, taskOptions?: TaskOptions): Promise<void> {
     return new Promise<void>((resolve, reject) => {
         let call = new AsyncCallbackWrapper<void>((err: BusinessError | null) => {
             if (err == null || err.code == 0) {
@@ -30,7 +35,7 @@ export function startTask(taskId: string): Promise<void> {
         });
         taskpool.execute((): void => {
             try {
-                taskManager.nativeStartTask(taskId, call);
+                taskManager.nativeStartTask(taskId, call, taskOptions);
             } catch (err) {
                 reject(err as BusinessError);
             }

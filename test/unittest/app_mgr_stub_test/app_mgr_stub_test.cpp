@@ -1729,10 +1729,11 @@ HWTEST_F(AppMgrStubTest, HandleStartTask_0100, TestSize.Level1)
     MessageOption option;
 
     WriteInterfaceToken(data);
-    std::string taskId = "stub_start_task_0100";
-    data.WriteString16(Str8ToStr16(taskId));
+    data.WriteString16(Str8ToStr16("stub_start_task_0100"));
+    AppExecFwk::AgentTaskOptions options;
+    data.WriteParcelable(&options);
 
-    EXPECT_CALL(*mockAppMgrService_, StartTask(_))
+    EXPECT_CALL(*mockAppMgrService_, StartTask(_, _))
         .Times(1)
         .WillOnce(Return(AAFwk::ERR_TASK_ALREADY_EXISTS));
 

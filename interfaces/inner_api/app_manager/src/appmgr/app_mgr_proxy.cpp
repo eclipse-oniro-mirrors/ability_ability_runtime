@@ -3661,7 +3661,7 @@ int32_t AppMgrProxy::OnLaunchServiceStubReady(sptr<IRemoteObject> stub)
     return reply.ReadInt32();
 }
 
-int32_t AppMgrProxy::StartTask(const std::string &taskId)
+int32_t AppMgrProxy::StartTask(const std::string &taskId, const AppExecFwk::AgentTaskOptions &options)
 {
     MessageParcel data;
     MessageParcel reply;
@@ -3673,6 +3673,10 @@ int32_t AppMgrProxy::StartTask(const std::string &taskId)
     }
 
     PARCEL_UTIL_WRITE_RET_INT(data, String16, Str8ToStr16(taskId));
+    if (!data.WriteParcelable(&options)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Write task options failed.");
+        return IPC_PROXY_ERR;
+    }
     PARCEL_UTIL_SENDREQ_RET_INT(AppMgrInterfaceCode::START_TASK, data, reply, option);
     return reply.ReadInt32();
 }

@@ -1934,10 +1934,12 @@ public:
      * Start a task. The caller must be a system app.
      *
      * @param taskId Attribution key of the task (1~256 characters).
+     * @param options Task options: timeout is the optional task window in seconds
+     *        (0 means unspecified, the system parameter window applies; otherwise [1, 86400]).
      * @return ERR_OK on success, server error code otherwise;
      *         ERROR_SERVICE_NOT_CONNECTED when the service is unavailable.
      */
-    int32_t StartTask(const std::string &taskId);
+    int32_t StartTask(const std::string &taskId, const AppExecFwk::AgentTaskOptions &options);
 
     /**
      * Finish a task. The caller must be the creating system app.

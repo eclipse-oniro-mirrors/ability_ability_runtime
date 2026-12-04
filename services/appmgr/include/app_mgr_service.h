@@ -423,9 +423,11 @@ public:
     /**
      * @brief Starts a task with the specified task id.
      * @param taskId Indicates the attribution key of the task.
+     * @param options Indicates the task options: timeout is the optional window in seconds
+     *        (0 means unspecified, the system parameter window applies; otherwise [1, 86400]).
      * @return Returns ERR_OK on success; others on failure.
      */
-    int32_t StartTask(const std::string &taskId) override;
+    int32_t StartTask(const std::string &taskId, const AppExecFwk::AgentTaskOptions &options) override;
 
     /**
      * @brief Finishes the task with the specified task id.
