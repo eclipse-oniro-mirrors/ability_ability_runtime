@@ -329,6 +329,9 @@ HWTEST_F(AppMgrServiceInnerEighthTest, IsAppRunning_002, TestSize.Level1)
     TAG_LOGI(AAFwkTag::TEST, "IsAppRunning_002 start");
     auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
     AAFwk::MyStatus::GetInstance().verifyRunningInfoPerm_ = true;
+    // Inject a non-null bundleMgrHelper so that IsAppRunning proceeds past the
+    // helper null check and reaches the appCloneIndex validity check.
+    AAFwk::MyStatus::GetInstance().getBundleManagerHelper_ = std::make_shared<BundleMgrHelper>();
     std::string bundleName = "";
     int32_t appCloneIndex = -1;
     bool isRunning = false;
