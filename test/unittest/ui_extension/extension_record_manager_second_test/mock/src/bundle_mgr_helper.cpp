@@ -23,6 +23,10 @@ bool BundleMgrHelper::retQueryEnabledExtensionAbilityInfo = false;
 AbilityInfo BundleMgrHelper::abilityInfoResult;
 ExtensionAbilityInfo BundleMgrHelper::extensionInfoResult;
 int32_t BundleMgrHelper::dualModeBundleAppIndex = 0;
+bool BundleMgrHelper::retGetBundleInfo = false;
+ErrCode BundleMgrHelper::retGetSignatureInfoByBundleName = ERR_OK;
+BundleInfo BundleMgrHelper::bundleInfoResult;
+SignatureInfo BundleMgrHelper::signatureInfoResult;
 
 BundleMgrHelper::BundleMgrHelper() {}
 BundleMgrHelper::~BundleMgrHelper() {}
@@ -54,6 +58,20 @@ ErrCode BundleMgrHelper::GetDualModeBundleInfo(
 {
     appIndex = dualModeBundleAppIndex;
     return ERR_OK;
+}
+
+bool BundleMgrHelper::GetBundleInfo(
+    const std::string &bundleName, const BundleFlag flag, BundleInfo &bundleInfo, int32_t userId)
+{
+    bundleInfo = bundleInfoResult;
+    return retGetBundleInfo;
+}
+
+ErrCode BundleMgrHelper::GetSignatureInfoByBundleName(
+    const std::string &bundleName, SignatureInfo &signatureInfo)
+{
+    signatureInfo = signatureInfoResult;
+    return retGetSignatureInfoByBundleName;
 }
 }  // namespace AppExecFwk
 }  // namespace OHOS

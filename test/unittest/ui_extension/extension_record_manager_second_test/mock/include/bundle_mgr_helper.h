@@ -32,12 +32,20 @@ public:
     bool QueryEnabledExtensionAbilityInfo(const Want &want, int32_t userId, ExtensionAbilityInfo &extensionInfo);
     ErrCode GetDualModeBundleInfo(const std::string &bundleName, int32_t userId, int32_t &appIndex);
 
+    bool GetBundleInfo(const std::string &bundleName, const BundleFlag flag, BundleInfo &bundleInfo, int32_t userId);
+
+    ErrCode GetSignatureInfoByBundleName(const std::string &bundleName, SignatureInfo &signatureInfo);
+
     static bool isBundleManagerHelperNull;
     static bool retQueryEnabledAbilityInfo;
     static bool retQueryEnabledExtensionAbilityInfo;
     static AbilityInfo abilityInfoResult;
     static ExtensionAbilityInfo extensionInfoResult;
     static int32_t dualModeBundleAppIndex;
+    static bool retGetBundleInfo;
+    static ErrCode retGetSignatureInfoByBundleName;
+    static BundleInfo bundleInfoResult;
+    static SignatureInfo signatureInfoResult;
 };
 }  // namespace AppExecFwk
 }  // namespace OHOS
