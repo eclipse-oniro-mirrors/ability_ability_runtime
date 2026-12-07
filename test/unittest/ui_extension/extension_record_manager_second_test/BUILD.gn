@@ -62,6 +62,7 @@ ohos_unittest("extension_record_manager_second_test") {
     "${ability_runtime_services_path}/common/src/json_utils.cpp",
     "${ability_runtime_test_path}/mock/common/src/mock_native_token.cpp",
     "extension_record_manager_second_test.cpp",
+    "mock/src/bundle_mgr_helper.cpp",
     "mock/src/mock_my_flag.cpp",
     "mock/src/mock_permission_verification.cpp",
   ]

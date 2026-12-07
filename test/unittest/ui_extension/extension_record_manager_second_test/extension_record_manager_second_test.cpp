@@ -20,6 +20,7 @@
 
 #include "hilog_tag_wrapper.h"
 #include "ability_manager_client.h"
+#include "bundle_mgr_helper.h"
 
 #define private public
 #define protected public
@@ -2363,6 +2364,65 @@ HWTEST_F(BackgroundUserExtensionMonitorTest, BackgroundUserExtension_ConcurrentA
     size_t expectedSize = std::min(static_cast<size_t>(threadCount),
         static_cast<size_t>(monitor->MAX_CACHED_EVENTS));
     EXPECT_EQ(monitor->cachedEvents_.size(), expectedSize);
+
+    TAG_LOGI(AAFwkTag::TEST, "end.");
+}
+
+/**
+ * @tc.name: IsHostSpecifiedProcessValid_SceneBoard_0200
+ * @tc.desc: Test IsHostSpecifiedProcessValid with SceneBoard caller and want without app index.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(ExtensionRecordManagerSecondTest, IsHostSpecifiedProcessValid_SceneBoard_0200, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "begin.");
+    auto extRecordMgr = std::make_shared<ExtensionRecordManager>(0);
+
+    AAFwk::AbilityRequest abilityRequest;
+    abilityRequest.abilityInfo.bundleName = "com.example.unittest";
+    abilityRequest.abilityInfo.name = "MainAbility";
+    auto abilityRecord = AAFwk::BaseExtensionRecord::CreateBaseExtensionRecord(abilityRequest);
+    std::shared_ptr<ExtensionRecord> extRecord = std::make_shared<ExtensionRecord>(abilityRecord);
+
+    std::string process = "testProcess";
+    abilityRecord->SetProcessName(process);
+
+    AAFwk::AbilityRequest callerRequest;
+    callerRequest.appInfo.bundleName = "com.ohos.sceneboard";
+    callerRequest.abilityInfo.name = "SceneBoardAbility";
+    auto callerAbilityRecord = AAFwk::BaseExtensionRecord::CreateBaseExtensionRecord(callerRequest);
+    sptr<IRemoteObject> callerToken = callerAbilityRecord->GetToken();
+    abilityRequest.callerToken = callerToken;
+
+    AAFwk::AbilityRequest existRequest;
+    existRequest.abilityInfo.bundleName = "com.example.unittest";
+    existRequest.abilityInfo.name = "MainAbility";
+    auto existAbilityRecord = AAFwk::BaseExtensionRecord::CreateBaseExtensionRecord(existRequest);
+    existAbilityRecord->SetProcessName(process);
+    std::shared_ptr<ExtensionRecord> existExtRecord = std::make_shared<ExtensionRecord>(existAbilityRecord);
+    extRecordMgr->extensionRecords_[1] = existExtRecord;
+
+    existAbilityRecord->SetAppIndex(10000);
+    AppExecFwk::BundleMgrHelper::dualModeBundleAppIndex = 10000;
+    bool result = extRecordMgr->IsHostSpecifiedProcessValid(abilityRequest, extRecord, process);
+    EXPECT_TRUE(result);
+
+    existAbilityRecord->SetAppIndex(0);
+    AppExecFwk::BundleMgrHelper::dualModeBundleAppIndex = 0;
+    result = extRecordMgr->IsHostSpecifiedProcessValid(abilityRequest, extRecord, process);
+    EXPECT_TRUE(result);
+
+    existAbilityRecord->SetAppIndex(1);
+    result = extRecordMgr->IsHostSpecifiedProcessValid(abilityRequest, extRecord, process);
+    EXPECT_FALSE(result);
+
+    existAbilityRecord->SetAppIndex(10001);
+    AppExecFwk::BundleMgrHelper::dualModeBundleAppIndex = 10000;
+    result = extRecordMgr->IsHostSpecifiedProcessValid(abilityRequest, extRecord, process);
+    EXPECT_FALSE(result);
+
+    AppExecFwk::BundleMgrHelper::dualModeBundleAppIndex = 0;
 
     TAG_LOGI(AAFwkTag::TEST, "end.");
 }
