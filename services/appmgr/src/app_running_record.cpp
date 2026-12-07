@@ -855,6 +855,12 @@ void AppRunningRecord::StateChangedNotifyObserver(const std::shared_ptr<AbilityR
         TAG_LOGE(AAFwkTag::APPMGR, "null abilityInfo");
         return;
     }
+    if (isFromWindowFocusChanged && !isAbility &&
+        AAFwk::UIExtensionWrapper::IsUIExtension(abilityInfo->extensionAbilityType)) {
+        TAG_LOGI(AAFwkTag::APPMGR, "skip uiextension focus state notify, ability:%{public}s",
+            ability->GetName().c_str());
+        return;
+    }
     AbilityStateData abilityStateData = BuildAbilityStateData(ability, state, isAbility);
     BundleType bundleType = AppExecFwk::BundleType::APP;
     auto applicationInfo = GetApplicationInfo();
