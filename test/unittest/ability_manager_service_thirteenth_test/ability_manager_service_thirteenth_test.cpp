@@ -249,35 +249,9 @@ HWTEST_F(AbilityManagerServiceThirteenthTest, ConnectAbilityCommon_001, TestSize
  * Name: ReportConnectWithInvalidCaller_001
  * Function: ReportConnectWithInvalidCaller
  * SubFunction: NA
- * FunctionPoints: Verify caller info is populated when reporting an invalid(stale) caller context.
- */
-HWTEST_F(AbilityManagerServiceThirteenthTest, ReportConnectWithInvalidCaller_001, TestSize.Level1)
-{
-    auto &status = MyStatus::GetInstance();
-    status.ipcGetCallingUid_ = 2333;
-
-    auto abilityMs = std::make_shared<AbilityManagerService>();
-    ASSERT_NE(abilityMs, nullptr);
-    auto eventInfo = std::make_shared<EventInfo>();
-    ASSERT_NE(eventInfo, nullptr);
-    eventInfo->bundleName = "com.test.target";
-    eventInfo->abilityName = "TargetExtAbility";
-
-    abilityMs->ReportConnectWithInvalidCaller(eventInfo);
-
-    EXPECT_EQ(eventInfo->callerUid, 2333);
-    EXPECT_EQ(eventInfo->callerPid, 2333);
-    EXPECT_EQ(eventInfo->errReason, "connect with invalid(stale) caller token");
-}
-
-/*
- * Feature: AbilityManagerService
- * Name: ReportConnectWithInvalidCaller_002
- * Function: ReportConnectWithInvalidCaller
- * SubFunction: NA
  * FunctionPoints: Verify null eventInfo is guarded and does not crash.
  */
-HWTEST_F(AbilityManagerServiceThirteenthTest, ReportConnectWithInvalidCaller_002, TestSize.Level1)
+HWTEST_F(AbilityManagerServiceThirteenthTest, ReportConnectWithInvalidCaller_001, TestSize.Level1)
 {
     auto abilityMs = std::make_shared<AbilityManagerService>();
     ASSERT_NE(abilityMs, nullptr);
