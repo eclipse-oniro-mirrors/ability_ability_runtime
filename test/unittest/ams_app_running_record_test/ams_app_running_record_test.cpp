@@ -3235,6 +3235,33 @@ HWTEST_F(AmsAppRunningRecordTest, GetAbilitySize_001, TestSize.Level1)
 }
 
 /**
+ * @tc.name: IsNoAbilityLeft_001
+ * @tc.desc: verify that IsNoAbilityLeft uses new logic for non-user-test process.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AmsAppRunningRecordTest, IsNoAbilityLeft_001, TestSize.Level1)
+{
+    auto record = GetTestAppRunningRecord();
+    EXPECT_TRUE(record != nullptr);
+    EXPECT_FALSE(record->IsUserTestProcess());
+    EXPECT_TRUE(record->IsNoAbilityLeft());
+}
+
+/**
+ * @tc.name: IsNoAbilityLeft_002
+ * @tc.desc: verify that IsNoAbilityLeft uses old logic (module list empty) for user test process.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AmsAppRunningRecordTest, IsNoAbilityLeft_002, TestSize.Level1)
+{
+    auto record = GetTestAppRunningRecord();
+    EXPECT_TRUE(record != nullptr);
+    record->SetUserTestInfo(std::make_shared<UserTestRecord>());
+    EXPECT_TRUE(record->IsUserTestProcess());
+    EXPECT_TRUE(record->IsNoAbilityLeft());
+}
+
+/**
  * @tc.name: ExtensionAbilityRecordExists_001
  * @tc.desc: verify that ExtensionAbilityRecordExists works.
  * @tc.type: FUNC

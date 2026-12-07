@@ -2599,5 +2599,23 @@ HWTEST_F(AppRunningRecordTest, AppRunningRecord_GetAddStageTimeout_0200, TestSiz
     auto result = appRunningRecord->GetAddStageTimeout();
     EXPECT_EQ(result, AMSEventHandler::ADD_ABILITY_STAGE_EMPTY_RESIDENT_TIMEOUT);
 }
+
+/**
+ * @tc.name: AppRunningRecord_IsUserTestProcess_0100
+ * @tc.desc: Test IsUserTestProcess when userTestRecord_ is null and not null.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppRunningRecordTest, AppRunningRecord_IsUserTestProcess_0100, TestSize.Level1)
+{
+    std::shared_ptr<ApplicationInfo> appInfo = std::make_shared<ApplicationInfo>();
+    auto appRunningRecord = std::make_shared<AppRunningRecord>(appInfo, RECORD_ID, "processName");
+    ASSERT_NE(appRunningRecord, nullptr);
+
+    EXPECT_FALSE(appRunningRecord->IsUserTestProcess());
+
+    std::shared_ptr<UserTestRecord> record = std::make_shared<UserTestRecord>();
+    appRunningRecord->SetUserTestInfo(record);
+    EXPECT_TRUE(appRunningRecord->IsUserTestProcess());
+}
 } // namespace AppExecFwk
 } // namespace OHOS

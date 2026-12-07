@@ -365,6 +365,12 @@ bool AppRunningRecord::IsAlreadyHaveAbility()
     return false;
 }
 
+bool AppRunningRecord::IsNoAbilityLeft()
+{
+    // Empty module can keep user test process alive
+    return IsUserTestProcess() ? GetAllModuleRecord().empty() : !IsAlreadyHaveAbility();
+}
+
 sptr<IAppScheduler> AppRunningRecord::GetApplicationClient() const
 {
     return (appLifeCycleDeal_ ? appLifeCycleDeal_->GetApplicationClient() : nullptr);
@@ -1307,7 +1313,7 @@ void AppRunningRecord::AbilityTerminated(const sptr<IRemoteObject> &token)
     }
     bool isLastUIAbility = (abilityRecord != nullptr && abilityRecord->GetAbilityInfo() != nullptr &&
         abilityRecord->GetAbilityInfo()->type == AppExecFwk::AbilityType::PAGE);
-    if (!IsAlreadyHaveAbility() && (!IsKeepAliveApp()
+    if (IsNoAbilityLeft() && (!IsKeepAliveApp()
         || AAFwk::UIExtensionWrapper::IsUIExtension(GetExtensionType())
         || !ExitResidentProcessManager::GetInstance().IsMemorySizeSufficient()) && !isExtensionDebug
         && !needCache) {
@@ -1547,6 +1553,11 @@ bool AppRunningRecord::IsLastAbilityRecord(const sptr<IRemoteObject> &token)
         }
     }
 
+    // Empty module can keep user test process alive
+    if (IsUserTestProcess()) {
+        return moduleRecordList.size() == 1 && moduleRecord->IsLastAbilityRecord(token);
+    }
+
     return abilitySize == 1;
 }
 
@@ -1759,6 +1770,11 @@ void AppRunningRecord::SetUserTestInfo(const std::shared_ptr<UserTestRecord> &re
 std::shared_ptr<UserTestRecord> AppRunningRecord::GetUserTestInfo()
 {
     return userTestRecord_;
+}
+
+bool AppRunningRecord::IsUserTestProcess() const
+{
+    return userTestRecord_ != nullptr;
 }
 
 void AppRunningRecord::SetProcessAndExtensionType(
