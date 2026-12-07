@@ -233,6 +233,7 @@ constexpr const char* PERMISSION_PROTECT_SCREEN_LOCK_DATA = "ohos.permission.PRO
 constexpr const char* PERMISSION_TEMP_JIT_ALLOW = "TEMPJITALLOW";
 constexpr const char* TARGET_UID_KEY = "ohos.aafwk.param.targetUid";
 constexpr const char* REUSING_WINDOW = "ohos.ability_runtime.reusing_window";
+constexpr const char* PROCESS_ISOLATE_ON_START_METADATA_NAME = "ohos.ability.ability.processIsolateOnStart";
 constexpr const char* SPECIFED_PROCESS_CALLER_PROCESS = "ohoSpecifiedProcessCallerProcess";
 constexpr const int32_t KILL_PROCESS_BY_USER_INTERVAL = 20;
 constexpr const int32_t KILL_PROCESS_BY_USER_DELAY_BASE = 500;
@@ -2870,8 +2871,8 @@ void AppMgrServiceInner::LoadAbilityNoAppRecord(const std::shared_ptr<AppRunning
 {
     HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
     TAG_LOGI(AAFwkTag::PROCESSMGR, "proc:%{public}s,preload:%{public}d", processName.c_str(), isPreload);
-    if (!appRecord || !abilityInfo) {
-        TAG_LOGE(AAFwkTag::APPMGR, "null appRecord or abilityInfo");
+    if (!appRecord || !abilityInfo || !appInfo) {
+        TAG_LOGE(AAFwkTag::APPMGR, "null appRecord or abilityInfo or appInfo");
         return;
     }
     if (!specifiedProcessFlag.empty()) {
@@ -2895,6 +2896,9 @@ void AppMgrServiceInner::LoadAbilityNoAppRecord(const std::shared_ptr<AppRunning
         }
     } else {
         TAG_LOGE(AAFwkTag::APPMGR, "startFlags is default");
+    }
+    if (CheckProcessIsolateOnStart(hapModuleInfo)) {
+        KillClearMissionTerminatingAppRecord(appInfo->uid);
     }
     if (StartProcess(abilityInfo->applicationName, processName, startFlags, appRecord,
         appInfo->uid, bundleInfo, appInfo->bundleName, bundleIndex, appExistFlag, isPreload, preloadMode,
@@ -2982,6 +2986,19 @@ bool AppMgrServiceInner::CheckIsolationMode(const HapModuleInfo &hapModuleInfo) 
                 return true;
             default:
                 return false;
+        }
+    }
+    return false;
+}
+
+bool AppMgrServiceInner::CheckProcessIsolateOnStart(const HapModuleInfo &hapModuleInfo) const
+{
+    if (hapModuleInfo.moduleType != ModuleType::ENTRY) {
+        return false;
+    }
+    for (const auto &metadata : hapModuleInfo.metadata) {
+        if (metadata.name == PROCESS_ISOLATE_ON_START_METADATA_NAME && metadata.value == "true") {
+            return true;
         }
     }
     return false;
@@ -5064,6 +5081,7 @@ void AppMgrServiceInner::OnStop()
         return;
     }
 
+    appRunningManager_->ClearAllClearMissionTerminatingAppRecords();
     appRunningManager_->ClearAppRunningRecordMap();
     CloseAppSpawnConnection();
 }
@@ -12684,6 +12702,40 @@ void AppMgrServiceInner::CheckCleanAbilityByLowMem(const std::shared_ptr<AppRunn
     }
     TAG_LOGI(AAFwkTag::APPMGR, "low mem clean ability, force kill, pid:%{public}d", pid);
     KillProcessByPid(pid, KILL_REASON_LOW_MEMORY);
+}
+
+void AppMgrServiceInner::KillClearMissionTerminatingAppRecord(const int32_t uid)
+{
+    if (!appRunningManager_) {
+        TAG_LOGE(AAFwkTag::APPMGR, "appRunningManager_ is nullptr");
+        return;
+    }
+    auto terminatingRecords = appRunningManager_->FetchClearMissionTerminatingAppRecordByUid(uid);
+    for (const auto &appRecord : terminatingRecords) {
+        if (appRecord == nullptr) {
+            continue;
+        }
+        pid_t pid = appRecord->GetPid();
+        if (pid <= 0) {
+            TAG_LOGW(AAFwkTag::APPMGR, "invalid pid, uid:%{public}d, recordId:%{public}d",
+                uid, appRecord->GetRecordId());
+            continue;
+        }
+        int32_t recordId = appRecord->GetRecordId();
+        TAG_LOGI(AAFwkTag::APPMGR, "kill clear mission terminating process before start, pid:%{public}d, "
+            "uid:%{public}d, recordId:%{public}d", pid, uid, recordId);
+        auto killTask = [pid, uid, recordId, innerServiceWeak = weak_from_this()]() {
+            auto innerService = innerServiceWeak.lock();
+            CHECK_POINTER_AND_RETURN_LOG(innerService, "get appMgrServiceInner fail");
+            int32_t result = innerService->KillProcessByPid(pid, "ClearMissionTerminating", false, recordId);
+            if (result != 0) {
+                TAG_LOGW(AAFwkTag::APPMGR, "kill clear mission terminating process failed, result:%{public}d, "
+                    "pid:%{public}d, uid:%{public}d", result, pid, uid);
+            }
+        };
+        ffrt::submit(std::move(killTask), ffrt::task_attr().name("KillClearMissionTerminating")
+            .timeout(AbilityRuntime::GlobalConstant::DEFAULT_FFRT_TASK_TIMEOUT));
+    }
 }
 
 void AppMgrServiceInner::KillProcessesByLowMem()

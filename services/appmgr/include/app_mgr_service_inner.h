@@ -2144,6 +2144,7 @@ private:
     std::string GenerateNewProcessName(const AppExecFwk::AbilityInfo &abilityInfo, int32_t requestId);
 
     bool CheckIsolationMode(const HapModuleInfo &hapModuleInfo) const;
+    bool CheckProcessIsolateOnStart(const HapModuleInfo &hapModuleInfo) const;
 
     bool IsMainProcess(const std::shared_ptr<ApplicationInfo> &appInfo, const std::string &processName) const;
 
@@ -2612,6 +2613,7 @@ private:
     void CheckCleanAbilityByLowMem(const std::shared_ptr<AppRunningRecord> &appRecord,
         const std::shared_ptr<AbilityRunningRecord> &abilityRecord, const AbilityState state);
     void KillProcessesByLowMem();
+    void KillClearMissionTerminatingAppRecord(const int32_t uid);
     static void HandleMemoryPoolPrepareCallback(const char *key, const char *value, void *context);
     bool IsLowMem() const;
     int32_t GetPidsByAccessTokenId(const uint32_t accessTokenId, std::vector<pid_t> &pids);

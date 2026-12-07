@@ -15,6 +15,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+
 #define private public
 #include "app_running_manager.h"
 #include "app_running_record.h"
@@ -2343,6 +2345,212 @@ HWTEST_F(AppRunningManagerFourthTest, AppRunningManager_GetAllUIExtensionProvide
     std::vector<pid_t> providerPids;
     int32_t result = appRunningManager->GetAllUIExtensionProviderPid(hostPid, providerPids);
     EXPECT_EQ(result, ERR_OK);
+}
+
+/**
+ * @tc.name: AppRunningManager_AddClearMissionTerminatingAppRecord_0100
+ * @tc.desc: Add null/valid/duplicate record into clearMissionTerminatingAppRecord_.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppRunningManagerFourthTest, AppRunningManager_AddClearMissionTerminatingAppRecord_0100, TestSize.Level1)
+{
+    std::shared_ptr<AppRunningRecord> record =
+        appRunningManager_->CreateAppRunningRecord(appInfo_, PROCESS_NAME, BundleInfo(), "");
+    ASSERT_NE(record, nullptr);
+    record->SetUid(TEST_UID);
+
+    appRunningManager_->AddClearMissionTerminatingAppRecord(nullptr);
+    EXPECT_EQ(appRunningManager_->clearMissionTerminatingAppRecord_.size(), 0);
+
+    appRunningManager_->AddClearMissionTerminatingAppRecord(record);
+    EXPECT_EQ(appRunningManager_->clearMissionTerminatingAppRecord_.size(), 1);
+
+    appRunningManager_->AddClearMissionTerminatingAppRecord(record);
+    EXPECT_EQ(appRunningManager_->clearMissionTerminatingAppRecord_.size(), 1);
+}
+
+/**
+ * @tc.name: AppRunningManager_RemoveClearMissionTerminatingAppRecord_0100
+ * @tc.desc: Remove absent/existing record id from clearMissionTerminatingAppRecord_.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppRunningManagerFourthTest, AppRunningManager_RemoveClearMissionTerminatingAppRecord_0100, TestSize.Level1)
+{
+    std::shared_ptr<AppRunningRecord> record =
+        appRunningManager_->CreateAppRunningRecord(appInfo_, PROCESS_NAME, BundleInfo(), "");
+    ASSERT_NE(record, nullptr);
+
+    appRunningManager_->RemoveClearMissionTerminatingAppRecord(record->GetRecordId());
+    EXPECT_EQ(appRunningManager_->clearMissionTerminatingAppRecord_.size(), 0);
+
+    appRunningManager_->AddClearMissionTerminatingAppRecord(record);
+    appRunningManager_->RemoveClearMissionTerminatingAppRecord(record->GetRecordId());
+    EXPECT_EQ(appRunningManager_->clearMissionTerminatingAppRecord_.size(), 0);
+}
+
+/**
+ * @tc.name: AppRunningManager_FetchClearMissionTerminatingAppRecordByUid_0100
+ * @tc.desc: Fetch removes only the record ids with the same uid from clearMissionTerminatingAppRecord_.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppRunningManagerFourthTest, AppRunningManager_FetchClearMissionTerminatingAppRecordByUid_0100,
+    TestSize.Level1)
+{
+    std::shared_ptr<AppRunningRecord> sameUidRecord =
+        appRunningManager_->CreateAppRunningRecord(appInfo_, PROCESS_NAME, BundleInfo(), "");
+    ASSERT_NE(sameUidRecord, nullptr);
+    sameUidRecord->SetUid(TEST_UID);
+    std::shared_ptr<AppRunningRecord> otherUidRecord =
+        appRunningManager_->CreateAppRunningRecord(appInfo_, PROCESS_NAME + "Other", BundleInfo(), "");
+    ASSERT_NE(otherUidRecord, nullptr);
+    otherUidRecord->SetUid(TEST_UID + ONE);
+    appRunningManager_->AddClearMissionTerminatingAppRecord(sameUidRecord);
+    appRunningManager_->AddClearMissionTerminatingAppRecord(otherUidRecord);
+
+    auto records = appRunningManager_->FetchClearMissionTerminatingAppRecordByUid(TEST_UID);
+    EXPECT_EQ(records.size(), ONE);
+    EXPECT_NE(std::find(records.begin(), records.end(), sameUidRecord), records.end());
+    EXPECT_EQ(appRunningManager_->clearMissionTerminatingAppRecord_.size(), ONE);
+    EXPECT_NE(appRunningManager_->clearMissionTerminatingAppRecord_.find(otherUidRecord->GetRecordId()),
+        appRunningManager_->clearMissionTerminatingAppRecord_.end());
+
+    records = appRunningManager_->FetchClearMissionTerminatingAppRecordByUid(TEST_UID);
+    EXPECT_EQ(records.size(), 0);
+
+    auto emptyRecords = appRunningManager_->FetchClearMissionTerminatingAppRecordByUid(TEST_UID + TWO);
+    EXPECT_EQ(emptyRecords.size(), 0);
+}
+
+/**
+ * @tc.name: AppRunningManager_FetchClearMissionTerminatingAppRecordByUid_0200
+ * @tc.desc: Fetch drops the stale record id whose app record is not in appRunningRecordMap_.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppRunningManagerFourthTest, AppRunningManager_FetchClearMissionTerminatingAppRecordByUid_0200,
+    TestSize.Level1)
+{
+    std::shared_ptr<AppRunningRecord> record =
+        appRunningManager_->CreateAppRunningRecord(appInfo_, PROCESS_NAME, BundleInfo(), "");
+    ASSERT_NE(record, nullptr);
+    record->SetUid(TEST_UID);
+    appRunningManager_->appRunningRecordMap_.erase(record->GetRecordId());
+    appRunningManager_->AddClearMissionTerminatingAppRecord(record);
+    EXPECT_EQ(appRunningManager_->clearMissionTerminatingAppRecord_.size(), ONE);
+
+    auto records = appRunningManager_->FetchClearMissionTerminatingAppRecordByUid(TEST_UID);
+    EXPECT_EQ(records.size(), 0);
+    EXPECT_EQ(appRunningManager_->clearMissionTerminatingAppRecord_.size(), 0);
+}
+
+/**
+ * @tc.name: AppRunningManager_PrepareTerminate_ClearMissionTerminating_0100
+ * @tc.desc: PrepareTerminate adds the last page ability record into clearMissionTerminatingAppRecord_
+ *           only when clearMissionFlag is true.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppRunningManagerFourthTest, AppRunningManager_PrepareTerminate_ClearMissionTerminating_0100,
+    TestSize.Level1)
+{
+    BundleInfo bundleInfo;
+    std::shared_ptr<AppRunningRecord> record =
+        appRunningManager_->CreateAppRunningRecord(appInfo_, PROCESS_NAME, bundleInfo, "");
+    ASSERT_NE(record, nullptr);
+    record->SetUid(TEST_UID);
+    appRunningManager_->appRunningRecordMap_.clear();
+    appRunningManager_->appRunningRecordMap_.insert(std::make_pair(RECORD_ID, record));
+
+    sptr<IRemoteObject> token = new (std::nothrow) MockAbilityToken();
+    ASSERT_NE(token, nullptr);
+    auto abilityInfo = std::make_shared<AbilityInfo>();
+    abilityInfo->type = AbilityType::PAGE;
+    auto moduleRecord = std::make_shared<ModuleRunningRecord>(appInfo_, nullptr);
+    ASSERT_NE(moduleRecord, nullptr);
+    ASSERT_NE(moduleRecord->AddAbility(token, abilityInfo, nullptr, RECORD_ID), nullptr);
+    record->hapModules_[MODULE_NAME].emplace_back(moduleRecord);
+
+    appRunningManager_->PrepareTerminate(token, false);
+    EXPECT_EQ(appRunningManager_->clearMissionTerminatingAppRecord_.size(), 0);
+
+    appRunningManager_->PrepareTerminate(token, true);
+    EXPECT_EQ(appRunningManager_->clearMissionTerminatingAppRecord_.size(), ONE);
+    EXPECT_NE(appRunningManager_->clearMissionTerminatingAppRecord_.find(record->GetRecordId()),
+        appRunningManager_->clearMissionTerminatingAppRecord_.end());
+}
+
+/**
+ * @tc.name: AppRunningManager_RemoveAppRunningRecordById_ClearMissionTerminating_0100
+ * @tc.desc: RemoveAppRunningRecordById removes the record id from clearMissionTerminatingAppRecord_
+ *           no matter whether the record is still in appRunningRecordMap_.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppRunningManagerFourthTest, AppRunningManager_RemoveAppRunningRecordById_ClearMissionTerminating_0100,
+    TestSize.Level1)
+{
+    std::shared_ptr<AppRunningRecord> record =
+        appRunningManager_->CreateAppRunningRecord(appInfo_, PROCESS_NAME, BundleInfo(), "");
+    ASSERT_NE(record, nullptr);
+    record->SetUid(TEST_UID);
+    auto realRecordId = record->GetRecordId();
+    appRunningManager_->appRunningRecordMap_.clear();
+    appRunningManager_->appRunningRecordMap_.insert(std::make_pair(realRecordId, record));
+    appRunningManager_->AddClearMissionTerminatingAppRecord(record);
+    EXPECT_EQ(appRunningManager_->clearMissionTerminatingAppRecord_.size(), ONE);
+
+    appRunningManager_->RemoveAppRunningRecordById(realRecordId);
+    EXPECT_EQ(appRunningManager_->appRunningRecordMap_.size(), 0);
+    EXPECT_EQ(appRunningManager_->clearMissionTerminatingAppRecord_.size(), 0);
+
+    // record not in appRunningRecordMap_, the stale record id is still removed from the set
+    appRunningManager_->AddClearMissionTerminatingAppRecord(record);
+    appRunningManager_->RemoveAppRunningRecordById(realRecordId);
+    EXPECT_EQ(appRunningManager_->clearMissionTerminatingAppRecord_.size(), 0);
+}
+
+/**
+ * @tc.name: AppRunningManager_ClearAppRunningRecordMap_ClearMissionTerminating_0100
+ * @tc.desc: ClearAppRunningRecordMap only clears appRunningRecordMap_ and has no effect on
+ *           clearMissionTerminatingAppRecord_.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppRunningManagerFourthTest, AppRunningManager_ClearAppRunningRecordMap_ClearMissionTerminating_0100,
+    TestSize.Level1)
+{
+    std::shared_ptr<AppRunningRecord> record =
+        appRunningManager_->CreateAppRunningRecord(appInfo_, PROCESS_NAME, BundleInfo(), "");
+    ASSERT_NE(record, nullptr);
+    record->SetUid(TEST_UID);
+    appRunningManager_->appRunningRecordMap_.insert(std::make_pair(RECORD_ID, record));
+    appRunningManager_->AddClearMissionTerminatingAppRecord(record);
+    EXPECT_EQ(appRunningManager_->clearMissionTerminatingAppRecord_.size(), ONE);
+
+    appRunningManager_->ClearAppRunningRecordMap();
+    EXPECT_EQ(appRunningManager_->appRunningRecordMap_.size(), 0);
+    EXPECT_EQ(appRunningManager_->clearMissionTerminatingAppRecord_.size(), ONE);
+}
+
+/**
+ * @tc.name: AppRunningManager_ClearAllClearMissionTerminatingAppRecords_0100
+ * @tc.desc: ClearAllClearMissionTerminatingAppRecords clears all records from
+ *           clearMissionTerminatingAppRecord_.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppRunningManagerFourthTest, AppRunningManager_ClearAllClearMissionTerminatingAppRecords_0100,
+    TestSize.Level1)
+{
+    std::shared_ptr<AppRunningRecord> record =
+        appRunningManager_->CreateAppRunningRecord(appInfo_, PROCESS_NAME, BundleInfo(), "");
+    ASSERT_NE(record, nullptr);
+    record->SetUid(TEST_UID);
+    std::shared_ptr<AppRunningRecord> otherRecord =
+        appRunningManager_->CreateAppRunningRecord(appInfo_, PROCESS_NAME + "Other", BundleInfo(), "");
+    ASSERT_NE(otherRecord, nullptr);
+    otherRecord->SetUid(TEST_UID + ONE);
+    appRunningManager_->AddClearMissionTerminatingAppRecord(record);
+    appRunningManager_->AddClearMissionTerminatingAppRecord(otherRecord);
+    EXPECT_EQ(appRunningManager_->clearMissionTerminatingAppRecord_.size(), TWO);
+
+    appRunningManager_->ClearAllClearMissionTerminatingAppRecords();
+    EXPECT_EQ(appRunningManager_->clearMissionTerminatingAppRecord_.size(), 0);
 }
 } // namespace AppExecFwk
 } // namespace OHOS

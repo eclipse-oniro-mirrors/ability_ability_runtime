@@ -777,6 +777,7 @@ std::shared_ptr<AppRunningRecord> AppRunningManager::OnRemoteDied(const wptr<IRe
         }
         appRecord->RemoveAppDeathRecipient();
         appRecord->SetApplicationClient(nullptr);
+        RemoveClearMissionTerminatingAppRecord(appRecord->GetRecordId());
         auto priorityObject = appRecord->GetPriorityObject();
         if (priorityObject != nullptr) {
             TAG_LOGI(AAFwkTag::APPMGR, "pname: %{public}s, pid: %{public}d", appRecord->GetProcessName().c_str(),
@@ -815,6 +816,7 @@ void AppRunningManager::RemoveAppRunningRecordById(const int32_t recordId)
         std::lock_guard guard(updateConfigurationDelayedLock_);
         updateConfigurationDelayedMap_.erase(recordId);
     }
+    RemoveClearMissionTerminatingAppRecord(recordId);
 
     // the app may have no live process left: release its subspawn
     if (appRecord != nullptr && !CheckAppRunningRecordIsExistByUid(appRecord->GetUid())) {
@@ -840,6 +842,12 @@ void AppRunningManager::ClearAppRunningRecordMap()
 {
     std::lock_guard guard(runningRecordMapMutex_);
     appRunningRecordMap_.clear();
+}
+
+void AppRunningManager::ClearAllClearMissionTerminatingAppRecords()
+{
+    std::lock_guard guard(clearMissionTerminatingAppRecordMutex_);
+    clearMissionTerminatingAppRecord_.clear();
 }
 
 void AppRunningManager::HandleTerminateTimeOut(int64_t eventId)
@@ -971,7 +979,59 @@ void AppRunningManager::PrepareTerminate(const sptr<IRemoteObject> &token, bool 
         appRecord->SetTerminating();
         std::string killReason = clearMissionFlag ? "Kill Reason:ClearSession" : "";
         appRecord->SetKillReason(killReason);
+        if (clearMissionFlag) {
+            AddClearMissionTerminatingAppRecord(appRecord);
+        }
     }
+}
+
+void AppRunningManager::AddClearMissionTerminatingAppRecord(const std::shared_ptr<AppRunningRecord> &appRecord)
+{
+    if (appRecord == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "null appRecord");
+        return;
+    }
+    {
+        std::lock_guard guard(clearMissionTerminatingAppRecordMutex_);
+        clearMissionTerminatingAppRecord_.insert(appRecord->GetRecordId());
+    }
+    TAG_LOGD(AAFwkTag::APPMGR, "add clear mission terminating record, bundleName:%{public}s, uid:%{public}d",
+        appRecord->GetBundleName().c_str(), appRecord->GetUid());
+}
+
+void AppRunningManager::RemoveClearMissionTerminatingAppRecord(const int32_t recordId)
+{
+    std::lock_guard guard(clearMissionTerminatingAppRecordMutex_);
+    clearMissionTerminatingAppRecord_.erase(recordId);
+    TAG_LOGD(AAFwkTag::APPMGR, "remove clear mission terminating record, recordId:%{public}d", recordId);
+}
+
+std::vector<std::shared_ptr<AppRunningRecord>> AppRunningManager::FetchClearMissionTerminatingAppRecordByUid(
+    const int32_t uid)
+{
+    std::vector<std::shared_ptr<AppRunningRecord>> records;
+    // Take a snapshot of appRunningRecordMap_ before locking the set, so no two locks are held at
+    // the same time.
+    auto appRunningRecordMap = GetAppRunningRecordMap();
+    std::lock_guard guard(clearMissionTerminatingAppRecordMutex_);
+    for (auto iter = clearMissionTerminatingAppRecord_.begin(); iter != clearMissionTerminatingAppRecord_.end();) {
+        std::shared_ptr<AppRunningRecord> appRecord = nullptr;
+        auto it = appRunningRecordMap.find(*iter);
+        if (it != appRunningRecordMap.end()) {
+            appRecord = it->second;
+        }
+        // Remove the stale record id whose app record is not in appRunningRecordMap_ anymore,
+        // and fetch the record whose uid is the same as the input.
+        if (appRecord == nullptr || appRecord->GetUid() == uid) {
+            if (appRecord != nullptr) {
+                records.push_back(appRecord);
+            }
+            iter = clearMissionTerminatingAppRecord_.erase(iter);
+            continue;
+        }
+        ++iter;
+    }
+    return records;
 }
 
 void AppRunningManager::TerminateAbility(const sptr<IRemoteObject> &token, bool clearMissionFlag,
