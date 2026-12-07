@@ -56,7 +56,7 @@ void WantReceiverProxy::PerformReceive(const Want &want, int resultCode, const s
 {
     MessageParcel msgData;
     MessageParcel reply;
-    MessageOption option(MessageOption::TF_ASYNC);
+    MessageOption option(MessageOption::TF_SYNC);
     if (!WriteInterfaceToken(msgData)) {
         return;
     }
