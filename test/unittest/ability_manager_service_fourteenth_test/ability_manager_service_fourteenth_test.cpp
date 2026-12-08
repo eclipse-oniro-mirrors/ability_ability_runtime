@@ -2749,5 +2749,137 @@ HWTEST_F(AbilityManagerServiceFourteenthTest, ClassifyNeedRestartBundleInfos_001
     AbilityRuntime::UserController::GetInstance().ClearUserId(2);
     TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest ClassifyNeedRestartBundleInfos_001 end");
 }
+
+namespace {
+// Caller uid differing from the mocked IPCSkeleton calling uid (1) and from the target app uid,
+// so the caller is never treated as the same app.
+constexpr int32_t DIFFERENT_APP_CALLER_UID = 100;
+
+AbilityRequest MakeAppServiceExtensionRequest()
+{
+    AbilityRequest abilityRequest;
+    abilityRequest.abilityInfo.visible = true;
+    abilityRequest.abilityInfo.bundleName = "com.test.demo";
+    abilityRequest.abilityInfo.name = "AppServiceExtension";
+    abilityRequest.abilityInfo.type = AbilityType::EXTENSION;
+    abilityRequest.abilityInfo.extensionAbilityType = ExtensionAbilityType::APP_SERVICE;
+    abilityRequest.appInfo.bundleName = "com.test.demo";
+    abilityRequest.appInfo.accessTokenId = 1;
+    abilityRequest.uid = DIFFERENT_APP_CALLER_UID;
+    return abilityRequest;
+}
+} // namespace
+
+/*
+ * Feature: AbilityManagerService
+ * Name: CheckCallAppServiceExtensionPermission_001
+ * Function: CheckCallAppServiceExtensionPermission
+ * SubFunction: NA
+ * FunctionPoints: preliminary instrumentation for impact-scope collection - the
+ * SA caller blanket-pass is kept for compatibility even when the target app
+ * lacks PERMISSION_SUPPORT_APP_SERVICE_EXTENSION; such a launch is only
+ * reported through the existing START_ABILITY_OTHER_EXTENSION event (callee
+ * observable), and the final fix approach is decided from the data
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, CheckCallAppServiceExtensionPermission_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceFourteenthTest CheckCallAppServiceExtensionPermission_001 start");
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_NE(abilityMs_, nullptr);
+    auto &status = MyStatus::GetInstance();
+    status.permPermission_ = 0; // pass the service-extension caller check
+    status.permIsSACallByTokenId_ = 1;
+    status.atkVerifyAccessToken_ = -1; // target permission denied, bypass is exposed and reported
+    AbilityRequest abilityRequest = MakeAppServiceExtensionRequest();
+    EXPECT_EQ(abilityMs_->CheckCallAppServiceExtensionPermission(abilityRequest, nullptr, false), ERR_OK);
+    status.permIsSACallByTokenId_ = -1;
+    status.atkVerifyAccessToken_ = -1;
+    status.permPermission_ = 1;
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceFourteenthTest CheckCallAppServiceExtensionPermission_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Name: CheckCallAppServiceExtensionPermission_002
+ * Function: CheckCallAppServiceExtensionPermission
+ * SubFunction: NA
+ * FunctionPoints: SA caller is allowed when the target app holds
+ * PERMISSION_SUPPORT_APP_SERVICE_EXTENSION
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, CheckCallAppServiceExtensionPermission_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceFourteenthTest CheckCallAppServiceExtensionPermission_002 start");
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_NE(abilityMs_, nullptr);
+    auto &status = MyStatus::GetInstance();
+    status.permPermission_ = 0;
+    status.permIsSACallByTokenId_ = 1;
+    status.atkVerifyAccessToken_ = 0; // PERMISSION_GRANTED
+    AbilityRequest abilityRequest = MakeAppServiceExtensionRequest();
+    EXPECT_EQ(abilityMs_->CheckCallAppServiceExtensionPermission(abilityRequest, nullptr, false), ERR_OK);
+    status.permIsSACallByTokenId_ = -1;
+    status.atkVerifyAccessToken_ = -1;
+    status.permPermission_ = 1;
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceFourteenthTest CheckCallAppServiceExtensionPermission_002 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Name: CheckCallAppServiceExtensionPermission_003
+ * Function: CheckCallAppServiceExtensionPermission
+ * SubFunction: NA
+ * FunctionPoints: non-SA caller outside the appIdentifierAllowList is rejected on start
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, CheckCallAppServiceExtensionPermission_003, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceFourteenthTest CheckCallAppServiceExtensionPermission_003 start");
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_NE(abilityMs_, nullptr);
+    auto &status = MyStatus::GetInstance();
+    status.permPermission_ = 0;
+    status.permIsSACallByTokenId_ = 0;
+    status.atkVerifyAccessToken_ = 0;
+    AbilityRequest abilityRequest = MakeAppServiceExtensionRequest();
+    EXPECT_EQ(abilityMs_->CheckCallAppServiceExtensionPermission(abilityRequest, nullptr, false),
+        ERR_TARGET_NOT_IN_APP_IDENTIFIER_ALLOW_LIST);
+    status.permIsSACallByTokenId_ = -1;
+    status.atkVerifyAccessToken_ = -1;
+    status.permPermission_ = 1;
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceFourteenthTest CheckCallAppServiceExtensionPermission_003 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Name: CheckCallAppServiceExtensionPermission_004
+ * Function: CheckCallAppServiceExtensionPermission
+ * SubFunction: NA
+ * FunctionPoints: non-SA caller outside the appIdentifierAllowList gets
+ * ERR_TARGET_NOT_STARTED on connect
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, CheckCallAppServiceExtensionPermission_004, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceFourteenthTest CheckCallAppServiceExtensionPermission_004 start");
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_NE(abilityMs_, nullptr);
+    auto &status = MyStatus::GetInstance();
+    status.permPermission_ = 0;
+    status.permIsSACallByTokenId_ = 0;
+    status.atkVerifyAccessToken_ = 0;
+    AbilityRequest abilityRequest = MakeAppServiceExtensionRequest();
+    EXPECT_EQ(abilityMs_->CheckCallAppServiceExtensionPermission(abilityRequest, nullptr, true),
+        ERR_TARGET_NOT_STARTED);
+    status.permIsSACallByTokenId_ = -1;
+    status.atkVerifyAccessToken_ = -1;
+    status.permPermission_ = 1;
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceFourteenthTest CheckCallAppServiceExtensionPermission_004 end");
+}
 } // namespace AAFwk
 } // namespace OHOS

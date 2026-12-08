@@ -403,6 +403,36 @@ bool IsFoundationCall()
     return callingUid == FOUNDATION_UID || callingUid == SUBFOUNDATION_UID;
 }
 
+// Preliminary instrumentation for impact-scope collection, NOT the final fix: report
+// launches that a non-SA caller would be rejected for (capability unsupported / target
+// permission missing). The final fix approach is decided from the collected data.
+void ReportAppServiceExtensionSaBypass(const AbilityRequest &abilityRequest)
+{
+    int32_t errCode = ERR_OK;
+    if (!AppUtils::GetInstance().IsSupportAppServiceExtension()) {
+        errCode = ERR_CAPABILITY_NOT_SUPPORT;
+    } else if (!PermissionVerification::GetInstance()->VerifyPermissionByTokenId(
+        abilityRequest.appInfo.accessTokenId, PermissionConstants::PERMISSION_SUPPORT_APP_SERVICE_EXTENSION) &&
+        !PermissionVerification::GetInstance()->VerifyPermissionByTokenId(abilityRequest.appInfo.accessTokenId,
+        PermissionConstants::PERMISSION_SUPPORT_APP_SERVICE_EXTENSION_ADVANCED)) {
+        errCode = TARGET_ABILITY_NOT_SERVICE;
+    }
+    if (errCode == ERR_OK) {
+        return;
+    }
+    int32_t callerUid = static_cast<int32_t>(IPCSkeleton::GetCallingUid());
+    TAG_LOGW(AAFwkTag::SERVICE_EXT, "SA caller bypasses AppServiceExtension check, bundle: %{public}s, "
+        "ability: %{public}s, errCode: %{public}d, callerUid: %{public}d",
+        abilityRequest.abilityInfo.bundleName.c_str(), abilityRequest.abilityInfo.name.c_str(), errCode,
+        callerUid);
+    EventInfo eventInfo;
+    eventInfo.bundleName = abilityRequest.abilityInfo.bundleName + "/" + std::to_string(callerUid);
+    eventInfo.moduleName = "SaBypass";
+    eventInfo.abilityName = abilityRequest.abilityInfo.name;
+    eventInfo.extensionType = static_cast<int32_t>(abilityRequest.abilityInfo.extensionAbilityType);
+    EventReport::SendStartAbilityOtherExtensionEvent(EventName::START_ABILITY_OTHER_EXTENSION, eventInfo);
+}
+
 } // namespace
 
 using namespace std::chrono;
@@ -13979,6 +14009,8 @@ int32_t AbilityManagerService::CheckCallAppServiceExtensionPermission(const Abil
     uint32_t specifyTokenId = static_cast<uint32_t>(abilityRequest.specifiedFullTokenId);
     if (indirectCaller == nullptr &&
         AAFwk::PermissionVerification::GetInstance()->IsSACallByTokenId(specifyTokenId)) {
+        // Preliminary instrumentation for impact-scope collection, final fix decided from data.
+        ReportAppServiceExtensionSaBypass(abilityRequest);
         return ERR_OK;
     }
     if (!AppUtils::GetInstance().IsSupportAppServiceExtension()) {

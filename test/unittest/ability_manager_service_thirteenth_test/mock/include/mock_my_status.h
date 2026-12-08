@@ -69,6 +69,8 @@ public:
     int getNameForUidRet_ = -1;
     bool mockGetJsonProfileSuccess_ = false;
     int permPermission_ = 1;
+    // -1: IsSACallByTokenId falls back to (permPermission_ & IS_SA_CALL), keep legacy behavior.
+    int permIsSACallByTokenId_ = -1;
     int permConnectAgentFromBackground_ = 0;
     bool permVerifyBlockAllAppStartPermission_ = false;
     bool perJudgeCallerIsAllowedToUseSystemAPI_ = true;
