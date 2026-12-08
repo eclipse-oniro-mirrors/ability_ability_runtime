@@ -41,22 +41,22 @@ constexpr const char* SYSTEM_CONSENT_ABILITY_NAME = "CollaborationAccessAbility"
 constexpr const char* UI_EXTENSION_TYPE_KEY = "ability.want.params.uiExtensionType";
 constexpr const char* UI_EXTENSION_TYPE_VALUE = "sys/commonUI";
 // Want params handed to the consent dialog so it can render "caller X requests
-// to invoke capability Y". Keys follow the privacy-center contract and are all
-// prefixed with "ohos.hmos.security.privacycenter.".
-constexpr const char* CONSENT_PARAM_CALLER_BUNDLE_NAME = "ohos.hmos.security.privacycenter.callerBundleName";
-constexpr const char* CONSENT_PARAM_TARGET_BUNDLE_NAME = "ohos.hmos.security.privacycenter.targetBundleNameList";
+// to invoke capability Y". Keys follow the consent dialog contract and are all
+// prefixed with "ohos.security.automation.".
+constexpr const char* CONSENT_PARAM_CALLER_BUNDLE_NAME = "ohos.security.automation.callerBundleName";
+constexpr const char* CONSENT_PARAM_TARGET_BUNDLE_NAME = "ohos.security.automation.targetBundleNameList";
 // App clone index of the caller / target list; invokePublicFunction only targets
 // the default (non-cloned) instance, so the single entry is 0.
-constexpr const char* CONSENT_PARAM_CALLER_APP_INDEX = "ohos.hmos.security.privacycenter.callerAppIndex";
-constexpr const char* CONSENT_PARAM_TARGET_APP_INDEX = "ohos.hmos.security.privacycenter.targetAppIndexList";
+constexpr const char* CONSENT_PARAM_CALLER_APP_INDEX = "ohos.security.automation.callerAppIndex";
+constexpr const char* CONSENT_PARAM_TARGET_APP_INDEX = "ohos.security.automation.targetAppIndexList";
 // Intent execute record id returned by the server-side pre-check; the consent
 // dialog uses it to query the invoking caller bundle via
 // getInsightIntentCallerBundleName. The public ArkTS surface types this id as
 // int, so the uint64 record id is narrowed once when boxing it into the Want.
-constexpr const char* CONSENT_PARAM_INTENT_ID = "ohos.hmos.security.privacycenter.intentId";
+constexpr const char* CONSENT_PARAM_INTENT_ID = "ohos.security.automation.intentId";
 // Result key the dialog writes back: a single-element WantParams array whose
 // resultCode field carries the final decision (see ParseGrantResult).
-constexpr const char* CONSENT_PARAM_GRANT_RESULT = "ohos.hmos.security.privacycenter.grantResult";
+constexpr const char* CONSENT_PARAM_GRANT_RESULT = "ohos.security.automation.grantResult";
 // Field inside the grantResult WantParams; 0 = granted, otherwise declined.
 constexpr const char* CONSENT_RESULT_CODE = "resultCode";
 constexpr int32_t CONSENT_RESULT_GRANTED = 0;
