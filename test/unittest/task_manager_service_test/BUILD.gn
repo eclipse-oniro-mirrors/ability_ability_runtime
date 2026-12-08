@@ -31,6 +31,7 @@ ohos_unittest("task_manager_service_test") {
   sources = [
     "${ability_runtime_services_path}/appmgr/src/task_mgr/attribution_record.cpp",
     "${ability_runtime_services_path}/appmgr/src/task_mgr/common.cpp",
+    "mock/src/mock_crypto_helper.cpp",
     "mock/src/mock_ipc_skeleton.cpp",
     "mock/src/mock_parameter.cpp",
     "mock/src/mock_saf_agent_fence.cpp",

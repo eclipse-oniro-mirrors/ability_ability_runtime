@@ -17,8 +17,6 @@
 #define OHOS_APP_EXECFWK_TASK_MGR_CRYPTO_HELPER_H
 
 #include <cstdint>
-#include <functional>
-#include <mutex>
 #include <vector>
 
 #include "refbase.h"
@@ -33,13 +31,12 @@ namespace AppExecFwk {
  * @brief Bridges the task lifecycle to the EL5 user-key crypto interface of the
  *        storage manager: StartTask unlocks (decrypts) the caller user's EL5 key with
  *        the SAF agent fence token (the secret stays empty by design).
- * @note Thread-safe singleton. The real path performs synchronous cross-SA IPC, so
- *       callers must not hold locks across the calls (OH-7 lock rule).
+ * @note Stateless singleton. The real path performs synchronous cross-SA IPC, so
+ *       callers must not hold locks across the calls (OH-7 lock rule). Unit tests
+ *       replace DecryptUserKey by symbol interposition (mock_crypto_helper.cpp).
  */
 class CryptoHelper {
 public:
-    using DecryptFunc = std::function<int32_t(uint32_t, const std::vector<uint8_t> &)>;
-
     static CryptoHelper &GetInstance();
 
     /**
@@ -52,19 +49,11 @@ public:
      */
     [[nodiscard]] int32_t DecryptUserKey(uint32_t userId, const std::vector<uint8_t> &token);
 
-    /**
-     * @brief Replaces the crypto call for unit tests; nullptr restores the real path.
-     */
-    void SetCryptoFuncsForTest(DecryptFunc decrypt);
-
 private:
     CryptoHelper() = default;
     ~CryptoHelper() = default;
 
     sptr<StorageManager::IStorageManager> GetStorageManager();
-
-    std::mutex mutex_;
-    DecryptFunc decrypt_;
 };
 }  // namespace AppExecFwk
 }  // namespace OHOS

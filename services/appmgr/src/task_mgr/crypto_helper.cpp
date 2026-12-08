@@ -16,7 +16,6 @@
 #include "task_mgr/crypto_helper.h"
 
 #include <cstdint>
-#include <utility>
 #include <vector>
 
 #include "ability_manager_errors.h"
@@ -37,8 +36,6 @@ CryptoHelper &CryptoHelper::GetInstance()
 
 sptr<StorageManager::IStorageManager> CryptoHelper::GetStorageManager()
 {
-    // shortcut: no cached proxy / death recipient — task start and finish are rare,
-    // so the per-call lookup beats maintaining a stale-proxy lifecycle.
     auto systemAbilityMgr = SystemAbilityManagerClient::GetInstance().GetSystemAbilityManager();
     if (systemAbilityMgr == nullptr) {
         TAG_LOGE(AAFwkTag::APPMGR, "null systemAbilityMgr");
@@ -50,12 +47,6 @@ sptr<StorageManager::IStorageManager> CryptoHelper::GetStorageManager()
 
 int32_t CryptoHelper::DecryptUserKey(uint32_t userId, const std::vector<uint8_t> &token)
 {
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (decrypt_) {
-            return decrypt_(userId, token);
-        }
-    }
     auto mgr = GetStorageManager();
     if (mgr == nullptr) {
         TAG_LOGE(AAFwkTag::APPMGR, "null storageManager, userId: %{public}d", static_cast<int32_t>(userId));
@@ -63,12 +54,6 @@ int32_t CryptoHelper::DecryptUserKey(uint32_t userId, const std::vector<uint8_t>
     }
     // token-only unlock: the secret stays empty by storage-side contract
     return mgr->DecryptEl5UserKey(userId, token, std::vector<uint8_t>());
-}
-
-void CryptoHelper::SetCryptoFuncsForTest(DecryptFunc decrypt)
-{
-    std::lock_guard<std::mutex> lock(mutex_);
-    decrypt_ = std::move(decrypt);
 }
 }  // namespace AppExecFwk
 }  // namespace OHOS

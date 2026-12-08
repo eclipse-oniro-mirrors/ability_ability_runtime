@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "accesstoken_kit.h"
+#include "mock_crypto_helper.h"
 #include "mock_ipc_skeleton.h"
 #include "mock_parameter.h"
 #include "mock_saf_agent_fence.h"
@@ -42,7 +43,6 @@
 #include "app_mgr_service_dump_error_code.h"
 #include "hilog_tag_wrapper.h"
 #include "message_parcel.h"
-#include "task_mgr/crypto_helper.h"
 
 using namespace testing;
 using namespace testing::ext;
@@ -200,7 +200,7 @@ void TaskManagerServiceTest::TearDown(void)
 {
     OHOS::Security::SAF::SetMockFenceResult(SAF_SUCCESS);
     OHOS::Security::SAF::SetMockFenceToken({});
-    CryptoHelper::GetInstance().SetCryptoFuncsForTest(nullptr);
+    SetMockCryptoFunc(nullptr);
     TaskManagerService::GetInstance().SetPidValidator(nullptr);
 }
 
@@ -553,7 +553,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_StartTask_1300, TestSize.Lev
     OHOS::Security::SAF::SetMockFenceToken({0x01});
     uint32_t decryptedUserId = 0;
     bool recordExistedAtDecrypt = true;
-    CryptoHelper::GetInstance().SetCryptoFuncsForTest(
+    SetMockCryptoFunc(
         [&decryptedUserId, &recordExistedAtDecrypt](uint32_t userId,
             const std::vector<uint8_t> &token) {
             decryptedUserId = userId;
@@ -579,11 +579,11 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_StartTask_1400, TestSize.Lev
     auto &service = TaskManagerService::GetInstance();
     std::string taskId = MakeTaskId("start_1400");
     OHOS::Security::SAF::SetMockFenceToken({0x01});
-    CryptoHelper::GetInstance().SetCryptoFuncsForTest(
+    SetMockCryptoFunc(
         [](uint32_t, const std::vector<uint8_t> &) { return AAFwk::INNER_ERR; });
     EXPECT_EQ(service.StartTask(taskId, MakeTaskOptions(0)), AAFwk::INNER_ERR);
     EXPECT_EQ(service.DumpActiveTasks().find(taskId), std::string::npos);
-    CryptoHelper::GetInstance().SetCryptoFuncsForTest(
+    SetMockCryptoFunc(
         [](uint32_t, const std::vector<uint8_t> &) { return ERR_OK; });
     EXPECT_EQ(service.StartTask(taskId, MakeTaskOptions(0)), ERR_OK);
     EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
