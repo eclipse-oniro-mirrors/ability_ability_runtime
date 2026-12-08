@@ -81,16 +81,8 @@ public:
     }
 };
 
-// Link-time mock: this strong definition in the executable interposes the same
-// symbol exported by libappms.z.so. Calls from AppRunningRecord::StateChangedNotifyObserver
-// (inside libappms) go through the PLT (R_ARM_JUMP_SLOT), so at runtime they resolve here
-// (executable-first) instead of libappms's own forwarding implementation. This bypasses the
-// DelayedSingleton<AppStateObserverManager> storage, which cannot be configured from the
-// executable side across the DSO boundary, and routes the notification to the test-local
-// instance configured by each case (see g_appStateObserverManager).
-// The executable does not need -rdynamic for this: lld automatically exports
-// executable-side definitions that match linked shared-library symbols, which also keeps
-// this function alive under --gc-sections.
+// Test-side override interposing the libappms symbol; forwards to the test-local
+// AppStateObserverManager (g_appStateObserverManager) instead of the singleton.
 void AppMgrServiceInner::StateChangedNotifyObserver(const AbilityStateData abilityStateData, bool isAbility,
     bool isFromWindowFocusChanged, BundleType bundleType)
 {
