@@ -22,7 +22,6 @@
 #include "app_mgr_service_inner.h"
 #include "app_running_record.h"
 #include "app_state_observer_manager.h"
-#include "singleton.h"
 #undef private
 #undef protected
 #include "mock_ability_token.h"
@@ -34,6 +33,10 @@ namespace OHOS {
 namespace AppExecFwk {
 namespace {
 constexpr int32_t RECORD_ID = 1;
+
+// Test-local AppStateObserverManager instance injected via the link-time mock
+// (AppMgrServiceInner::StateChangedNotifyObserver override below).
+std::shared_ptr<AppStateObserverManager> g_appStateObserverManager = nullptr;
 }
 
 class MockApplicationStateObserver : public IApplicationStateObserver {
@@ -78,6 +81,17 @@ public:
     }
 };
 
+// Test-side override interposing the libappms symbol; forwards to the test-local
+// AppStateObserverManager (g_appStateObserverManager) instead of the singleton.
+void AppMgrServiceInner::StateChangedNotifyObserver(const AbilityStateData abilityStateData, bool isAbility,
+    bool isFromWindowFocusChanged, BundleType bundleType)
+{
+    if (g_appStateObserverManager != nullptr) {
+        g_appStateObserverManager->StateChangedNotifyObserver(
+            abilityStateData, isAbility, isFromWindowFocusChanged, bundleType);
+    }
+}
+
 class AppRunningRecordSecondTest : public testing::Test {
 public:
     static void SetUpTestCase();
@@ -96,7 +110,11 @@ void AppRunningRecordSecondTest::SetUp()
 {}
 
 void AppRunningRecordSecondTest::TearDown()
-{}
+{
+    // Safety net for cases aborted by ASSERT failures: release the manager so a stale
+    // instance never leaks into the next case.
+    g_appStateObserverManager = nullptr;
+}
 
 /**
  * @tc.name: AppRunningRecord_AbilityFocused_UIExtension_0100
@@ -105,8 +123,10 @@ void AppRunningRecordSecondTest::TearDown()
  */
 HWTEST_F(AppRunningRecordSecondTest, AppRunningRecord_AbilityFocused_UIExtension_0100, TestSize.Level1)
 {
-    auto manager = DelayedSingleton<AppStateObserverManager>::GetInstance();
+    auto manager = std::make_shared<AppStateObserverManager>();
+    ASSERT_NE(manager, nullptr);
     manager->handler_ = std::make_shared<MockTaskHandlerWrap>();
+    g_appStateObserverManager = manager;
     auto mockObserver = new MockApplicationStateObserver();
     sptr<IApplicationStateObserver> observer(mockObserver);
     manager->appStateObserverMap_.emplace(observer, AppStateObserverInfo{});
@@ -134,6 +154,7 @@ HWTEST_F(AppRunningRecordSecondTest, AppRunningRecord_AbilityFocused_UIExtension
 
     manager->appStateObserverMap_.clear();
     manager->handler_ = nullptr;
+    g_appStateObserverManager = nullptr;
 }
 
 /**
@@ -143,8 +164,10 @@ HWTEST_F(AppRunningRecordSecondTest, AppRunningRecord_AbilityFocused_UIExtension
  */
 HWTEST_F(AppRunningRecordSecondTest, AppRunningRecord_AbilityFocused_Extension_0100, TestSize.Level1)
 {
-    auto manager = DelayedSingleton<AppStateObserverManager>::GetInstance();
+    auto manager = std::make_shared<AppStateObserverManager>();
+    ASSERT_NE(manager, nullptr);
     manager->handler_ = std::make_shared<MockTaskHandlerWrap>();
+    g_appStateObserverManager = manager;
     auto mockObserver = new MockApplicationStateObserver();
     sptr<IApplicationStateObserver> observer(mockObserver);
     manager->appStateObserverMap_.emplace(observer, AppStateObserverInfo{});
@@ -169,6 +192,7 @@ HWTEST_F(AppRunningRecordSecondTest, AppRunningRecord_AbilityFocused_Extension_0
 
     manager->appStateObserverMap_.clear();
     manager->handler_ = nullptr;
+    g_appStateObserverManager = nullptr;
 }
 
 /**
@@ -178,8 +202,10 @@ HWTEST_F(AppRunningRecordSecondTest, AppRunningRecord_AbilityFocused_Extension_0
  */
 HWTEST_F(AppRunningRecordSecondTest, AppRunningRecord_AbilityFocused_UIAbility_0100, TestSize.Level1)
 {
-    auto manager = DelayedSingleton<AppStateObserverManager>::GetInstance();
+    auto manager = std::make_shared<AppStateObserverManager>();
+    ASSERT_NE(manager, nullptr);
     manager->handler_ = std::make_shared<MockTaskHandlerWrap>();
+    g_appStateObserverManager = manager;
     auto mockObserver = new MockApplicationStateObserver();
     sptr<IApplicationStateObserver> observer(mockObserver);
     manager->appStateObserverMap_.emplace(observer, AppStateObserverInfo{});
@@ -203,6 +229,7 @@ HWTEST_F(AppRunningRecordSecondTest, AppRunningRecord_AbilityFocused_UIAbility_0
 
     manager->appStateObserverMap_.clear();
     manager->handler_ = nullptr;
+    g_appStateObserverManager = nullptr;
 }
 
 /**
@@ -212,8 +239,10 @@ HWTEST_F(AppRunningRecordSecondTest, AppRunningRecord_AbilityFocused_UIAbility_0
  */
 HWTEST_F(AppRunningRecordSecondTest, AppRunningRecord_AbilityUnfocused_UIExtension_0100, TestSize.Level1)
 {
-    auto manager = DelayedSingleton<AppStateObserverManager>::GetInstance();
+    auto manager = std::make_shared<AppStateObserverManager>();
+    ASSERT_NE(manager, nullptr);
     manager->handler_ = std::make_shared<MockTaskHandlerWrap>();
+    g_appStateObserverManager = manager;
     auto mockObserver = new MockApplicationStateObserver();
     sptr<IApplicationStateObserver> observer(mockObserver);
     manager->appStateObserverMap_.emplace(observer, AppStateObserverInfo{});
@@ -240,6 +269,7 @@ HWTEST_F(AppRunningRecordSecondTest, AppRunningRecord_AbilityUnfocused_UIExtensi
 
     manager->appStateObserverMap_.clear();
     manager->handler_ = nullptr;
+    g_appStateObserverManager = nullptr;
 }
 } // namespace AppExecFwk
 } // namespace OHOS
