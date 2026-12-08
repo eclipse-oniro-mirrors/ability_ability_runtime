@@ -17,6 +17,7 @@
 #include <gmock/gmock.h>
 
 #include "access_token.h"
+#include "array_wrapper.h"
 #include "bool_wrapper.h"
 #include "hilog_tag_wrapper.h"
 #include "ipc_object_stub.h"
@@ -25,6 +26,8 @@
 #include "napi_common_want.h"
 #include "napi/native_api.h"
 #include "napi_remote_object.h"
+#include "remote_object_wrapper.h"
+#include "string_wrapper.h"
 #include "token_setproc.h"
 #include "want_params_wrapper.h"
 
@@ -592,6 +595,116 @@ HWTEST_F(NapiCommonWantTest, UnwrapWantParams_PublicKeepsDefaultRemove_0100, Fun
     AAFwk::WantParams wantParams;
     EXPECT_TRUE(UnwrapWantParams(env, jsParams, wantParams));
     EXPECT_EQ(wantParams.GetParam(key).GetRefPtr(), nullptr);
+
+    AbilityRuntime::JsRuntimeLite::GetInstance().RemoveJsEnv(env);
+    SetSelfTokenID(originalToken);
+}
+
+AAFwk::WantParams CreateRemoteObjectWantParams(const std::string &key, const sptr<IRemoteObject> &remoteObject)
+{
+    AAFwk::WantParams remoteObjectWrapper;
+    remoteObjectWrapper.SetParam(AAFwk::TYPE_PROPERTY, AAFwk::String::Box(AAFwk::REMOTE_OBJECT));
+    remoteObjectWrapper.SetParam(AAFwk::VALUE_PROPERTY, AAFwk::RemoteObjectWrap::Box(remoteObject));
+
+    AAFwk::WantParams wantParams;
+    wantParams.SetParam(key, AAFwk::WantParamWrapper::Box(remoteObjectWrapper));
+    return wantParams;
+}
+
+sptr<IRemoteObject> GetRemoteObjectFromWantParams(const AAFwk::WantParams &wantParams, const std::string &key)
+{
+    AAFwk::Want want;
+    want.SetParams(wantParams);
+    return want.GetRemoteObject(key);
+}
+
+sptr<IRemoteObject> GetFirstArrayElementRemoteObject(const AAFwk::WantParams &wantParams,
+    const std::string &arrayKey, const std::string &remoteObjectKey)
+{
+    AAFwk::IArray *array = AAFwk::IArray::Query(wantParams.GetParam(arrayKey));
+    if (array == nullptr) {
+        return nullptr;
+    }
+    long size = 0;
+    if (array->GetLength(size) != ERR_OK || size <= 0) {
+        return nullptr;
+    }
+    sptr<AAFwk::IInterface> element = nullptr;
+    if (array->Get(0, element) != ERR_OK) {
+        return nullptr;
+    }
+    AAFwk::IWantParams *elementWantParams = AAFwk::IWantParams::Query(element);
+    if (elementWantParams == nullptr) {
+        return nullptr;
+    }
+    return GetRemoteObjectFromWantParams(AAFwk::WantParamWrapper::Unbox(elementWantParams), remoteObjectKey);
+}
+
+/**
+ * @tc.name: UnwrapWant_NestedRemoteObjectFlagPropagation_0100
+ * @tc.desc: The unwrap flag is propagated into nested WantParams and WantParams arrays. For a non-system app
+ *           the nested remote object is dropped by default and kept with WANT_UNWRAP_FLAG_NONE, while a
+ *           system app always keeps it.
+ */
+HWTEST_F(NapiCommonWantTest, UnwrapWant_NestedRemoteObjectFlagPropagation_0100, Function | MediumTest | Level1)
+{
+    uint64_t originalToken = GetSelfTokenID();
+    SetSelfTokenID(0);
+
+    AbilityRuntime::Runtime::Options options;
+    std::shared_ptr<JsEnv::JsEnvironment> jsEnv = nullptr;
+    AbilityRuntime::JsRuntimeLite::GetInstance().CreateJsEnv(options, jsEnv);
+    ASSERT_NE(jsEnv, nullptr);
+    napi_env env = reinterpret_cast<napi_env>(jsEnv->GetNativeEngine());
+    ASSERT_NE(env, nullptr);
+    ASSERT_TRUE(InitIpcRemoteObject(env));
+
+    const std::string remoteObjectKey = "remoteObjectKey";
+    const std::string nestedKey = "nestedKey";
+    const std::string arrayKey = "arrayKey";
+    AAFwk::WantParams remoteObjectParams =
+        CreateRemoteObjectWantParams(remoteObjectKey, sptr<MockRemoteObject>::MakeSptr());
+
+    AAFwk::WantParams sourceParams;
+    sourceParams.SetParam(nestedKey, AAFwk::WantParamWrapper::Box(remoteObjectParams));
+    sptr<AAFwk::IArray> paramsArray = new (std::nothrow) AAFwk::Array(1, AAFwk::g_IID_IWantParams);
+    ASSERT_NE(paramsArray, nullptr);
+    ASSERT_EQ(paramsArray->Set(0, AAFwk::WantParamWrapper::Box(remoteObjectParams)), ERR_OK);
+    sourceParams.SetParam(arrayKey, paramsArray);
+
+    AAFwk::Want sourceWant;
+    sourceWant.SetElementName("", "com.example.napi", "MainAbility", "");
+    sourceWant.SetParams(sourceParams);
+    napi_value jsWant = WrapWant(env, sourceWant);
+    ASSERT_NE(jsWant, nullptr);
+
+    AAFwk::Want droppedWant;
+    ASSERT_TRUE(UnwrapWant(env, jsWant, droppedWant));
+    EXPECT_EQ(GetRemoteObjectFromWantParams(
+        droppedWant.GetParams().GetWantParams(nestedKey), remoteObjectKey).GetRefPtr(), nullptr);
+    EXPECT_EQ(GetFirstArrayElementRemoteObject(
+        droppedWant.GetParams(), arrayKey, remoteObjectKey).GetRefPtr(), nullptr);
+
+    AAFwk::Want keptWant;
+    ASSERT_TRUE(UnwrapWant(env, jsWant, keptWant, WANT_UNWRAP_FLAG_NONE));
+    EXPECT_NE(GetRemoteObjectFromWantParams(
+        keptWant.GetParams().GetWantParams(nestedKey), remoteObjectKey).GetRefPtr(), nullptr);
+    EXPECT_NE(GetFirstArrayElementRemoteObject(
+        keptWant.GetParams(), arrayKey, remoteObjectKey).GetRefPtr(), nullptr);
+
+    uint64_t systemAppMask = (static_cast<uint64_t>(1) << 32);
+    uint32_t tokenID = Security::AccessToken::DEFAULT_TOKEN_VERSION;
+    Security::AccessToken::AccessTokenIDInner *idInner =
+        reinterpret_cast<Security::AccessToken::AccessTokenIDInner *>(&tokenID);
+    idInner->type = Security::AccessToken::TOKEN_HAP;
+    SetSelfTokenID(systemAppMask | tokenID);
+
+    AAFwk::Want systemAppWant;
+    ASSERT_TRUE(UnwrapWant(env, jsWant, systemAppWant));
+    EXPECT_NE(GetRemoteObjectFromWantParams(
+        systemAppWant.GetParams().GetWantParams(nestedKey), remoteObjectKey).GetRefPtr(), nullptr);
+    EXPECT_NE(GetFirstArrayElementRemoteObject(
+        systemAppWant.GetParams(), arrayKey, remoteObjectKey).GetRefPtr(), nullptr);
 
     AbilityRuntime::JsRuntimeLite::GetInstance().RemoveJsEnv(env);
     SetSelfTokenID(originalToken);

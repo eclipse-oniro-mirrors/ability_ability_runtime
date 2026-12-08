@@ -39,6 +39,20 @@ namespace AppExecFwk {
 using namespace OHOS::AbilityRuntime;
 const int PROPERTIES_SIZE = 2;
 
+namespace {
+struct WantParamsUnwrapArgs {
+    napi_env env = nullptr;
+    napi_value param = nullptr;
+    AAFwk::WantParams &wantParams;
+    uint32_t flags = WANT_UNWRAP_FLAG_DEFAULT;
+
+    WantParamsUnwrapArgs(napi_env envIn, napi_value paramIn,
+        AAFwk::WantParams &wantParamsIn, uint32_t flagsIn = WANT_UNWRAP_FLAG_DEFAULT)
+        : env(envIn), param(paramIn), wantParams(wantParamsIn), flags(flagsIn)
+    {}
+};
+} // namespace
+
 static bool UnwrapWantParams(napi_env env, napi_value param, AAFwk::WantParams &wantParams,
     const std::string &proNameNotFilter, uint32_t flags);
 /**
@@ -893,26 +907,27 @@ bool UnwrapWantParams(napi_env env, napi_value param, AAFwk::WantParams &wantPar
     return UnwrapWantParams(env, param, wantParams, proNameNotFilter, WANT_UNWRAP_FLAG_DEFAULT);
 }
 
-void HandleNapiObjectWithFlags(napi_env env, napi_value param, napi_value jsProValue, std::string &strProName,
-    AAFwk::WantParams &wantParams, uint32_t flags)
+void HandleNapiObjectWithFlags(WantParamsUnwrapArgs &unwrapArgs, napi_value jsProValue,
+    std::string &strProName)
 {
-    if (IsSpecialObject(env, param, strProName, FD, napi_number)) {
-        HandleFdObject(env, param, strProName, wantParams);
-    } else if (IsSpecialObject(env, param, strProName, REMOTE_OBJECT, napi_object)) {
-        bool removeRemoteObject = (flags & WANT_UNWRAP_FLAG_REMOVE_REMOTE_OBJECT) != 0;
+    if (IsSpecialObject(unwrapArgs.env, unwrapArgs.param, strProName, FD, napi_number)) {
+        HandleFdObject(unwrapArgs.env, unwrapArgs.param, strProName, unwrapArgs.wantParams);
+    } else if (IsSpecialObject(unwrapArgs.env, unwrapArgs.param, strProName, REMOTE_OBJECT, napi_object)) {
+        bool removeRemoteObject = (unwrapArgs.flags & WANT_UNWRAP_FLAG_REMOVE_REMOTE_OBJECT) != 0;
         auto selfToken = IPCSkeleton::GetSelfTokenID();
         if (!removeRemoteObject || Security::AccessToken::TokenIdKit::IsSystemAppByFullTokenID(selfToken)) {
-            HandleRemoteObject(env, param, strProName, wantParams);
+            HandleRemoteObject(unwrapArgs.env, unwrapArgs.param, strProName, unwrapArgs.wantParams);
         } else {
             TAG_LOGW(AAFwkTag::JSNAPI, "not system app");
         }
     } else {
         bool isArray = false;
-        if (napi_is_array(env, jsProValue, &isArray) == napi_ok) {
+        if (napi_is_array(unwrapArgs.env, jsProValue, &isArray) == napi_ok) {
             if (isArray) {
-                InnerUnwrapWantParamsArray(env, strProName, jsProValue, wantParams, flags);
+                InnerUnwrapWantParamsArray(
+                    unwrapArgs.env, strProName, jsProValue, unwrapArgs.wantParams, unwrapArgs.flags);
             } else {
-                InnerUnwrapWantParams(env, strProName, jsProValue, wantParams, flags);
+                InnerUnwrapWantParams(unwrapArgs.env, strProName, jsProValue, unwrapArgs.wantParams, unwrapArgs.flags);
             }
         }
     }
@@ -934,6 +949,7 @@ static bool UnwrapWantParams(napi_env env, napi_value param, AAFwk::WantParams &
 
     napi_value jsProName = nullptr;
     napi_value jsProValue = nullptr;
+    WantParamsUnwrapArgs unwrapArgs(env, param, wantParams, flags);
     for (uint32_t index = 0; index < jsProCount; index++) {
         NAPI_CALL_BASE(env, napi_get_element(env, jsProNameList, index, &jsProName), false);
 
@@ -964,7 +980,7 @@ static bool UnwrapWantParams(napi_env env, napi_value param, AAFwk::WantParams &
                 break;
             }
             case napi_object: {
-                HandleNapiObjectWithFlags(env, param, jsProValue, strProName, wantParams, flags);
+                HandleNapiObjectWithFlags(unwrapArgs, jsProValue, strProName);
                 break;
             }
             default:
@@ -978,7 +994,8 @@ static bool UnwrapWantParams(napi_env env, napi_value param, AAFwk::WantParams &
 void HandleNapiObject(napi_env env, napi_value param, napi_value jsProValue, std::string &strProName,
     AAFwk::WantParams &wantParams)
 {
-    HandleNapiObjectWithFlags(env, param, jsProValue, strProName, wantParams, WANT_UNWRAP_FLAG_DEFAULT);
+    WantParamsUnwrapArgs unwrapArgs(env, param, wantParams);
+    HandleNapiObjectWithFlags(unwrapArgs, jsProValue, strProName);
 }
 
 bool IsSpecialObject(napi_env env, napi_value param, std::string &strProName, std::string type,
