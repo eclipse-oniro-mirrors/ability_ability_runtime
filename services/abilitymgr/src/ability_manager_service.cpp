@@ -7624,7 +7624,8 @@ int32_t AbilityManagerService::ProcessSandboxCloneLaunch(const Want &want,
 sptr<IWantSender> AbilityManagerService::GetWantSenderByUserId(const WantSenderInfo &wantSenderInfo,
     const sptr<IRemoteObject> &callerToken, int32_t uid, int32_t callerUid, int32_t callerUserId)
 {
-    bool isSpecifyUserId = wantSenderInfo.userId > 0;
+    // The only caller (GetWantSender) guarantees wantSenderInfo.userId > 0, so
+    // no branch for an unspecified userId is needed here.
     std::string bundleName = wantSenderInfo.allWants.empty() ? "" :
         wantSenderInfo.allWants.back().want.GetBundleNameRef();
     bool isSACall = AAFwk::PermissionVerification::GetInstance()->IsSACall();
@@ -7635,23 +7636,11 @@ sptr<IWantSender> AbilityManagerService::GetWantSenderByUserId(const WantSenderI
     auto bms = AbilityUtil::GetBundleManagerHelper();
     bms->GetDualModeBundleInfo(bundleName, userId, appIndex);
     if (isSACall || callerUserId == U0_USER_ID) {
-        if (isSpecifyUserId) {
-            userId = wantSenderInfo.userId;
-            appIndex = wantSenderInfo.appIndex;
-            appUid = (uid >= 0) ? uid : GetUidByCloneBundleInfo(bundleName, callerUid, userId, appIndex);
-        } else if (uid >= 0) {
-            if (AppExecFwk::OsAccountManagerWrapper::
-                GetOsAccountLocalIdFromUid(callerUid, userId) != 0) {
-                TAG_LOGE(AAFwkTag::WANTAGENT, "getOsAccountLocalIdFromUid failed uid=%{public}d", callerUid);
-                return nullptr;
-            }
-            appUid = uid;
-        } else {
-            userId = callerUserId;
-            appUid = GetUidByCloneBundleInfo(bundleName, callerUid, userId, appIndex);
-        }
+        userId = wantSenderInfo.userId;
+        appIndex = wantSenderInfo.appIndex;
+        appUid = (uid >= 0) ? uid : GetUidByCloneBundleInfo(bundleName, callerUid, userId, appIndex);
     } else if (isSystemApp) {
-        userId = isSpecifyUserId ? wantSenderInfo.userId : callerUserId;
+        userId = wantSenderInfo.userId;
         appUid = GetUidByCloneBundleInfo(bundleName, callerUid, userId, appIndex);
     } else {
         userId = callerUserId;
@@ -17877,7 +17866,8 @@ int32_t AbilityManagerService::UpdateSessionInfoBySCB(std::list<SessionInfo> &se
 
 bool AbilityManagerService::CheckSenderWantInfo(int32_t callerUid, const WantSenderInfo &wantSenderInfo)
 {
-    if (!AAFwk::PermissionVerification::GetInstance()->IsSACall()) {
+    if (!AAFwk::PermissionVerification::GetInstance()->IsSACall() &&
+        !AAFwk::PermissionVerification::GetInstance()->IsSystemAppCall()) {
         auto bms = AbilityUtil::GetBundleManagerHelper();
         CHECK_POINTER_AND_RETURN(bms, false);
 
