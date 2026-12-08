@@ -4335,9 +4335,11 @@ int32_t AbilityManagerService::KillBundleWithReason(
         TAG_LOGE(AAFwkTag::ABILITYMGR, "no kill alive process");
         return KILL_PROCESS_KEEP_ALIVE;
     }
-    appExitReasonHelper_->AddBundleExitReason(bundleName, userId, appIndex, exitReason, callerPid);
+    // Use the correct appIndex
+    appExitReasonHelper_->AddBundleExitReason(bundleName, userId, bundleInfo.appIndex, exitReason, callerPid);
 
-    return DelayedSingleton<AppScheduler>::GetInstance()->KillApplicationWithUserId(bundleName, userId, appIndex);
+    return DelayedSingleton<AppScheduler>::GetInstance()
+        ->KillApplicationWithUserId(bundleName, userId, bundleInfo.appIndex);
 }
 
 int32_t AbilityManagerService::RecordAppWithReason(
