@@ -1496,7 +1496,7 @@ int32_t MissionListManager::BackToCallerAbilityWithResult(std::shared_ptr<Abilit
     callerAbilityRecord->SendResultByBackToCaller(abilityResult);
     abilityRecord->RemoveCallerRequestCode(callerAbilityRecord, requestInfo.requestCode);
     if (!requestInfo.backFlag) {
-        TAG_LOGW(AAFwkTag::ABILITYMGR, "not support back to caller");
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "not support back to caller");
         return ERR_NOT_SUPPORT_BACK_TO_CALLER;
     }
     if (callerAbilityRecord == abilityRecord) {

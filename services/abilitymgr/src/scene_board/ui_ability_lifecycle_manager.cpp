@@ -2710,7 +2710,7 @@ int32_t UIAbilityLifecycleManager::BackToCallerAbilityWithResult(std::shared_ptr
     callerAbilityRecord->SendResultByBackToCaller(abilityResult);
     abilityRecord->RemoveCallerRequestCode(callerAbilityRecord, requestInfo.requestCode);
     if (!requestInfo.backFlag) {
-        TAG_LOGW(AAFwkTag::ABILITYMGR, "not back to caller");
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "not back to caller");
         return ERR_NOT_SUPPORT_BACK_TO_CALLER;
     }
     if (callerAbilityRecord == abilityRecord) {

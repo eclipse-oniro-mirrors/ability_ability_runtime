@@ -1917,7 +1917,7 @@ napi_value JsAbilityContext::OnBackToCallerAppWithResult(napi_env env, NapiCallb
         TAG_LOGI(AAFwkTag::CONTEXT, "async execute");
         auto context = weak.lock();
         if (!context) {
-            TAG_LOGW(AAFwkTag::CONTEXT, "null context");
+            TAG_LOGE(AAFwkTag::CONTEXT, "null context");
             *innerErrCode = static_cast<int32_t>(AAFwk::ERR_INVALID_CONTEXT);
             return;
         }
