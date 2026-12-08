@@ -188,8 +188,9 @@ void StartAbilityUtils::ResolveAndCacheStartAbilityInfo(StartAbilityContext &ctx
         TAG_LOGW(AAFwkTag::ABILITYMGR, "callerAbilityInfo created");
     }
     ctx.callerAbilityInfo = StartAbilityInfo::CreateCallerAbilityInfo(callerToken);
-    if (want.HasParameter(AAFwk::Want::PARAM_APP_CLONE_INDEX_KEY) && appIndex >= 0 &&
-        appIndex < AbilityRuntime::GlobalConstant::MAX_APP_CLONE_INDEX) {
+    // Use the correct appIndex
+    if (want.HasParameter(AAFwk::Want::PARAM_APP_CLONE_INDEX_KEY) &&
+        AbilityRuntime::GlobalConstant::IsValidAppIndex(appIndex)) {
         ctx.isWantWithAppCloneIndex = true;
     }
 }

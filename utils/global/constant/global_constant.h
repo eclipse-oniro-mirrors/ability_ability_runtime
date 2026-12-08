@@ -37,6 +37,18 @@ constexpr bool IsAppCloneIndex(int32_t index)
            (index > PC_TABLET_INDEX && index <= MAX_PC_TABLET_CLONE_INDEX);
 }
 
+// Check if index is a valid app instance index: default (0), clone ranges, or PC tablet (10000).
+constexpr bool IsValidAppIndex(int32_t index)
+{
+    return index == 0 || index == PC_TABLET_INDEX || IsAppCloneIndex(index);
+}
+
+// Check if index is in PC tablet range [PC_TABLET_INDEX, MAX_PC_TABLET_CLONE_INDEX).
+constexpr bool IsPcTabletIndex(int32_t index)
+{
+    return index >= PC_TABLET_INDEX && index <= MAX_PC_TABLET_CLONE_INDEX;
+}
+
 constexpr bool IsSandboxCloneIndex(int32_t index)
 {
     return (index >= MIN_SANDBOX_CLONE_INDEX && index <= MAX_SANDBOX_CLONE_INDEX) ||
