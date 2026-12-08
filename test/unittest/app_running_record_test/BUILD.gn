@@ -30,13 +30,10 @@ ohos_unittest("app_running_record_test") {
     "${ability_runtime_innerkits_path}/ability_manager/include/insight_intent",
   ]
 
-  sources = [
-    "app_running_record_second_test.cpp",
-    "app_running_record_test.cpp",
-  ]
+  sources = [ "app_running_record_test.cpp" ]
 
   deps = [
-    "${ability_runtime_innerkits_path}/app_manager:app_manager",
+    "${ability_runtime_innerkits_path}/app_manager",
     "${ability_runtime_innerkits_path}/deps_wrapper:ability_deps_wrapper",
     "${ability_runtime_services_path}/appmgr:libappms",
     "${ability_runtime_services_path}/common:app_util",
@@ -93,8 +90,92 @@ ohos_unittest("app_running_record_test") {
   }
 }
 
+ohos_unittest("app_running_record_second_test") {
+  module_out_path = module_output_path
+
+  configs = [ "${ability_runtime_services_path}/appmgr:appmgr_config" ]
+
+  include_dirs = [
+    "${ability_runtime_innerkits_path}/ability_manager/include/",
+    "${ability_runtime_services_path}/appmgr/include/",
+    "${ability_runtime_test_path}/unittest/app_running_record_test/",
+    "${ability_runtime_test_path}/mock/services_appmgr_test/include/",
+    "${ability_runtime_innerkits_path}/ability_manager/include/insight_intent",
+  ]
+
+  sources = [ "app_running_record_second_test.cpp" ]
+
+  # The test interposes AppMgrServiceInner::StateChangedNotifyObserver defined in
+  # this executable against libappms.z.so's internal PLT call. libappms exports
+  # that symbol with symbol version 1.0 (services/appmgr/libappms.map), while a
+  # plain executable definition is unversioned and gets rejected by the OHOS
+  # ldso version check, so the mock would never be called. Re-exporting the
+  # symbol with the same version makes the interposition take effect.
+  version_script = "app_running_record_second_test.map"
+
+  deps = [
+    "${ability_runtime_innerkits_path}/app_manager",
+    "${ability_runtime_innerkits_path}/deps_wrapper:ability_deps_wrapper",
+    "${ability_runtime_services_path}/appmgr:libappms",
+    "${ability_runtime_services_path}/common:app_util",
+    "${ability_runtime_services_path}/common:perm_verification",
+    "${ability_runtime_services_path}/common:task_handler_wrap",
+  ]
+
+  external_deps = [
+    "ability_base:base",
+    "ability_base:configuration",
+    "ability_base:want",
+    "access_token:libaccesstoken_sdk",
+    "appspawn:appspawn_client",
+    "bundle_framework:appexecfwk_base",
+    "bundle_framework:appexecfwk_core",
+    "c_utils:utils",
+    "common_event_service:cesfwk_innerkits",
+    "ffrt:libffrt",
+    "googletest:gmock_main",
+    "googletest:gtest_main",
+    "hicollie:libhicollie",
+    "hilog:libhilog",
+    "hisysevent:libhisysevent",
+    "hitrace:hitrace_meter",
+    "init:libbeget_proxy",
+    "init:libbegetutil",
+    "ipc:ipc_core",
+    "kv_store:distributeddata_mgr",
+    "memory_utils:libmeminfo",
+    "safwk:system_ability_fwk",
+    "samgr:samgr_proxy",
+    "window_manager:libwm",
+    "window_manager:libwsutils",
+  ]
+
+  # Keep the same feature macros as libappms: SUPPORT_* guards class members in
+  # app_mgr_service_inner.h / app_state_observer_manager.h, and this test
+  # constructs those objects with private/public redefined, so the layouts must
+  # match the library side.
+  if (ability_runtime_child_process) {
+    defines = [ "SUPPORT_CHILD_PROCESS" ]
+  }
+  if (ability_runtime_graphics) {
+    external_deps += [ "window_manager:libwm" ]
+    defines += [
+      "SUPPORT_SCREEN",
+      "SUPPORT_GRAPHICS",
+    ]
+  }
+  if (ability_runtime_upms) {
+    deps += [
+      "${ability_runtime_innerkits_path}/uri_permission:uri_permission_mgr",
+    ]
+  }
+}
+
 group("unittest") {
   testonly = true
 
-  deps = [ ":app_running_record_test" ]
+  deps = [
+    ":app_running_record_second_test",
+    ":app_running_record_test",
+  ]
 }
