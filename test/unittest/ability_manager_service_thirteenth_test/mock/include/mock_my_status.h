@@ -85,6 +85,11 @@ public:
     int32_t softbusGetLocalNodeDeviceInfo_ = ERR_OK;
     bool auIsAppServiceFullCapability_ = true;
     bool auIsSupportDelayedProcessExit_ = false;
+    // AppMgrUtil::GetAppMgr mock: return a mock IAppMgr object only when enabled, so that
+    // other tests keep getting nullptr (the same as the real implementation without samgr).
+    bool mockEnableAppMgr_ = false;
+    // IAppMgr mock: result of IsDelayedProcessEnabled for the server-side pending check.
+    bool mockDelayedExitEnabled_ = false;
     bool auIsSupportBlockAllAppStart_ = true;
     int32_t oeuValidateCallerResult_ = ERR_OK;
     int32_t oeuValidateCallerUserId_ = 0;

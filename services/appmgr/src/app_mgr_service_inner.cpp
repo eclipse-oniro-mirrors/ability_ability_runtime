@@ -13532,6 +13532,16 @@ void AppMgrServiceInner::CancelDelayedExitTask(int32_t pid)
     }
 }
 
+bool AppMgrServiceInner::IsDelayedProcessEnabled(int32_t pid)
+{
+    auto appRecord = GetAppRunningRecordByPid(pid);
+    if (appRecord == nullptr) {
+        TAG_LOGW(AAFwkTag::APPMGR, "IsDelayedProcessEnabled appRecord null: %{public}d", pid);
+        return false;
+    }
+    return appRecord->IsDelayedProcessExitEnabled();
+}
+
 HyperSnapErrorCode AppMgrServiceInner::ConvertImageErrorToHyperSnapCode(ImageError imageError)
 {
     switch (imageError) {

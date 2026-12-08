@@ -246,6 +246,7 @@ private:
     int32_t HandleNotifyChildProcessState(MessageParcel &data, MessageParcel &reply);
     int32_t HandleEnableDelayedProcessExit(MessageParcel &data, MessageParcel &reply);
     int32_t HandleCancelDelayedExitTask(MessageParcel &data, MessageParcel &reply);
+    int32_t HandleIsDelayedProcessEnabled(MessageParcel &data, MessageParcel &reply);
     int32_t HandleRegisterDaemon(MessageParcel &data, MessageParcel &reply);
     int32_t HandleUnregisterDaemon(MessageParcel &data, MessageParcel &reply);
     int32_t HandleStartDaemon(MessageParcel &data, MessageParcel &reply);

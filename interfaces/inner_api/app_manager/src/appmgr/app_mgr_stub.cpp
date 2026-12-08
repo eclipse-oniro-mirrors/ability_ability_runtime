@@ -493,6 +493,8 @@ int32_t AppMgrStub::OnRemoteRequestInnerNinth(uint32_t code, MessageParcel &data
             return HandleEnableDelayedProcessExit(data, reply);
         case static_cast<uint32_t>(AppMgrInterfaceCode::CANCEL_DELAYED_EXIT_TASK):
             return HandleCancelDelayedExitTask(data, reply);
+        case static_cast<uint32_t>(AppMgrInterfaceCode::IS_DELAYED_PROCESS_ENABLED):
+            return HandleIsDelayedProcessEnabled(data, reply);
         case static_cast<uint32_t>(AppMgrInterfaceCode::IS_CORRESPONDING_PROCESS_ATTACH_DEBUG):
             return HandleIsCorrespondingProcessAttachDebug(data, reply);
     }
@@ -3059,6 +3061,18 @@ int32_t AppMgrStub::HandleCancelDelayedExitTask(MessageParcel &data, MessageParc
     TAG_LOGD(AAFwkTag::APPMGR, "HandleCancelDelayedExitTask call");
     pid_t pid = data.ReadInt32();
     CancelDelayedExitTask(pid);
+    return NO_ERROR;
+}
+
+int32_t AppMgrStub::HandleIsDelayedProcessEnabled(MessageParcel &data, MessageParcel &reply)
+{
+    TAG_LOGD(AAFwkTag::APPMGR, "HandleIsDelayedProcessEnabled call");
+    pid_t pid = data.ReadInt32();
+    bool result = IsDelayedProcessEnabled(pid);
+    if (!reply.WriteBool(result)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "write result fail");
+        return AAFwk::ERR_WRITE_RESULT_CODE_FAILED;
+    }
     return NO_ERROR;
 }
 

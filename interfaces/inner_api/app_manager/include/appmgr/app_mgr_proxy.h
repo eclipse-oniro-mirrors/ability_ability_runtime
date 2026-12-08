@@ -1070,6 +1070,7 @@ public:
      */
     int32_t EnableDelayedProcessExit(bool enabled) override;
     void CancelDelayedExitTask(int32_t pid) override;
+    bool IsDelayedProcessEnabled(int32_t pid) override;
     /**
      * Starts a task with the specified task id. The priority is judged by the service from
      * the caller state and the system load; the caller no longer passes it.

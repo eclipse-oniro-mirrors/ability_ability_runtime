@@ -19808,7 +19808,8 @@ int AbilityManagerService::StartAbilityDelayed(StartAbilityWrapParam &param)
     auto removeDelayedPid = [this, callingPid]() {
         std::lock_guard<ffrt::mutex> lock(delayedStartPidsLock_);
         delayedStartPids_.erase(callingPid);
-    };    
+    };
+
     std::vector<sptr<IRemoteObject>> tokens;
     IN_PROCESS_CALL_WITHOUT_RET(DelayedSingleton<AppScheduler>::GetInstance()->GetAbilityRecordsByProcessID(
         callingPid, tokens));
@@ -19825,9 +19826,7 @@ int AbilityManagerService::StartAbilityDelayed(StartAbilityWrapParam &param)
     }
 
     auto result = StartAbilityDelayedInner(param.want, processInfo, callingPid);
-    if (result != ERR_OK) {
-        removeDelayedPid();
-    }
+    removeDelayedPid();
     return result;
 }
 
@@ -19920,6 +19919,18 @@ int AbilityManagerService::StartSelfUIAbilityByAppContext(const Want &want)
         return START_UI_ABILITIES_NOT_SUPPORT_IMPLICIT_START;
     }
 #endif
+    auto callingPid = IPCSkeleton::GetCallingPid();
+    auto appMgr = AppMgrUtil::GetAppMgr();
+    if (appMgr == nullptr) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "appMgr is null, pid:%{public}d", callingPid);
+        return INNER_ERR;
+    }
+    bool isDelayedExitPending = false;
+    IN_PROCESS_CALL_WITHOUT_RET(isDelayedExitPending = appMgr->IsDelayedProcessEnabled(callingPid));
+    if (!isDelayedExitPending) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "delayed process exit is not pending, pid:%{public}d", callingPid);
+        return ERR_DELAYED_PROCESS_EXIT_NOT_PENDING;
+    }
     XCOLLIE_TIMER_LESS(__PRETTY_FUNCTION__);
     StartAbilityWrapParam param;
     param.want = want;

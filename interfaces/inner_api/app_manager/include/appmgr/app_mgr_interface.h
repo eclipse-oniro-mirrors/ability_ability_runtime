@@ -1380,6 +1380,11 @@ public:
 
     virtual void CancelDelayedExitTask(int32_t pid) {}
 
+    virtual bool IsDelayedProcessEnabled(int32_t pid)
+    {
+        return false;
+    }
+
     virtual int32_t RegisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor)
     {
         return ERR_OK;
