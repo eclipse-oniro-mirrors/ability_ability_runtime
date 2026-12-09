@@ -979,9 +979,7 @@ void AppRunningManager::PrepareTerminate(const sptr<IRemoteObject> &token, bool 
         appRecord->SetTerminating();
         std::string killReason = clearMissionFlag ? "Kill Reason:ClearSession" : "";
         appRecord->SetKillReason(killReason);
-        if (clearMissionFlag) {
-            AddClearMissionTerminatingAppRecord(appRecord);
-        }
+        AddClearMissionTerminatingAppRecord(appRecord);
     }
 }
 

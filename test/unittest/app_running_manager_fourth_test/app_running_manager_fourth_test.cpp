@@ -2444,8 +2444,8 @@ HWTEST_F(AppRunningManagerFourthTest, AppRunningManager_FetchClearMissionTermina
 
 /**
  * @tc.name: AppRunningManager_PrepareTerminate_ClearMissionTerminating_0100
- * @tc.desc: PrepareTerminate adds the last page ability record into clearMissionTerminatingAppRecord_
- *           only when clearMissionFlag is true.
+ * @tc.desc: PrepareTerminate adds the last ability record into clearMissionTerminatingAppRecord_
+ *           no matter whether clearMissionFlag is true or false.
  * @tc.type: FUNC
  */
 HWTEST_F(AppRunningManagerFourthTest, AppRunningManager_PrepareTerminate_ClearMissionTerminating_0100,
@@ -2469,7 +2469,10 @@ HWTEST_F(AppRunningManagerFourthTest, AppRunningManager_PrepareTerminate_ClearMi
     record->hapModules_[MODULE_NAME].emplace_back(moduleRecord);
 
     appRunningManager_->PrepareTerminate(token, false);
-    EXPECT_EQ(appRunningManager_->clearMissionTerminatingAppRecord_.size(), 0);
+    EXPECT_EQ(appRunningManager_->clearMissionTerminatingAppRecord_.size(), ONE);
+    EXPECT_NE(appRunningManager_->clearMissionTerminatingAppRecord_.find(record->GetRecordId()),
+        appRunningManager_->clearMissionTerminatingAppRecord_.end());
+    appRunningManager_->RemoveClearMissionTerminatingAppRecord(record->GetRecordId());
 
     appRunningManager_->PrepareTerminate(token, true);
     EXPECT_EQ(appRunningManager_->clearMissionTerminatingAppRecord_.size(), ONE);
