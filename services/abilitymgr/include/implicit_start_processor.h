@@ -111,7 +111,14 @@ private:
 
     void AddAbilityInfoToDialogInfos(const AddInfoParam &param, std::vector<DialogAppInfo> &dialogAppInfos);
 
-    void EraseInvisibleAppInfos(const AbilityRequest &request, std::vector<DialogAppInfo> &dialogAppInfos);
+    // Removes the candidates that the caller is not allowed to start: abilities that are not exported,
+    // and abilities whose permissions or skills.permissions are not granted to the caller.
+    void EraseUnauthorizedAppInfos(const AbilityRequest &request, std::vector<DialogAppInfo> &dialogAppInfos);
+
+    bool IsInvisibleAbilityDenied(const DialogAppInfo &info, bool canStartInvisible, uint32_t tokenId) const;
+
+    bool IsStaticCfgPermissionDenied(const Want &want, const DialogAppInfo &info, uint32_t tokenId,
+        bool isSaCall) const;
 
     bool IsExistDefaultApp(int32_t userId, const std::string &typeName);
 

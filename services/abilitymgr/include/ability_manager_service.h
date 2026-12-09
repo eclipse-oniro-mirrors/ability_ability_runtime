@@ -1610,6 +1610,9 @@ public:
         uint32_t callerAccessTokenId = 0,
         sptr<IRequestStartAbilityCallback> callback = nullptr);
 
+    int CheckCandidateStaticCfgPermission(const Want &want, const std::vector<std::string> &permissions,
+        const std::vector<AppExecFwk::Skill> &skills, uint32_t tokenId);
+
     int ImplicitStartAbilityAsCaller(
         const Want &want,
         const sptr<IRemoteObject> &callerToken,

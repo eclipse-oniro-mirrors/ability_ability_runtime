@@ -13092,6 +13092,16 @@ bool AbilityManagerService::CheckOneSkillPermission(const AppExecFwk::Skill &ski
     return true;
 }
 
+int AbilityManagerService::CheckCandidateStaticCfgPermission(const Want &want,
+    const std::vector<std::string> &permissions, const std::vector<AppExecFwk::Skill> &skills, uint32_t tokenId)
+{
+    AppExecFwk::AbilityRequest abilityRequest;
+    abilityRequest.want = want;
+    abilityRequest.abilityInfo.permissions = permissions;
+    abilityRequest.abilityInfo.skills = skills;
+    return CheckStaticCfgPermissionForSkill(abilityRequest, tokenId);
+}
+
 int AbilityManagerService::CheckStaticCfgPermissionForSkill(const AppExecFwk::AbilityRequest &abilityRequest,
     uint32_t tokenId)
 {

@@ -2053,7 +2053,8 @@ HWTEST_F(ImplicitStartProcessorTest, GenerateAbilityRequestByAction_DefaultOpen_
 namespace {
 int32_t RunImplicitStartWithCandidates(const std::vector<AppExecFwk::AbilityInfo> &candidates,
     uint32_t specifyTokenId,
-    const std::vector<AppExecFwk::AbilityInfo> &moreHapListCandidates = {})
+    const std::vector<AppExecFwk::AbilityInfo> &moreHapListCandidates = {},
+    int32_t candidateStaticCfgPermissionResult = AppExecFwk::Constants::PERMISSION_GRANTED)
 {
     MockBundleMgrHelperStatus::implicitQueryInfosRet_ = true;
     MockBundleMgrHelperStatus::queryAbilityInfos_ = candidates;
@@ -2066,6 +2067,10 @@ int32_t RunImplicitStartWithCandidates(const std::vector<AppExecFwk::AbilityInfo
     MockAppUtilsStatus::isSelectorDialogDefaultPossion_ = false;
     PermissionVerification::verifyBackgroundCallPermissionRet_ = true;
     PermissionVerification::verifyCallingPermissionCount_ = 0;
+    PermissionVerification::isSaCallByTokenIdRet_ = false;
+    AbilityManagerService::candidateStaticCfgPermissionResult_ = candidateStaticCfgPermissionResult;
+    AbilityManagerService::candidateStaticCfgPermissionCount_ = 0;
+    AbilityManagerService::lastCandidateStaticCfgTokenId_ = 0;
     AbilityManagerService::startAbilityInnerCount_ = 0;
     AbilityManagerService::lastStartAbilityInnerBundleName_.clear();
     AbilityManagerService::lastStartAbilityInnerAbilityName_.clear();
@@ -2327,6 +2332,78 @@ HWTEST_F(ImplicitStartProcessorTest, ImplicitStartAbility_Permission_013, TestSi
     ExpectGateCalledWith(1, 2);
     EXPECT_EQ(AbilityManagerService::startAbilityInnerCount_, 0);
     TAG_LOGI(AAFwkTag::TEST, "ImplicitStartAbility_Permission_013 end");
+}
+
+/**
+ * @tc.name: ImplicitStartAbility_Permission_014
+ * @tc.desc: a visible candidate whose static config is denied to the proxied application is erased
+ */
+HWTEST_F(ImplicitStartProcessorTest, ImplicitStartAbility_Permission_014, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "ImplicitStartAbility_Permission_014 start");
+    // The result is passed to the helper: it resets every piece of mock state, so a value set
+    // before the call would be overwritten with PERMISSION_GRANTED.
+    auto ret = RunImplicitStartWithCandidates({ MakeCandidateInfo("com.test.implicit", true, 2) }, 1, {},
+        AppExecFwk::Constants::PERMISSION_NOT_GRANTED);
+    EXPECT_NE(ret, CHECK_PERMISSION_FAILED);
+    // The check is evaluated against the application on whose behalf the start is performed, and
+    // runs on the primary list and on the PC "more apps" re-query.
+    EXPECT_EQ(AbilityManagerService::candidateStaticCfgPermissionCount_, 2);
+    EXPECT_EQ(AbilityManagerService::lastCandidateStaticCfgTokenId_, 1);
+    EXPECT_EQ(AbilityManagerService::startAbilityInnerCount_, 0);
+    TAG_LOGI(AAFwkTag::TEST, "ImplicitStartAbility_Permission_014 end");
+}
+
+/**
+ * @tc.name: ImplicitStartAbility_Permission_015
+ * @tc.desc: a candidate allowed by the static config check is kept and finally started
+ */
+HWTEST_F(ImplicitStartProcessorTest, ImplicitStartAbility_Permission_015, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "ImplicitStartAbility_Permission_015 start");
+    auto ret = RunImplicitStartWithCandidates({ MakeCandidateInfo("com.test.implicit", true, 2) }, 1);
+    EXPECT_NE(ret, CHECK_PERMISSION_FAILED);
+    EXPECT_EQ(AbilityManagerService::candidateStaticCfgPermissionCount_, 1);
+    EXPECT_EQ(AbilityManagerService::lastCandidateStaticCfgTokenId_, 1);
+    EXPECT_EQ(AbilityManagerService::startAbilityInnerCount_, 1);
+    EXPECT_EQ(AbilityManagerService::lastStartAbilityInnerBundleName_, "com.test.implicit");
+    TAG_LOGI(AAFwkTag::TEST, "ImplicitStartAbility_Permission_015 end");
+}
+
+/**
+ * @tc.name: ImplicitStartAbility_Permission_016
+ * @tc.desc: a candidate of the proxied application itself is exempt from the static config erasure
+ */
+HWTEST_F(ImplicitStartProcessorTest, ImplicitStartAbility_Permission_016, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "ImplicitStartAbility_Permission_016 start");
+    // A denied result makes the exemption observable: the candidate is kept although the check
+    // would deny it, because the check is never called for the proxied application itself.
+    auto ret = RunImplicitStartWithCandidates({ MakeCandidateInfo("com.test.self", true, 1) }, 1, {},
+        AppExecFwk::Constants::PERMISSION_NOT_GRANTED);
+    EXPECT_NE(ret, CHECK_PERMISSION_FAILED);
+    EXPECT_EQ(AbilityManagerService::candidateStaticCfgPermissionCount_, 0);
+    EXPECT_EQ(AbilityManagerService::startAbilityInnerCount_, 1);
+    EXPECT_EQ(AbilityManagerService::lastStartAbilityInnerBundleName_, "com.test.self");
+    TAG_LOGI(AAFwkTag::TEST, "ImplicitStartAbility_Permission_016 end");
+}
+
+/**
+ * @tc.name: ImplicitStartAbility_Permission_017
+ * @tc.desc: the static config fields are only requested from BMS when the start is performed on behalf
+ *           of another application
+ */
+HWTEST_F(ImplicitStartProcessorTest, ImplicitStartAbility_Permission_017, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "ImplicitStartAbility_Permission_017 start");
+    constexpr int32_t proxyFlags = static_cast<int32_t>(AppExecFwk::AbilityInfoFlag::GET_ABILITY_INFO_WITH_PERMISSION) |
+        static_cast<int32_t>(AppExecFwk::AbilityInfoFlag::GET_ABILITY_INFO_WITH_SKILL);
+    RunImplicitStartWithCandidates({ MakeCandidateInfo("com.test.implicit", true, 2) }, 1);
+    EXPECT_EQ(MockBundleMgrHelperStatus::lastImplicitQueryFlags_ & proxyFlags, proxyFlags);
+
+    RunImplicitStartWithCandidates({ MakeCandidateInfo("com.test.implicit", true, 2) }, 0);
+    EXPECT_EQ(MockBundleMgrHelperStatus::lastImplicitQueryFlags_ & proxyFlags, 0);
+    TAG_LOGI(AAFwkTag::TEST, "ImplicitStartAbility_Permission_017 end");
 }
 }  // namespace AAFwk
 }  // namespace OHOS
