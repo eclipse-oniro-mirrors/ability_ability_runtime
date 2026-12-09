@@ -91,8 +91,8 @@ HWTEST_F(JsModuleReaderTest, GetPresetAppHapPathTest_0100, TestSize.Level2)
     JsModuleReader jsModuleReader("JsModuleReader", "");
     bool needFindPluginHsp = true;
     std::string errorMsg = "";
-    std::string hapPath = jsModuleReader.GetPresetAppHapPath("", "", needFindPluginHsp, errorMsg);
-    EXPECT_TRUE(hapPath.empty());
+    std::string hapPath = jsModuleReader.GetPresetAppHapPath("bundleName/", "", needFindPluginHsp, errorMsg);
+    EXPECT_EQ(hapPath, "bundleName/");
 }
 
 /**
@@ -105,8 +105,8 @@ HWTEST_F(JsModuleReaderTest, GetPresetAppHapPathTest_0200, TestSize.Level2)
     JsModuleReader jsModuleReader("JsModuleReader", "/data/storage/el1/test.hsp");
     bool needFindPluginHsp = true;
     std::string errorMsg = "";
-    std::string hapPath = jsModuleReader.GetPresetAppHapPath("", "", needFindPluginHsp, errorMsg);
-    EXPECT_TRUE(hapPath.empty());
+    std::string hapPath = jsModuleReader.GetPresetAppHapPath("/", "", needFindPluginHsp, errorMsg);
+    EXPECT_EQ(hapPath, "/");
 }
 
 /**
@@ -119,8 +119,8 @@ HWTEST_F(JsModuleReaderTest, GetFormAppHspPathTest_0100, TestSize.Level2)
     JsModuleReader jsModuleReader("JsModuleReader", "");
     bool needFindPluginHsp = false;
     std::string errorMsg = "";
-    auto realHapPath = jsModuleReader.GetFormAppHspPath("inputPath", needFindPluginHsp, errorMsg);
-    EXPECT_EQ(realHapPath, "/data/bundles/JsModuleReader/inputPath.hsp");
+    auto realHapPath = jsModuleReader.GetFormAppHspPath("inputPath/moduleName", needFindPluginHsp, errorMsg);
+    EXPECT_EQ(realHapPath, "/data/bundles/JsModuleReader/moduleName.hsp");
 }
 
 /**
