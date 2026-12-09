@@ -42,16 +42,36 @@ static int64_t g_serialNumber = 0;
 static std::map<EtsAutoFillExtensionConnectionKey, sptr<EtsAutoFillExtensionConnection>,
     EtsAutoFillKeyCompare> g_connects;
 
+void ReleaseObjectReference(ani_vm *vm, ani_ref ref)
+{
+    bool isAttachThread = false;
+    ani_env *env = AppExecFwk::AttachAniEnv(vm, isAttachThread);
+    if (env == nullptr) {
+        TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "null env for GlobalReference_Delete");
+        return;
+    }
+    ani_status status = env->GlobalReference_Delete(ref);
+    if (status != ANI_OK) {
+        TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "GlobalReference_Delete status: %{public}d", status);
+    }
+    AppExecFwk::DetachAniEnv(vm, isAttachThread);
+}
+
 void RemoveConnection(int64_t connectId)
 {
-    std::lock_guard guard(g_connectsMutex);
-    auto item = std::find_if(g_connects.begin(), g_connects.end(),
-        [connectId](const auto &obj) { return connectId == obj.first.id; });
-    if (item != g_connects.end()) {
-        if (item->second) {
-            item->second->RemoveConnectionObject();
+    sptr<EtsAutoFillExtensionConnection> connection;
+    {
+        std::lock_guard guard(g_connectsMutex);
+        auto item = std::find_if(g_connects.begin(), g_connects.end(),
+            [connectId](const auto &obj) { return connectId == obj.first.id; });
+        if (item == g_connects.end()) {
+            return;
         }
+        connection = std::move(item->second);
         g_connects.erase(item);
+    }
+    if (connection != nullptr) {
+        connection->RemoveConnectionObject();
     }
 }
 
@@ -77,7 +97,7 @@ bool CheckConnectionParam(ani_env *env, ani_object connectOptionsObj,
         TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "Failed to CheckConnectionParam");
         return false;
     }
-    connection->SetConnectionRef(connectOptionsObj);
+    connection->SetConnectionRef(env, connectOptionsObj);
     EtsAutoFillExtensionConnectionKey key;
     {
         std::lock_guard guard(g_connectsMutex);
@@ -411,61 +431,50 @@ ani_object EtsAutoFillExtensionContext::CreateEtsAutoFillExtensionContext(ani_en
 
 EtsAutoFillExtensionConnection::EtsAutoFillExtensionConnection(ani_vm *etsVm) : etsVm_(etsVm) {}
 
-EtsAutoFillExtensionConnection::~EtsAutoFillExtensionConnection()
-{
-    if (etsVm_ != nullptr && etsConnectionRef_ != nullptr) {
-        ani_env *env = nullptr;
-        if (etsVm_->GetEnv(ANI_VERSION_1, &env) == ANI_OK && env != nullptr) {
-            env->GlobalReference_Delete(etsConnectionRef_);
-            etsConnectionRef_ = nullptr;
-        }
-    }
-}
+EtsAutoFillExtensionConnection::~EtsAutoFillExtensionConnection() = default;
 
 void EtsAutoFillExtensionConnection::SetConnectionId(int64_t id)
 {
     connectionId_ = id;
 }
 
-void EtsAutoFillExtensionConnection::SetConnectionRef(ani_object connectOptionsObj)
+void EtsAutoFillExtensionConnection::SetConnectionRef(ani_env *env, ani_object connectOptionsObj)
 {
     TAG_LOGD(AAFwkTag::AUTOFILL_EXT, "SetConnectionRef called");
-    if (etsVm_ == nullptr) {
-        TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "null etsVm");
+    if (etsVm_ == nullptr || env == nullptr || connectOptionsObj == nullptr) {
+        TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "null etsVm, env or connectOptionsObj");
         return;
     }
-    ani_env *env = nullptr;
-    ani_status status = ANI_ERROR;
-    if ((status = etsVm_->GetEnv(ANI_VERSION_1, &env)) != ANI_OK || env == nullptr) {
-        TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "Failed to getEnv, status: %{public}d", status);
+    auto nativeRef = std::make_unique<AppExecFwk::ETSNativeReference>();
+    ani_status status = env->GlobalReference_Create(connectOptionsObj, &nativeRef->aniRef);
+    if (status != ANI_OK || nativeRef->aniRef == nullptr) {
+        TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "GlobalReference_Create failed, status: %{public}d", status);
         return;
     }
-    if ((status = env->GlobalReference_Create(connectOptionsObj, &etsConnectionRef_)) != ANI_OK) {
-        TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "Failed to createReference, status: %{public}d", status);
-    }
-}
-
-void EtsAutoFillExtensionConnection::ReleaseObjectReference(ani_ref etsObjRef)
-{
-    if (etsVm_ == nullptr || etsObjRef == nullptr) {
-        TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "etsVm_ or etsObjRef null");
-        return;
-    }
-    ani_env *env = nullptr;
-    ani_status status = ANI_ERROR;
-    if ((status = etsVm_->GetEnv(ANI_VERSION_1, &env)) != ANI_OK || env == nullptr) {
-        TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "GetEnv status:%{public}d", status);
-        return;
-    }
-    if ((status = env->GlobalReference_Delete(etsObjRef)) != ANI_OK) {
-        TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "GlobalReference_Delete status: %{public}d", status);
+    std::shared_ptr<AppExecFwk::ETSNativeReference> newRef(nativeRef.release(),
+        [vm = etsVm_](AppExecFwk::ETSNativeReference *reference) {
+            ReleaseObjectReference(vm, reference->aniRef);
+            delete reference;
+        });
+    {
+        std::lock_guard<std::mutex> lock(etsObjectLock_);
+        etsConnectionRef_.swap(newRef);
     }
 }
 
 void EtsAutoFillExtensionConnection::RemoveConnectionObject()
 {
-    ReleaseObjectReference(etsConnectionRef_);
-    etsConnectionRef_ = nullptr;
+    std::shared_ptr<AppExecFwk::ETSNativeReference> oldRef = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(etsObjectLock_);
+        etsConnectionRef_.swap(oldRef);
+    }
+}
+
+std::shared_ptr<AppExecFwk::ETSNativeReference> EtsAutoFillExtensionConnection::GetConnectionRef()
+{
+    std::lock_guard<std::mutex> lock(etsObjectLock_);
+    return etsConnectionRef_;
 }
 
 void EtsAutoFillExtensionConnection::CallEtsFailed(int32_t errorCode)
@@ -481,13 +490,15 @@ void EtsAutoFillExtensionConnection::CallEtsFailed(int32_t errorCode)
         TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "Failed to getEnv, status: %{public}d", status);
         return;
     }
-    if (etsConnectionRef_ == nullptr) {
-        TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "null etsConnectionRef_");
+    const auto connectionRef = GetConnectionRef();
+    if (connectionRef == nullptr) {
+        TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "null connectionRef");
         return;
     }
     ani_ref funRef = nullptr;
-    if ((status = env->Object_GetPropertyByName_Ref(reinterpret_cast<ani_object>(etsConnectionRef_),
-        "onFailed", &funRef)) != ANI_OK) {
+    status = env->Object_GetPropertyByName_Ref(reinterpret_cast<ani_object>(connectionRef->aniRef),
+        "onFailed", &funRef);
+    if (status != ANI_OK) {
         TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "get onFailed failed status : %{public}d", status);
         return;
     }
@@ -511,23 +522,9 @@ void EtsAutoFillExtensionConnection::CallEtsFailed(int32_t errorCode)
 void EtsAutoFillExtensionConnection::OnAbilityConnectDone(const AppExecFwk::ElementName &element,
     const sptr<IRemoteObject> &remoteObject, int resultCode)
 {
-    TAG_LOGD(AAFwkTag::AUTOFILL_EXT, "OnAbilityConnectDone");
-    HandleOnAbilityConnectDone(element, remoteObject, resultCode);
-}
-
-void EtsAutoFillExtensionConnection::OnAbilityDisconnectDone(const AppExecFwk::ElementName &element,
-    int resultCode)
-{
-    TAG_LOGD(AAFwkTag::AUTOFILL_EXT, "OnAbilityDisconnectDone");
-    HandleOnAbilityDisconnectDone(element, resultCode);
-}
-
-void EtsAutoFillExtensionConnection::HandleOnAbilityConnectDone(const AppExecFwk::ElementName &element,
-    const sptr<IRemoteObject> &remoteObject, int resultCode)
-{
-    TAG_LOGD(AAFwkTag::AUTOFILL_EXT, "HandleOnAbilityConnectDone called");
-    if (etsVm_ == nullptr || etsConnectionRef_ == nullptr) {
-        TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "null etsConnectionRef or etsVm");
+    TAG_LOGD(AAFwkTag::AUTOFILL_EXT, "OnAbilityConnectDone, resultCode: %{public}d", resultCode);
+    if (etsVm_ == nullptr) {
+        TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "null etsVm");
         return;
     }
     bool isAttachThread = false;
@@ -536,34 +533,64 @@ void EtsAutoFillExtensionConnection::HandleOnAbilityConnectDone(const AppExecFwk
         TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "GetEnv failed");
         return;
     }
+    HandleOnAbilityConnectDone(env, element, remoteObject);
+    AppExecFwk::DetachAniEnv(etsVm_, isAttachThread);
+}
+
+void EtsAutoFillExtensionConnection::OnAbilityDisconnectDone(const AppExecFwk::ElementName &element,
+    int resultCode)
+{
+    TAG_LOGD(AAFwkTag::AUTOFILL_EXT, "OnAbilityDisconnectDone, resultCode: %{public}d", resultCode);
+    ani_vm *vm = etsVm_;
+    int64_t connectId = connectionId_;
+    if (vm == nullptr) {
+        TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "null etsVm");
+        RemoveConnection(connectId);
+        return;
+    }
+    bool isAttachThread = false;
+    ani_env *env = AppExecFwk::AttachAniEnv(vm, isAttachThread);
+    if (env == nullptr) {
+        TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "GetEnv failed");
+        RemoveConnection(connectId);
+        return;
+    }
+    HandleOnAbilityDisconnectDone(env, element);
+    RemoveConnection(connectId);
+    AppExecFwk::DetachAniEnv(vm, isAttachThread);
+}
+
+void EtsAutoFillExtensionConnection::HandleOnAbilityConnectDone(ani_env *env, const AppExecFwk::ElementName &element,
+    const sptr<IRemoteObject> &remoteObject)
+{
     ani_ref refElement = AppExecFwk::WrapElementName(env, element);
     if (refElement == nullptr) {
         TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "null refElement");
-        AppExecFwk::DetachAniEnv(etsVm_, isAttachThread);
         return;
     }
     if (remoteObject == nullptr) {
         TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "null remoteObject");
-        AppExecFwk::DetachAniEnv(etsVm_, isAttachThread);
         return;
     }
     ani_object refRemoteObject = ANI_ohos_rpc_CreateJsRemoteObject(env, remoteObject);
     if (refRemoteObject == nullptr) {
         TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "null refRemoteObject");
-        AppExecFwk::DetachAniEnv(etsVm_, isAttachThread);
         return;
     }
-    ani_status status = ANI_ERROR;
+    const auto connectionRef = GetConnectionRef();
+    if (connectionRef == nullptr) {
+        TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "null connectionRef");
+        return;
+    }
     ani_ref funRef = nullptr;
-    if ((status = env->Object_GetPropertyByName_Ref(reinterpret_cast<ani_object>(etsConnectionRef_),
-        "onConnect", &funRef)) != ANI_OK) {
+    ani_status status = env->Object_GetPropertyByName_Ref(
+        reinterpret_cast<ani_object>(connectionRef->aniRef), "onConnect", &funRef);
+    if (status != ANI_OK) {
         TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "get onConnect failed status : %{public}d", status);
-        AppExecFwk::DetachAniEnv(etsVm_, isAttachThread);
         return;
     }
     if (!AppExecFwk::IsValidProperty(env, funRef)) {
         TAG_LOGI(AAFwkTag::AUTOFILL_EXT, "invalid onConnect property");
-        AppExecFwk::DetachAniEnv(etsVm_, isAttachThread);
         return;
     }
     ani_ref result = nullptr;
@@ -572,45 +599,30 @@ void EtsAutoFillExtensionConnection::HandleOnAbilityConnectDone(const AppExecFwk
         &result)) != ANI_OK) {
         TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "Failed to call onConnect, status: %{public}d", status);
     }
-    AppExecFwk::DetachAniEnv(etsVm_, isAttachThread);
 }
 
-void EtsAutoFillExtensionConnection::HandleOnAbilityDisconnectDone(const AppExecFwk::ElementName &element,
-    int resultCode)
+void EtsAutoFillExtensionConnection::HandleOnAbilityDisconnectDone(ani_env *env,
+    const AppExecFwk::ElementName &element)
 {
-    TAG_LOGD(AAFwkTag::AUTOFILL_EXT, "HandleOnAbilityDisconnectDone called");
-    if (etsVm_ == nullptr || etsConnectionRef_ == nullptr) {
-        TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "null etsConnectionRef or etsVm");
-        RemoveConnection(connectionId_);
-        return;
-    }
-    bool isAttachThread = false;
-    ani_env *env = AppExecFwk::AttachAniEnv(etsVm_, isAttachThread);
-    if (env == nullptr) {
-        TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "GetEnv failed");
-        RemoveConnection(connectionId_);
-        return;
-    }
     ani_ref refElement = AppExecFwk::WrapElementName(env, element);
     if (refElement == nullptr) {
         TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "null refElement");
-        RemoveConnection(connectionId_);
-        AppExecFwk::DetachAniEnv(etsVm_, isAttachThread);
         return;
     }
-    ani_status status = ANI_ERROR;
+    const auto connectionRef = GetConnectionRef();
+    if (connectionRef == nullptr) {
+        TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "null connectionRef");
+        return;
+    }
     ani_ref funRef = nullptr;
-    if ((status = env->Object_GetPropertyByName_Ref(reinterpret_cast<ani_object>(etsConnectionRef_),
-        "onDisconnect", &funRef)) != ANI_OK) {
+    ani_status status = env->Object_GetPropertyByName_Ref(
+        reinterpret_cast<ani_object>(connectionRef->aniRef), "onDisconnect", &funRef);
+    if (status != ANI_OK) {
         TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "get onDisconnect failed status : %{public}d", status);
-        RemoveConnection(connectionId_);
-        AppExecFwk::DetachAniEnv(etsVm_, isAttachThread);
         return;
     }
     if (!AppExecFwk::IsValidProperty(env, funRef)) {
         TAG_LOGI(AAFwkTag::AUTOFILL_EXT, "invalid onDisconnect property");
-        RemoveConnection(connectionId_);
-        AppExecFwk::DetachAniEnv(etsVm_, isAttachThread);
         return;
     }
     ani_ref result = nullptr;
@@ -619,8 +631,6 @@ void EtsAutoFillExtensionConnection::HandleOnAbilityDisconnectDone(const AppExec
         &result)) != ANI_OK) {
         TAG_LOGE(AAFwkTag::AUTOFILL_EXT, "Failed to call onDisconnect, status: %{public}d", status);
     }
-    RemoveConnection(connectionId_);
-    AppExecFwk::DetachAniEnv(etsVm_, isAttachThread);
 }
 } // namespace AbilityRuntime
 } // namespace OHOS
