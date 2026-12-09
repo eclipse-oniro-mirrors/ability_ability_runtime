@@ -131,7 +131,8 @@ void SubSpawnStateObserverManager::OnSubSpawnProcessDied(pid_t pid, const std::s
 
 // Notification dispatch is serialized on the dedicated task queue: per subspawn the
 // created task is submitted (under SubSpawnManager::mutex_) before any died task of
-// the same record, so every observer sees CREATED before DIED.
+// the same record, so observers see CREATED before DIED whenever both are sent; a
+// died without a paired created is possible when the subspawn dies during creation.
 void SubSpawnStateObserverManager::SubmitDispatchTask(const SubSpawnStateData &data, bool isCreated)
 {
     if (handler_ == nullptr) {

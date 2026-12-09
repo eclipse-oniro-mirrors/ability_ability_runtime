@@ -54,7 +54,7 @@ enum class SubSpawnErrorCode : int32_t {
  * Threading contract:
  * - uid_, bundleName_ and startTime_ are immutable after construction and can
  *   be read from any thread.
- * - state_ and createdNotified_ are atomic and safe from any thread.
+ * - state_ is atomic and safe from any thread.
  * - forkHandle_ is only accessed from the child-process start path, which the
  *   caller serializes with startChildProcessLock_, and from the destructor.
  * - every other member is guarded by SubSpawnManager::mutex_.
@@ -96,9 +96,6 @@ public:
     bool IsIdleTimerActive() const;
     void SetIdleTimerActive(bool active);
 
-    bool IsCreatedNotified() const;
-    void SetCreatedNotified(bool notified);
-
     std::chrono::system_clock::time_point GetStartTime() const;
 
     void SetKillReason(const std::string &reason);
@@ -118,7 +115,6 @@ private:
     std::set<pid_t> childPids_;
     std::set<pid_t> fallbackPids_;
     bool idleTimerActive_ = false;
-    std::atomic<bool> createdNotified_ {false};
     std::atomic<SubSpawnState> state_ {SubSpawnState::NONE};
     std::chrono::system_clock::time_point startTime_;
     std::string killReason_;

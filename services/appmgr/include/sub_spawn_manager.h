@@ -71,13 +71,14 @@ private:
 
     std::string QuerySocketNameByUid(int32_t uid);
 
-    // mutex_ must be held: set the created-notified flag and submit the created
-    // notification in one critical section; returns false when the record is
-    // already gone, in which case the died path suppressed its notification too.
+    // mutex_ must be held: submit the created notification only while the record
+    // still exists; returns false when the record is already gone, in which case
+    // the died notification was sent alone (died without created is tolerated).
     bool NotifySubSpawnCreatedLocked(int32_t uid, pid_t subSpawnPid, const std::string &bundleName);
 
-    // mutex_ must be held: submit the died notification only after the created
-    // notification has been submitted, keeping the per-subspawn order CREATED -> DIED.
+    // mutex_ must be held: submit the died notification together with the record
+    // erasure in one critical section, keeping the per-subspawn order CREATED -> DIED
+    // whenever both are sent; a died without a paired created is possible.
     void NotifySubSpawnDiedLocked(const std::shared_ptr<SubSpawnRecord> &record, pid_t subSpawnPid);
 
     pid_t DoCreateSubSpawn(int32_t uid, AppSpawnStartMsg startMsg,

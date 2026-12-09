@@ -337,16 +337,15 @@ void SubSpawnManager::OnSubSpawnExited(pid_t subSpawnPid)
 
 bool SubSpawnManager::NotifySubSpawnCreatedLocked(int32_t uid, pid_t subSpawnPid, const std::string &bundleName)
 {
-    // The flag and the created submission share one critical section: a concurrent
-    // died path either runs before this section (record erased, both notifications
-    // suppressed) or after it (queued behind the created dispatch task).
+    // The lookup and the created submission share one critical section: a concurrent
+    // died path either runs before this section (record erased, died sent alone) or
+    // after it (died queued behind the created dispatch task).
     auto it = subSpawnMap_.find(uid);
     if (it == subSpawnMap_.end()) {
         TAG_LOGW(AAFwkTag::APPMGR, "record removed before created notify, skip notify, pid:%{public}d",
             subSpawnPid);
         return false;
     }
-    it->second->SetCreatedNotified(true);
     DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->OnSubSpawnProcessCreated(
         subSpawnPid, bundleName, uid);
     return true;
@@ -354,12 +353,9 @@ bool SubSpawnManager::NotifySubSpawnCreatedLocked(int32_t uid, pid_t subSpawnPid
 
 void SubSpawnManager::NotifySubSpawnDiedLocked(const std::shared_ptr<SubSpawnRecord> &record, pid_t subSpawnPid)
 {
-    // mutex_ must be held by the caller so the flag check and the died submission are
-    // ordered against the created submission in the create path.
-    if (!record->IsCreatedNotified()) {
-        TAG_LOGD(AAFwkTag::APPMGR, "skip died notify, created not sent, pid:%{public}d", subSpawnPid);
-        return;
-    }
+    // mutex_ must be held by the caller: the died submission and the record erasure
+    // share one critical section, so a died is never submitted before the created of
+    // the same record; died without a paired created is possible and tolerated.
     DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->OnSubSpawnProcessDied(
         subSpawnPid, record->GetBundleName(), record->GetUid());
 }

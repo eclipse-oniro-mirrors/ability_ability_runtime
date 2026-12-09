@@ -63,16 +63,6 @@ std::string SubSpawnRecord::GetBundleName() const
     return bundleName_;
 }
 
-bool SubSpawnRecord::IsCreatedNotified() const
-{
-    return createdNotified_.load();
-}
-
-void SubSpawnRecord::SetCreatedNotified(bool notified)
-{
-    createdNotified_.store(notified);
-}
-
 SubSpawnState SubSpawnRecord::GetState() const
 {
     return state_.load();

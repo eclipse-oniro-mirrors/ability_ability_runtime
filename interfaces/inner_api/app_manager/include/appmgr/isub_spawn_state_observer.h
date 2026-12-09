@@ -25,6 +25,12 @@ class ISubSpawnStateObserver : public IRemoteBroker {
 public:
     DECLARE_INTERFACE_DESCRIPTOR(u"ohos.appexecfwk.ISubSpawnStateObserver");
     virtual void OnSubSpawnProcessCreated(const SubSpawnStateData &subSpawnStateData) = 0;
+
+    /**
+     * May arrive without a preceding OnSubSpawnProcessCreated for the same pid when
+     * the subspawn dies while its creation is still in flight; observers must treat
+     * an unknown pid as a no-op.
+     */
     virtual void OnSubSpawnProcessDied(const SubSpawnStateData &subSpawnStateData) = 0;
 
     enum {

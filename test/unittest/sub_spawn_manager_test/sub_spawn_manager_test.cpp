@@ -986,7 +986,7 @@ HWTEST_F(SubSpawnManagerTest, SubSpawnRecord_PidFd_001, TestSize.Level1)
     EXPECT_EQ(record->GetPidFd(), 100);
 }
 
-// ======================== createdNotified contract tests ========================
+// ======================== observer notification contract tests ========================
 
 class MockSubSpawnStateObserver : public SubSpawnStateObserverStub {
 public:
@@ -1062,10 +1062,10 @@ HWTEST_F(SubSpawnManagerTest, SubSpawnNotifyOrder_001, TestSize.Level1)
 }
 
 /**
- * @tc.name: SubSpawnDiedSuppressed_001
- * @tc.desc: Died is suppressed when created was never submitted
+ * @tc.name: SubSpawnDiedWithoutCreated_001
+ * @tc.desc: Died is still delivered when created was never submitted
  */
-HWTEST_F(SubSpawnManagerTest, SubSpawnDiedSuppressed_001, TestSize.Level1)
+HWTEST_F(SubSpawnManagerTest, SubSpawnDiedWithoutCreated_001, TestSize.Level1)
 {
     CleanupMaps();
     sptr<MockSubSpawnStateObserver> observer = sptr<MockSubSpawnStateObserver>::MakeSptr();
@@ -1078,14 +1078,15 @@ HWTEST_F(SubSpawnManagerTest, SubSpawnDiedSuppressed_001, TestSize.Level1)
     InsertRecord(41002, record);
     SubSpawnManager::GetInstance().OnSubSpawnExited(6101);
 
-    EXPECT_FALSE(observer->WaitForEventCount(1, std::chrono::milliseconds(500)));
-    EXPECT_TRUE(observer->GetEvents().empty());
+    ASSERT_TRUE(observer->WaitForEventCount(1, std::chrono::seconds(2)));
+    EXPECT_EQ(observer->GetEvents(), (std::vector<std::string> {"died"}));
 
     {
         auto &mgr = SubSpawnManager::GetInstance();
         std::lock_guard<std::mutex> lock(mgr.mutex_);
         EXPECT_FALSE(mgr.NotifySubSpawnCreatedLocked(41002, 6101, "com.suppress.app"));
     }
+    EXPECT_EQ(observer->GetEvents().size(), 1);
 
     ASSERT_EQ(DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->UnregisterSubSpawnStateObserver(
         observer), ERR_OK);
