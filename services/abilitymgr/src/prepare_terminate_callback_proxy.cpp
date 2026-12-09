@@ -28,7 +28,12 @@ void PrepareTerminateCallbackProxy::DoPrepareTerminate()
         return;
     }
     MessageParcel reply;
-    MessageOption option(MessageOption::TF_SYNC);
+    // DoPrepareTerminate is a fire-and-forget notification: the reply parcel is never read and
+    // no caller depends on the remote side having finished execution. Use async IPC so the
+    // AbilityManagerService thread is not blocked waiting for the app/SCB process (which may be
+    // frozen or busy, and whose handler issues further synchronous IPC to WMS/SCB that could
+    // deadlock).
+    MessageOption option(MessageOption::TF_ASYNC);
     sptr<IRemoteObject> remote = Remote();
     if (remote == nullptr) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "null remote");
