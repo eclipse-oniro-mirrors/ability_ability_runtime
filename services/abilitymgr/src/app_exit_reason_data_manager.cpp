@@ -294,6 +294,50 @@ int32_t AppExitReasonDataManager::GetAppExitReason(const std::string &bundleName
     return ERR_OK;
 }
 
+int32_t AppExitReasonDataManager::QueryAppExitReason(const std::string &bundleName, uint32_t accessTokenId,
+    const std::string &abilityName, AppExitReasonInfo &info)
+{
+    AAFwk::RecordCostTimeUtil timeRecord("QueryAppExitReason");
+    info.isSetReason = false;
+    if (bundleName.empty() || accessTokenId == Security::AccessToken::INVALID_TOKENID) {
+        TAG_LOGW(AAFwkTag::ABILITYMGR, "invalid value");
+        return ERR_INVALID_VALUE;
+    }
+    auto accessTokenIdStr = std::to_string(accessTokenId);
+    std::vector<DistributedKv::Entry> allEntries;
+    {
+        std::lock_guard lock(kvStorePtrMutex_);
+        if (!CheckKvStore()) {
+            TAG_LOGE(AAFwkTag::ABILITYMGR, "null kvStore");
+            return ERR_NO_INIT;
+        }
+        DistributedKv::Status status = kvStorePtr_->GetEntries(nullptr, allEntries);
+        if (status != DistributedKv::Status::SUCCESS) {
+            TAG_LOGE(AAFwkTag::ABILITYMGR, "get entries error: %{public}d", status);
+            return ERR_INVALID_VALUE;
+        }
+    }
+
+    std::vector<std::string> abilityList;
+    for (const auto &item : allEntries) {
+        if (item.key.ToString() == accessTokenIdStr) {
+            ConvertAppExitReasonInfoFromValue(item.value, info.exitReason, info.timeStamp, abilityList,
+                info.processInfo, info.withKillMsg);
+            auto pos = std::find(abilityList.begin(), abilityList.end(), abilityName);
+            if (pos != abilityList.end()) {
+                info.isSetReason = true;
+            }
+            TAG_LOGD(AAFwkTag::ABILITYMGR, "current bundle name: %{public}s, tokenId:%{private}u, reason: %{public}d,"
+                "  exitMsg: %{public}s, abilityName:%{public}s, isSetReason:%{public}d, killId:%{public}d",
+                bundleName.c_str(), accessTokenId, info.exitReason.reason, info.exitReason.exitMsg.c_str(),
+                abilityName.c_str(), info.isSetReason, info.exitReason.killId);
+            break;
+        }
+    }
+
+    return ERR_OK;
+}
+
 void AppExitReasonDataManager::HandleAbilityMatchAndCleanup(
     const std::string& abilityName, std::vector<std::string>& abilityList,
     bool& isSetReason, bool cleanFlag)
