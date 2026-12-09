@@ -3999,7 +3999,7 @@ private:
         const std::shared_ptr<InsightIntentExecuteParam> &param, const std::string &callerBundlename,
         bool ignoreAbilityName, const std::string &deviceId,
         const AbilityRuntime::ExtractInsightIntentGenericInfo &infos,
-        const AbilityRuntime::ExtractInsightIntentInfo &extractInfo);
+        AbilityRuntime::ExtractInsightIntentInfo &extractInfo);
     // Pre-flight checks for the distributed route: caller permission, flood control,
     // distributed-intent permission, and the no-cancellation-signal restriction. Runs
     // before the execute record is acquired so a failed attempt leaves no stale record.

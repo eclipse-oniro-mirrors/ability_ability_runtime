@@ -746,7 +746,7 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, UpdateFuncDecoratorParams_0200, 
     param.insightIntentParam_ = nullptr;
     param.executeMode_ = AppExecFwk::ExecuteMode::UI_ABILITY_BACKGROUND;
     auto paramPtr = std::make_shared<AppExecFwk::InsightIntentExecuteParam>(param);
-    AbilityRuntime::ExtractInsightIntentInfo ententInfo;;
+    AbilityRuntime::ExtractInsightIntentInfo ententInfo;
     Want want;
     auto ret = InsightIntentExecuteManager::UpdateFuncDecoratorParams(paramPtr, ententInfo, want);
     EXPECT_EQ(ret, ERR_INVALID_VALUE);
@@ -872,6 +872,31 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, UpdatePageDecoratorParams_0100, 
     param.insightIntentName_ = "PlayMusic";
     param.insightIntentParam_ = nullptr;
     param.executeMode_ = AppExecFwk::ExecuteMode::UI_ABILITY_BACKGROUND;
+    // other member has default value.
+    auto paramPtr = std::make_shared<AppExecFwk::InsightIntentExecuteParam>(param);
+    AbilityRuntime::ExtractInsightIntentInfo intentInfo;
+    Want want;
+    auto ret = InsightIntentExecuteManager::UpdatePageDecoratorParams(paramPtr, intentInfo, want);
+    EXPECT_EQ(ret, ERR_INVALID_VALUE);
+    TAG_LOGI(AAFwkTag::TEST, "end.");
+}
+
+/**
+ * @tc.name: UpdatePageDecoratorParams_0200
+ * @tc.desc: UpdatePageDecoratorParams_0200
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(InsightIntentExecuteManagerSecondTest, UpdatePageDecoratorParams_0200, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "begin.");
+    AppExecFwk::InsightIntentExecuteParam param;
+    param.bundleName_ = "test.bundleName";
+    param.moduleName_ = "test.entry";
+    param.abilityName_ = "test.abilityName";
+    param.insightIntentName_ = "PlayMusic";
+    param.insightIntentParam_ = nullptr;
+    param.executeMode_ = AppExecFwk::ExecuteMode::UI_ABILITY_FOREGROUND;
     // other member has default value.
     auto paramPtr = std::make_shared<AppExecFwk::InsightIntentExecuteParam>(param);
     AbilityRuntime::ExtractInsightIntentInfo intentInfo;
