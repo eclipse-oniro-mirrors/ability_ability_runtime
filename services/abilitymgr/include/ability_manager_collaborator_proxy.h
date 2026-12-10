@@ -230,19 +230,19 @@ public:
         int32_t userId, const std::vector<bool> &checkResults) override;
 
     /**
-     * @brief Bind anco(android) service by broker.
-     * @param want target want with anco service package and component name.
+     * @brief Bind the service of lake-in apps (bridge connect request to the broker).
+     * @param want target want with service package and component name of lake-in apps.
      * @param connect the connection callback of the caller.
-     * @param callerInfo the caller info of bind anco service.
-     * @return 0 when bind anco service successfully or else failed.
+     * @param callerInfo the caller info of bridged service binding.
+     * @return 0 when bind service successfully or else failed.
      */
     virtual int32_t BindAncoService(const Want &want, const sptr<IRemoteObject> &connect,
         const AncoCallerInfo &callerInfo) override;
 
     /**
-     * @brief Unbind anco(android) service by broker.
+     * @brief Unbind the service of lake-in apps (bridge disconnect request to the broker).
      * @param connect the connection callback used when binding.
-     * @return 0 when unbind anco service successfully or else failed.
+     * @return 0 when unbind service successfully or else failed.
      */
     virtual int32_t UnBindAncoService(const sptr<IRemoteObject> &connect) override;
 

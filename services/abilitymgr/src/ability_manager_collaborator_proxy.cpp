@@ -23,6 +23,7 @@ namespace OHOS {
 namespace AAFwk {
 namespace {
 constexpr int32_t MAX_URI_COUNT = 500;
+constexpr int32_t SYNC_TRANSACT_TIMEOUT_MS = 5000;
 }
 int32_t AbilityManagerCollaboratorProxy::NotifyStartAbility(
     const AppExecFwk::AbilityInfo &abilityInfo, int32_t userId, Want &want,
@@ -844,7 +845,7 @@ int32_t AbilityManagerCollaboratorProxy::BindAncoService(const Want &want, const
 {
     MessageParcel data;
     MessageParcel reply;
-    MessageOption option(MessageOption::TF_SYNC, 5000); // 5s timeout to avoid blocking AMS
+    MessageOption option(MessageOption::TF_SYNC, SYNC_TRANSACT_TIMEOUT_MS);
     AAFwk::ExtendMaxIpcCapacityForInnerWant(data);
 
     if (!data.WriteInterfaceToken(AbilityManagerCollaboratorProxy::GetDescriptor())) {
@@ -859,7 +860,7 @@ int32_t AbilityManagerCollaboratorProxy::BindAncoService(const Want &want, const
         TAG_LOGE(AAFwkTag::ABILITYMGR, "write connect failed");
         return ERR_INVALID_OPERATION;
     }
-    // AncoCallerInfo is a plain struct, serialize fields manually.
+    // callerInfo is a plain struct, serialize fields manually.
     if (!data.WriteInt32(callerInfo.callerPid) || !data.WriteInt32(callerInfo.callerUid)) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "write caller pid or uid failed");
         return ERR_INVALID_OPERATION;
@@ -888,7 +889,7 @@ int32_t AbilityManagerCollaboratorProxy::UnBindAncoService(const sptr<IRemoteObj
 {
     MessageParcel data;
     MessageParcel reply;
-    MessageOption option(MessageOption::TF_SYNC, 5000); // 5s timeout to avoid blocking AMS
+    MessageOption option(MessageOption::TF_SYNC, SYNC_TRANSACT_TIMEOUT_MS);
 
     if (!data.WriteInterfaceToken(AbilityManagerCollaboratorProxy::GetDescriptor())) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "write token failed");

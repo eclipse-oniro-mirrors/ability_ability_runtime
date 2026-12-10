@@ -37,7 +37,7 @@ constexpr int32_t CURRENT_USER_ID = -1;
 class SessionInfo;
 
 /**
- * @brief Caller info of bind anco service.
+ * @brief Caller info of the bridged service binding.
  */
 struct AncoCallerInfo {
     int32_t callerPid = 0;
@@ -297,12 +297,12 @@ public:
     }
 
     /**
-     * @brief Bind anco(android) service by broker.
+     * @brief Bind the service of lake-in apps (bridge connect request to the broker).
      * Async: broker calls back via connect's OnAbilityConnectDone.
-     * @param want target want with anco service package and component name.
+     * @param want target want with service package and component name of lake-in apps.
      * @param connect the connection callback of the caller.
-     * @param callerInfo the caller info of bind anco service.
-     * @return 0 when bind anco service successfully or else failed.
+     * @param callerInfo the caller info of the bridged service binding.
+     * @return 0 when bind service successfully or else failed.
      */
     virtual int32_t BindAncoService(const Want &want, const sptr<IRemoteObject> &connect,
         const AncoCallerInfo &callerInfo)
@@ -311,10 +311,10 @@ public:
     }
 
     /**
-     * @brief Unbind anco(android) service by broker.
+     * @brief Unbind the service of lake-in apps (bridge disconnect request to the broker).
      * Async: broker calls back via connect's OnAbilityDisconnectDone.
      * @param connect the connection callback used when binding.
-     * @return 0 when unbind anco service successfully or else failed.
+     * @return 0 when unbind service successfully or else failed.
      */
     virtual int32_t UnBindAncoService(const sptr<IRemoteObject> &connect)
     {

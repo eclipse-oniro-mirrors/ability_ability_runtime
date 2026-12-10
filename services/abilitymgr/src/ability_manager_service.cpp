@@ -7112,9 +7112,9 @@ int32_t AbilityManagerService::ConnectLocalAbility(const Want &want, const int32
     }
 
     SetAbilityRequestSessionInfo(abilityRequest, targetExtensionType);
-    // Bridge to amsbroker for lake-in apps: codePath maps to CollaboratorType (1=HMOS, 2=Linux).
+    // Bridge to collaborator broker for lake-in apps: codePath maps to CollaboratorType (1=HMOS, 2=Linux).
     // Non-lake-in apps (real codePath) fall through to the original ConnectAbilityLocked path.
-    // BindAncoService is async: amsbroker calls back via connect's OnAbilityConnectDone (code 1).
+    // BindAncoService is async: the broker calls back via connect's OnAbilityConnectDone (code 1).
     int32_t collaboratorType = GetCollaboratorType(abilityInfo.applicationInfo);
     if (collaboratorType != 0) {
         auto collaborator = GetCollaborator(collaboratorType);
@@ -7141,8 +7141,8 @@ int32_t AbilityManagerService::ConnectLocalAbility(const Want &want, const int32
                 collaboratorType, bindRet);
             return INNER_ERR;
         }
-        TAG_LOGI(AAFwkTag::SERVICE_EXT, "connect bridged to amsbroker, type %{public}d", collaboratorType);
-        return ERR_OK; // Async: amsbroker will callback via connect's OnAbilityConnectDone.
+        TAG_LOGI(AAFwkTag::SERVICE_EXT, "connect bridged to broker, type %{public}d", collaboratorType);
+        return ERR_OK; // Async: the broker will callback via connect's OnAbilityConnectDone.
     }
     int ret = ERR_OK;
     if(AAFwk::UIExtensionWrapper::IsUIExtension(abilityInfo.extensionAbilityType)) {
@@ -7207,10 +7207,10 @@ int AbilityManagerService::DisconnectLocalAbility(const sptr<IAbilityConnection>
         return ret;
     }
 
-    // Local disconnect failed: try amsbroker (Collaborator) before DMS/other managers.
-    // Three-stage order: local -> amsbroker -> DMS (existing commonManagers/DisconnectRemoteAbility).
+    // Local disconnect failed: try collaborator broker before DMS/other managers.
+    // Three-stage order: local -> broker -> DMS (existing commonManagers/DisconnectRemoteAbility).
     // Try both RESERVE_TYPE and OTHERS_TYPE to match connect's dynamic collaborator type.
-    // UnBindAncoService is async: amsbroker calls back via connect's OnAbilityDisconnectDone.
+    // UnBindAncoService is async: the broker calls back via connect's OnAbilityDisconnectDone.
     for (int32_t collaboratorType : {CollaboratorType::RESERVE_TYPE, CollaboratorType::OTHERS_TYPE}) {
         auto collaborator = GetCollaborator(collaboratorType);
         if (!collaborator) {

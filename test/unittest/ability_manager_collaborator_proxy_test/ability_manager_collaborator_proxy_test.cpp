@@ -428,7 +428,7 @@ HWTEST_F(AbilityManagerCollaboratorProxyTest, NotifyGrantUriPermissionEnd_0300, 
 
 /**
  * @tc.number: BindAncoService_0100
- * @tc.desc: BindAncoService bridges connect to amsbroker via IPC.
+ * @tc.desc: BindAncoService bridges connect request to the broker via IPC.
  * @tc.type: FUNC
  */
 HWTEST_F(AbilityManagerCollaboratorProxyTest, BindAncoService_0100, TestSize.Level1)
@@ -446,7 +446,7 @@ HWTEST_F(AbilityManagerCollaboratorProxyTest, BindAncoService_0100, TestSize.Lev
 
 /**
  * @tc.number: UnBindAncoService_0100
- * @tc.desc: UnBindAncoService bridges disconnect to amsbroker via IPC.
+ * @tc.desc: UnBindAncoService bridges disconnect request to the broker via IPC.
  * @tc.type: FUNC
  */
 HWTEST_F(AbilityManagerCollaboratorProxyTest, UnBindAncoService_0100, TestSize.Level1)
