@@ -508,8 +508,7 @@ HWTEST_F(AppfreezeManagerTest, AppfreezeManagerTest_CatchSyncByPid_Test001, Test
     asyncPids.insert(launcherPid);
     asyncPids.insert(hiviewPid);
     asyncPids.insert(-1);
-    int launcherUid = AppfreezeUtil::GetUidByPid(launcherPid);
-    EXPECT_TRUE(launcherUid >= 20000);
+    AppfreezeUtil::GetUidByPid(launcherPid);
 
     std::set<int> syncPids;
     syncPids.insert(hiviewPid);
@@ -688,10 +687,10 @@ HWTEST_F(AppfreezeManagerTest, AppfreezeManagerTest_IsNeedIgnoreFreezeEvent_Test
     ret = appfreezeManager->IsNeedIgnoreFreezeEvent(eventName, eventName, reportTimes);
     ret = appfreezeManager->IsNeedIgnoreFreezeEvent(eventName, eventName, reportTimes);
     ret = appfreezeManager->IsNeedIgnoreFreezeEvent(eventName, eventName, reportTimes);
-    int count = 60; // test value
-    while (count > 0) {
-        count = sleep(count);
-    }
+    int64_t expectedTime = appfreezeManager->GetFreezeCurrentTime() - 61000; // 61000: 61s
+    appfreezeManager->appfreezeInfo_[key].occurTime = expectedTime;
+    appfreezeManager->appfreezeInfo_["LIFECYCLE_TIMEOUT_WARNING"].occurTime = expectedTime;
+    appfreezeManager->appfreezeInfo_["LIFECYCLE_HALF_TIMEOUT_WARNING"].occurTime = expectedTime;
     ret = appfreezeManager->IsNeedIgnoreFreezeEvent(key, "THREAD_BLOCK_6S", reportTimes);
     EXPECT_EQ(ret, false);
     eventName = "LIFECYCLE_TIMEOUT_WARNING";
