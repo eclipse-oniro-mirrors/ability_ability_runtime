@@ -64,6 +64,7 @@ ohos_unittest("task_attribution_manager_test") {
     "googletest:gtest_main",
     "hilog:libhilog",
     "ipc:ipc_core",
+    "samgr:samgr_proxy",
   ]
 }
 
