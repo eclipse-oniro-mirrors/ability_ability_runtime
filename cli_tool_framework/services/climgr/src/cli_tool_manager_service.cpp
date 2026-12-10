@@ -105,6 +105,19 @@ std::string ExtractSecondToken(const std::string &cmd)
     return (end == std::string::npos) ? cmd.substr(second) : cmd.substr(second, end - second);
 }
 
+// First whitespace-delimited token of cmd (tool name candidate for usage reporting); empty if
+// cmd is blank. Best-effort identifier: for compound shell commands ("cd /x && hnp ...") the
+// first token is the shell keyword, which is accepted for observability purposes.
+std::string ExtractFirstToken(const std::string &cmd)
+{
+    auto first = cmd.find_first_not_of(WHITESPACE);
+    if (first == std::string::npos) {
+        return "";
+    }
+    auto end = cmd.find_first_of(WHITESPACE, first);
+    return (end == std::string::npos) ? cmd.substr(first) : cmd.substr(first, end - first);
+}
+
 // Trailing whitespace (the shared WHITESPACE set) trimmed from an extracted token.
 // Shell commands commonly end with a line ending, and without the trim the token
 // "tool\n" fails the registry lookup (KV keys are exact, no trim), so the cancel snapshot
@@ -1034,6 +1047,9 @@ int32_t CliToolManagerService::GetAllToolInfos(ToolsRawData &tools)
         TAG_LOGE(AAFwkTag::CLI_TOOL, "GetAllToolInfos: Permission denied");
         return ERR_PERMISSION_DENIED;
     }
+    if (!isFullPermitted) {
+        ReportPublicCliToolUsage(PERMISSION_QUERY_PUBLIC_CLI_TOOL);
+    }
 
     std::vector<ToolInfo> allTools;
     int32_t ret = CliToolDataManager::GetInstance().GetAllTools(allTools);
@@ -1065,6 +1081,9 @@ int32_t CliToolManagerService::GetAllToolSummaries(std::vector<ToolSummary> &sum
     if (!isFullPermitted && !PermissionUtil::VerifyAccessToken(tokenId, PERMISSION_QUERY_PUBLIC_CLI_TOOL)) {
         TAG_LOGE(AAFwkTag::CLI_TOOL, "GetAllToolSummaries: Permission denied");
         return ERR_PERMISSION_DENIED;
+    }
+    if (!isFullPermitted) {
+        ReportPublicCliToolUsage(PERMISSION_QUERY_PUBLIC_CLI_TOOL);
     }
 
     std::vector<ToolInfo> allTools;
@@ -1110,6 +1129,9 @@ int32_t CliToolManagerService::GetToolInfoByName(const std::string &name, ToolIn
         return ERR_TOOL_NOT_EXIST;
     }
     if (!isFullPermitted) {
+        // Reported only after the public-visibility gate so a queried private tool name
+        // never leaks into the event (same invariant as the denial log above).
+        ReportPublicCliToolUsage(PERMISSION_QUERY_PUBLIC_CLI_TOOL, name);
         // Subcommand-level filter (v1.1): the out-param is a per-call copy, so filtering it
         // keeps only public subcommands without touching the KVStore cache.
         FilterSubCommandsForPublic(tool);
@@ -1529,7 +1551,7 @@ int32_t CliToolManagerService::ValidateExecToolPermissions()
     return ERR_OK;
 }
 
-int32_t CliToolManagerService::ValidateExecCmdPublicPermissions(bool isShellCommand)
+int32_t CliToolManagerService::ValidateExecCmdPublicPermissions(bool isShellCommand, const std::string &cliName)
 {
     bool isSupportExecCmd = CcmUtil::GetInstance().IsSupportExecCmd();
     if (isShellCommand && !isSupportExecCmd) {
@@ -1546,6 +1568,9 @@ int32_t CliToolManagerService::ValidateExecCmdPublicPermissions(bool isShellComm
         !PermissionUtil::VerifyAccessToken(tokenId, PERMISSION_EXEC_PUBLIC_CLI_TOOL)) {
         TAG_LOGE(AAFwkTag::CLI_TOOL, "ShellCommand not granted EXEC_CLI_TOOL or EXEC_PUBLIC_CLI_TOOL");
         return ERR_PERMISSION_DENIED;
+    }
+    if (isShellCommand && !isExecCliToolPermitted) {
+        ReportPublicCliToolUsage(PERMISSION_EXEC_PUBLIC_CLI_TOOL, cliName);
     }
     return ERR_OK;
 }
@@ -1570,6 +1595,18 @@ int32_t CliToolManagerService::ValidateSessionPermissions()
     }
     TAG_LOGE(AAFwkTag::CLI_TOOL, "ValidateSessionPermissions: Permission denied");
     return ERR_PERMISSION_DENIED;
+}
+
+void CliToolManagerService::ReportPublicCliToolUsage(const std::string &permissionName,
+    const std::string &cliName)
+{
+    auto tokenId = IPCSkeleton::GetCallingTokenID();
+    AppExecFwk::BundleInfo bundleInfo;
+    if (!ToolUtil::GetBundleInfoByTokenId(tokenId, bundleInfo)) {
+        TAG_LOGW(AAFwkTag::CLI_TOOL, "ReportPublicCliToolUsage: caller is not hap, tokenId=%{public}d", tokenId);
+        return;
+    }
+    ReportUsePublicCliTool(bundleInfo.name, permissionName, cliName);
 }
 
 int32_t CliToolManagerService::ValidateAndPrepareTool(const ExecToolParam &param, uint32_t tokenId,
@@ -2058,7 +2095,8 @@ int32_t CliToolManagerService::ExecCmd(const ExecCmdParam &param, const std::str
             param.execCmdOptions.toolCallId.length(), param.execCmdOptions.dmSessionId.length());
         return ERR_INVALID_VALUE;
     }
-    if (auto ret = ValidateExecCmdPublicPermissions(param.execCmdOptions.isShellCommand); ret != ERR_OK) {
+    if (auto ret = ValidateExecCmdPublicPermissions(param.execCmdOptions.isShellCommand,
+        ExtractFirstToken(param.cmd)); ret != ERR_OK) {
         return ret;
     }
     if (!param.execCmdOptions.toolCallId.empty() || !param.execCmdOptions.dmSessionId.empty()) {
