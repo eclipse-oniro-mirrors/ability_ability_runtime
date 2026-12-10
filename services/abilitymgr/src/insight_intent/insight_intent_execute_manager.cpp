@@ -233,8 +233,11 @@ int32_t InsightIntentExecuteManager::AcquireExecuteRecord(uint64_t key, const sp
 {
     TAG_LOGD(AAFwkTag::INTENT, "called, key: %{public}" PRIu64 ", intentId: %{public}" PRIu64,
         key, param->insightIntentId_);
-    if (param->insightIntentId_ == 0) {
+    if (param->insightIntentId_ == 0 || execParam.isDistributed) {
         // Fresh record: AddRecord allocates a new id and stamps it into param->insightIntentId_.
+        // A distributed relay carries the SOURCE device's execute-record id inside the want
+        // (INSIGHT_INTENT_EXECUTE_PARAM_ID) that never exists in the local records_ map;
+        // allocating fresh here is what keeps the distributed relay route alive.
         InsightIntentExecuteRecordParam addParam;
         addParam.key = key;
         addParam.callerToken = callerToken;

@@ -168,8 +168,10 @@ public:
         const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
         const ExecuteParam &execParam = ExecuteParam{});
 
-    // Reuse when insightIntentId_ != 0: same bundle in PENDING_CONSENT (promote) or
-    // EXECUTING (reuse); otherwise AddRecord allocates a fresh id. No validation here.
+    // Reuse when insightIntentId_ != 0 and the request is not a distributed relay
+    // (distributed requests carry the SOURCE device's record id, which is foreign):
+    // same bundle in PENDING_CONSENT (promote) or EXECUTING (reuse); otherwise
+    // AddRecord allocates a fresh id. No validation here.
     int32_t AcquireExecuteRecord(uint64_t key, const sptr<IRemoteObject> &callerToken,
         const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
         const ExecuteParam &execParam);

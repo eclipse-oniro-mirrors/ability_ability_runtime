@@ -778,6 +778,38 @@ HWTEST_F(InsightIntentExecuteManagerTest, AcquireExecuteRecord_0600, TestSize.Le
 }
 
 /**
+ * @tc.name: AcquireExecuteRecord_0700
+ * @tc.desc: Distributed relay: a foreign non-zero intentId (the source device's
+ *           execute-record id carried in the want) must not enter the reuse
+ *           checks; the record is allocated fresh and a new local id is stamped.
+ * @tc.type: FUNC
+ */
+HWTEST_F(InsightIntentExecuteManagerTest, AcquireExecuteRecord_0700, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AcquireExecuteRecord_0700 begin.");
+
+    auto manager = DelayedSingleton<InsightIntentExecuteManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+
+    ExecuteParam execParam;
+    execParam.callerBundleName = "caller.bundle";
+    execParam.isDistributed = true;
+
+    AppExecFwk::InsightIntentExecuteParam param;
+    param.bundleName_ = "test.bundle";
+    const uint64_t foreignId = 99999999;
+    param.insightIntentId_ = foreignId;
+    auto paramPtr = std::make_shared<AppExecFwk::InsightIntentExecuteParam>(param);
+    sptr<IRemoteObject> callerToken = nullptr;
+
+    EXPECT_EQ(manager->AcquireExecuteRecord(2004, callerToken, paramPtr, execParam), ERR_OK);
+    EXPECT_NE(paramPtr->insightIntentId_, 0);
+    EXPECT_NE(paramPtr->insightIntentId_, foreignId);
+
+    TAG_LOGI(AAFwkTag::TEST, "AcquireExecuteRecord_0700 end.");
+}
+
+/**
  * @tc.name: GetInsightIntentCallerBundleName_0100
  * @tc.desc: A missing / unknown intentId returns an empty caller bundle name.
  * @tc.type: FUNC
