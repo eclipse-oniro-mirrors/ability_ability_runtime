@@ -29,7 +29,7 @@
 
 namespace OHOS {
 namespace AAFwk {
-using ProxyClearProxyCallback = std::function<void()>;
+using ProxyClearProxyCallback = std::function<void(const wptr<IRemoteObject> &remote)>;
 constexpr int32_t DEFAULT_HIDE_SENSITIVE_TYPE = 4;
 #ifdef ABILITY_RUNTIME_FEATURE_SANDBOXMANAGER
 using namespace AccessControl::SandboxManager;
@@ -502,7 +502,7 @@ public:
 private:
     UriPermissionManagerClient() = default;
     sptr<IUriPermissionManager> ConnectUriPermService();
-    void ClearProxy();
+    void ClearProxy(const wptr<IRemoteObject> &remote);
     bool LoadUriPermService();
     void SetUriPermMgr(const sptr<IRemoteObject> &remoteObject);
     sptr<IUriPermissionManager> GetUriPermMgr();
@@ -516,7 +516,7 @@ private:
     public:
         explicit UpmsDeathRecipient(const ProxyClearProxyCallback& proxy) : proxy_(proxy) {}
         ~UpmsDeathRecipient() = default;
-        virtual void OnRemoteDied([[maybe_unused]] const wptr<IRemoteObject>& remote) override;
+        virtual void OnRemoteDied(const wptr<IRemoteObject>& remote) override;
 
     private:
         ProxyClearProxyCallback proxy_;

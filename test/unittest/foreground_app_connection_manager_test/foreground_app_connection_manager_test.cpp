@@ -14,6 +14,7 @@
  */
 
 #include <gtest/gtest.h>
+#include <functional>
 
 #define private public
 #include "foreground_app_connection_manager.h"
@@ -33,6 +34,42 @@ namespace {
     const int32_t TEST_CALLER_UID = 10004;
     const std::string TEST_CALLER_BUNDLE_NAME = "com.ohos.connnectionCaller.test";
 }
+
+class ForegroundAppConnectionStub : public AbilityRuntime::IForegroundAppConnection {
+public:
+    int32_t connectedCount_ = 0;
+    int32_t disconnectedCount_ = 0;
+    int32_t callerStartedCount_ = 0;
+    std::function<void()> onConnected_ = nullptr;
+    std::function<void()> onCallerStarted_ = nullptr;
+
+    void OnForegroundAppConnected(const AbilityRuntime::ForegroundAppConnectionData &data) override
+    {
+        ++connectedCount_;
+        if (onConnected_) {
+            onConnected_();
+        }
+    }
+
+    void OnForegroundAppDisconnected(const AbilityRuntime::ForegroundAppConnectionData &data) override
+    {
+        ++disconnectedCount_;
+    }
+
+    void OnForegroundAppCallerStarted(int32_t callerPid, int32_t callerUid,
+        const std::string &bundleName) override
+    {
+        ++callerStartedCount_;
+        if (onCallerStarted_) {
+            onCallerStarted_();
+        }
+    }
+
+    sptr<IRemoteObject> AsObject() override
+    {
+        return nullptr;
+    }
+};
 class ForegroundAppConnectionManagerTest : public testing::Test {
 public:
     static void SetUpTestCase(void);
@@ -205,6 +242,67 @@ HWTEST_F(ForegroundAppConnectionManagerTest, OnCallerStarted_002, TestSize.Level
 
     foregroundAppConnectionManager->OnCallerStarted(callerPid, callerUid, bundleName);
     TAG_LOGI(AAFwkTag::TEST, "OnCallerStarted_002 End");
+}
+
+/*
+ * @tc.number: OnCallerStarted_003
+ * @tc.name: OnCallerStarted
+ * @tc.desc: The observer is notified without holding observerMutex_, so it can re-enter the manager.
+ */
+HWTEST_F(ForegroundAppConnectionManagerTest, OnCallerStarted_003, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "OnCallerStarted_003 Start");
+    auto manager = std::make_shared<ForegroundAppConnectionManager>();
+    EXPECT_NE(manager, nullptr);
+    sptr<ForegroundAppConnectionStub> observer = new ForegroundAppConnectionStub();
+    auto *stub = observer.GetRefPtr();
+    std::weak_ptr<ForegroundAppConnectionManager> weakManager = manager;
+    stub->onCallerStarted_ = [weakManager, stub]() {
+        auto locked = weakManager.lock();
+        if (locked == nullptr || stub->callerStartedCount_ > 1) {
+            return;
+        }
+        locked->OnCallerStarted(100, 200, "reenter");
+    };
+    manager->observerList_.emplace_back(observer);
+
+    manager->OnCallerStarted(0, 0, "bundleName");
+    stub->onCallerStarted_ = nullptr;
+    EXPECT_EQ(stub->callerStartedCount_, 2);
+    TAG_LOGI(AAFwkTag::TEST, "OnCallerStarted_003 End");
+}
+
+/*
+ * @tc.number: AbilityAddPidConnection_008
+ * @tc.name: AbilityAddPidConnection
+ * @tc.desc: OnConnected is delivered without holding pidMapMutex_, so the observer can remove the
+ *           connection from inside the callback.
+ */
+HWTEST_F(ForegroundAppConnectionManagerTest, AbilityAddPidConnection_008, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityAddPidConnection_008 Start");
+    auto manager = std::make_shared<ForegroundAppConnectionManager>();
+    EXPECT_NE(manager, nullptr);
+    sptr<ForegroundAppConnectionStub> observer = new ForegroundAppConnectionStub();
+    auto *stub = observer.GetRefPtr();
+    std::weak_ptr<ForegroundAppConnectionManager> weakManager = manager;
+    stub->onConnected_ = [weakManager, stub]() {
+        auto locked = weakManager.lock();
+        if (locked == nullptr) {
+            return;
+        }
+        locked->AbilityRemovePidConnection(TEST_CALLER_PID, TEST_TARGET_PID, 0);
+    };
+    manager->observerList_.emplace_back(observer);
+
+    ForegroundAppConnectionInfo info(TEST_CALLER_PID, TEST_TARGET_PID, TEST_CALLER_UID, TEST_TARGET_UID,
+        TEST_CALLER_BUNDLE_NAME, TEST_TARGET_BUNDLE_NAME);
+    manager->AbilityAddPidConnection(info, 0);
+    stub->onConnected_ = nullptr;
+    EXPECT_EQ(manager->pidMap_.size(), 0);
+    EXPECT_EQ(stub->connectedCount_, 1);
+    EXPECT_EQ(stub->disconnectedCount_, 1);
+    TAG_LOGI(AAFwkTag::TEST, "AbilityAddPidConnection_008 End");
 }
 
 /*

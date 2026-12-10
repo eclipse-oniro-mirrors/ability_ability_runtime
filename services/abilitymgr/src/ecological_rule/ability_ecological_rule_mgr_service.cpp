@@ -35,6 +35,7 @@ const int32_t ECOLOGICALRULEMANAGERSERVICE_ID = 6105;
 
 std::mutex AbilityEcologicalRuleMgrServiceClient::instanceLock_;
 std::mutex AbilityEcologicalRuleMgrServiceClient::proxyLock_;
+std::mutex AbilityEcologicalRuleMgrServiceClient::connectMutex_;
 sptr<AbilityEcologicalRuleMgrServiceClient> AbilityEcologicalRuleMgrServiceClient::instance_;
 sptr<IAbilityEcologicalRuleMgrService> AbilityEcologicalRuleMgrServiceClient::ecologicalRuleMgrServiceProxy_;
 sptr<IRemoteObject::DeathRecipient> AbilityEcologicalRuleMgrServiceClient::deathRecipient_;
@@ -82,8 +83,9 @@ sptr<IAbilityEcologicalRuleMgrService> AbilityEcologicalRuleMgrServiceClient::Co
         return nullptr;
     }
 
-    deathRecipient_ = new AbilityEcologicalRuleMgrServiceDeathRecipient();
-    systemAbility->AddDeathRecipient(deathRecipient_);
+    if (!deathRecipient_) {
+        deathRecipient_ = new AbilityEcologicalRuleMgrServiceDeathRecipient();
+    }
 
     sptr<IAbilityEcologicalRuleMgrService> service = iface_cast<IAbilityEcologicalRuleMgrService>(systemAbility);
     if (service == nullptr) {
@@ -95,13 +97,36 @@ sptr<IAbilityEcologicalRuleMgrService> AbilityEcologicalRuleMgrServiceClient::Co
 
 bool AbilityEcologicalRuleMgrServiceClient::CheckConnectService()
 {
-    if (ecologicalRuleMgrServiceProxy_ == nullptr) {
-        TAG_LOGW(AAFwkTag::ECOLOGICAL_RULE, "redo ConnectService");
-        ecologicalRuleMgrServiceProxy_ = ConnectService();
+    {
+        std::lock_guard<std::mutex> autoLock(proxyLock_);
+        if (ecologicalRuleMgrServiceProxy_ != nullptr) {
+            return true;
+        }
     }
-    if (ecologicalRuleMgrServiceProxy_ == nullptr) {
+    // ConnectService() performs samgr IPC (GetSystemAbilityManager / CheckSystemAbility) that may
+    // block, so it runs without proxyLock_. connectMutex_ keeps the reconnect single-threaded and
+    // protects deathRecipient_ from concurrent writes.
+    std::lock_guard<std::mutex> connectLock(connectMutex_);
+    {
+        std::lock_guard<std::mutex> autoLock(proxyLock_);
+        if (ecologicalRuleMgrServiceProxy_ != nullptr) {
+            return true;
+        }
+    }
+    auto service = ConnectService();
+    if (service == nullptr) {
         TAG_LOGE(AAFwkTag::ECOLOGICAL_RULE, "Connect SA Failed");
         return false;
+    }
+    {
+        std::lock_guard<std::mutex> autoLock(proxyLock_);
+        ecologicalRuleMgrServiceProxy_ = service;
+    }
+    // Register after the proxy is published: OnRemoteSaDied only clears a published proxy, and a
+    // remote that is already dead reports its death immediately on registration.
+    auto serviceRemote = service->AsObject();
+    if (serviceRemote != nullptr) {
+        serviceRemote->AddDeathRecipient(deathRecipient_);
     }
     return true;
 }
@@ -133,9 +158,13 @@ int32_t AbilityEcologicalRuleMgrServiceClient::EvaluateResolveInfos(const AAFwk:
     TAG_LOGD(AAFwkTag::ECOLOGICAL_RULE, "want: %{private}s, callerInfo: %{public}s, type: %{public}d",
         want.ToString().c_str(), callerInfo.ToString().c_str(), type);
     sptr<IAbilityEcologicalRuleMgrService> proxy;
+    if (!CheckConnectService()) {
+        return AAFwk::ERR_CONNECT_ERMS_FAILED;
+    }
     {
         std::lock_guard<std::mutex> autoLock(proxyLock_);
-        if (!CheckConnectService()) {
+        // The remote may have died between reconnect and here.
+        if (ecologicalRuleMgrServiceProxy_ == nullptr) {
             return AAFwk::ERR_CONNECT_ERMS_FAILED;
         }
         proxy = ecologicalRuleMgrServiceProxy_;
@@ -152,9 +181,13 @@ int32_t AbilityEcologicalRuleMgrServiceClient::QueryStartExperience(const OHOS::
         want.ToString().c_str());
 
     sptr<IAbilityEcologicalRuleMgrService> proxy;
+    if (!CheckConnectService()) {
+        return AAFwk::ERR_CONNECT_ERMS_FAILED;
+    }
     {
         std::lock_guard<std::mutex> autoLock(proxyLock_);
-        if (!CheckConnectService()) {
+        // The remote may have died between reconnect and here.
+        if (ecologicalRuleMgrServiceProxy_ == nullptr) {
             return AAFwk::ERR_CONNECT_ERMS_FAILED;
         }
         proxy = ecologicalRuleMgrServiceProxy_;

@@ -77,11 +77,17 @@ void QueryERMSObserverManager::HandleOnQueryFinished(int32_t recordId, const std
     const std::string &startTime, const AtomicServiceStartupRule &rule, int resultCode)
 {
     TAG_LOGD(AAFwkTag::QUERY_ERMS, "begin");
-    std::lock_guard<ffrt::mutex> lock(observerLock_);
-    auto iter = observerMap_.find(recordId);
-    if (iter != observerMap_.end() && iter->second != nullptr) {
-        (iter->second)->OnQueryFinished(appId, startTime, rule, resultCode);
+    sptr<IQueryERMSObserver> observer;
+    {
+        std::lock_guard<ffrt::mutex> lock(observerLock_);
+        auto iter = observerMap_.find(recordId);
+        if (iter == observerMap_.end() || iter->second == nullptr) {
+            return;
+        }
+        observer = iter->second;
     }
+    // Notify outside the lock: the callback is a cross-process call.
+    observer->OnQueryFinished(appId, startTime, rule, resultCode);
 }
 
 void QueryERMSObserverManager::OnObserverDied(const wptr<IRemoteObject> &remote)

@@ -14,6 +14,7 @@
  */
 
 #include <gtest/gtest.h>
+#include <functional>
 
 #define private public
 #include "ability_manager_service.h"
@@ -83,6 +84,38 @@ public:
     void OnInstallFinishedByUrl(const std::string &startTime, const std::string &url,
         int32_t resultCode) override {};
     sptr<IRemoteObject> AsObject() override {return nullptr;};
+};
+
+class FreeInstallObserverReentrantMock : public IFreeInstallObserverMock {
+public:
+    int32_t installFinishedCount_ = 0;
+    int32_t installFinishedByUrlCount_ = 0;
+    std::function<void()> onInstallFinished_ = nullptr;
+    std::function<void()> onInstallFinishedByUrl_ = nullptr;
+
+    void OnInstallFinished(const std::string &bundleName, const std::string &abilityName,
+        const std::string &startTime, int32_t resultCode) override
+    {
+        ++installFinishedCount_;
+        if (onInstallFinished_) {
+            onInstallFinished_();
+        }
+    };
+
+    void OnInstallFinishedByUrl(const std::string &startTime, const std::string &url,
+        int32_t resultCode) override
+    {
+        ++installFinishedByUrlCount_;
+        if (onInstallFinishedByUrl_) {
+            onInstallFinishedByUrl_();
+        }
+    };
+};
+
+// Keeps the manager and the observer alive for the callback without a reference cycle in the observer.
+struct FreeInstallObserverReentrantHolder {
+    std::weak_ptr<FreeInstallObserverManager> manager_;
+    sptr<AbilityRuntime::IFreeInstallObserver> observer_;
 };
 /**
  * @tc.number: AddObserver_001
@@ -266,6 +299,62 @@ HWTEST_F(FreeInstallObserverManagerTest, OnObserverDied_002, TestSize.Level1)
     freeInstallObserverManager_->OnObserverDied(remote);
     EXPECT_NE(remote, nullptr);
     TAG_LOGI(AAFwkTag::TEST, "OnObserverDied_002 is end");
+}
+
+/**
+ * @tc.number: HandleOnInstallFinished_002
+ * @tc.name: HandleOnInstallFinished
+ * @tc.desc: The observer is notified without holding observerLock_, so it can unregister itself.
+ */
+HWTEST_F(FreeInstallObserverManagerTest, HandleOnInstallFinished_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "HandleOnInstallFinished_002 is start");
+    freeInstallObserverManager_ = std::make_shared<FreeInstallObserverManager>();
+    auto holder = std::make_shared<FreeInstallObserverReentrantHolder>();
+    holder->manager_ = freeInstallObserverManager_;
+    auto *stub = new FreeInstallObserverReentrantMock();
+    holder->observer_ = stub;
+    stub->onInstallFinished_ = [holder]() {
+        auto manager = holder->manager_.lock();
+        if (manager != nullptr) {
+            manager->RemoveObserver(holder->observer_);
+        }
+    };
+    freeInstallObserverManager_->observerMap_[0] = holder->observer_;
+
+    freeInstallObserverManager_->HandleOnInstallFinished(0, "bundleName", "abilityName", "startTime", 0);
+    stub->onInstallFinished_ = nullptr;
+    EXPECT_EQ(stub->installFinishedCount_, 1);
+    EXPECT_TRUE(freeInstallObserverManager_->observerMap_.empty());
+    TAG_LOGI(AAFwkTag::TEST, "HandleOnInstallFinished_002 is end");
+}
+
+/**
+ * @tc.number: HandleOnInstallFinishedByUrl_002
+ * @tc.name: HandleOnInstallFinishedByUrl
+ * @tc.desc: The observer is notified without holding observerLock_, so it can unregister itself.
+ */
+HWTEST_F(FreeInstallObserverManagerTest, HandleOnInstallFinishedByUrl_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "HandleOnInstallFinishedByUrl_002 is start");
+    freeInstallObserverManager_ = std::make_shared<FreeInstallObserverManager>();
+    auto holder = std::make_shared<FreeInstallObserverReentrantHolder>();
+    holder->manager_ = freeInstallObserverManager_;
+    auto *stub = new FreeInstallObserverReentrantMock();
+    holder->observer_ = stub;
+    stub->onInstallFinishedByUrl_ = [holder]() {
+        auto manager = holder->manager_.lock();
+        if (manager != nullptr) {
+            manager->RemoveObserver(holder->observer_);
+        }
+    };
+    freeInstallObserverManager_->observerMap_[0] = holder->observer_;
+
+    freeInstallObserverManager_->HandleOnInstallFinishedByUrl(0, "startTime", "url", 0);
+    stub->onInstallFinishedByUrl_ = nullptr;
+    EXPECT_EQ(stub->installFinishedByUrlCount_, 1);
+    EXPECT_TRUE(freeInstallObserverManager_->observerMap_.empty());
+    TAG_LOGI(AAFwkTag::TEST, "HandleOnInstallFinishedByUrl_002 is end");
 }
 }  // namespace AppExecFwk
 }  // namespace OHOS
