@@ -61,6 +61,7 @@ taihe_shared_library("distributedmissionmanager_ani") {
   subsystem_name = "$subsystem_name"
   part_name = "$part_name"
   shlib_type = "ani"
+  branch_protector_ret = "pac_ret"
   include_dirs = [
     "${ability_runtime_path}/frameworks/ets/taihe/distributedmissionmanager/include",
     "${ability_runtime_path}/frameworks/js/napi/mission_manager",
