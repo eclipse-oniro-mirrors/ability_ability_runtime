@@ -229,6 +229,23 @@ public:
     virtual int32_t NotifyGrantUriPermissionEnd(const std::vector<std::string> &uris, uint32_t flag,
         int32_t userId, const std::vector<bool> &checkResults) override;
 
+    /**
+     * @brief Bind anco(android) service by broker.
+     * @param want target want with anco service package and component name.
+     * @param connect the connection callback of the caller.
+     * @param callerInfo the caller info of bind anco service.
+     * @return 0 when bind anco service successfully or else failed.
+     */
+    virtual int32_t BindAncoService(const Want &want, const sptr<IRemoteObject> &connect,
+        const AncoCallerInfo &callerInfo) override;
+
+    /**
+     * @brief Unbind anco(android) service by broker.
+     * @param connect the connection callback used when binding.
+     * @return 0 when unbind anco service successfully or else failed.
+     */
+    virtual int32_t UnBindAncoService(const sptr<IRemoteObject> &connect) override;
+
 private:
     static inline BrokerDelegator<AbilityManagerCollaboratorProxy> delegator_;
     int32_t SendTransactCmd(uint32_t code, MessageParcel &data, MessageParcel &reply, MessageOption &option);

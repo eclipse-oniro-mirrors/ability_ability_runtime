@@ -839,6 +839,73 @@ int32_t AbilityManagerCollaboratorProxy::NotifyGrantUriPermissionEnd(const std::
     return reply.ReadInt32();
 }
 
+int32_t AbilityManagerCollaboratorProxy::BindAncoService(const Want &want, const sptr<IRemoteObject> &connect,
+    const AncoCallerInfo &callerInfo)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option(MessageOption::TF_SYNC, 5000); // 5s timeout to avoid blocking AMS
+    AAFwk::ExtendMaxIpcCapacityForInnerWant(data);
+
+    if (!data.WriteInterfaceToken(AbilityManagerCollaboratorProxy::GetDescriptor())) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write token failed");
+        return ERR_INVALID_OPERATION;
+    }
+    if (!data.WriteParcelable(&want)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write want failed");
+        return ERR_INVALID_OPERATION;
+    }
+    if (!data.WriteRemoteObject(connect)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write connect failed");
+        return ERR_INVALID_OPERATION;
+    }
+    // AncoCallerInfo is a plain struct, serialize fields manually.
+    if (!data.WriteInt32(callerInfo.callerPid) || !data.WriteInt32(callerInfo.callerUid)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write caller pid or uid failed");
+        return ERR_INVALID_OPERATION;
+    }
+    if (!data.WriteString16(Str8ToStr16(callerInfo.callerPackageName))) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write callerPackageName failed");
+        return ERR_INVALID_OPERATION;
+    }
+    if (!data.WriteBool(callerInfo.isSysApp)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write isSysApp failed");
+        return ERR_INVALID_OPERATION;
+    }
+    if (!data.WriteInt32(callerInfo.timeoutMs)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write timeoutMs failed");
+        return ERR_INVALID_OPERATION;
+    }
+    int32_t ret = SendTransactCmd(IAbilityManagerCollaborator::BIND_ANCO_SERVICE, data, reply, option);
+    if (ret != NO_ERROR) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "request error:%{public}d", ret);
+        return ERR_INVALID_OPERATION;
+    }
+    return reply.ReadInt32();
+}
+
+int32_t AbilityManagerCollaboratorProxy::UnBindAncoService(const sptr<IRemoteObject> &connect)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option(MessageOption::TF_SYNC, 5000); // 5s timeout to avoid blocking AMS
+
+    if (!data.WriteInterfaceToken(AbilityManagerCollaboratorProxy::GetDescriptor())) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write token failed");
+        return ERR_INVALID_OPERATION;
+    }
+    if (!data.WriteRemoteObject(connect)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write connect failed");
+        return ERR_INVALID_OPERATION;
+    }
+    int32_t ret = SendTransactCmd(IAbilityManagerCollaborator::UNBIND_ANCO_SERVICE, data, reply, option);
+    if (ret != NO_ERROR) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "request error:%{public}d", ret);
+        return ERR_INVALID_OPERATION;
+    }
+    return reply.ReadInt32();
+}
+
 int32_t AbilityManagerCollaboratorProxy::SendTransactCmd(uint32_t code, MessageParcel &data,
     MessageParcel &reply, MessageOption &option)
 {

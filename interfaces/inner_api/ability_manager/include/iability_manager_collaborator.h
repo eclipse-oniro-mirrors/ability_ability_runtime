@@ -36,6 +36,17 @@ constexpr int32_t CURRENT_USER_ID = -1;
 }
 class SessionInfo;
 
+/**
+ * @brief Caller info of bind anco service.
+ */
+struct AncoCallerInfo {
+    int32_t callerPid = 0;
+    int32_t callerUid = 0;
+    std::string callerPackageName;
+    bool isSysApp = false;
+    int32_t timeoutMs = 1;
+};
+
 class IAbilityManagerCollaborator : public IRemoteBroker {
 public:
     DECLARE_INTERFACE_DESCRIPTOR(u"ohos.aafwk.IAbilityManagerCollaborator");
@@ -285,6 +296,31 @@ public:
         return 0;
     }
 
+    /**
+     * @brief Bind anco(android) service by broker.
+     * Async: broker calls back via connect's OnAbilityConnectDone.
+     * @param want target want with anco service package and component name.
+     * @param connect the connection callback of the caller.
+     * @param callerInfo the caller info of bind anco service.
+     * @return 0 when bind anco service successfully or else failed.
+     */
+    virtual int32_t BindAncoService(const Want &want, const sptr<IRemoteObject> &connect,
+        const AncoCallerInfo &callerInfo)
+    {
+        return -1;
+    }
+
+    /**
+     * @brief Unbind anco(android) service by broker.
+     * Async: broker calls back via connect's OnAbilityDisconnectDone.
+     * @param connect the connection callback used when binding.
+     * @return 0 when unbind anco service successfully or else failed.
+     */
+    virtual int32_t UnBindAncoService(const sptr<IRemoteObject> &connect)
+    {
+        return -1;
+    }
+
     enum {
         NOTIFY_START_ABILITY = 1,
         NOTIFY_MISSION_CREATED,
@@ -312,6 +348,8 @@ public:
         NOTIFY_GRANT_URI_PERMISSION_END,
         REMOVE_CALLER_IF_NEED,
         VERIFY_URI_PERMISSION,
+        BIND_ANCO_SERVICE,
+        UNBIND_ANCO_SERVICE,
     };
 };
 }  // namespace AAFwk
