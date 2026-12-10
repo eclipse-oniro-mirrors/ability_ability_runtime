@@ -2849,6 +2849,8 @@ HWTEST_F(UIAbilityLifecycleManagerThirdTest, NotifyStackRecoverFromDied_0100, Te
     auto abilityRecord = MakeDiedAbilityRecord(1, AppExecFwk::LaunchMode::SINGLETON);
     ASSERT_NE(abilityRecord, nullptr);
     mgr->NotifyStackRecoverFromDied(abilityRecord);
+    // QueryAppExitReason is read only: the death path must not rewrite the exit reason record.
+    EXPECT_EQ(kvStore->putCallTimes_, 0);
     DelayedSingleton<AbilityRuntime::AppExitReasonDataManager>::GetInstance()->kvStorePtr_ = nullptr;
 }
 
@@ -2871,6 +2873,8 @@ HWTEST_F(UIAbilityLifecycleManagerThirdTest, NotifyStackRecoverFromDied_0200, Te
     auto abilityRecord = MakeDiedAbilityRecord(1, AppExecFwk::LaunchMode::SINGLETON);
     ASSERT_NE(abilityRecord, nullptr);
     mgr->NotifyStackRecoverFromDied(abilityRecord);
+    // QueryAppExitReason is read only: the death path must not rewrite the exit reason record.
+    EXPECT_EQ(kvStore->putCallTimes_, 0);
     DelayedSingleton<AbilityRuntime::AppExitReasonDataManager>::GetInstance()->kvStorePtr_ = nullptr;
 }
 

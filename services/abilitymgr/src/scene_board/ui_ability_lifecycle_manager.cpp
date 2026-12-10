@@ -3304,24 +3304,20 @@ void UIAbilityLifecycleManager::NotifyStackRecoverFromDied(const UIAbilityRecord
     if (abilityInfo.launchMode == AppExecFwk::LaunchMode::STANDARD) {
         abilityName += std::to_string(persistentId);
     }
-    // Query the exit reason recorded by the kill entry before the kill. Use cleanFlag = false
-    // to avoid consuming the record, which is still needed by SetLastExitReason on next launch.
-    ExitReason exitReason;
-    bool isSetReason = false;
-    AppExecFwk::RunningProcessInfo processInfo;
-    int64_t timeStamp = 0;
-    bool withKillMsg = false;
-    auto ret = DelayedSingleton<AbilityRuntime::AppExitReasonDataManager>::GetInstance()->GetAppExitReason(
-        abilityInfo.bundleName, abilityInfo.applicationInfo.accessTokenId, abilityName, isSetReason, exitReason,
-        processInfo, timeStamp, withKillMsg, false);
+    // Query the exit reason recorded by the kill entry before the kill. QueryAppExitReason is
+    // read only, so the record is left intact for SetLastExitReason on next launch: no ability
+    // list consumption, no kv store rewrite and no exit time stamp refresh on this death path.
+    AbilityRuntime::AppExitReasonInfo exitReasonInfo;
+    auto ret = DelayedSingleton<AbilityRuntime::AppExitReasonDataManager>::GetInstance()->QueryAppExitReason(
+        abilityInfo.bundleName, abilityInfo.applicationInfo.accessTokenId, abilityName, exitReasonInfo);
     if (ret != ERR_OK) {
-        TAG_LOGW(AAFwkTag::ABILITYMGR, "GetAppExitReason failed, ret:%{public}d", ret);
+        TAG_LOGW(AAFwkTag::ABILITYMGR, "QueryAppExitReason failed, ret:%{public}d", ret);
         return;
     }
-    if (!isSetReason || (exitReason.reason != Reason::REASON_RESOURCE_CONTROL &&
-        exitReason.reason != Reason::REASON_PERFORMANCE_CONTROL)) {
+    if (!exitReasonInfo.isSetReason || (exitReasonInfo.exitReason.reason != Reason::REASON_RESOURCE_CONTROL &&
+        exitReasonInfo.exitReason.reason != Reason::REASON_PERFORMANCE_CONTROL)) {
         TAG_LOGI(AAFwkTag::ABILITYMGR, "isSetReason:%{public}d reason:%{public}d",
-            isSetReason, static_cast<int32_t>(exitReason.reason));
+            exitReasonInfo.isSetReason, static_cast<int32_t>(exitReasonInfo.exitReason.reason));
         return;
     }
     bool hasRecoverInfo = false;
