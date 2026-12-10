@@ -100,14 +100,11 @@ void ReportCliSignal(const std::string& cliName, int32_t signalNum);
 /**
  * @brief Report caller app using public CLI tool, reusing the existing GRANT_URI_PERMISSION
  *        behavior event: the caller bundle name rides BUNDLE_NAME/CALLER_BUNDLE_NAME and the
- *        verified permission and CLI name ride URI as "UsePublicCliTool://<permission>[/<cliName>]"
+ *        verified permission rides URI as "UsePublicCliTool://<permission>"
  * @param bundleName Caller bundle name
  * @param permission Public CLI tool permission verified (EXEC_PUBLIC_CLI_TOOL or QUERY_PUBLIC_CLI_TOOL)
- * @param cliName CLI tool name actually used (command first token for shell execution, queried
- *        public tool name for single-tool query; empty for list-all queries)
  */
-void ReportUsePublicCliTool(const std::string& bundleName, const std::string& permission,
-    const std::string& cliName = "");
+void ReportUsePublicCliTool(const std::string& bundleName, const std::string& permission);
 
 /**
  * @brief Get effective CLI name with placeholder handling

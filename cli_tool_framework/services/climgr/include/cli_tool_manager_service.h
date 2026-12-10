@@ -432,12 +432,12 @@ private:
     void UnregisterSessionWithMonitors(const std::string &sessionId);
 
     int32_t ValidateExecToolPermissions();
-    int32_t ValidateExecCmdPublicPermissions(bool isShellCommand, const std::string &cliName = "");
+    int32_t ValidateExecCmdPublicPermissions(bool isShellCommand);
     int32_t SubscribeSessionInternal(const std::string &sessionId, const std::string &subscriptionId,
         const sptr<ICliToolManagerScheduler> &scheduler);
     int32_t ValidateSessionLimit();
     int32_t ValidateSessionPermissions();
-    void ReportPublicCliToolUsage(const std::string &permissionName, const std::string &cliName = "");
+    void ReportPublicCliToolUsage(const std::string &permissionName);
 
     /**
      * @brief Reject callers other than the foundation process (native token) for function write APIs.

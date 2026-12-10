@@ -65,6 +65,11 @@
 #include "string_wrapper.h"
 #include "token_setproc.h"
 #include "accesstoken_kit.h"
+#include "accesstoken_kit_mock.h"
+#include "bundle_mgr_helper_mock.h"
+#include "cli_event_report.h"
+#include "hisysevent_mock.h"
+#include "hisysevent_report.h"
 #include "array_wrapper.h"
 #include "test_pid_max_helper.h"
 #include "tool_info.h"
@@ -75,6 +80,7 @@
 
 using namespace testing::ext;
 using namespace OHOS::CliTool;
+using OHOS::AppExecFwk::BundleMgrHelperMock;
 
 namespace OHOS {
 namespace CliTool {
@@ -484,6 +490,9 @@ void CliToolManagerServiceTest::SetUp()
     ccmUtil.isSupportExecCmd_.isLoaded = false;
     ccmUtil.isSupportExecCmd_.value = false;
     PermissionUtilMock::Reset();
+    HiSysEventRecorder::Reset();
+    AccessTokenKitMock::Reset();
+    BundleMgrHelperMock::Reset();
     // Async command-process discovery: shorten the window so attach-path cases resolve fast.
     // The production defaults are captured once and restored in TearDown.
     if (defaultDiscoveryTimeoutMs_ < 0) {
@@ -497,6 +506,9 @@ void CliToolManagerServiceTest::SetUp()
 void CliToolManagerServiceTest::TearDown()
 {
     PermissionUtilMock::Reset();
+    HiSysEventRecorder::Reset();
+    AccessTokenKitMock::Reset();
+    BundleMgrHelperMock::Reset();
     g_mockAppMgr = nullptr;
 
     service_->interfaceCalledCount_.store(0);
@@ -10255,6 +10267,357 @@ HWTEST_F(CliToolManagerServiceTest, ExecCmd_ToolMode_SessionIdBeforeConfig_NoRes
     EXPECT_EQ(service_->sessionRecords_.size(), recordsBefore);
 
     TAG_LOGI(AAFwkTag::TEST, "CliMgr_ExecCmd_ToolMode_SessionIdBeforeConfig_NoResidueOnFailure_0100 end");
+}
+
+// ==================== Public CLI Tool Usage Report Tests ====================
+// Coverage for the usage reporting added by feature/report-public-cli-tool-usage:
+// public-permission query/exec entries report one AAFWK/GRANT_URI_PERMISSION
+// BEHAVIOR event with URI = "UsePublicCliTool://<permission>". Observation point
+// is the HiSysEventRecorder mock over HiSysEvent_Write.
+
+namespace {
+// HAP caller token distinct from TOKEN_NATIVE(1) so the mocked GetTokenTypeFlag
+// resolves it as TOKEN_HAP.
+constexpr uint64_t TEST_HAP_CALLER_TOKEN = 100;
+const char *TEST_PUBLIC_CALLER_BUNDLE = "com.test.publiccaller";
+const char *TEST_QUERY_PUBLIC_PERMISSION = "ohos.permission.QUERY_PUBLIC_CLI_TOOL";
+const char *TEST_EXEC_PUBLIC_PERMISSION = "ohos.permission.EXEC_PUBLIC_CLI_TOOL";
+
+// Configure the mock chain so ReportPublicCliToolUsage resolves the caller as
+// the HAP app TEST_PUBLIC_CALLER_BUNDLE: HAP token -> GetHapTokenInfo success
+// -> BundleMgrHelper::GetBundleInfoV9 success.
+void ConfigureHapCallerForReport()
+{
+    AccessTokenKitMock::getHapTokenInfoRet = 0;
+    AccessTokenKitMock::hapBundleName = TEST_PUBLIC_CALLER_BUNDLE;
+    AccessTokenKitMock::hapInstIndex = 0;
+    BundleMgrHelperMock::getBundleInfoV9Result = ERR_OK;
+    BundleMgrHelperMock::bundleName = TEST_PUBLIC_CALLER_BUNDLE;
+    IPCSkeleton::SetCallingTokenID(TEST_HAP_CALLER_TOKEN);
+}
+
+void ResetReportMockChain()
+{
+    HiSysEventRecorder::Reset();
+    AccessTokenKitMock::Reset();
+    BundleMgrHelperMock::Reset();
+    IPCSkeleton::Reset();
+}
+
+void ExpectPublicCliToolEvent(const char *permission)
+{
+    EXPECT_EQ(HiSysEventRecorder::writeCount, 1);
+    EXPECT_EQ(HiSysEventRecorder::lastDomain, "AAFWK");
+    EXPECT_EQ(HiSysEventRecorder::lastEvent, "GRANT_URI_PERMISSION");
+    EXPECT_EQ(HiSysEventRecorder::lastType, static_cast<int32_t>(HISYSEVENT_BEHAVIOR));
+    EXPECT_EQ(HiSysEventRecorder::lastParamCount, 3u);
+    EXPECT_EQ(HiSysEventRecorder::lastStringParams["URI"], std::string("UsePublicCliTool://") + permission);
+    EXPECT_EQ(HiSysEventRecorder::lastStringParams["BUNDLE_NAME"], TEST_PUBLIC_CALLER_BUNDLE);
+    EXPECT_EQ(HiSysEventRecorder::lastStringParams["CALLER_BUNDLE_NAME"], TEST_PUBLIC_CALLER_BUNDLE);
+}
+} // namespace
+
+/**
+ * @tc.name: CliToolManagerService_GetAllToolInfos_PublicReport_0100
+ * @tc.desc: GetAllToolInfos with only QUERY_PUBLIC_CLI_TOOL reports one public CLI usage event
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetAllToolInfos_PublicReport_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetAllToolInfos_PublicReport_0100 start");
+
+    ResetReportMockChain();
+    ConfigureHapCallerForReport();
+    // Public-permission caller: no full QUERY_CLI_TOOL, falls back to QUERY_PUBLIC_CLI_TOOL.
+    PermissionUtilMock::queryCliToolPermitted = false;
+
+    ToolsRawData toolsRawData;
+    int32_t result = service_->GetAllToolInfos(toolsRawData);
+    EXPECT_EQ(result, ERR_OK);
+    ExpectPublicCliToolEvent(TEST_QUERY_PUBLIC_PERMISSION);
+
+    ResetReportMockChain();
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetAllToolInfos_PublicReport_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_GetAllToolInfos_PublicReport_0200
+ * @tc.desc: GetAllToolInfos with full QUERY_CLI_TOOL permission does not report the usage event
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetAllToolInfos_PublicReport_0200, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetAllToolInfos_PublicReport_0200 start");
+
+    ResetReportMockChain();
+    // Defaults after Reset: all permissions granted, i.e. isFullPermitted = true.
+    ConfigureHapCallerForReport();
+
+    ToolsRawData toolsRawData;
+    int32_t result = service_->GetAllToolInfos(toolsRawData);
+    EXPECT_EQ(result, ERR_OK);
+    EXPECT_EQ(HiSysEventRecorder::writeCount, 0);
+
+    ResetReportMockChain();
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetAllToolInfos_PublicReport_0200 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_GetAllToolInfos_PublicReport_0300
+ * @tc.desc: GetAllToolInfos with neither query permission is denied and reports nothing
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetAllToolInfos_PublicReport_0300, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetAllToolInfos_PublicReport_0300 start");
+
+    ResetReportMockChain();
+    PermissionUtilMock::queryCliToolPermitted = false;
+    PermissionUtilMock::queryPublicCliToolPermitted = false;
+    ConfigureHapCallerForReport();
+
+    ToolsRawData toolsRawData;
+    int32_t result = service_->GetAllToolInfos(toolsRawData);
+    EXPECT_EQ(result, ERR_PERMISSION_DENIED);
+    EXPECT_EQ(HiSysEventRecorder::writeCount, 0);
+
+    ResetReportMockChain();
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetAllToolInfos_PublicReport_0300 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_GetAllToolInfos_PublicReport_0400
+ * @tc.desc: GetAllToolInfos by a native (non-HAP) public-permission caller skips the report
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetAllToolInfos_PublicReport_0400, TestSize.Level2)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetAllToolInfos_PublicReport_0400 start");
+
+    ResetReportMockChain();
+    PermissionUtilMock::queryCliToolPermitted = false;
+    // TOKEN_NATIVE caller: GetBundleInfoByTokenId fails at the token-type gate,
+    // ReportPublicCliToolUsage must skip reporting (W-level log path only).
+    IPCSkeleton::SetCallingTokenID(TOKEN_NATIVE);
+
+    ToolsRawData toolsRawData;
+    int32_t result = service_->GetAllToolInfos(toolsRawData);
+    EXPECT_EQ(result, ERR_OK);
+    EXPECT_EQ(HiSysEventRecorder::writeCount, 0);
+
+    ResetReportMockChain();
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetAllToolInfos_PublicReport_0400 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_GetAllToolSummaries_PublicReport_0100
+ * @tc.desc: GetAllToolSummaries with only QUERY_PUBLIC_CLI_TOOL reports one public CLI usage event
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetAllToolSummaries_PublicReport_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetAllToolSummaries_PublicReport_0100 start");
+
+    ResetReportMockChain();
+    ConfigureHapCallerForReport();
+    PermissionUtilMock::queryCliToolPermitted = false;
+
+    std::vector<ToolSummary> summaries;
+    int32_t result = service_->GetAllToolSummaries(summaries);
+    EXPECT_EQ(result, ERR_OK);
+    ExpectPublicCliToolEvent(TEST_QUERY_PUBLIC_PERMISSION);
+
+    ResetReportMockChain();
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetAllToolSummaries_PublicReport_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_GetAllToolSummaries_PublicReport_0200
+ * @tc.desc: GetAllToolSummaries with full QUERY_CLI_TOOL permission does not report the usage event
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetAllToolSummaries_PublicReport_0200, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetAllToolSummaries_PublicReport_0200 start");
+
+    ResetReportMockChain();
+    ConfigureHapCallerForReport();
+
+    std::vector<ToolSummary> summaries;
+    int32_t result = service_->GetAllToolSummaries(summaries);
+    EXPECT_EQ(result, ERR_OK);
+    EXPECT_EQ(HiSysEventRecorder::writeCount, 0);
+
+    ResetReportMockChain();
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetAllToolSummaries_PublicReport_0200 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_GetToolInfoByName_PublicReport_0100
+ * @tc.desc: GetToolInfoByName with only QUERY_PUBLIC_CLI_TOOL reports one public CLI usage event
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetToolInfoByName_PublicReport_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetToolInfoByName_PublicReport_0100 start");
+
+    ResetReportMockChain();
+    ConfigureHapCallerForReport();
+    PermissionUtilMock::queryCliToolPermitted = false;
+
+    ToolInfo tool;
+    int32_t result = service_->GetToolInfoByName("test_tool", tool);
+    // The report fires before the tool lookup, so both outcomes carry the event.
+    EXPECT_TRUE(result == ERR_OK || result == ERR_TOOL_NOT_EXIST);
+    ExpectPublicCliToolEvent(TEST_QUERY_PUBLIC_PERMISSION);
+
+    ResetReportMockChain();
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetToolInfoByName_PublicReport_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_GetToolInfoByName_PublicReport_0200
+ * @tc.desc: GetToolInfoByName with full QUERY_CLI_TOOL permission does not report the usage event
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, GetToolInfoByName_PublicReport_0200, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetToolInfoByName_PublicReport_0200 start");
+
+    ResetReportMockChain();
+    ConfigureHapCallerForReport();
+
+    ToolInfo tool;
+    int32_t result = service_->GetToolInfoByName("test_tool", tool);
+    EXPECT_TRUE(result == ERR_OK || result == ERR_TOOL_NOT_EXIST);
+    EXPECT_EQ(HiSysEventRecorder::writeCount, 0);
+
+    ResetReportMockChain();
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_GetToolInfoByName_PublicReport_0200 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_ValidateExecCmdPublicPermissions_PublicReport_0100
+ * @tc.desc: Shell command with only EXEC_PUBLIC_CLI_TOOL returns ERR_OK and reports the usage event
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, ValidateExecCmdPublicPermissions_PublicReport_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST,
+        "CliToolManagerService_ValidateExecCmdPublicPermissions_PublicReport_0100 start");
+
+    ResetReportMockChain();
+    auto &ccmUtil = CcmUtil::GetInstance();
+    ccmUtil.isSupportExecCmd_.isLoaded = true;
+    ccmUtil.isSupportExecCmd_.value = true;
+    ConfigureHapCallerForReport();
+    // Shell mode without full EXEC_CLI_TOOL, falling back to EXEC_PUBLIC_CLI_TOOL.
+    PermissionUtilMock::execCliToolPermitted = false;
+
+    int32_t result = service_->ValidateExecCmdPublicPermissions(true);
+    EXPECT_EQ(result, ERR_OK);
+    ExpectPublicCliToolEvent(TEST_EXEC_PUBLIC_PERMISSION);
+
+    ResetReportMockChain();
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ValidateExecCmdPublicPermissions_PublicReport_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_ValidateExecCmdPublicPermissions_PublicReport_0200
+ * @tc.desc: Shell command with full EXEC_CLI_TOOL permission does not report the usage event
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, ValidateExecCmdPublicPermissions_PublicReport_0200, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST,
+        "CliToolManagerService_ValidateExecCmdPublicPermissions_PublicReport_0200 start");
+
+    ResetReportMockChain();
+    auto &ccmUtil = CcmUtil::GetInstance();
+    ccmUtil.isSupportExecCmd_.isLoaded = true;
+    ccmUtil.isSupportExecCmd_.value = true;
+    ConfigureHapCallerForReport();
+
+    int32_t result = service_->ValidateExecCmdPublicPermissions(true);
+    EXPECT_EQ(result, ERR_OK);
+    EXPECT_EQ(HiSysEventRecorder::writeCount, 0);
+
+    ResetReportMockChain();
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ValidateExecCmdPublicPermissions_PublicReport_0200 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_ValidateExecCmdPublicPermissions_PublicReport_0300
+ * @tc.desc: Non-shell command without EXEC_CLI_TOOL is denied and reports nothing
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, ValidateExecCmdPublicPermissions_PublicReport_0300, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST,
+        "CliToolManagerService_ValidateExecCmdPublicPermissions_PublicReport_0300 start");
+
+    ResetReportMockChain();
+    auto &ccmUtil = CcmUtil::GetInstance();
+    ccmUtil.isSupportExecCmd_.isLoaded = true;
+    ccmUtil.isSupportExecCmd_.value = true;
+    ConfigureHapCallerForReport();
+    PermissionUtilMock::execCliToolPermitted = false;
+
+    int32_t result = service_->ValidateExecCmdPublicPermissions(false);
+    EXPECT_EQ(result, ERR_PERMISSION_DENIED);
+    EXPECT_EQ(HiSysEventRecorder::writeCount, 0);
+
+    ResetReportMockChain();
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ValidateExecCmdPublicPermissions_PublicReport_0300 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_ReportUsePublicCliTool_Fields_0100
+ * @tc.desc: ReportUsePublicCliTool assembles the GRANT_URI_PERMISSION event with the agreed fields
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, ReportUsePublicCliTool_Fields_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ReportUsePublicCliTool_Fields_0100 start");
+
+    ResetReportMockChain();
+
+    ReportUsePublicCliTool(TEST_PUBLIC_CALLER_BUNDLE, TEST_QUERY_PUBLIC_PERMISSION);
+
+    EXPECT_EQ(HiSysEventRecorder::writeCount, 1);
+    EXPECT_EQ(HiSysEventRecorder::lastDomain, "AAFWK");
+    EXPECT_EQ(HiSysEventRecorder::lastEvent, "GRANT_URI_PERMISSION");
+    EXPECT_EQ(HiSysEventRecorder::lastType, static_cast<int32_t>(HISYSEVENT_BEHAVIOR));
+    EXPECT_EQ(HiSysEventRecorder::lastParamCount, 3u);
+    EXPECT_EQ(HiSysEventRecorder::lastStringParams["URI"],
+        std::string("UsePublicCliTool://") + TEST_QUERY_PUBLIC_PERMISSION);
+    EXPECT_EQ(HiSysEventRecorder::lastStringParams["BUNDLE_NAME"], TEST_PUBLIC_CALLER_BUNDLE);
+    EXPECT_EQ(HiSysEventRecorder::lastStringParams["CALLER_BUNDLE_NAME"], TEST_PUBLIC_CALLER_BUNDLE);
+
+    ResetReportMockChain();
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ReportUsePublicCliTool_Fields_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_ReportUsePublicCliTool_Fields_0200
+ * @tc.desc: ReportUsePublicCliTool with empty bundle name does not crash and still reports
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, ReportUsePublicCliTool_Fields_0200, TestSize.Level2)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ReportUsePublicCliTool_Fields_0200 start");
+
+    ResetReportMockChain();
+
+    ReportUsePublicCliTool("", TEST_EXEC_PUBLIC_PERMISSION);
+
+    EXPECT_EQ(HiSysEventRecorder::writeCount, 1);
+    EXPECT_EQ(HiSysEventRecorder::lastStringParams["URI"],
+        std::string("UsePublicCliTool://") + TEST_EXEC_PUBLIC_PERMISSION);
+    EXPECT_EQ(HiSysEventRecorder::lastStringParams["BUNDLE_NAME"], "");
+
+    ResetReportMockChain();
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ReportUsePublicCliTool_Fields_0200 end");
 }
 } // namespace CliTool
 } // namespace OHOS

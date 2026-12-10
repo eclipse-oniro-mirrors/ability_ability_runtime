@@ -14,7 +14,25 @@
  */
 
 #include "accesstoken_kit.h"
+#include "accesstoken_kit_mock.h"
 #include "ipc_skeleton.h"
+
+namespace OHOS {
+namespace CliTool {
+int32_t AccessTokenKitMock::getHapTokenInfoRet = 1;  // non-zero default = failure
+std::string AccessTokenKitMock::hapBundleName;
+int32_t AccessTokenKitMock::hapInstIndex = 0;
+int32_t AccessTokenKitMock::hapUserID = 0;
+
+void AccessTokenKitMock::Reset()
+{
+    getHapTokenInfoRet = 1;
+    hapBundleName.clear();
+    hapInstIndex = 0;
+    hapUserID = 0;
+}
+} // namespace CliTool
+} // namespace OHOS
 
 namespace OHOS {
 namespace Security {
@@ -41,6 +59,24 @@ int32_t AccessTokenKit::DeleteToolTokenByPid(int32_t pid)
 {
     (void)pid;
     return 0;  // Mock implementation - return success
+}
+
+// Strong override of the libaccesstoken_sdk (shared) entry point
+// ToolUtil::GetBundleInfoByTokenId calls after the token-type check. Linked
+// ahead of the shared library, so this definition takes precedence for the
+// test executable's own references; the SDK still supplies every other
+// AccessTokenKit entry point. Default ret != 0 (see AccessTokenKitMock::Reset)
+// preserves the pre-mock failure behavior the existing suites rely on.
+int AccessTokenKit::GetHapTokenInfo(AccessTokenID tokenID, HapTokenInfo &hapInfo)
+{
+    (void)tokenID;
+    if (OHOS::CliTool::AccessTokenKitMock::getHapTokenInfoRet != 0) {
+        return OHOS::CliTool::AccessTokenKitMock::getHapTokenInfoRet;
+    }
+    hapInfo.bundleName = OHOS::CliTool::AccessTokenKitMock::hapBundleName;
+    hapInfo.instIndex = OHOS::CliTool::AccessTokenKitMock::hapInstIndex;
+    hapInfo.userID = OHOS::CliTool::AccessTokenKitMock::hapUserID;
+    return 0;  // AccessTokenKitRet::RET_SUCCESS == 0
 }
 
 } // namespace AccessToken
