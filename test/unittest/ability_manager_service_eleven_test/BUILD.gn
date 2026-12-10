@@ -39,6 +39,7 @@ ohos_unittest("ability_manager_service_eleven_test") {
     "${ability_runtime_test_path}/unittest/want_receiver_stub_test",
     "${ability_runtime_services_path}/abilitymgr/include/mission",
     "${ability_runtime_services_path}/abilitymgr/include/scene_board",
+    "${ability_runtime_innerkits_path}/deps_wrapper/include",
     "mock/include",
   ]
 
@@ -58,6 +59,8 @@ ohos_unittest("ability_manager_service_eleven_test") {
     "mock/src/mock_my_flag.cpp",
     "mock/src/mock_permission_verification.cpp",
     "mock/src/mock_scene_board_judgement.cpp",
+    "mock/src/mock_os_account_manager_wrapper.cpp",
+    "mock/src/mock_bundle_mgr_helper.cpp",
   ]
 
   configs = [ "${ability_runtime_services_path}/abilitymgr:abilityms_config" ]

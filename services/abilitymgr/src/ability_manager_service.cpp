@@ -7722,7 +7722,10 @@ sptr<IWantSender> AbilityManagerService::GetWantSender(
 
     TAG_LOGI(AAFwkTag::WANTAGENT, "%{public}s#%{public}d, isSystemApp: %{public}d, "
         "userId: %{public}d", wantSenderInfo.bundleName.c_str(), appIndex, isSystemApp, userId);
-    int32_t publisherUid = (uid >= 0 && appUid >= 0) ? appUid : callerUid;
+    int32_t publisherUid = callerUid;
+    if (isSpecifyUidBySa && uid >= 0) {
+        publisherUid = uid;
+    }
     return pendingWantManager->GetWantSender(
         callerUid, appUid, isSystemApp, wantSenderInfo, callerToken, appIndex, publisherUid);
 }
