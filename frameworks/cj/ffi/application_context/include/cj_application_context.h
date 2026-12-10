@@ -137,6 +137,7 @@ private:
     std::shared_ptr<AbilityRuntime::CjEnvironmentCallback> envCallback_;
     std::shared_ptr<CjApplicationStateChangeCallback> applicationStateCallback_;
     std::mutex applicationStateCallbackLock_;
+    std::mutex envCallbackLock_;
     std::recursive_mutex callbackLock_;
     static std::vector<std::shared_ptr<CjAbilityLifecycleCallback>> callbacks_;
     static CJApplicationContext* cjApplicationContext_;
