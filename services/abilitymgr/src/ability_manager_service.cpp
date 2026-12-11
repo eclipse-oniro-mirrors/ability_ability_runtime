@@ -7112,6 +7112,32 @@ int32_t AbilityManagerService::ConnectLocalAbility(const Want &want, const int32
     }
 
     SetAbilityRequestSessionInfo(abilityRequest, targetExtensionType);
+    int32_t collaboratorType = GetCollaboratorType(abilityInfo.applicationInfo.codePath);
+    if (collaboratorType != 0) {
+        auto collaborator = GetCollaborator(collaboratorType);
+        if (!collaborator) {
+            TAG_LOGE(AAFwkTag::SERVICE_EXT, "collaborator not registered for type %{public}d", collaboratorType);
+            return ERR_INVALID_OPERATION;
+        }
+        AncoCallerInfo callerInfo;
+        callerInfo.callerPid = abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_PID,
+            IPCSkeleton::GetCallingPid());
+        callerInfo.callerUid = abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_UID,
+            IPCSkeleton::GetCallingUid());
+        callerInfo.callerPackageName = abilityRequest.want.GetStringParam(Want::PARAM_RESV_CALLER_BUNDLE_NAME);
+        callerInfo.isSysApp = PermissionVerification::GetInstance()->IsSystemAppCallByTokenId(
+            static_cast<uint32_t>(abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_TOKEN,
+            static_cast<int32_t>(IPCSkeleton::GetCallingTokenID()))));
+        callerInfo.timeout = ANCO_BIND_TIMEOUT_SECONDS * AppUtils::GetInstance().GetTimeoutUnitTimeRatio();
+        int32_t bindRet = collaborator->BindAncoService(abilityRequest.want, connect->AsObject(), callerInfo);
+        if (bindRet != ERR_OK) {
+            TAG_LOGE(AAFwkTag::SERVICE_EXT, "collaborator BindAncoService failed, type %{public}d, ret %{public}d",
+                collaboratorType, bindRet);
+            return INNER_ERR;
+        }
+        TAG_LOGI(AAFwkTag::SERVICE_EXT, "connect bridged to broker, type %{public}d", collaboratorType);
+        return ERR_OK;
+    }
     int ret = ERR_OK;
     if(AAFwk::UIExtensionWrapper::IsUIExtension(abilityInfo.extensionAbilityType)) {
         abilityRequest.uiExtensionAbilityConnectInfo = connectInfo;
@@ -7173,6 +7199,19 @@ int AbilityManagerService::DisconnectLocalAbility(const sptr<IAbilityConnection>
     auto ret = HandleExtensionConnectionByUserId(connect, userId, func);
     if (ret == ERR_OK || ret == ERR_NO_INIT) {
         return ret;
+    }
+
+    for (int32_t collaboratorType : {CollaboratorType::RESERVE_TYPE, CollaboratorType::OTHERS_TYPE}) {
+        auto collaborator = GetCollaborator(collaboratorType);
+        if (!collaborator) {
+            continue;
+        }
+        int32_t unbindRet = collaborator->UnBindAncoService(connect->AsObject());
+        TAG_LOGI(AAFwkTag::ABILITYMGR, "collaborator(%{public}d) UnBindAncoService ret %{public}d",
+            collaboratorType, unbindRet);
+        if (unbindRet == ERR_OK) {
+            return ERR_OK;
+        }
     }
 
     auto commonManagers = GetCommonExtensionManagers();

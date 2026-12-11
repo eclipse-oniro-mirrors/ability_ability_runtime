@@ -20,7 +20,9 @@
 #include "iremote_broker.h"
 #include "iremote_object.h"
 #include "mission_info.h"
+#include "parcel.h"
 #include "session_info.h"
+#include "string_ex.h"
 #include "want.h"
 
 namespace OHOS {
@@ -35,6 +37,53 @@ namespace {
 constexpr int32_t CURRENT_USER_ID = -1;
 }
 class SessionInfo;
+
+// Base timeout of bridged anco service binding, in seconds.
+constexpr int32_t ANCO_BIND_TIMEOUT_SECONDS = 15;
+
+/**
+ * @brief Caller info of the bridged service binding.
+ */
+struct AncoCallerInfo : public Parcelable {
+    int32_t callerPid = 0;
+    int32_t callerUid = 0;
+    int32_t timeout = 0; // Timeout in seconds.
+    bool isSysApp = false;
+    std::string callerPackageName;
+
+    bool ReadFromParcel(Parcel &parcel)
+    {
+        std::u16string packageName;
+        bool readRet = parcel.ReadInt32(callerPid) && parcel.ReadInt32(callerUid) &&
+            parcel.ReadInt32(timeout) && parcel.ReadBool(isSysApp) &&
+            parcel.ReadString16(packageName);
+        if (!readRet) {
+            return false;
+        }
+        callerPackageName = Str16ToStr8(packageName);
+        return true;
+    }
+
+    virtual bool Marshalling(Parcel &parcel) const override
+    {
+        return parcel.WriteInt32(callerPid) && parcel.WriteInt32(callerUid) &&
+            parcel.WriteInt32(timeout) && parcel.WriteBool(isSysApp) &&
+            parcel.WriteString16(Str8ToStr16(callerPackageName));
+    }
+
+    static AncoCallerInfo *Unmarshalling(Parcel &parcel)
+    {
+        auto *info = new (std::nothrow) AncoCallerInfo();
+        if (info == nullptr) {
+            return nullptr;
+        }
+        if (!info->ReadFromParcel(parcel)) {
+            delete info;
+            return nullptr;
+        }
+        return info;
+    }
+};
 
 class IAbilityManagerCollaborator : public IRemoteBroker {
 public:
@@ -285,6 +334,31 @@ public:
         return 0;
     }
 
+    /**
+     * @brief Bind the service of collaborator-managed apps (bridge connect request to the broker).
+     * Async: broker calls back via connect's OnAbilityConnectDone.
+     * @param want target want with service package and component name of collaborator-managed apps.
+     * @param connect the connection callback of the caller.
+     * @param callerInfo the caller info of the bridged service binding.
+     * @return 0 when the bind request is sent successfully or else failed.
+     */
+    virtual int32_t BindAncoService(const Want &want, const sptr<IRemoteObject> &connect,
+        const AncoCallerInfo &callerInfo)
+    {
+        return -1;
+    }
+
+    /**
+     * @brief Unbind the service of collaborator-managed apps (bridge disconnect request to the broker).
+     * Async: broker calls back via connect's OnAbilityDisconnectDone.
+     * @param connect the connection callback used when binding.
+     * @return 0 when unbind service successfully or else failed.
+     */
+    virtual int32_t UnBindAncoService(const sptr<IRemoteObject> &connect)
+    {
+        return -1;
+    }
+
     enum {
         NOTIFY_START_ABILITY = 1,
         NOTIFY_MISSION_CREATED,
@@ -312,6 +386,8 @@ public:
         NOTIFY_GRANT_URI_PERMISSION_END,
         REMOVE_CALLER_IF_NEED,
         VERIFY_URI_PERMISSION,
+        BIND_ANCO_SERVICE,
+        UNBIND_ANCO_SERVICE,
     };
 };
 }  // namespace AAFwk

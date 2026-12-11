@@ -839,6 +839,60 @@ int32_t AbilityManagerCollaboratorProxy::NotifyGrantUriPermissionEnd(const std::
     return reply.ReadInt32();
 }
 
+int32_t AbilityManagerCollaboratorProxy::BindAncoService(const Want &want, const sptr<IRemoteObject> &connect,
+    const AncoCallerInfo &callerInfo)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option(MessageOption::TF_ASYNC);
+    AAFwk::ExtendMaxIpcCapacityForInnerWant(data);
+
+    if (!data.WriteInterfaceToken(AbilityManagerCollaboratorProxy::GetDescriptor())) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write token failed");
+        return ERR_INVALID_OPERATION;
+    }
+    if (!data.WriteParcelable(&want)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write want failed");
+        return ERR_INVALID_OPERATION;
+    }
+    if (!data.WriteRemoteObject(connect)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write connect failed");
+        return ERR_INVALID_OPERATION;
+    }
+    if (!data.WriteParcelable(&callerInfo)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write callerInfo failed");
+        return ERR_INVALID_OPERATION;
+    }
+    int32_t ret = SendTransactCmd(IAbilityManagerCollaborator::BIND_ANCO_SERVICE, data, reply, option);
+    if (ret != NO_ERROR) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "request error:%{public}d", ret);
+        return ERR_INVALID_OPERATION;
+    }
+    return ERR_OK;
+}
+
+int32_t AbilityManagerCollaboratorProxy::UnBindAncoService(const sptr<IRemoteObject> &connect)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option(MessageOption::TF_SYNC);
+
+    if (!data.WriteInterfaceToken(AbilityManagerCollaboratorProxy::GetDescriptor())) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write token failed");
+        return ERR_INVALID_OPERATION;
+    }
+    if (!data.WriteRemoteObject(connect)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write connect failed");
+        return ERR_INVALID_OPERATION;
+    }
+    int32_t ret = SendTransactCmd(IAbilityManagerCollaborator::UNBIND_ANCO_SERVICE, data, reply, option);
+    if (ret != NO_ERROR) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "request error:%{public}d", ret);
+        return ERR_INVALID_OPERATION;
+    }
+    return reply.ReadInt32();
+}
+
 int32_t AbilityManagerCollaboratorProxy::SendTransactCmd(uint32_t code, MessageParcel &data,
     MessageParcel &reply, MessageOption &option)
 {

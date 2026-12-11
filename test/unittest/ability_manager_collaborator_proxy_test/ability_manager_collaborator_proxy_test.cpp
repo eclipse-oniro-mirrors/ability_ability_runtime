@@ -425,5 +425,39 @@ HWTEST_F(AbilityManagerCollaboratorProxyTest, NotifyGrantUriPermissionEnd_0300, 
     int32_t res = proxy_->NotifyGrantUriPermissionEnd(uris, flag, userId, checkResults);
     EXPECT_EQ(res, ERR_INVALID_OPERATION);
 }
+
+/**
+ * @tc.number: BindAncoService_0100
+ * @tc.desc: BindAncoService bridges connect request to the broker via IPC.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerCollaboratorProxyTest, BindAncoService_0100, TestSize.Level1)
+{
+    EXPECT_CALL(*mock_, SendRequest(_, _, _, _))
+        .Times(1)
+        .WillOnce(Invoke(mock_.GetRefPtr(), &AbilityManagerCollaboratorStubMock::InvokeSendRequest));
+    Want want;
+    sptr<IRemoteObject> connect = nullptr;
+    AncoCallerInfo callerInfo;
+    int32_t res = proxy_->BindAncoService(want, connect, callerInfo);
+    EXPECT_EQ(res, NO_ERROR);
+    EXPECT_EQ(static_cast<uint32_t>(IAbilityManagerCollaborator::BIND_ANCO_SERVICE), mock_->GetCode());
+}
+
+/**
+ * @tc.number: UnBindAncoService_0100
+ * @tc.desc: UnBindAncoService bridges disconnect request to the broker via IPC.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerCollaboratorProxyTest, UnBindAncoService_0100, TestSize.Level1)
+{
+    EXPECT_CALL(*mock_, SendRequest(_, _, _, _))
+        .Times(1)
+        .WillOnce(Invoke(mock_.GetRefPtr(), &AbilityManagerCollaboratorStubMock::InvokeSendRequest));
+    sptr<IRemoteObject> connect = nullptr;
+    int32_t res = proxy_->UnBindAncoService(connect);
+    EXPECT_EQ(res, NO_ERROR);
+    EXPECT_EQ(static_cast<uint32_t>(IAbilityManagerCollaborator::UNBIND_ANCO_SERVICE), mock_->GetCode());
+}
 } // namespace AbilityRuntime
 } // namespace OHOS
