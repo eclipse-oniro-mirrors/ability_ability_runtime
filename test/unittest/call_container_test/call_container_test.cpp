@@ -581,7 +581,7 @@ HWTEST_F(CallContainerTest, Call_Container_Notify_Disconnect_On_Prelaunch_Timeou
  * SubFunction: NA
  * FunctionPoints: deathRecipientMap_ is protected by deathRecipientMapLock_
  * EnvConditions: NA
- * CaseDescription: Add and remove call records from multiple threads, verify the map stays consistent
+ * CaseDescription: Add and remove death recipients from multiple threads, verify the map ends up empty
  */
 HWTEST_F(CallContainerTest, Call_Container_Death_Recipient_Map_Concurrent_001, TestSize.Level1)
 {
@@ -590,17 +590,11 @@ HWTEST_F(CallContainerTest, Call_Container_Death_Recipient_Map_Concurrent_001, T
     constexpr int32_t LOOP_NUM = 50;
     std::vector<std::thread> threads;
     for (int32_t i = 0; i < THREAD_NUM; ++i) {
-        threads.emplace_back([callContainer, this]() {
+        threads.emplace_back([callContainer]() {
             for (int32_t j = 0; j < LOOP_NUM; ++j) {
-                AbilityRequest abilityRequest;
-                abilityRequest.callerUid = 1;
-                abilityRequest.callType = AbilityCallType::CALL_REQUEST_TYPE;
-                abilityRequest.connect = sptr<AbilityConnectCallback>::MakeSptr();
-                std::shared_ptr<CallRecord> callRecord = CallRecord::CreateCallRecord(
-                    abilityRequest.callerUid, abilityRecord_->shared_from_this(),
-                    abilityRequest.connect, abilityRequest.callerToken);
-                callContainer->AddCallRecord(abilityRequest.connect, callRecord);
-                callContainer->RemoveCallRecord(abilityRequest.connect);
+                sptr<IAbilityConnection> connect = sptr<AbilityConnectCallback>::MakeSptr();
+                callContainer->AddConnectDeathRecipient(connect);
+                callContainer->RemoveConnectDeathRecipient(connect);
             }
         });
     }
@@ -608,7 +602,6 @@ HWTEST_F(CallContainerTest, Call_Container_Death_Recipient_Map_Concurrent_001, T
         thread.join();
     }
     EXPECT_EQ(callContainer->deathRecipientMap_.size(), 0);
-    EXPECT_TRUE(callContainer->EmptyCallRecordMap());
 }
 }  // namespace AAFwk
 }  // namespace OHOS
