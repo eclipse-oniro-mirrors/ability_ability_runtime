@@ -23,7 +23,6 @@ namespace OHOS {
 namespace AAFwk {
 namespace {
 constexpr int32_t MAX_URI_COUNT = 500;
-constexpr int32_t SYNC_TRANSACT_TIMEOUT_MS = 5000;
 }
 int32_t AbilityManagerCollaboratorProxy::NotifyStartAbility(
     const AppExecFwk::AbilityInfo &abilityInfo, int32_t userId, Want &want,
@@ -845,7 +844,7 @@ int32_t AbilityManagerCollaboratorProxy::BindAncoService(const Want &want, const
 {
     MessageParcel data;
     MessageParcel reply;
-    MessageOption option(MessageOption::TF_SYNC, SYNC_TRANSACT_TIMEOUT_MS);
+    MessageOption option(MessageOption::TF_SYNC);
     AAFwk::ExtendMaxIpcCapacityForInnerWant(data);
 
     if (!data.WriteInterfaceToken(AbilityManagerCollaboratorProxy::GetDescriptor())) {
@@ -860,21 +859,8 @@ int32_t AbilityManagerCollaboratorProxy::BindAncoService(const Want &want, const
         TAG_LOGE(AAFwkTag::ABILITYMGR, "write connect failed");
         return ERR_INVALID_OPERATION;
     }
-    // callerInfo is a plain struct, serialize fields manually.
-    if (!data.WriteInt32(callerInfo.callerPid) || !data.WriteInt32(callerInfo.callerUid)) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "write caller pid or uid failed");
-        return ERR_INVALID_OPERATION;
-    }
-    if (!data.WriteString16(Str8ToStr16(callerInfo.callerPackageName))) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "write callerPackageName failed");
-        return ERR_INVALID_OPERATION;
-    }
-    if (!data.WriteBool(callerInfo.isSysApp)) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "write isSysApp failed");
-        return ERR_INVALID_OPERATION;
-    }
-    if (!data.WriteInt32(callerInfo.timeoutMs)) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "write timeoutMs failed");
+    if (!data.WriteParcelable(&callerInfo)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write callerInfo failed");
         return ERR_INVALID_OPERATION;
     }
     int32_t ret = SendTransactCmd(IAbilityManagerCollaborator::BIND_ANCO_SERVICE, data, reply, option);
@@ -889,7 +875,7 @@ int32_t AbilityManagerCollaboratorProxy::UnBindAncoService(const sptr<IRemoteObj
 {
     MessageParcel data;
     MessageParcel reply;
-    MessageOption option(MessageOption::TF_SYNC, SYNC_TRANSACT_TIMEOUT_MS);
+    MessageOption option(MessageOption::TF_SYNC);
 
     if (!data.WriteInterfaceToken(AbilityManagerCollaboratorProxy::GetDescriptor())) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "write token failed");

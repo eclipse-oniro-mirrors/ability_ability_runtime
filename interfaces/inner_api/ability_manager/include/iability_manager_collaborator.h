@@ -20,6 +20,7 @@
 #include "iremote_broker.h"
 #include "iremote_object.h"
 #include "mission_info.h"
+#include "parcel.h"
 #include "session_info.h"
 #include "want.h"
 
@@ -39,12 +40,39 @@ class SessionInfo;
 /**
  * @brief Caller info of the bridged service binding.
  */
-struct AncoCallerInfo {
+struct AncoCallerInfo : public Parcelable {
     int32_t callerPid = 0;
     int32_t callerUid = 0;
-    std::string callerPackageName;
+    int32_t timeoutRatio = 1; // Timeout unit time ratio, not milliseconds.
     bool isSysApp = false;
-    int32_t timeoutMs = 1;
+    std::string callerPackageName;
+
+    bool ReadFromParcel(Parcel &parcel)
+    {
+        return parcel.ReadInt32(callerPid) && parcel.ReadInt32(callerUid) &&
+            parcel.ReadInt32(timeoutRatio) && parcel.ReadBool(isSysApp) &&
+            parcel.ReadString(callerPackageName);
+    }
+
+    virtual bool Marshalling(Parcel &parcel) const override
+    {
+        return parcel.WriteInt32(callerPid) && parcel.WriteInt32(callerUid) &&
+            parcel.WriteInt32(timeoutRatio) && parcel.WriteBool(isSysApp) &&
+            parcel.WriteString(callerPackageName);
+    }
+
+    static AncoCallerInfo *Unmarshalling(Parcel &parcel)
+    {
+        auto *info = new (std::nothrow) AncoCallerInfo();
+        if (info == nullptr) {
+            return nullptr;
+        }
+        if (!info->ReadFromParcel(parcel)) {
+            delete info;
+            return nullptr;
+        }
+        return info;
+    }
 };
 
 class IAbilityManagerCollaborator : public IRemoteBroker {
@@ -297,9 +325,9 @@ public:
     }
 
     /**
-     * @brief Bind the service of lake-in apps (bridge connect request to the broker).
+     * @brief Bind the service of collaborator-managed apps (bridge connect request to the broker).
      * Async: broker calls back via connect's OnAbilityConnectDone.
-     * @param want target want with service package and component name of lake-in apps.
+     * @param want target want with service package and component name of collaborator-managed apps.
      * @param connect the connection callback of the caller.
      * @param callerInfo the caller info of the bridged service binding.
      * @return 0 when bind service successfully or else failed.
@@ -311,7 +339,7 @@ public:
     }
 
     /**
-     * @brief Unbind the service of lake-in apps (bridge disconnect request to the broker).
+     * @brief Unbind the service of collaborator-managed apps (bridge disconnect request to the broker).
      * Async: broker calls back via connect's OnAbilityDisconnectDone.
      * @param connect the connection callback used when binding.
      * @return 0 when unbind service successfully or else failed.

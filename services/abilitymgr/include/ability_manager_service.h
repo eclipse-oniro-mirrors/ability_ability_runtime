@@ -3031,7 +3031,7 @@ protected:
      */
     void NotifyAppDataCleared(int32_t userId, const std::string &bundleName, uint32_t accessTokenId) override;
 
-    int32_t GetCollaboratorType(const AppExecFwk::ApplicationInfo &applicationInfo) const;
+    int32_t GetCollaboratorType(const std::string &codePath) const;
 
     int32_t KillProcessForCollaborator(int32_t collaboratorType, const std::string &bundleName, int32_t userId);
 

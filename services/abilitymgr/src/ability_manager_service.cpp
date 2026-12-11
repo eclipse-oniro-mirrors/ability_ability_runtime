@@ -7112,10 +7112,11 @@ int32_t AbilityManagerService::ConnectLocalAbility(const Want &want, const int32
     }
 
     SetAbilityRequestSessionInfo(abilityRequest, targetExtensionType);
-    // Bridge to collaborator broker for lake-in apps: codePath maps to CollaboratorType (1=HMOS, 2=Linux).
-    // Non-lake-in apps (real codePath) fall through to the original ConnectAbilityLocked path.
+    // Bridge the connect request to the collaborator broker when the target app is
+    // collaborator-managed: codePath maps to CollaboratorType (1=HMOS, 2=Linux).
+    // Other apps (real codePath) fall through to the original ConnectAbilityLocked path.
     // BindAncoService is async: the broker calls back via connect's OnAbilityConnectDone (code 1).
-    int32_t collaboratorType = GetCollaboratorType(abilityInfo.applicationInfo);
+    int32_t collaboratorType = GetCollaboratorType(abilityInfo.applicationInfo.codePath);
     if (collaboratorType != 0) {
         auto collaborator = GetCollaborator(collaboratorType);
         if (!collaborator) {
@@ -7134,7 +7135,7 @@ int32_t AbilityManagerService::ConnectLocalAbility(const Want &want, const int32
         callerInfo.isSysApp = PermissionVerification::GetInstance()->IsSystemAppCallByTokenId(
             static_cast<uint32_t>(abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_TOKEN,
             static_cast<int32_t>(IPCSkeleton::GetCallingTokenID()))));
-        callerInfo.timeoutMs = AppUtils::GetInstance().GetTimeoutUnitTimeRatio();
+        callerInfo.timeoutRatio = AppUtils::GetInstance().GetTimeoutUnitTimeRatio();
         int32_t bindRet = collaborator->BindAncoService(abilityRequest.want, connect->AsObject(), callerInfo);
         if (bindRet != ERR_OK) {
             TAG_LOGE(AAFwkTag::SERVICE_EXT, "collaborator BindAncoService failed, type %{public}d, ret %{public}d",
@@ -9648,7 +9649,7 @@ int AbilityManagerService::GenerateAbilityRequest(const Want &want, int requestC
     request.abilityInfo = abilityInfo->abilityInfo;
     request.extensionProcessMode = abilityInfo->extensionProcessMode;
     request.customProcess = abilityInfo->customProcess;
-    request.collaboratorType = GetCollaboratorType(request.abilityInfo.applicationInfo);
+    request.collaboratorType = GetCollaboratorType(request.abilityInfo.applicationInfo.codePath);
     request.isTargetPlugin = abilityInfo->isTargetPlugin;
 
     bool isSkipLifecycleDisabled = false;
@@ -10013,7 +10014,7 @@ int32_t AbilityManagerService::KillProcessWithUserIdInner(const std::string &bun
         TAG_LOGE(AAFwkTag::ABILITYMGR, "get bundle info when kill process failed");
         return GET_BUNDLE_INFO_FAILED;
     }
-    int32_t collaboratorType = GetCollaboratorType(bundleInfo.applicationInfo);
+    int32_t collaboratorType = GetCollaboratorType(bundleInfo.applicationInfo.codePath);
     if (CheckCollaboratorType(collaboratorType)) {
         if (!isAllowKillProcessForCollaborator) {
             TAG_LOGE(AAFwkTag::APPMGR, "KillProcess permission verification fail");
@@ -15352,26 +15353,14 @@ int32_t AbilityManagerService::UnregisterIAbilityManagerCollaborator(int32_t typ
     return ERR_OK;
 }
 
-int32_t AbilityManagerService::GetCollaboratorType(const AppExecFwk::ApplicationInfo &applicationInfo) const
+int32_t AbilityManagerService::GetCollaboratorType(const std::string &codePath) const
 {
-    const std::string &codePath = applicationInfo.codePath;
-    int32_t collaboratorType = 0;
     if (codePath == std::to_string(CollaboratorType::RESERVE_TYPE)) {
-        collaboratorType = CollaboratorType::RESERVE_TYPE;
+        return CollaboratorType::RESERVE_TYPE;
     } else if (codePath == std::to_string(CollaboratorType::OTHERS_TYPE)) {
-        collaboratorType = CollaboratorType::OTHERS_TYPE;
+        return CollaboratorType::OTHERS_TYPE;
     }
-    if (collaboratorType != 0) {
-        TAG_LOGI(AAFwkTag::ABILITYMGR,
-            "lake-in app, bundleName:%{public}s, codePath:%{public}s, uid:%{public}d, "
-            "appIndex:%{public}d, accessTokenId:%{public}u, collaboratorType:%{public}d",
-            applicationInfo.bundleName.c_str(), codePath.c_str(), applicationInfo.uid,
-            applicationInfo.appIndex, applicationInfo.accessTokenId, collaboratorType);
-    } else {
-        TAG_LOGD(AAFwkTag::ABILITYMGR, "lake-out app, bundleName:%{public}s, codePath:%{public}s",
-            applicationInfo.bundleName.c_str(), codePath.c_str());
-    }
-    return collaboratorType;
+    return 0;
 }
 
 sptr<IAbilityManagerCollaborator> AbilityManagerService::GetAbilityManagerCollaborator()

@@ -230,8 +230,8 @@ public:
         int32_t userId, const std::vector<bool> &checkResults) override;
 
     /**
-     * @brief Bind the service of lake-in apps (bridge connect request to the broker).
-     * @param want target want with service package and component name of lake-in apps.
+     * @brief Bind the service of collaborator-managed apps (bridge connect request to the broker).
+     * @param want target want with service package and component name of collaborator-managed apps.
      * @param connect the connection callback of the caller.
      * @param callerInfo the caller info of bridged service binding.
      * @return 0 when bind service successfully or else failed.
@@ -240,7 +240,7 @@ public:
         const AncoCallerInfo &callerInfo) override;
 
     /**
-     * @brief Unbind the service of lake-in apps (bridge disconnect request to the broker).
+     * @brief Unbind the service of collaborator-managed apps (bridge disconnect request to the broker).
      * @param connect the connection callback used when binding.
      * @return 0 when unbind service successfully or else failed.
      */
