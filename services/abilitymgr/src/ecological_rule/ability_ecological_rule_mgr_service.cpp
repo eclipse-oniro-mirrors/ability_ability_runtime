@@ -83,9 +83,10 @@ sptr<IAbilityEcologicalRuleMgrService> AbilityEcologicalRuleMgrServiceClient::Co
         return nullptr;
     }
 
-    if (!deathRecipient_) {
-        deathRecipient_ = new AbilityEcologicalRuleMgrServiceDeathRecipient();
-    }
+    // Serialized by connectMutex_ in CheckConnectService(); no lazy init needed. OnRemoteSaDied and
+    // the destructor read deathRecipient_ without connectMutex_: they only reach the read while
+    // the proxy is set, and the proxy is empty for the whole reconnect.
+    deathRecipient_ = new AbilityEcologicalRuleMgrServiceDeathRecipient();
 
     sptr<IAbilityEcologicalRuleMgrService> service = iface_cast<IAbilityEcologicalRuleMgrService>(systemAbility);
     if (service == nullptr) {
@@ -103,9 +104,8 @@ bool AbilityEcologicalRuleMgrServiceClient::CheckConnectService()
             return true;
         }
     }
-    // ConnectService() performs samgr IPC (GetSystemAbilityManager / CheckSystemAbility) that may
-    // block, so it runs without proxyLock_. connectMutex_ keeps the reconnect single-threaded and
-    // protects deathRecipient_ from concurrent writes.
+    // ConnectService() performs samgr IPC that may block, so it runs without proxyLock_;
+    // connectMutex_ keeps the reconnect single-threaded.
     std::lock_guard<std::mutex> connectLock(connectMutex_);
     {
         std::lock_guard<std::mutex> autoLock(proxyLock_);
@@ -122,14 +122,12 @@ bool AbilityEcologicalRuleMgrServiceClient::CheckConnectService()
         std::lock_guard<std::mutex> autoLock(proxyLock_);
         ecologicalRuleMgrServiceProxy_ = service;
     }
-    // Register after the proxy is published: OnRemoteSaDied only clears a published proxy, and a
-    // remote that is already dead reports its death immediately on registration.
+    // Register after the proxy is published: a remote that is already dead reports its death
+    // against the published proxy, so OnRemoteSaDied can clear it. A refused registration means
+    // the proxy would never be cleared by a death notification, so drop it and retry later.
     auto serviceRemote = service->AsObject();
     if (serviceRemote != nullptr && serviceRemote->IsProxyObject() &&
         !serviceRemote->AddDeathRecipient(deathRecipient_)) {
-        // Registration is refused once the proxy has been marked dead (for example by a call that
-        // failed on another thread right after the proxy was published). Such a proxy would never
-        // be cleared by a death notification, so drop it and reconnect on the next call.
         TAG_LOGW(AAFwkTag::ECOLOGICAL_RULE, "register death recipient failed, drop the proxy");
         std::lock_guard<std::mutex> autoLock(proxyLock_);
         if (ecologicalRuleMgrServiceProxy_ == service) {
