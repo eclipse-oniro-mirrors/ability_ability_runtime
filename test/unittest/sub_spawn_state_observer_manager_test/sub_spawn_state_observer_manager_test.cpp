@@ -104,9 +104,33 @@ HWTEST_F(SubSpawnStateObserverManagerTest, RegisterSubSpawnStateObserver_002, Te
     EXPECT_EQ(DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->RegisterSubSpawnStateObserver(observer),
         ERR_OK);
     EXPECT_EQ(DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->RegisterSubSpawnStateObserver(observer),
-        ERR_INVALID_OPERATION);
+        ERR_ALREADY_EXISTS);
     EXPECT_EQ(DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->UnregisterSubSpawnStateObserver(observer),
         ERR_OK);
+}
+
+/**
+ * @tc.name: RegisterSubSpawnStateObserver_003
+ * @tc.desc: Register fails with ERR_OVERFLOW when the observer list is full
+ */
+HWTEST_F(SubSpawnStateObserverManagerTest, RegisterSubSpawnStateObserver_003, TestSize.Level1)
+{
+    std::vector<sptr<ISubSpawnStateObserver>> observers;
+    for (size_t i = 0; i < MAX_SUB_SPAWN_OBSERVERS; ++i) {
+        sptr<ISubSpawnStateObserver> observer = sptr<MockSubSpawnObserver>::MakeSptr();
+        ASSERT_NE(observer, nullptr);
+        ASSERT_EQ(
+            DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->RegisterSubSpawnStateObserver(observer),
+            ERR_OK);
+        observers.emplace_back(observer);
+    }
+    sptr<ISubSpawnStateObserver> extra = sptr<MockSubSpawnObserver>::MakeSptr();
+    ASSERT_NE(extra, nullptr);
+    EXPECT_EQ(DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->RegisterSubSpawnStateObserver(extra),
+        ERR_OVERFLOW);
+    for (auto &item : observers) {
+        DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->UnregisterSubSpawnStateObserver(item);
+    }
 }
 
 /**
@@ -121,7 +145,7 @@ HWTEST_F(SubSpawnStateObserverManagerTest, UnregisterSubSpawnStateObserver_001, 
     sptr<ISubSpawnStateObserver> unknown = sptr<MockSubSpawnObserver>::MakeSptr();
     ASSERT_NE(unknown, nullptr);
     EXPECT_EQ(DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->UnregisterSubSpawnStateObserver(unknown),
-        ERR_INVALID_OPERATION);
+        ERR_NAME_NOT_FOUND);
 }
 
 /**

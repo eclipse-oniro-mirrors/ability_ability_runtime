@@ -23,9 +23,6 @@
 
 namespace OHOS {
 namespace AppExecFwk {
-namespace {
-constexpr size_t MAX_SUB_SPAWN_OBSERVERS = 32;
-}
 
 SubSpawnStateObserverManager::SubSpawnStateObserverManager()
 {
@@ -51,11 +48,11 @@ int32_t SubSpawnStateObserverManager::RegisterSubSpawnStateObserver(const sptr<I
     std::lock_guard<std::mutex> lock(mutex_);
     if (IsObserverRegistered(observerObj)) {
         TAG_LOGW(AAFwkTag::APPMGR, "observer already registered");
-        return ERR_INVALID_OPERATION;
+        return ERR_ALREADY_EXISTS;
     }
     if (observerList_.size() >= MAX_SUB_SPAWN_OBSERVERS) {
         TAG_LOGE(AAFwkTag::APPMGR, "observerList_ is full, size:%{public}zu", observerList_.size());
-        return ERR_INVALID_OPERATION;
+        return ERR_OVERFLOW;
     }
     if (deathRecipient_ == nullptr) {
         std::weak_ptr<SubSpawnStateObserverManager> thisWeakPtr(shared_from_this());
@@ -77,7 +74,7 @@ int32_t SubSpawnStateObserverManager::RegisterSubSpawnStateObserver(const sptr<I
     }
 
     observerList_.emplace_back(observer);
-    TAG_LOGI(AAFwkTag::APPMGR, "register success, observerList_ size:%{public}zu", observerList_.size());
+    TAG_LOGI(AAFwkTag::APPMGR, "register success");
     return ERR_OK;
 }
 
@@ -97,7 +94,7 @@ int32_t SubSpawnStateObserverManager::UnregisterSubSpawnStateObserver(const sptr
     std::lock_guard<std::mutex> lock(mutex_);
     if (!RemoveObserverFromList(observerObj)) {
         TAG_LOGE(AAFwkTag::APPMGR, "observer not exist or has been removed");
-        return ERR_INVALID_OPERATION;
+        return ERR_NAME_NOT_FOUND;
     }
     if (deathRecipient_ != nullptr && !observerObj->RemoveDeathRecipient(deathRecipient_)) {
         TAG_LOGW(AAFwkTag::APPMGR, "RemoveDeathRecipient failed");

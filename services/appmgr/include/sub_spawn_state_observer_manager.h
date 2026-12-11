@@ -25,6 +25,9 @@
 
 namespace OHOS {
 namespace AppExecFwk {
+// Maximum number of subspawn state observers the manager accepts.
+constexpr size_t MAX_SUB_SPAWN_OBSERVERS = 32;
+
 class SubSpawnStateObserverManager : public std::enable_shared_from_this<SubSpawnStateObserverManager> {
     DECLARE_DELAYED_SINGLETON(SubSpawnStateObserverManager);
 public:
