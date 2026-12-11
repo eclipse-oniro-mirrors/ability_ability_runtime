@@ -16612,7 +16612,7 @@ int32_t AbilityManagerService::ExecuteDistributedIntent(uint64_t key, const sptr
     const std::shared_ptr<InsightIntentExecuteParam> &param, const std::string &callerBundlename,
     bool ignoreAbilityName, const std::string &deviceId,
     const AbilityRuntime::ExtractInsightIntentGenericInfo &infos,
-    const AbilityRuntime::ExtractInsightIntentInfo &extractInfo)
+    AbilityRuntime::ExtractInsightIntentInfo &extractInfo)
 {
     ExecuteParam execParam;
     execParam.callerBundleName = callerBundlename;

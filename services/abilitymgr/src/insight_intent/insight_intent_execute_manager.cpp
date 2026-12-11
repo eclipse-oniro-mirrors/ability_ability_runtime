@@ -925,7 +925,7 @@ int32_t InsightIntentExecuteManager::AddWantUirsAndFlagsFromParam(
 
 int32_t InsightIntentExecuteManager::UpdateFuncDecoratorParams(
     const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
-    const ExtractInsightIntentInfo &info, Want &want)
+    ExtractInsightIntentInfo &info, Want &want)
 {
     if (param->executeMode_ != AppExecFwk::ExecuteMode::UI_ABILITY_BACKGROUND) {
         TAG_LOGE(AAFwkTag::INTENT, "invalid execute mode %{public}d", param->executeMode_);
@@ -1000,7 +1000,7 @@ std::string InsightIntentExecuteManager::GetMainElementName(const std::string &b
 
 int32_t InsightIntentExecuteManager::UpdatePageDecoratorParams(
     const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
-    const ExtractInsightIntentInfo &info, Want &want)
+    ExtractInsightIntentInfo &info, Want &want)
 {
     if (param->executeMode_ != AppExecFwk::ExecuteMode::UI_ABILITY_FOREGROUND) {
         TAG_LOGE(AAFwkTag::INTENT, "invalid execute mode %{public}d", param->executeMode_);
@@ -1036,7 +1036,7 @@ int32_t InsightIntentExecuteManager::UpdatePageDecoratorParams(
 
 int32_t InsightIntentExecuteManager::UpdateEntryDecoratorParams(
     const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
-    const ExtractInsightIntentInfo &info, Want &want)
+    ExtractInsightIntentInfo &info, Want &want)
 {
     TAG_LOGD(AAFwkTag::INTENT, "update entry params");
     std::string srcEntrance = info.decoratorFile;
@@ -1058,7 +1058,7 @@ int32_t InsightIntentExecuteManager::UpdateEntryDecoratorParams(
 
 int32_t InsightIntentExecuteManager::CheckAndUpdateDecoratorParams(
     const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
-    const AbilityRuntime::ExtractInsightIntentInfo &extractInfo,
+    AbilityRuntime::ExtractInsightIntentInfo &extractInfo,
     Want &want)
 {
     InsightIntentType type = InsightIntentType::DECOR_NONE;
@@ -1102,7 +1102,7 @@ int32_t InsightIntentExecuteManager::CheckAndUpdateDecoratorParams(
 int32_t InsightIntentExecuteManager::GenerateWant(
     const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
     const AbilityRuntime::ExtractInsightIntentGenericInfo &decoratorInfo,
-    const AbilityRuntime::ExtractInsightIntentInfo &extractInfo,
+    AbilityRuntime::ExtractInsightIntentInfo &extractInfo,
     Want &want)
 {
     if (param == nullptr) {
