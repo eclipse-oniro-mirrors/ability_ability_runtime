@@ -22,6 +22,7 @@
 #include "mission_info.h"
 #include "parcel.h"
 #include "session_info.h"
+#include "string_ex.h"
 #include "want.h"
 
 namespace OHOS {
@@ -37,28 +38,37 @@ constexpr int32_t CURRENT_USER_ID = -1;
 }
 class SessionInfo;
 
+// Base timeout of bridged anco service binding, in seconds.
+constexpr int32_t ANCO_BIND_TIMEOUT_SECONDS = 15;
+
 /**
  * @brief Caller info of the bridged service binding.
  */
 struct AncoCallerInfo : public Parcelable {
     int32_t callerPid = 0;
     int32_t callerUid = 0;
-    int32_t timeoutRatio = 1; // Timeout unit time ratio, not milliseconds.
+    int32_t timeout = 0; // Timeout in seconds.
     bool isSysApp = false;
     std::string callerPackageName;
 
     bool ReadFromParcel(Parcel &parcel)
     {
-        return parcel.ReadInt32(callerPid) && parcel.ReadInt32(callerUid) &&
-            parcel.ReadInt32(timeoutRatio) && parcel.ReadBool(isSysApp) &&
-            parcel.ReadString(callerPackageName);
+        std::u16string packageName;
+        bool readRet = parcel.ReadInt32(callerPid) && parcel.ReadInt32(callerUid) &&
+            parcel.ReadInt32(timeout) && parcel.ReadBool(isSysApp) &&
+            parcel.ReadString16(packageName);
+        if (!readRet) {
+            return false;
+        }
+        callerPackageName = Str16ToStr8(packageName);
+        return true;
     }
 
     virtual bool Marshalling(Parcel &parcel) const override
     {
         return parcel.WriteInt32(callerPid) && parcel.WriteInt32(callerUid) &&
-            parcel.WriteInt32(timeoutRatio) && parcel.WriteBool(isSysApp) &&
-            parcel.WriteString(callerPackageName);
+            parcel.WriteInt32(timeout) && parcel.WriteBool(isSysApp) &&
+            parcel.WriteString16(Str8ToStr16(callerPackageName));
     }
 
     static AncoCallerInfo *Unmarshalling(Parcel &parcel)
@@ -330,7 +340,7 @@ public:
      * @param want target want with service package and component name of collaborator-managed apps.
      * @param connect the connection callback of the caller.
      * @param callerInfo the caller info of the bridged service binding.
-     * @return 0 when bind service successfully or else failed.
+     * @return 0 when the bind request is sent successfully or else failed.
      */
     virtual int32_t BindAncoService(const Want &want, const sptr<IRemoteObject> &connect,
         const AncoCallerInfo &callerInfo)

@@ -7112,10 +7112,6 @@ int32_t AbilityManagerService::ConnectLocalAbility(const Want &want, const int32
     }
 
     SetAbilityRequestSessionInfo(abilityRequest, targetExtensionType);
-    // Bridge the connect request to the collaborator broker when the target app is
-    // collaborator-managed: codePath maps to CollaboratorType (1=HMOS, 2=Linux).
-    // Other apps (real codePath) fall through to the original ConnectAbilityLocked path.
-    // BindAncoService is async: the broker calls back via connect's OnAbilityConnectDone (code 1).
     int32_t collaboratorType = GetCollaboratorType(abilityInfo.applicationInfo.codePath);
     if (collaboratorType != 0) {
         auto collaborator = GetCollaborator(collaboratorType);
@@ -7123,9 +7119,6 @@ int32_t AbilityManagerService::ConnectLocalAbility(const Want &want, const int32
             TAG_LOGE(AAFwkTag::SERVICE_EXT, "collaborator not registered for type %{public}d", collaboratorType);
             return ERR_INVALID_OPERATION;
         }
-        // Caller info is taken from abilityRequest.want, which has been updated by
-        // UpdateCallerInfoUtil::UpdateCallerInfo before ConnectLocalAbility is entered.
-        // For SA callers (no ability record), pid/uid are the SA's own and bundleName is empty.
         AncoCallerInfo callerInfo;
         callerInfo.callerPid = abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_PID,
             IPCSkeleton::GetCallingPid());
@@ -7135,7 +7128,7 @@ int32_t AbilityManagerService::ConnectLocalAbility(const Want &want, const int32
         callerInfo.isSysApp = PermissionVerification::GetInstance()->IsSystemAppCallByTokenId(
             static_cast<uint32_t>(abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_TOKEN,
             static_cast<int32_t>(IPCSkeleton::GetCallingTokenID()))));
-        callerInfo.timeoutRatio = AppUtils::GetInstance().GetTimeoutUnitTimeRatio();
+        callerInfo.timeout = ANCO_BIND_TIMEOUT_SECONDS * AppUtils::GetInstance().GetTimeoutUnitTimeRatio();
         int32_t bindRet = collaborator->BindAncoService(abilityRequest.want, connect->AsObject(), callerInfo);
         if (bindRet != ERR_OK) {
             TAG_LOGE(AAFwkTag::SERVICE_EXT, "collaborator BindAncoService failed, type %{public}d, ret %{public}d",
@@ -7143,7 +7136,7 @@ int32_t AbilityManagerService::ConnectLocalAbility(const Want &want, const int32
             return INNER_ERR;
         }
         TAG_LOGI(AAFwkTag::SERVICE_EXT, "connect bridged to broker, type %{public}d", collaboratorType);
-        return ERR_OK; // Async: the broker will callback via connect's OnAbilityConnectDone.
+        return ERR_OK;
     }
     int ret = ERR_OK;
     if(AAFwk::UIExtensionWrapper::IsUIExtension(abilityInfo.extensionAbilityType)) {
@@ -7208,10 +7201,6 @@ int AbilityManagerService::DisconnectLocalAbility(const sptr<IAbilityConnection>
         return ret;
     }
 
-    // Local disconnect failed: try collaborator broker before DMS/other managers.
-    // Three-stage order: local -> broker -> DMS (existing commonManagers/DisconnectRemoteAbility).
-    // Try both RESERVE_TYPE and OTHERS_TYPE to match connect's dynamic collaborator type.
-    // UnBindAncoService is async: the broker calls back via connect's OnAbilityDisconnectDone.
     for (int32_t collaboratorType : {CollaboratorType::RESERVE_TYPE, CollaboratorType::OTHERS_TYPE}) {
         auto collaborator = GetCollaborator(collaboratorType);
         if (!collaborator) {

@@ -844,7 +844,7 @@ int32_t AbilityManagerCollaboratorProxy::BindAncoService(const Want &want, const
 {
     MessageParcel data;
     MessageParcel reply;
-    MessageOption option(MessageOption::TF_SYNC);
+    MessageOption option(MessageOption::TF_ASYNC);
     AAFwk::ExtendMaxIpcCapacityForInnerWant(data);
 
     if (!data.WriteInterfaceToken(AbilityManagerCollaboratorProxy::GetDescriptor())) {
@@ -868,7 +868,7 @@ int32_t AbilityManagerCollaboratorProxy::BindAncoService(const Want &want, const
         TAG_LOGE(AAFwkTag::ABILITYMGR, "request error:%{public}d", ret);
         return ERR_INVALID_OPERATION;
     }
-    return reply.ReadInt32();
+    return ERR_OK;
 }
 
 int32_t AbilityManagerCollaboratorProxy::UnBindAncoService(const sptr<IRemoteObject> &connect)

@@ -234,7 +234,7 @@ public:
      * @param want target want with service package and component name of collaborator-managed apps.
      * @param connect the connection callback of the caller.
      * @param callerInfo the caller info of bridged service binding.
-     * @return 0 when bind service successfully or else failed.
+     * @return 0 when the bind request is sent successfully or else failed.
      */
     virtual int32_t BindAncoService(const Want &want, const sptr<IRemoteObject> &connect,
         const AncoCallerInfo &callerInfo) override;
