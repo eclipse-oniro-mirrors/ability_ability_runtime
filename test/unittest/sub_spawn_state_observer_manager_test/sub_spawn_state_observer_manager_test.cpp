@@ -32,6 +32,9 @@ using namespace testing::ext;
 using namespace OHOS;
 using namespace OHOS::AppExecFwk;
 
+// Polling interval in milliseconds while waiting for asynchronously dispatched events.
+constexpr int POLL_INTERVAL_MS = 10;
+
 class SubSpawnStateObserverManagerTest : public ::testing::Test {
 public:
     static void SetUpTestCase() {}
@@ -68,7 +71,7 @@ public:
             if (createdCount_ == created && diedCount_ == died) {
                 return true;
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            std::this_thread::sleep_for(std::chrono::milliseconds(POLL_INTERVAL_MS));
         }
         return createdCount_ == created && diedCount_ == died;
     }
@@ -98,10 +101,12 @@ HWTEST_F(SubSpawnStateObserverManagerTest, RegisterSubSpawnStateObserver_002, Te
 {
     sptr<ISubSpawnStateObserver> observer = sptr<MockSubSpawnObserver>::MakeSptr();
     ASSERT_NE(observer, nullptr);
-    EXPECT_EQ(DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->RegisterSubSpawnStateObserver(observer), ERR_OK);
+    EXPECT_EQ(DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->RegisterSubSpawnStateObserver(observer),
+        ERR_OK);
     EXPECT_EQ(DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->RegisterSubSpawnStateObserver(observer),
         ERR_INVALID_OPERATION);
-    EXPECT_EQ(DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->UnregisterSubSpawnStateObserver(observer), ERR_OK);
+    EXPECT_EQ(DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->UnregisterSubSpawnStateObserver(observer),
+        ERR_OK);
 }
 
 /**
@@ -127,7 +132,8 @@ HWTEST_F(SubSpawnStateObserverManagerTest, OnSubSpawnProcessCreated_001, TestSiz
 {
     sptr<MockSubSpawnObserver> observer = sptr<MockSubSpawnObserver>::MakeSptr();
     ASSERT_NE(observer, nullptr);
-    ASSERT_EQ(DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->RegisterSubSpawnStateObserver(observer), ERR_OK);
+    ASSERT_EQ(DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->RegisterSubSpawnStateObserver(observer),
+        ERR_OK);
 
     DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->OnSubSpawnProcessCreated(
         1234, "com.test.app", 20000);
@@ -141,7 +147,8 @@ HWTEST_F(SubSpawnStateObserverManagerTest, OnSubSpawnProcessCreated_001, TestSiz
     EXPECT_EQ(observer->GetLastData().uid, 20000);
     EXPECT_EQ(observer->GetLastData().bundleName, "com.test.app");
 
-    ASSERT_EQ(DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->UnregisterSubSpawnStateObserver(observer), ERR_OK);
+    ASSERT_EQ(DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->UnregisterSubSpawnStateObserver(observer),
+        ERR_OK);
     DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->OnSubSpawnProcessCreated(
         1235, "com.test.app", 20000);
     EXPECT_FALSE(observer->WaitForCounts(2, 1, std::chrono::milliseconds(200)));
@@ -214,7 +221,7 @@ public:
                     return true;
                 }
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            std::this_thread::sleep_for(std::chrono::milliseconds(POLL_INTERVAL_MS));
         }
         return false;
     }

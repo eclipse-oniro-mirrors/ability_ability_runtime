@@ -988,6 +988,9 @@ HWTEST_F(SubSpawnManagerTest, SubSpawnRecord_PidFd_001, TestSize.Level1)
 
 // ======================== observer notification contract tests ========================
 
+// Polling interval in milliseconds while waiting for asynchronously dispatched events.
+constexpr int POLL_INTERVAL_MS = 10;
+
 class MockSubSpawnStateObserver : public SubSpawnStateObserverStub {
 public:
     MockSubSpawnStateObserver() = default;
@@ -1015,7 +1018,7 @@ public:
                     return true;
                 }
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            std::this_thread::sleep_for(std::chrono::milliseconds(POLL_INTERVAL_MS));
         }
         return false;
     }
