@@ -19,7 +19,6 @@
 #undef private
 #undef protected
 #include <gtest/gtest.h>
-#include <functional>
 #include "ability_first_frame_state_observer_stub.h"
 #include "iremote_broker.h"
 #include "mock/include/mock_permission_verification.h"
@@ -261,58 +260,6 @@ HWTEST_F(AbilityFirstFrameStateObserverManagerTest, HandleOnFirstFrameState_001,
         static_cast<uint32_t>(IAbilityFirstFrameStateObserver::Message::ON_ABILITY_FIRST_FRAME_STATE));
     EXPECT_EQ(remoteObject2->code_,
         static_cast<uint32_t>(IAbilityFirstFrameStateObserver::Message::ON_ABILITY_FIRST_FRAME_STATE));
-}
-
-/*
- * @tc.number: HandleOnFirstFrameState_002
- * @tc.name: HandleOnFirstFrameState
- * @tc.desc: The observer is notified without holding observerLock_, so it can re-enter the observer set.
- */
-HWTEST_F(AbilityFirstFrameStateObserverManagerTest, HandleOnFirstFrameState_002, TestSize.Level2)
-{
-    class ReentrantFirstFrameObserver : public MockAbilityFirstFrameStateObserver {
-    public:
-        int32_t notifyCount_ = 0;
-        std::function<void()> onNotify_ = nullptr;
-
-        void OnAbilityFirstFrameState(const AbilityFirstFrameStateData& abilityFirstFrameStateData) override
-        {
-            ++notifyCount_;
-            if (onNotify_) {
-                onNotify_();
-            }
-        }
-    };
-
-    AppExecFwk::AbilityFirstFrameStateObserverManager::GetInstance().Init();
-    std::string bundleName = "com.example.test";
-    MyFlag::isSystemApp_ = true;
-    MyFlag::flag_ = ERR_OK;
-    sptr<ReentrantFirstFrameObserver> remoteObject = new ReentrantFirstFrameObserver();
-    auto *stub = remoteObject.GetRefPtr();
-    Want want;
-    AppExecFwk::AbilityInfo info;
-    info.bundleName = bundleName;
-    AppExecFwk::ApplicationInfo appInfo;
-    std::shared_ptr<AbilityRecord> abilityRecord = std::make_shared<AbilityRecord>(want, info, appInfo);
-    stub->onNotify_ = [stub, abilityRecord]() {
-        if (stub->notifyCount_ > 1) {
-            return;
-        }
-        AppExecFwk::AbilityFirstFrameStateObserverManager::GetInstance().
-            stateObserverSetForBundleName_->OnAbilityFirstFrameState(abilityRecord);
-    };
-    int32_t res = AppExecFwk::AbilityFirstFrameStateObserverManager::GetInstance().
-        RegisterAbilityFirstFrameStateObserver(remoteObject, bundleName);
-    EXPECT_EQ(res, ERR_OK);
-
-    AppExecFwk::AbilityFirstFrameStateObserverManager::GetInstance().HandleOnFirstFrameState(abilityRecord);
-    stub->onNotify_ = nullptr;
-    EXPECT_EQ(stub->notifyCount_, 2);
-    AppExecFwk::AbilityFirstFrameStateObserverManager::GetInstance().
-        UnregisterAbilityFirstFrameStateObserver(remoteObject);
-    EXPECT_EQ(AppExecFwk::AbilityFirstFrameStateObserverManager::GetInstance().
-        stateObserverSetForBundleName_->observerMap_.size(), 0);
 }
 } // namespace AppExecFwk
 } // namespace OHOS

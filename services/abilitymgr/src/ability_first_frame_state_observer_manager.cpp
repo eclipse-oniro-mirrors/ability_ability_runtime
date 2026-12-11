@@ -124,19 +124,14 @@ void AbilityFirstFrameStateObserverSet::OnAbilityFirstFrameState(const std::shar
     abilityFirstFrameStateData.abilityName = abilityInfo.name;
     abilityFirstFrameStateData.appIndex = abilityRecord->GetAppIndex();
     abilityFirstFrameStateData.coldStart = abilityRecord->GetColdStartFlag();
-    std::vector<sptr<IAbilityFirstFrameStateObserver>> observers;
-    {
-        std::lock_guard<ffrt::mutex> lockRegister(observerLock_);
-        for (auto it : observerMap_) {
-            if (isNotifyAllBundles_ || it.second == abilityInfo.bundleName) {
-                observers.emplace_back(it.first);
+    std::lock_guard<ffrt::mutex> lockRegister(observerLock_);
+    for (auto it : observerMap_) {
+        if (!isNotifyAllBundles_) {
+            if (it.second == abilityInfo.bundleName) {
+                it.first->OnAbilityFirstFrameState(abilityFirstFrameStateData);
             }
-        }
-    }
-    // Notify outside the lock: the callback is a cross-process call.
-    for (auto &observer : observers) {
-        if (observer != nullptr) {
-            observer->OnAbilityFirstFrameState(abilityFirstFrameStateData);
+        } else {
+            it.first->OnAbilityFirstFrameState(abilityFirstFrameStateData);
         }
     }
 }

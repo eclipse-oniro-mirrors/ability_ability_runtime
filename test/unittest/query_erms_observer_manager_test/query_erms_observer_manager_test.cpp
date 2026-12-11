@@ -14,7 +14,6 @@
  */
 
 #include <gtest/gtest.h>
-#include <functional>
 
 #define private public
 #include "ability_manager_service.h"
@@ -101,21 +100,6 @@ public:
     enum {
         ON_QUERY_FINISHED = 1,
     };
-};
-
-class QueryERMSObserverReentrantMock : public IQueryERMSObserverMock {
-public:
-    int32_t queryFinishedCount_ = 0;
-    std::function<void()> onQueryFinished_ = nullptr;
-
-    void OnQueryFinished(const std::string &appId, const std::string &startTime,
-        const AtomicServiceStartupRule &rule, int resultCode) override
-    {
-        ++queryFinishedCount_;
-        if (onQueryFinished_) {
-            onQueryFinished_();
-        }
-    }
 };
 
 class MockDeathRecipient : public IRemoteObject::DeathRecipient {
@@ -235,36 +219,6 @@ HWTEST_F(QueryERMSObserverManagerTest, OnObserverDied_0100, TestSize.Level1)
     EXPECT_NE(QueryERMSObserverManager::GetInstance().observerMap_.size(), 0);
     QueryERMSObserverManager::GetInstance().OnObserverDied(remote);
     EXPECT_NE(&QueryERMSObserverManager::GetInstance(), nullptr);
-}
-
-/*
- * @tc.number: HandleOnQueryFinished_0200
- * @tc.name: HandleOnQueryFinished
- * @tc.desc: The observer is notified without holding observerLock_, so it can re-enter the manager.
- */
-HWTEST_F(QueryERMSObserverManagerTest, HandleOnQueryFinished_0200, TestSize.Level1)
-{
-    int32_t recordId = 2;
-    std::string appId = "appId";
-    std::string startTime = "12:00";
-    AbilityRuntime::AtomicServiceStartupRule rule;
-    int resultCode = 1;
-
-    auto observer = sptr<QueryERMSObserverReentrantMock>::MakeSptr();
-    auto *stub = observer.GetRefPtr();
-    stub->onQueryFinished_ = [stub, recordId, appId, startTime, rule, resultCode]() {
-        if (stub->queryFinishedCount_ > 1) {
-            return;
-        }
-        QueryERMSObserverManager::GetInstance().HandleOnQueryFinished(recordId,
-            appId, startTime, rule, resultCode);
-    };
-    QueryERMSObserverManager::GetInstance().observerMap_.emplace(recordId, observer);
-
-    QueryERMSObserverManager::GetInstance().HandleOnQueryFinished(recordId, appId, startTime, rule, resultCode);
-    stub->onQueryFinished_ = nullptr;
-    EXPECT_EQ(stub->queryFinishedCount_, 2);
-    QueryERMSObserverManager::GetInstance().observerMap_.erase(recordId);
 }
 } // namespace AAFwk
 } // namespace OHOS

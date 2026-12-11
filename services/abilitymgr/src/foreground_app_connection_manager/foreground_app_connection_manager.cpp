@@ -112,18 +112,11 @@ int32_t ForegroundAppConnectionManager::UnregisterObserver(sptr<AbilityRuntime::
     return ERR_OK;
 }
 
-std::vector<sptr<AbilityRuntime::IForegroundAppConnection>> ForegroundAppConnectionManager::CopyObservers()
-{
-    std::lock_guard<std::mutex> guard(observerMutex_);
-    return observerList_;
-}
-
 void ForegroundAppConnectionManager::OnConnected(AbilityRuntime::ForegroundAppConnectionData &data)
 {
     TAG_LOGD(AAFwkTag::ABILITYMGR, "OnConnected called");
-    // Notify outside the lock: the callback is a cross-process call.
-    auto observers = CopyObservers();
-    for (auto &ob : observers) {
+    std::lock_guard<std::mutex> guard(observerMutex_);
+    for (auto &ob : observerList_) {
         if (ob == nullptr) {
             TAG_LOGW(AAFwkTag::ABILITYMGR, "null observer in observerList_");
             continue;
@@ -135,8 +128,8 @@ void ForegroundAppConnectionManager::OnConnected(AbilityRuntime::ForegroundAppCo
 void ForegroundAppConnectionManager::OnDisconnected(AbilityRuntime::ForegroundAppConnectionData &data)
 {
     TAG_LOGD(AAFwkTag::ABILITYMGR, "OnDisconnected called");
-    auto observers = CopyObservers();
-    for (auto &ob : observers) {
+    std::lock_guard<std::mutex> guard(observerMutex_);
+    for (auto &ob : observerList_) {
         if (ob == nullptr) {
             TAG_LOGW(AAFwkTag::ABILITYMGR, "null observer in observerList_");
             continue;
@@ -149,8 +142,8 @@ void ForegroundAppConnectionManager::OnCallerStarted(int32_t callerPid, int32_t 
     const std::string &bundleName)
 {
     TAG_LOGD(AAFwkTag::ABILITYMGR, "OnCallerStarted called");
-    auto observers = CopyObservers();
-    for (auto &ob : observers) {
+    std::lock_guard<std::mutex> guard(observerMutex_);
+    for (auto &ob : observerList_) {
         if (ob == nullptr) {
             TAG_LOGW(AAFwkTag::ABILITYMGR, "null observer in observerList_");
             continue;
@@ -171,23 +164,20 @@ void ForegroundAppConnectionManager::AbilityAddPidConnection(ForegroundAppConnec
         return;
     }
     std::string curObserverKey = std::to_string(callerPid) + "_" + std::to_string(targetPid);
-    AbilityRuntime::ForegroundAppConnectionData data;
-    {
-        std::lock_guard<std::mutex> guard(pidMapMutex_);
-        auto it = pidMap_.find(curObserverKey);
-        if (it != pidMap_.end()) {
-            TAG_LOGD(AAFwkTag::ABILITYMGR, "pidConnection already exists: %{public}s", curObserverKey.c_str());
-            it->second.AddAbilityRecordId(abilityRecordId);
-            return;
-        }
-
-        info.AddAbilityRecordId(abilityRecordId);
-        TAG_LOGI(AAFwkTag::ABILITYMGR, "add pidConnection %{public}s", curObserverKey.c_str());
-        GenerateConnectionData(info, data);
-        pidMap_.emplace(curObserverKey, info);
+    std::lock_guard<std::mutex> guard(pidMapMutex_);
+    auto it = pidMap_.find(curObserverKey);
+    if (it != pidMap_.end()) {
+        TAG_LOGD(AAFwkTag::ABILITYMGR, "pidConnection already exists: %{public}s", curObserverKey.c_str());
+        it->second.AddAbilityRecordId(abilityRecordId);
+        return;
     }
-    // Notify outside pidMapMutex_: the callback is a cross-process call.
+
+    info.AddAbilityRecordId(abilityRecordId);
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "add pidConnection %{public}s", curObserverKey.c_str());
+    AbilityRuntime::ForegroundAppConnectionData data;
+    GenerateConnectionData(info, data);
     OnConnected(data);
+    pidMap_.emplace(curObserverKey, info);
 }
 
 void ForegroundAppConnectionManager::AbilityRemovePidConnection(int32_t callerPid, int32_t targetPid,
@@ -195,25 +185,21 @@ void ForegroundAppConnectionManager::AbilityRemovePidConnection(int32_t callerPi
 {
     TAG_LOGD(AAFwkTag::ABILITYMGR, "AbilityRemovePidConnection called");
     std::string curObserverKey = std::to_string(callerPid) + "_" + std::to_string(targetPid);
-    AbilityRuntime::ForegroundAppConnectionData data;
-    {
-        std::lock_guard<std::mutex> guard(pidMapMutex_);
-        auto it = pidMap_.find(curObserverKey);
-        if (it == pidMap_.end()) {
-            TAG_LOGD(AAFwkTag::ABILITYMGR, "pidConnection not exist, key: %{public}s", curObserverKey.c_str());
-            return;
-        }
-        auto &info = it->second;
-        info.RemoveAbilityRecordId(abilityRecordId);
-        if (!info.abilityRecordIds_.empty()) {
-            return;
-        }
+    std::lock_guard<std::mutex> guard(pidMapMutex_);
+    auto it = pidMap_.find(curObserverKey);
+    if (it == pidMap_.end()) {
+        TAG_LOGD(AAFwkTag::ABILITYMGR, "pidConnection not exist, key: %{public}s", curObserverKey.c_str());
+        return;
+    }
+    auto &info = it->second;
+    info.RemoveAbilityRecordId(abilityRecordId);
+    if (info.abilityRecordIds_.empty()) {
         TAG_LOGI(AAFwkTag::ABILITYMGR, "remove pidConnection %{public}s", curObserverKey.c_str());
+        AbilityRuntime::ForegroundAppConnectionData data;
         GenerateConnectionData(info, data);
+        OnDisconnected(data);
         pidMap_.erase(it);
     }
-    // Notify outside pidMapMutex_: the callback is a cross-process call.
-    OnDisconnected(data);
 }
 
 void ForegroundAppConnectionManager::ProcessRemovePidConnection(int32_t diedPid)
@@ -223,25 +209,18 @@ void ForegroundAppConnectionManager::ProcessRemovePidConnection(int32_t diedPid)
     }
     TAG_LOGD(AAFwkTag::ABILITYMGR, "ProcessRemovePidConnection pid: %{public}d",
         diedPid);
-    std::vector<AbilityRuntime::ForegroundAppConnectionData> pendingDatas;
-    {
-        std::lock_guard<std::mutex> guard(pidMapMutex_);
-        for (auto it = pidMap_.begin(); it != pidMap_.end();) {
-            auto &curConnectInfo = it->second;
-            if (curConnectInfo.callerPid_ == diedPid || curConnectInfo.targetPid_ == diedPid) {
-                AbilityRuntime::ForegroundAppConnectionData data;
-                GenerateConnectionData(curConnectInfo, data);
-                TAG_LOGI(AAFwkTag::ABILITYMGR, "remove pidConnection %{public}s", (it->first).c_str());
-                pendingDatas.emplace_back(data);
-                it = pidMap_.erase(it);
-            } else {
-                ++it;
-            }
+    std::lock_guard<std::mutex> guard(pidMapMutex_);
+    for (auto it = pidMap_.begin(); it != pidMap_.end();) {
+        auto &curConnectInfo = it->second;
+        if (curConnectInfo.callerPid_ == diedPid || curConnectInfo.targetPid_ == diedPid) {
+            AbilityRuntime::ForegroundAppConnectionData data;
+            GenerateConnectionData(curConnectInfo, data);
+            TAG_LOGI(AAFwkTag::ABILITYMGR, "remove pidConnection %{public}s", (it->first).c_str());
+            OnDisconnected(data);
+            it = pidMap_.erase(it);
+        } else {
+            ++it;
         }
-    }
-    // Notify outside pidMapMutex_: the callback is a cross-process call.
-    for (auto &data : pendingDatas) {
-        OnDisconnected(data);
     }
 }
 

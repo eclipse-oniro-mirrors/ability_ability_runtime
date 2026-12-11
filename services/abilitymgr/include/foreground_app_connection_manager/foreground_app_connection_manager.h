@@ -66,7 +66,6 @@ private:
     void HandleRemoteDied(const wptr<IRemoteObject> &remoteObject);
     void GenerateConnectionData(ForegroundAppConnectionInfo &info,
         AbilityRuntime::ForegroundAppConnectionData &data);
-    std::vector<sptr<AbilityRuntime::IForegroundAppConnection>> CopyObservers();
 
     class ConnectionDeathRecipient : public IRemoteObject::DeathRecipient {
     public:
