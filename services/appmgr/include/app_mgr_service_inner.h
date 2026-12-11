@@ -1977,6 +1977,8 @@ public:
 
     int32_t EnableDelayedProcessExit(int32_t pid, bool enabled);
     
+    bool IsDelayedProcessEnabled(int32_t pid);
+
     void CancelDelayedExitTask(int32_t pid);
 
     int32_t RegisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor, int32_t callerUid);

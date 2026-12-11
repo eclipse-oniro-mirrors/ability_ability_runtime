@@ -3417,6 +3417,26 @@ void AppMgrProxy::CancelDelayedExitTask(int32_t pid)
     PARCEL_UTIL_SENDREQ_NORET(AppMgrInterfaceCode::CANCEL_DELAYED_EXIT_TASK, data, reply, option);
 }
 
+bool AppMgrProxy::IsDelayedProcessEnabled(int32_t pid)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option(MessageOption::TF_SYNC);
+
+    if (!WriteInterfaceToken(data)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Write interface token failed.");
+        return false;
+    }
+
+    PARCEL_UTIL_WRITE_RET_BOOL(data, Int32, pid);
+    int32_t ret = SendRequest(AppMgrInterfaceCode::IS_DELAYED_PROCESS_ENABLED, data, reply, option);
+    if (ret != NO_ERROR) {
+        TAG_LOGE(AAFwkTag::APPMGR, "SendRequest is failed, error code: %{public}d", ret);
+        return false;
+    }
+    return reply.ReadBool();
+}
+
 int32_t AppMgrProxy::SendDaemonRequest(
     AppMgrInterfaceCode code, const AAFwk::LaunchServiceDescriptor &descriptor, const char *operation)
 {

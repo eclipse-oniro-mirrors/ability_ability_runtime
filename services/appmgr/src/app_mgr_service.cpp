@@ -2934,6 +2934,20 @@ void AppMgrService::CancelDelayedExitTask(int32_t pid)
     appMgrServiceInner_->CancelDelayedExitTask(pid);
 }
 
+bool AppMgrService::IsDelayedProcessEnabled(int32_t pid)
+{
+    HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    if (!IsReady()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Service not ready");
+        return false;
+    }
+    if (!appMgrServiceInner_->IsFoundationCall()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Not foundation call.");
+        return false;
+    }
+    return appMgrServiceInner_->IsDelayedProcessEnabled(pid);
+}
+
 int32_t AppMgrService::RunLaunchServiceTask(
     const std::function<int32_t(const std::shared_ptr<AppMgrServiceInner> &)> &task)
 {

@@ -1332,6 +1332,8 @@ private:
 
     void CancelDelayedExitTask(int32_t pid) override;
 
+    bool IsDelayedProcessEnabled(int32_t pid) override;
+
     int32_t RegisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor) override;
     int32_t UnregisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor) override;
     int32_t StartDaemon(const AAFwk::LaunchServiceDescriptor &descriptor) override;

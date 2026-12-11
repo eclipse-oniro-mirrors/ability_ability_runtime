@@ -2068,11 +2068,15 @@ HWTEST_F(AbilityManagerServiceFourteenthTest, StartSelfUIAbilityByAppContext_003
     auto abilityMs = std::make_shared<AbilityManagerService>();
     ASSERT_NE(abilityMs, nullptr);
     MyStatus::GetInstance().auIsSupportDelayedProcessExit_ = true;
+    MyStatus::GetInstance().mockEnableAppMgr_ = true;
+    MyStatus::GetInstance().mockDelayedExitEnabled_ = true;
     Want want;
     want.SetElementName("com.example.bundle", "MainAbility");
     auto result = abilityMs->StartSelfUIAbilityByAppContext(want);
     EXPECT_NE(result, ERR_OK);
     MyStatus::GetInstance().auIsSupportDelayedProcessExit_ = false;
+    MyStatus::GetInstance().mockEnableAppMgr_ = false;
+    MyStatus::GetInstance().mockDelayedExitEnabled_ = false;
     TAG_LOGI(AAFwkTag::TEST, "StartSelfUIAbilityByAppContext_003 end");
 }
 
@@ -2107,6 +2111,54 @@ HWTEST_F(AbilityManagerServiceFourteenthTest, StartAbilityDelayed_002, TestSize.
     auto result = abilityMs->StartAbilityDelayed(param);
     EXPECT_NE(result, ERR_OK);
     TAG_LOGI(AAFwkTag::TEST, "StartAbilityDelayed_002 end");
+}
+
+/**
+ * @tc.number: StartAbilityDelayed_004
+ * @tc.name: StartSelfUIAbilityByAppContext
+ * @tc.desc: Test the entry is rejected on the service side when delayed process exit is not pending
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, StartAbilityDelayed_004, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "StartAbilityDelayed_004 start");
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs, nullptr);
+    MyStatus::GetInstance().auIsSupportDelayedProcessExit_ = true;
+    MyStatus::GetInstance().mockEnableAppMgr_ = true;
+    MyStatus::GetInstance().mockDelayedExitEnabled_ = false;
+    Want want;
+    want.SetElementName("com.example.bundle", "MainAbility");
+    auto result = abilityMs->StartSelfUIAbilityByAppContext(want);
+    EXPECT_EQ(result, ERR_DELAYED_PROCESS_EXIT_NOT_PENDING);
+    MyStatus::GetInstance().auIsSupportDelayedProcessExit_ = false;
+    MyStatus::GetInstance().mockEnableAppMgr_ = false;
+    TAG_LOGI(AAFwkTag::TEST, "StartAbilityDelayed_004 end");
+}
+
+/**
+ * @tc.number: StartAbilityDelayed_003
+ * @tc.name: StartAbilityDelayed
+ * @tc.desc: Test delayedStartPids_ does not leak across calls: after each call the pid must be
+ *           removed, so a repeated call hits the original business error again instead of the
+ *           re-entry guard error ERR_DELAYED_PROCESS_EXIT_HAS_OTHER_UIABILITY
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, StartAbilityDelayed_003, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "StartAbilityDelayed_003 start");
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs, nullptr);
+    MyStatus::GetInstance().mockEnableAppMgr_ = true;
+    MyStatus::GetInstance().mockDelayedExitEnabled_ = true;
+    StartAbilityWrapParam param;
+    param.want.SetBundle("com.example.nonexistent");
+    auto first = abilityMs->StartAbilityDelayed(param);
+    auto second = abilityMs->StartAbilityDelayed(param);
+    EXPECT_NE(first, ERR_OK);
+    EXPECT_EQ(second, first);
+    EXPECT_NE(second, ERR_DELAYED_PROCESS_EXIT_HAS_OTHER_UIABILITY);
+    MyStatus::GetInstance().mockEnableAppMgr_ = false;
+    MyStatus::GetInstance().mockDelayedExitEnabled_ = false;
+    TAG_LOGI(AAFwkTag::TEST, "StartAbilityDelayed_003 end");
 }
 /**
  * @tc.number: StartAbilityByOEExt_001
