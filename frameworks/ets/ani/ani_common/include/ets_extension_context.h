@@ -28,6 +28,9 @@ class EtsExtensionContext final {
 public:
     static void ConfigurationUpdated(ani_env *env, const std::shared_ptr<AppExecFwk::ETSNativeReference> &EtsContext,
         const std::shared_ptr<AppExecFwk::Configuration> &config);
+
+    static bool UpdateResourceManager(ani_env *env, const std::shared_ptr<AppExecFwk::ETSNativeReference> &EtsContext,
+        const std::shared_ptr<Context> &context);
 };
 
 void CreateEtsExtensionContext(ani_env *aniEnv, ani_class contextClass, ani_object &contextObj,

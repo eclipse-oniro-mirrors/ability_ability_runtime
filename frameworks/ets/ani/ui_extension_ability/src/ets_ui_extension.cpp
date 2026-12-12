@@ -858,6 +858,10 @@ bool EtsUIExtension::OnGetConfigurationStrategy(const sptr<AAFwk::SessionInfo> &
         TAG_LOGE(AAFwkTag::UI_EXT, "ApplyBrandColorStrategy failed");
         return false;
     }
+    if (!EtsExtensionContext::UpdateResourceManager(env, shellContextRef_, context)) {
+        TAG_LOGE(AAFwkTag::UI_EXT, "UpdateResourceManager failed");
+        return false;
+    }
     return true;
 }
 

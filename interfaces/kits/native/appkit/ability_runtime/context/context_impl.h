@@ -530,6 +530,8 @@ private:
     void InitResourceManager(const AppExecFwk::BundleInfo &bundleInfo, const std::shared_ptr<ContextImpl> &appContext,
                              bool currentBundle = false, const std::string &moduleName = "",
                              std::shared_ptr<Context> inputContext = nullptr);
+    bool SetBrandColorForResourceManager(const std::shared_ptr<ContextImpl> &appContext,
+                             std::shared_ptr<Context> inputContext);
     bool IsCreateBySystemApp() const;
     int GetCurrentAccountId() const;
     void SetFlags(int64_t flags);

@@ -1266,6 +1266,92 @@ HWTEST_F(ContextImplTest, GetResourceManager_0100, TestSize.Level1)
 }
 
 /**
+ * @tc.number: SetBrandColorForResourceManager_0100
+ * @tc.name: SetBrandColorForResourceManager_0100
+ * @tc.desc: Test SetBrandColorForResourceManager with null appContext.
+ */
+HWTEST_F(ContextImplTest, SetBrandColorForResourceManager_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
+    auto contextImpl = std::make_shared<AbilityRuntime::ContextImpl>();
+    EXPECT_NE(contextImpl, nullptr);
+    EXPECT_FALSE(contextImpl->SetBrandColorForResourceManager(nullptr, nullptr));
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
+}
+
+/**
+ * @tc.number: SetBrandColorForResourceManager_0200
+ * @tc.name: SetBrandColorForResourceManager_0200
+ * @tc.desc: Test SetBrandColorForResourceManager when there is no brand color.
+ */
+HWTEST_F(ContextImplTest, SetBrandColorForResourceManager_0200, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
+    auto contextImpl = std::make_shared<AbilityRuntime::ContextImpl>();
+    EXPECT_NE(contextImpl, nullptr);
+
+    auto appContext = std::make_shared<AbilityRuntime::ContextImpl>();
+    EXPECT_NE(appContext, nullptr);
+    std::shared_ptr<Global::Resource::ResourceManager> resourceManager(Global::Resource::CreateResourceManager());
+    EXPECT_NE(resourceManager, nullptr);
+    appContext->SetResourceManager(resourceManager);
+
+    EXPECT_TRUE(contextImpl->SetBrandColorForResourceManager(appContext, nullptr));
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
+}
+
+/**
+ * @tc.number: SetBrandColorForResourceManager_0300
+ * @tc.name: SetBrandColorForResourceManager_0300
+ * @tc.desc: Test SetBrandColorForResourceManager sets brand color from input context.
+ */
+HWTEST_F(ContextImplTest, SetBrandColorForResourceManager_0300, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
+    auto contextImpl = std::make_shared<AbilityRuntime::ContextImpl>();
+    EXPECT_NE(contextImpl, nullptr);
+
+    auto appContext = std::make_shared<AbilityRuntime::ContextImpl>();
+    EXPECT_NE(appContext, nullptr);
+    std::shared_ptr<Global::Resource::ResourceManager> appResMgr(Global::Resource::CreateResourceManager());
+    EXPECT_NE(appResMgr, nullptr);
+    appContext->SetResourceManager(appResMgr);
+
+    auto inputContext = std::make_shared<AbilityRuntime::ContextImpl>();
+    EXPECT_NE(inputContext, nullptr);
+    std::shared_ptr<Global::Resource::ResourceManager> inputResMgr(Global::Resource::CreateResourceManager());
+    EXPECT_NE(inputResMgr, nullptr);
+    const std::string brandColor = "#FF000000";
+    inputResMgr->SetBrandColor(brandColor);
+    inputContext->SetResourceManager(inputResMgr);
+
+    EXPECT_TRUE(contextImpl->SetBrandColorForResourceManager(appContext, inputContext));
+    EXPECT_EQ(appResMgr->GetBrandColor(), brandColor);
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
+}
+
+/**
+ * @tc.number: SetBrandColorForResourceManager_0400
+ * @tc.name: SetBrandColorForResourceManager_0400
+ * @tc.desc: Test SetBrandColorForResourceManager with null app resource manager.
+ */
+HWTEST_F(ContextImplTest, SetBrandColorForResourceManager_0400, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
+    auto contextImpl = std::make_shared<AbilityRuntime::ContextImpl>();
+    EXPECT_NE(contextImpl, nullptr);
+    std::shared_ptr<Global::Resource::ResourceManager> resourceManager(Global::Resource::CreateResourceManager());
+    EXPECT_NE(resourceManager, nullptr);
+    resourceManager->SetBrandColor("#FF000000");
+    contextImpl->SetResourceManager(resourceManager);
+
+    auto appContext = std::make_shared<AbilityRuntime::ContextImpl>();
+    EXPECT_NE(appContext, nullptr);
+    EXPECT_FALSE(contextImpl->SetBrandColorForResourceManager(appContext, nullptr));
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
+}
+
+/**
  * @tc.number: GetBundleManager_0100
  * @tc.name: GetBundleManager_0100
  * @tc.desc: Get Bundle Manager test.
