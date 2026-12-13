@@ -13,7 +13,7 @@
  * limitations under the License.
  */
 
-#include "mock_bundle_mgr_helper.h"
+#include "bundle_mgr_helper.h"
 
 namespace OHOS {
 namespace AppExecFwk {
@@ -40,5 +40,5 @@ ErrCode BundleMgrHelper::GetDualModeBundleInfo(const std::string &bundleName, in
     appIndex = 0;
     return 0;
 }
-}
-}
+}  // namespace AppExecFwk
+}  // namespace OHOS

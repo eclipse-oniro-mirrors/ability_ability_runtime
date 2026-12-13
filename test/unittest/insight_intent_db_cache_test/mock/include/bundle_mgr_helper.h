@@ -13,16 +13,18 @@
  * limitations under the License.
  */
 
-#ifndef MOCK_BUNDLE_MGR_HELPER_H
-#define MOCK_BUNDLE_MGR_HELPER_H
+#ifndef OHOS_ABILITY_RUNTIME_BUNDLE_MGR_HELPER_H
+#define OHOS_ABILITY_RUNTIME_BUNDLE_MGR_HELPER_H
 
+#include <memory>
 #include <string>
+
 #include "bundle_info.h"
 #include "singleton.h"
 
 namespace OHOS {
 namespace AppExecFwk {
-class BundleMgrHelper {
+class BundleMgrHelper : public std::enable_shared_from_this<BundleMgrHelper> {
     DECLARE_DELAYED_SINGLETON(BundleMgrHelper)
 public:
     ErrCode GetBundleInfoV9(const std::string &bundleName, int32_t flags,
@@ -31,7 +33,7 @@ public:
         const std::string &moduleName, std::string &profile, int32_t userId);
     ErrCode GetDualModeBundleInfo(const std::string &bundleName, int32_t userId, int32_t &appIndex);
 };
-}
-}
+}  // namespace AppExecFwk
+}  // namespace OHOS
 
-#endif
+#endif  // OHOS_ABILITY_RUNTIME_BUNDLE_MGR_HELPER_H

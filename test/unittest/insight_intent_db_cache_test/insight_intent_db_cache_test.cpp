@@ -30,6 +30,7 @@ void MockLoadInsightIntentInfos(bool mockRet);
 void MockLoadConfigInsightIntentInfos(bool mockRet);
 void MockLoadConfigInsightIntentInfoByName(bool mockRet);
 void MockLoadConfigInsightIntentInfo(bool mockRet);
+void ResetMock();
 
 class InsightIntentDbCacheTest : public testing::Test {
 public:
@@ -45,7 +46,9 @@ void InsightIntentDbCacheTest::TearDownTestCase()
 {}
 
 void InsightIntentDbCacheTest::SetUp()
-{}
+{
+    ResetMock();
+}
 
 void InsightIntentDbCacheTest::TearDown()
 {}
@@ -57,7 +60,7 @@ void InsightIntentDbCacheTest::TearDown()
  */
 HWTEST_F(InsightIntentDbCacheTest, InsightIntentDbCacheTest_001, TestSize.Level0)
 {
-    int32_t userId = 0;
+    int32_t userId = 101;
     std::string bundleName = "qwe";
     std::string moduleName = "qwe";
     std::string intentName = "qwe";
@@ -74,7 +77,7 @@ HWTEST_F(InsightIntentDbCacheTest, InsightIntentDbCacheTest_001, TestSize.Level0
     DelayedSingleton<InsightIntentDbCache>::GetInstance()->InitInsightIntentCache(userId);
     MockSaveData(false);
     auto result = DelayedSingleton<InsightIntentDbCache>::GetInstance()->SaveInsightIntentTotalInfo(
-        InsightIntentSaveParam{bundleName, moduleName, 0u, 100}, profileInfos, configInfos);
+        InsightIntentSaveParam{bundleName, moduleName, 0u, 9999}, profileInfos, configInfos);
     EXPECT_EQ(result, ERR_INVALID_VALUE);
     result = DelayedSingleton<InsightIntentDbCache>::GetInstance()->SaveInsightIntentTotalInfo(
         InsightIntentSaveParam{bundleName, moduleName, 0u, userId}, profileInfos, configInfos);
@@ -87,7 +90,7 @@ HWTEST_F(InsightIntentDbCacheTest, InsightIntentDbCacheTest_001, TestSize.Level0
 
     std::vector<ExtractInsightIntentInfo> genericInfos;
     std::vector<InsightIntentInfo> configInfos2;
-    DelayedSingleton<InsightIntentDbCache>::GetInstance()->GetAllInsightIntentInfo(100, genericInfos, configInfos2);
+    DelayedSingleton<InsightIntentDbCache>::GetInstance()->GetAllInsightIntentInfo(9999, genericInfos, configInfos2);
     EXPECT_EQ(genericInfos.empty(), false);
     EXPECT_EQ(configInfos2.empty(), false);
     DelayedSingleton<InsightIntentDbCache>::GetInstance()->GetAllInsightIntentInfo(userId, genericInfos, configInfos2);
@@ -95,7 +98,7 @@ HWTEST_F(InsightIntentDbCacheTest, InsightIntentDbCacheTest_001, TestSize.Level0
     EXPECT_EQ(configInfos2.empty(), false);
     ExtractInsightIntentInfo intentInfo;
     DelayedSingleton<InsightIntentDbCache>::GetInstance()->GetInsightIntentInfo(
-        IntentKey{bundleName, moduleName, intentName, 100}, intentInfo);
+        IntentKey{bundleName, moduleName, intentName, 9999}, intentInfo);
     DelayedSingleton<InsightIntentDbCache>::GetInstance()->GetInsightIntentInfo(
         IntentKey{bundleName, moduleName, intentName, userId}, intentInfo);
 }
@@ -107,29 +110,39 @@ HWTEST_F(InsightIntentDbCacheTest, InsightIntentDbCacheTest_001, TestSize.Level0
  */
 HWTEST_F(InsightIntentDbCacheTest, InsightIntentDbCacheTest_002, TestSize.Level0)
 {
-    MockDeleteData(true);
-    int32_t userId = 0;
+    int32_t userId = 201;
+    int32_t otherUserId = 9999;
     std::string bundleName = "qwe";
     std::string moduleName = "";
     ExtractInsightIntentProfileInfoVec profileInfos;
     std::vector<InsightIntentInfo> configInfos;
-    // cache holds entries of bundleName (saved by test_001); wrong user is skipped
+
+    MockLoadInsightIntentInfos(true);
+    DelayedSingleton<InsightIntentDbCache>::GetInstance()->InitInsightIntentCache(userId);
+    MockDeleteData(true);
+    MockSaveData(true);
+    DelayedSingleton<InsightIntentDbCache>::GetInstance()->SaveInsightIntentTotalInfo(
+        InsightIntentSaveParam{bundleName, moduleName, 0u, userId}, profileInfos, configInfos);
+
+    // cache holds an entry of bundleName; wrong user is skipped
     bool deleted = DelayedSingleton<InsightIntentDbCache>::GetInstance()->DeleteInsightIntentTotalInfo(
-        IntentKey{bundleName, moduleName, "", 100});
+        IntentKey{bundleName, moduleName, "", otherUserId});
     EXPECT_FALSE(deleted);
     deleted = DelayedSingleton<InsightIntentDbCache>::GetInstance()->DeleteInsightIntentTotalInfo(
         IntentKey{bundleName, moduleName, "", userId});
     EXPECT_TRUE(deleted);
+
     moduleName = "qwe";
     DelayedSingleton<InsightIntentDbCache>::GetInstance()->SaveInsightIntentTotalInfo(
         InsightIntentSaveParam{bundleName, moduleName, 0u, userId}, profileInfos, configInfos);
     deleted = DelayedSingleton<InsightIntentDbCache>::GetInstance()->DeleteInsightIntentTotalInfo(
         IntentKey{bundleName, moduleName, "", userId});
     EXPECT_TRUE(deleted);
+
     auto result = DelayedSingleton<InsightIntentDbCache>::GetInstance()->DeleteInsightIntentByUserId(userId);
     EXPECT_EQ(result, ERR_INVALID_VALUE);
     MockDeleteDataByUserId(true);
-    result = DelayedSingleton<InsightIntentDbCache>::GetInstance()->DeleteInsightIntentByUserId(100);
+    result = DelayedSingleton<InsightIntentDbCache>::GetInstance()->DeleteInsightIntentByUserId(otherUserId);
     EXPECT_EQ(result, ERR_OK);
 }
 
@@ -140,7 +153,7 @@ HWTEST_F(InsightIntentDbCacheTest, InsightIntentDbCacheTest_002, TestSize.Level0
  */
 HWTEST_F(InsightIntentDbCacheTest, InsightIntentDbCacheTest_003, TestSize.Level0)
 {
-    int32_t userId = 0;
+    int32_t userId = 301;
     std::string bundleName = "qwe";
     std::string moduleName = "qwe";
     std::string intentName = "qwe";
@@ -157,7 +170,7 @@ HWTEST_F(InsightIntentDbCacheTest, InsightIntentDbCacheTest_003, TestSize.Level0
     DelayedSingleton<InsightIntentDbCache>::GetInstance()->InitInsightIntentCache(userId);
     MockSaveData(false);
     auto result = DelayedSingleton<InsightIntentDbCache>::GetInstance()->SaveInsightIntentTotalInfo(
-        InsightIntentSaveParam{bundleName, moduleName, 0u, 100}, profileInfos, configInfos);
+        InsightIntentSaveParam{bundleName, moduleName, 0u, 9999}, profileInfos, configInfos);
     EXPECT_EQ(result, ERR_INVALID_VALUE);
     result = DelayedSingleton<InsightIntentDbCache>::GetInstance()->SaveInsightIntentTotalInfo(
         InsightIntentSaveParam{bundleName, moduleName, 0u, userId}, profileInfos, configInfos);
@@ -168,20 +181,20 @@ HWTEST_F(InsightIntentDbCacheTest, InsightIntentDbCacheTest_003, TestSize.Level0
     EXPECT_EQ(result, ERR_OK);
         std::vector<InsightIntentInfo> configInfos1;
     DelayedSingleton<InsightIntentDbCache>::GetInstance()->GetConfigInsightIntentInfoByName(
-        IntentKey{bundleName, "", "", 100}, configInfos1);
+        IntentKey{bundleName, "", "", 9999}, configInfos1);
     EXPECT_EQ(configInfos1.empty(), false);
     DelayedSingleton<InsightIntentDbCache>::GetInstance()->GetConfigInsightIntentInfoByName(
         IntentKey{bundleName, "", "", userId}, configInfos1);
     EXPECT_EQ(configInfos1.empty(), false);
     std::vector<InsightIntentInfo> configInfos2;
-    DelayedSingleton<InsightIntentDbCache>::GetInstance()->GetAllConfigInsightIntentInfo(100, configInfos2);
+    DelayedSingleton<InsightIntentDbCache>::GetInstance()->GetAllConfigInsightIntentInfo(9999, configInfos2);
     EXPECT_EQ(configInfos2.empty(), false);
     DelayedSingleton<InsightIntentDbCache>::GetInstance()->GetAllConfigInsightIntentInfo(userId,
         configInfos2);
     EXPECT_EQ(configInfos2.empty(), false);
     InsightIntentInfo configIntentInfo;
     DelayedSingleton<InsightIntentDbCache>::GetInstance()->GetConfigInsightIntentInfo(
-        IntentKey{bundleName, moduleName, intentName, 100}, configIntentInfo);
+        IntentKey{bundleName, moduleName, intentName, 9999}, configIntentInfo);
     DelayedSingleton<InsightIntentDbCache>::GetInstance()->GetConfigInsightIntentInfo(
         IntentKey{bundleName, moduleName, intentName, userId}, configIntentInfo);
 }
@@ -193,7 +206,7 @@ HWTEST_F(InsightIntentDbCacheTest, InsightIntentDbCacheTest_003, TestSize.Level0
  */
 HWTEST_F(InsightIntentDbCacheTest, InsightIntentDbCacheTest_004, TestSize.Level0)
 {
-    int32_t userId = 0;
+    int32_t userId = 401;
     std::string bundleName = "qwe";
     std::string moduleName = "qwe";
     std::string intentName = "qwe";
@@ -210,7 +223,7 @@ HWTEST_F(InsightIntentDbCacheTest, InsightIntentDbCacheTest_004, TestSize.Level0
     DelayedSingleton<InsightIntentDbCache>::GetInstance()->InitInsightIntentCache(userId);
     MockSaveData(false);
     auto result = DelayedSingleton<InsightIntentDbCache>::GetInstance()->SaveInsightIntentTotalInfo(
-        InsightIntentSaveParam{bundleName, moduleName, 0u, 100}, profileInfos, configInfos);
+        InsightIntentSaveParam{bundleName, moduleName, 0u, 9999}, profileInfos, configInfos);
     EXPECT_EQ(result, ERR_INVALID_VALUE);
     result = DelayedSingleton<InsightIntentDbCache>::GetInstance()->SaveInsightIntentTotalInfo(
         InsightIntentSaveParam{bundleName, moduleName, 0u, userId}, profileInfos, configInfos);
@@ -224,23 +237,23 @@ HWTEST_F(InsightIntentDbCacheTest, InsightIntentDbCacheTest_004, TestSize.Level0
     std::vector<ExtractInsightIntentGenericInfo> genericInfos;
     DelayedSingleton<InsightIntentDbCache>::GetInstance()->GetAllInsightIntentGenericInfo(userId, genericInfos);
     EXPECT_EQ(genericInfos.empty(), false);
-    DelayedSingleton<InsightIntentDbCache>::GetInstance()->GetAllInsightIntentGenericInfo(100, genericInfos);
+    DelayedSingleton<InsightIntentDbCache>::GetInstance()->GetAllInsightIntentGenericInfo(9999, genericInfos);
     EXPECT_EQ(genericInfos.empty(), false);
     DelayedSingleton<InsightIntentDbCache>::GetInstance()->GetInsightIntentGenericInfoByName(
         IntentKey{bundleName, "", "", userId}, genericInfos);
     EXPECT_EQ(genericInfos.empty(), false);
     DelayedSingleton<InsightIntentDbCache>::GetInstance()->GetInsightIntentGenericInfoByName(
-        IntentKey{bundleName, "", "", 100}, genericInfos);
+        IntentKey{bundleName, "", "", 9999}, genericInfos);
     EXPECT_EQ(genericInfos.empty(), false);
     ExtractInsightIntentGenericInfo genericInfo;
     DelayedSingleton<InsightIntentDbCache>::GetInstance()->GetInsightIntentGenericInfo(
             IntentKey{bundleName, moduleName, intentName, userId}, genericInfo);
     DelayedSingleton<InsightIntentDbCache>::GetInstance()->GetInsightIntentGenericInfo(
-            IntentKey{bundleName, moduleName, intentName, 100}, genericInfo);
+            IntentKey{bundleName, moduleName, intentName, 9999}, genericInfo);
 
     std::vector<ExtractInsightIntentInfo> genericInfos2;
     DelayedSingleton<InsightIntentDbCache>::GetInstance()->GetInsightIntentInfoByName(
-        IntentKey{bundleName, "", "", 100}, genericInfos2);
+        IntentKey{bundleName, "", "", 9999}, genericInfos2);
     EXPECT_EQ(genericInfos2.empty(), false);
     DelayedSingleton<InsightIntentDbCache>::GetInstance()->GetInsightIntentInfoByName(
         IntentKey{bundleName, "", "", userId}, genericInfos2);
@@ -254,7 +267,7 @@ HWTEST_F(InsightIntentDbCacheTest, InsightIntentDbCacheTest_004, TestSize.Level0
  */
 HWTEST_F(InsightIntentDbCacheTest, InsightIntentDbCacheTest_005, TestSize.Level0)
 {
-    int32_t userId = 0;
+    int32_t userId = 501;
     std::string bundleName = "test_bundle";
     std::string moduleName = "test_module";
     ExtractInsightIntentProfileInfoVec profileInfos;
@@ -293,7 +306,7 @@ HWTEST_F(InsightIntentDbCacheTest, InsightIntentDbCacheTest_005, TestSize.Level0
  */
 HWTEST_F(InsightIntentDbCacheTest, InsightIntentDbCacheTest_006, TestSize.Level0)
 {
-    int32_t userId = 100;
+    int32_t userId = 601;
     bool initialized = DelayedSingleton<InsightIntentDbCache>::GetInstance()->IsCacheInitialized(userId);
     EXPECT_EQ(initialized, false);
 
@@ -303,7 +316,7 @@ HWTEST_F(InsightIntentDbCacheTest, InsightIntentDbCacheTest_006, TestSize.Level0
     initialized = DelayedSingleton<InsightIntentDbCache>::GetInstance()->IsCacheInitialized(userId);
     EXPECT_EQ(initialized, true);
 
-    initialized = DelayedSingleton<InsightIntentDbCache>::GetInstance()->IsCacheInitialized(999);
+    initialized = DelayedSingleton<InsightIntentDbCache>::GetInstance()->IsCacheInitialized(9999);
     EXPECT_EQ(initialized, false);
 }
 
@@ -316,8 +329,8 @@ HWTEST_F(InsightIntentDbCacheTest, InsightIntentDbCacheTest_006, TestSize.Level0
  */
 HWTEST_F(InsightIntentDbCacheTest, InsightIntentDbCacheTest_007, TestSize.Level0)
 {
-    int32_t cachedUserId = 0;
-    int32_t otherUserId = 100;
+    int32_t cachedUserId = 701;
+    int32_t otherUserId = 702;
     std::string bundleName = "mock.bundle";
     std::string moduleName = "mockModule";
     std::string intentName = "mockIntent";
@@ -356,8 +369,8 @@ HWTEST_F(InsightIntentDbCacheTest, InsightIntentDbCacheTest_007, TestSize.Level0
  */
 HWTEST_F(InsightIntentDbCacheTest, InsightIntentDbCacheTest_008, TestSize.Level0)
 {
-    int32_t cachedUserId = 0;
-    int32_t otherUserId = 100;
+    int32_t cachedUserId = 801;
+    int32_t otherUserId = 802;
     std::string bundleName = "mock.bundle";
     std::string moduleName = "mockModule";
     std::string intentName = "mockConfigIntent";
@@ -482,7 +495,7 @@ HWTEST_F(InsightIntentDbCacheTest, InsightIntentDbCacheTest_010, TestSize.Level0
  */
 HWTEST_F(InsightIntentDbCacheTest, InsightIntentDbCacheTest_011, TestSize.Level0)
 {
-    int32_t userId = 100;
+    int32_t userId = 1101;
     std::string bundleName = "batch_bundle";
     std::string moduleName = "batchModule";
     InsightIntentSaveParam saveParam;
