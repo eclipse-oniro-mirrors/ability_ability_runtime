@@ -1848,6 +1848,7 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, CheckAndUpdateQueryEntityParam_0
     param.moduleName_ = "test.module";
     param.intentName_ = "test.intent";
     param.className_ = "test.className";
+    param.queryEntityParam_.queryType_ = "all";
     param.queryEntityParam_.parameters_ = std::make_shared<WantParams>();
     auto paramPtr = std::make_shared<AppExecFwk::InsightIntentQueryParam>(param);
 
@@ -1880,6 +1881,7 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, CheckAndUpdateQueryEntityParam_0
     param.moduleName_ = "";
     param.intentName_ = "test.intent";
     param.className_ = "test.className";
+    param.queryEntityParam_.queryType_ = "all";
     param.queryEntityParam_.parameters_ = std::make_shared<WantParams>();
     auto paramPtr = std::make_shared<AppExecFwk::InsightIntentQueryParam>(param);
 
@@ -1912,6 +1914,7 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, CheckAndUpdateQueryEntityParam_0
     param.moduleName_ = "test.module";
     param.intentName_ = "";
     param.className_ = "test.className";
+    param.queryEntityParam_.queryType_ = "all";
     param.queryEntityParam_.parameters_ = std::make_shared<WantParams>();
     auto paramPtr = std::make_shared<AppExecFwk::InsightIntentQueryParam>(param);
 
@@ -1944,6 +1947,7 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, CheckAndUpdateQueryEntityParam_0
     param.moduleName_ = "test.module";
     param.intentName_ = "test.intent";
     param.className_ = "";
+    param.queryEntityParam_.queryType_ = "all";
     param.queryEntityParam_.parameters_ = std::make_shared<WantParams>();
     auto paramPtr = std::make_shared<AppExecFwk::InsightIntentQueryParam>(param);
 
@@ -1977,6 +1981,7 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, CheckAndUpdateQueryEntityParam_0
     param.intentName_ = "test.intent";
     param.className_ = "test.className";
     param.userId_ = 100;
+    param.queryEntityParam_.queryType_ = "all";
     param.queryEntityParam_.parameters_ = std::make_shared<WantParams>();
     auto paramPtr = std::make_shared<AppExecFwk::InsightIntentQueryParam>(param);
 
@@ -2354,6 +2359,7 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, CheckAndUpdateQueryEntityParam_0
     param.intentName_ = "test.intent";
     param.className_ = "test.className";
     param.userId_ = -1;
+    param.queryEntityParam_.queryType_ = "all";
     param.queryEntityParam_.parameters_ = std::make_shared<WantParams>();
     auto paramPtr = std::make_shared<AppExecFwk::InsightIntentQueryParam>(param);
 
@@ -2367,6 +2373,39 @@ HWTEST_F(InsightIntentExecuteManagerSecondTest, CheckAndUpdateQueryEntityParam_0
     EXPECT_NE(paramPtr->userId_, -1);
 
     TAG_LOGI(AAFwkTag::TEST, "CheckAndUpdateQueryEntityParam_0800 end.");
+}
+
+/**
+ * @tc.name: CheckAndUpdateQueryEntityParam_0900
+ * @tc.desc: Test CheckAndUpdateQueryEntityParam with invalid queryType
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(InsightIntentExecuteManagerSecondTest, CheckAndUpdateQueryEntityParam_0900, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CheckAndUpdateQueryEntityParam_0900 begin.");
+
+    auto manager = std::make_shared<InsightIntentExecuteManager>();
+    ASSERT_NE(manager, nullptr);
+
+    AppExecFwk::InsightIntentQueryParam param;
+    param.bundleName_ = "test.bundleName";
+    param.moduleName_ = "test.module";
+    param.intentName_ = "test.intent";
+    param.className_ = "test.className";
+    param.queryEntityParam_.queryType_ = "invalidType";
+    param.queryEntityParam_.parameters_ = std::make_shared<WantParams>();
+    auto paramPtr = std::make_shared<AppExecFwk::InsightIntentQueryParam>(param);
+
+    sptr<IRemoteObject> callerToken = new AppExecFwk::MockAbilityToken();
+    uint64_t key = 3001;
+    std::string callerBundleName = "com.bundlename.test";
+
+    auto ret = manager->CheckAndUpdateQueryEntityParam(key, callerToken, paramPtr,
+        callerBundleName);
+    EXPECT_EQ(ret, ERR_INVALID_VALUE);
+
+    TAG_LOGI(AAFwkTag::TEST, "CheckAndUpdateQueryEntityParam_0900 end.");
 }
 
 /**
