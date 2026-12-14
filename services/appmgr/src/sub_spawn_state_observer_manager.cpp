@@ -23,6 +23,9 @@
 
 namespace OHOS {
 namespace AppExecFwk {
+namespace {
+constexpr size_t MAX_SUB_SPAWN_OBSERVERS = 32;
+}
 
 SubSpawnStateObserverManager::SubSpawnStateObserverManager()
 {
