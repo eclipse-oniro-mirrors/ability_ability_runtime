@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <chrono>
 #include <ctime>
+#include <random>
 #include <vector>
 
 #include "ability_manager_errors.h"
@@ -39,6 +40,7 @@
 #include "system_ability_status_change_stub.h"
 #include "ipc_skeleton.h"
 #include "parameters.h"
+#include "securec.h"
 #include "task_mgr/crypto_helper.h"
 #include "task_mgr/process_schedule.h"
 #include "task_mgr/task_priority_judge.h"
@@ -125,6 +127,26 @@ constexpr pid_t SYSTEM_INITIATED_PID = -1;
 // Sentinel expected deadline for the finish paths that must not match a specific deadline.
 constexpr int64_t SKIP_DEADLINE_CHECK = 0;
 constexpr int64_t MIN_TIMER_DELAY_MILLIS = 1;
+
+// System-generated localId: UUID v4, 122 random bits from std::random_device.
+std::string GenerateUuidV4()
+{
+    thread_local std::random_device rng;
+    uint64_t hi = (static_cast<uint64_t>(rng()) << 32U) | rng();
+    uint64_t lo = (static_cast<uint64_t>(rng()) << 32U) | rng();
+    hi = (hi & 0xFFFFFFFFFFFF0FFFULL) | 0x0000000000004000ULL; // version 4
+    lo = (lo & 0x3FFFFFFFFFFFFFFFULL) | 0x8000000000000000ULL; // variant 10
+    char buf[37] = { 0 };
+    // count includes the terminating NUL, so the exact 36-char UUID needs sizeof(buf), not sizeof(buf) - 1.
+    if (snprintf_s(buf, sizeof(buf), sizeof(buf), "%08x-%04x-%04x-%04x-%04x%08x",
+        static_cast<unsigned>(hi >> 32), static_cast<unsigned>((hi >> 16) & 0xFFFFULL),
+        static_cast<unsigned>(hi & 0xFFFFULL), static_cast<unsigned>(lo >> 48),
+        static_cast<unsigned>((lo >> 32) & 0xFFFFULL),
+        static_cast<unsigned>(lo & 0xFFFFFFFFULL)) < 0) {
+        return "";
+    }
+    return buf;
+}
 constexpr uint64_t VIRTUAL_DISPLAY_ID_MIN = 500;
 constexpr uint64_t VIRTUAL_DISPLAY_ID_MAX = 900;
 constexpr uint64_t VIRTUAL_DISPLAY_ID_EXTENDED_MIN = 1000;
@@ -313,6 +335,70 @@ void TaskManagerService::ReleaseEl5UserAccess(int32_t userId)
     TAG_LOGI(AAFwkTag::APPMGR, "el5 user access release requested, userId: %{public}d", userId);
 }
 
+int32_t TaskManagerService::CreateAgentTask(const std::string &title, const std::string &description,
+    std::string &localId)
+{
+    HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
+    TAG_LOGD(AAFwkTag::APPMGR, "called");
+    localId.clear();
+    if (title.empty() || !IsAgentTaskTextValid(title, TASK_TITLE_MAX_LEN) ||
+        !IsAgentTaskTextValid(description, TASK_DESCRIPTION_MAX_LEN)) {
+        TAG_LOGW(AAFwkTag::APPMGR, "invalid param, title size: %{public}zu, description size: %{public}zu",
+            title.size(), description.size());
+        return INVALID_PARAMETERS_ERR;
+    }
+    TaskCallerInfo caller = GetCallerInfo();
+    {
+        std::lock_guard<ffrt::mutex> lock(tasksMutex_);
+        // Global ceiling of the light store; the per-app quota is still deferred.
+        if (submittedTasks_.size() >= TASK_MAX_SUBMITTED_TOTAL) {
+            TAG_LOGW(AAFwkTag::APPMGR, "submitted task quota exhausted, total: %{public}zu",
+                submittedTasks_.size());
+            return ERR_TASK_SUBMITTED_EXCEEDED;
+        }
+        // localId is the future active task key, so it must dodge both key tables.
+        constexpr int32_t LOCAL_ID_MAX_RETRY = 5;
+        bool inserted = false;
+        for (int32_t i = 0; i < LOCAL_ID_MAX_RETRY; ++i) {
+            std::string candidate = GenerateUuidV4();
+            if (candidate.empty()) {
+                TAG_LOGE(AAFwkTag::APPMGR, "localId generation failed");
+                return INNER_ERR;
+            }
+            if (tasks_.find(candidate) != tasks_.end()) {
+                TAG_LOGW(AAFwkTag::APPMGR, "localId hits active key, candidate: %{public}s",
+                    candidate.c_str());
+                continue;
+            }
+            SubmittedTaskRecord record;
+            record.localId = candidate;
+            record.title = title;
+            record.description = description;
+            record.creatorUid = caller.uid;
+            record.creatorPid = caller.pid;
+            record.creatorTokenId = caller.tokenId;
+            record.userId = caller.userId;
+            record.creatorBundleName = caller.bundleName;
+            record.createTimeMillis = NowMillis();
+            if (submittedTasks_.emplace(candidate, std::move(record)).second) {
+                localId = candidate;
+                inserted = true;
+                break;
+            }
+            TAG_LOGW(AAFwkTag::APPMGR, "localId hits submitted key, candidate: %{public}s",
+                candidate.c_str());
+        }
+        if (!inserted) {
+            TAG_LOGE(AAFwkTag::APPMGR, "localId generation retries exhausted");
+            return INNER_ERR;
+        }
+    }
+    TAG_LOGI(AAFwkTag::APPMGR, "agent task submitted, localId: %{public}s, title size: %{public}zu, "
+        "creator uid: %{public}d, pid: %{public}d, bundle: %{public}s",
+        localId.c_str(), title.size(), caller.uid, caller.pid, caller.bundleName.c_str());
+    return ERR_OK;
+}
+
 int32_t TaskManagerService::FinishTask(const std::string &taskId)
 {
     HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
@@ -449,6 +535,8 @@ void TaskManagerService::OnTaskTimeout(const std::string &taskId, int64_t expect
 
 void TaskManagerService::OnProcessDied(pid_t pid, int32_t uid)
 {
+    // SUBMITTED records have no timeout window, so creator death is their only reclaim path.
+    RemoveSubmittedTasksByCreatorInner(pid, uid);
     FinishTasksByCreatorInner(pid, uid);
     // RemoveManagedProcessFromAllTasksInner also cleans the schedule index of the dead pid
     // under the task mutex; the task records themselves survive and only lose the
@@ -582,6 +670,26 @@ void TaskManagerService::EnsureCliOwnerWatch()
     }
     subscribed = true;
     TAG_LOGI(AAFwkTag::APPMGR, "cli owner watch subscribed, sa: %{public}d", CLI_TOOL_MGR_SA_ID);
+}
+
+void TaskManagerService::RemoveSubmittedTasksByCreatorInner(pid_t pid, int32_t uid)
+{
+    size_t removedCount = 0;
+    {
+        std::lock_guard<ffrt::mutex> lock(tasksMutex_);
+        for (auto it = submittedTasks_.begin(); it != submittedTasks_.end();) {
+            if (it->second.creatorPid == pid && it->second.creatorUid == uid) {
+                it = submittedTasks_.erase(it);
+                removedCount++;
+            } else {
+                ++it;
+            }
+        }
+    }
+    if (removedCount > 0) {
+        TAG_LOGI(AAFwkTag::APPMGR, "creator process died handled, uid: %{public}d, pid: %{public}d, "
+            "submitted tasks removed: %{public}zu", uid, pid, removedCount);
+    }
 }
 
 void TaskManagerService::FinishTasksByCreatorInner(pid_t pid, int32_t uid)

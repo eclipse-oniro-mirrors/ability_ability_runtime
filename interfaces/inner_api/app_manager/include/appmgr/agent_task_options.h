@@ -25,6 +25,17 @@ namespace AppExecFwk {
 constexpr int32_t TASK_TIMEOUT_MIN_SECONDS = 1;
 constexpr int32_t TASK_TIMEOUT_MAX_SECONDS = 86400;
 
+// Lifecycle states of an agent task, value-aligned with the AgentTaskState enum
+// of @ohos.app.agent.taskManager; 3/4/7 are reserved for orchestration-team states.
+enum class AgentTaskStatus : int32_t {
+    TASK_STATE_UNSPECIFIED = 0,
+    TASK_STATE_SUBMITTED = 1,
+    TASK_STATE_WORKING = 2,
+    TASK_STATE_COMPLETED = 5,
+    TASK_STATE_FAILED = 6,
+    TASK_STATE_REJECTED = 8,
+};
+
 /**
  * @brief Validates AgentTaskOptions.timeout: the unspecified sentinel (0) passes
  *        through as the system parameter window, otherwise the value must stay

@@ -3741,6 +3741,28 @@ int32_t AppMgrProxy::StartTask(const std::string &taskId, const AppExecFwk::Agen
     return reply.ReadInt32();
 }
 
+int32_t AppMgrProxy::CreateAgentTask(const std::string &title, const std::string &description,
+    std::string &localId)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option(MessageOption::TF_SYNC);
+
+    if (!WriteInterfaceToken(data)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Write interface token failed.");
+        return IPC_PROXY_ERR;
+    }
+
+    PARCEL_UTIL_WRITE_RET_INT(data, String16, Str8ToStr16(title));
+    PARCEL_UTIL_WRITE_RET_INT(data, String16, Str8ToStr16(description));
+    PARCEL_UTIL_SENDREQ_RET_INT(AppMgrInterfaceCode::CREATE_AGENT_TASK, data, reply, option);
+    int32_t result = reply.ReadInt32();
+    if (result == ERR_OK) {
+        localId = Str16ToStr8(reply.ReadString16());
+    }
+    return result;
+}
+
 int32_t AppMgrProxy::FinishTask(const std::string &taskId)
 {
     MessageParcel data;

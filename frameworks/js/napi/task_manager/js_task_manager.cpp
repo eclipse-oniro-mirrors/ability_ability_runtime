@@ -18,28 +18,36 @@
 #include <cmath>
 #include <cstddef>
 #include <memory>
+#include <new>
 #include <string>
 
+#include "ability_context.h"
 #include "ability_manager_errors.h"
 #include "errors.h"
 #include "hilog_tag_wrapper.h"
 #include "js_error_utils.h"
 #include "js_runtime_utils.h"
+#include "napi_base_context.h"
 #include "appmgr/app_mgr_client.h"
 #include "appmgr/agent_task_options.h"
 #include "singleton.h"
+#include "ui_extension_context.h"
 
 namespace OHOS {
 namespace AbilityRuntime {
 namespace {
 constexpr size_t TASK_ID_MIN_LEN = 1;
 constexpr size_t TASK_ID_MAX_LEN = 256;
+constexpr size_t TASK_TITLE_MAX_LEN = 256;
+constexpr size_t TASK_DESCRIPTION_MAX_LEN = 1024;
 constexpr size_t INDEX_ZERO = 0;
 constexpr size_t INDEX_ONE = 1;
 constexpr size_t INDEX_TWO = 2;
+constexpr size_t INDEX_THREE = 3;
 constexpr size_t ARGC_ONE = 1;
 constexpr size_t ARGC_TWO = 2;
 constexpr size_t ARGC_THREE = 3;
+constexpr size_t ARGC_FOUR = 4;
 
 // Parses the optional taskOptions argument: timeout is an optional integer in
 // [1, 86400] seconds and stays 0 = unspecified when absent.
@@ -82,6 +90,144 @@ bool ParseTaskOptions(napi_env env, napi_value jsTaskOptions, AppExecFwk::AgentT
     return true;
 }
 
+// Same rule as the service-side IsAgentTaskTextValid (task_mgr/common.h); the two
+// layers carry their own copies, mirroring the taskId validation pattern.
+bool IsAgentTaskTextValid(const std::string &text, size_t maxLen)
+{
+    if (text.size() > maxLen) {
+        return false;
+    }
+    for (char c : text) {
+        if (static_cast<unsigned char>(c) < 0x20 || c == static_cast<char>(0x7f)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Guards against a JS string with an embedded U+0000, which the shared
+// ConvertFromJsValue silently truncates before validation.
+bool ConvertTextFromJsValue(napi_env env, napi_value jsValue, std::string &value)
+{
+    if (!ConvertFromJsValue(env, jsValue, value)) {
+        return false;
+    }
+    size_t byteLen = 0;
+    return napi_get_value_string_utf8(env, jsValue, nullptr, 0, &byteLen) == napi_ok &&
+        byteLen == value.size();
+}
+
+// Parses the optional createAgentTask options bag: only description is read,
+// and absent or undefined slots are tolerated at every level.
+bool ParseAgentTaskDescription(napi_env env, napi_value jsOptions, std::string &description,
+    std::string &errMsg)
+{
+    napi_valuetype optionsType = napi_undefined;
+    napi_typeof(env, jsOptions, &optionsType);
+    if (optionsType == napi_undefined) {
+        return true; // options slot omitted
+    }
+    if (optionsType != napi_object) {
+        TAG_LOGW(AAFwkTag::JSNAPI, "options parse failed");
+        errMsg = "options must be an object";
+        return false;
+    }
+    bool hasDescription = false;
+    napi_has_named_property(env, jsOptions, "description", &hasDescription);
+    if (!hasDescription) {
+        return true;
+    }
+    napi_value jsDescription = nullptr;
+    napi_get_named_property(env, jsOptions, "description", &jsDescription);
+    napi_valuetype descriptionType = napi_undefined;
+    napi_typeof(env, jsDescription, &descriptionType);
+    if (descriptionType == napi_undefined) {
+        return true; // declared but undefined: treated as absent
+    }
+    if (descriptionType != napi_string || !ConvertTextFromJsValue(env, jsDescription, description) ||
+        !IsAgentTaskTextValid(description, TASK_DESCRIPTION_MAX_LEN)) {
+        TAG_LOGW(AAFwkTag::JSNAPI, "description parse failed");
+        errMsg = "description must be a string of 0~1024 characters";
+        return false;
+    }
+    return true;
+}
+
+// The AgentTask context methods are bound to the task's localId at creation.
+// getLocalId is this side's identity accessor and is complete; the start/finish
+// method bodies belong to the orchestration team (Claim flow, T1.5) and land
+// with their implementation.
+// shortcut: reject with 801 until the orchestration team fills the method bodies.
+napi_value GetLocalId(napi_env env, napi_callback_info info)
+{
+    TAG_LOGD(AAFwkTag::JSNAPI, "called");
+    HandleEscape handleEscape(env);
+    void *data = nullptr;
+    napi_get_cb_info(env, info, nullptr, nullptr, nullptr, &data);
+    auto *localId = static_cast<std::string *>(data);
+    if (localId == nullptr) {
+        TAG_LOGW(AAFwkTag::JSNAPI, "null bound localId");
+        ThrowInvalidParamError(env, "getLocalId must be invoked on the AgentTask context");
+        return handleEscape.Escape(CreateJsUndefined(env));
+    }
+    return handleEscape.Escape(CreateJsValue(env, *localId));
+}
+
+napi_value RejectNotSupported(napi_env env, napi_callback_info info, const char *method)
+{
+    TAG_LOGD(AAFwkTag::JSNAPI, "called");
+    HandleEscape handleEscape(env);
+    void *data = nullptr;
+    napi_get_cb_info(env, info, nullptr, nullptr, nullptr, &data);
+    auto *localId = static_cast<std::string *>(data);
+    if (localId == nullptr) {
+        TAG_LOGW(AAFwkTag::JSNAPI, "null bound localId");
+        ThrowInvalidParamError(env, std::string(method) + " must be invoked on the AgentTask context");
+        return handleEscape.Escape(CreateJsUndefined(env));
+    }
+    TAG_LOGI(AAFwkTag::JSNAPI, "lifecycle method not supported, method: %{public}s, localId: %{public}s",
+        method, localId->c_str());
+    napi_deferred deferred = nullptr;
+    napi_value promise = nullptr;
+    napi_create_promise(env, &deferred, &promise);
+    napi_reject_deferred(env, deferred,
+        CreateJsError(env, static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_CAPABILITY_NOT_SUPPORT),
+            std::string(method) + " is not supported yet"));
+    return handleEscape.Escape(promise);
+}
+
+napi_value StartAgentTask(napi_env env, napi_callback_info info)
+{
+    return RejectNotSupported(env, info, "startAgentTask");
+}
+
+napi_value FinishAgentTask(napi_env env, napi_callback_info info)
+{
+    return RejectNotSupported(env, info, "finishAgentTask");
+}
+
+void FinalizeBoundLocalId(napi_env env, void *data, void *hint)
+{
+    delete static_cast<std::string *>(data);
+}
+
+// Binds one context method to the task localId; the heap copy lives as long as
+// the function object (each method owns its own copy, so destructured calls are safe).
+napi_value CreateLifecycleMethod(napi_env env, const char *name, napi_callback callback,
+    const std::string &localId)
+{
+    auto *bound = new (std::nothrow) std::string(localId);
+    napi_value method = nullptr;
+    napi_create_function(env, name, NAPI_AUTO_LENGTH, callback, bound, &method);
+    if (bound == nullptr || method == nullptr) {
+        // delete nullptr is a no-op; on create failure nothing owns bound yet.
+        delete bound;
+        return method;
+    }
+    napi_add_finalizer(env, method, bound, FinalizeBoundLocalId, nullptr, nullptr);
+    return method;
+}
+
 class JsTaskManager final {
 public:
     JsTaskManager() = default;
@@ -101,6 +247,11 @@ public:
     static napi_value FinishTask(napi_env env, napi_callback_info info)
     {
         GET_NAPI_INFO_AND_CALL(env, info, JsTaskManager, OnFinishTask);
+    }
+
+    static napi_value CreateAgentTask(napi_env env, napi_callback_info info)
+    {
+        GET_NAPI_INFO_AND_CALL(env, info, JsTaskManager, OnCreateAgentTask);
     }
 
 private:
@@ -195,6 +346,91 @@ private:
             CreateAsyncTaskWithLastParam(env, lastParam, std::move(execute), std::move(complete), &result));
         return handleEscape.Escape(result);
     }
+
+    napi_value OnCreateAgentTask(napi_env env, NapiCallbackInfo &info)
+    {
+        TAG_LOGD(AAFwkTag::JSNAPI, "called");
+        HandleEscape handleEscape(env);
+        if (info.argc < ARGC_TWO) {
+            TAG_LOGW(AAFwkTag::JSNAPI, "not enough params");
+            ThrowTooFewParametersError(env);
+            return handleEscape.Escape(CreateJsUndefined(env));
+        }
+        // Type-safe UI-family gate: the payload comes from napi_unwrap of a real
+        // context object, so only UIAbilityContext/UIExtensionContext pass.
+        auto context = GetStageModeContext(env, info.argv[INDEX_ZERO]);
+        if (context == nullptr || (Context::ConvertTo<AbilityContext>(context) == nullptr &&
+            Context::ConvertTo<UIExtensionContext>(context) == nullptr)) {
+            TAG_LOGW(AAFwkTag::JSNAPI, "context parse failed");
+            ThrowInvalidParamError(env,
+                "Parse param context failed, must be a UIAbilityContext or a UIExtensionContext.");
+            return handleEscape.Escape(CreateJsUndefined(env));
+        }
+        std::string title;
+        if (!ConvertTextFromJsValue(env, info.argv[INDEX_ONE], title) || title.empty() ||
+            !IsAgentTaskTextValid(title, TASK_TITLE_MAX_LEN)) {
+            TAG_LOGW(AAFwkTag::JSNAPI, "title parse failed");
+            ThrowInvalidParamError(env, "title must be a non-empty string of 1~256 characters");
+            return handleEscape.Escape(CreateJsUndefined(env));
+        }
+        std::string description;
+        if (info.argc >= ARGC_THREE) {
+            std::string errMsg;
+            if (!ParseAgentTaskDescription(env, info.argv[INDEX_TWO], description, errMsg)) {
+                ThrowInvalidParamError(env, errMsg);
+                return handleEscape.Escape(CreateJsUndefined(env));
+            }
+        }
+        napi_value lastParam = (info.argc >= ARGC_FOUR) ? info.argv[INDEX_THREE] : nullptr;
+        auto innerErrCode = std::make_shared<int32_t>(ERR_OK);
+        auto innerLocalId = std::make_shared<std::string>();
+        NapiAsyncTask::ExecuteCallback execute = [title, description, innerErrCode, innerLocalId]() {
+            auto appMgrClient = DelayedSingleton<AppExecFwk::AppMgrClient>::GetInstance();
+            if (appMgrClient == nullptr) {
+                *innerErrCode = AAFwk::INNER_ERR;
+                return;
+            }
+            *innerErrCode = appMgrClient->CreateAgentTask(title, description, *innerLocalId);
+        };
+        NapiAsyncTask::CompleteCallback complete =
+            [title, description, innerErrCode, innerLocalId](napi_env env, NapiAsyncTask &task,
+            int32_t status) {
+            HandleScope handleScope(env);
+            if (*innerErrCode != ERR_OK) {
+                TAG_LOGE(AAFwkTag::JSNAPI, "createAgentTask failed %{public}d", *innerErrCode);
+                task.Reject(env, CreateJsErrorByNativeErr(env, *innerErrCode));
+                return;
+            }
+            napi_value agentTask = nullptr;
+            napi_create_object(env, &agentTask);
+            napi_set_named_property(env, agentTask, "localId", CreateJsValue(env, *innerLocalId));
+            napi_set_named_property(env, agentTask, "title", CreateJsValue(env, title));
+            if (!description.empty()) {
+                napi_set_named_property(env, agentTask, "description", CreateJsValue(env, description));
+            }
+            napi_value jsStatus = nullptr;
+            napi_create_object(env, &jsStatus);
+            napi_set_named_property(env, jsStatus, "state",
+                CreateJsValue(env, static_cast<int32_t>(AppExecFwk::AgentTaskStatus::TASK_STATE_SUBMITTED)));
+            napi_set_named_property(env, agentTask, "status", jsStatus);
+            napi_value context = nullptr;
+            napi_create_object(env, &context);
+            napi_set_named_property(env, context, "getLocalId",
+                CreateLifecycleMethod(env, "getLocalId", GetLocalId, *innerLocalId));
+            napi_set_named_property(env, context, "startAgentTask",
+                CreateLifecycleMethod(env, "startAgentTask", StartAgentTask, *innerLocalId));
+            napi_set_named_property(env, context, "finishAgentTask",
+                CreateLifecycleMethod(env, "finishAgentTask", FinishAgentTask, *innerLocalId));
+            napi_set_named_property(env, agentTask, "context", context);
+            TAG_LOGD(AAFwkTag::JSNAPI, "createAgentTask resolved, localId: %{public}s",
+                innerLocalId->c_str());
+            task.ResolveWithNoError(env, agentTask);
+        };
+        napi_value result = nullptr;
+        NapiAsyncTask::Schedule("JsTaskManager::OnCreateAgentTask", env,
+            CreateAsyncTaskWithLastParam(env, lastParam, std::move(execute), std::move(complete), &result));
+        return handleEscape.Escape(result);
+    }
 };
 }  // namespace
 
@@ -207,6 +443,7 @@ napi_value TaskManagerInit(napi_env env, napi_value exportObj)
     const char *moduleName = "JsTaskManager";
     BindNativeFunction(env, exportObj, "startTask", moduleName, JsTaskManager::StartTask);
     BindNativeFunction(env, exportObj, "finishTask", moduleName, JsTaskManager::FinishTask);
+    BindNativeFunction(env, exportObj, "createAgentTask", moduleName, JsTaskManager::CreateAgentTask);
     return exportObj;
 }
 }  // namespace AbilityRuntime

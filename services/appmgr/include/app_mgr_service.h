@@ -431,6 +431,17 @@ public:
     int32_t StartTask(const std::string &taskId, const AppExecFwk::AgentTaskOptions &options) override;
 
     /**
+     * @brief Creates a pre-attribution agent task gated by the public agent task
+     *        permission; generates the localId and stores the SUBMITTED record.
+     * @param title Indicates the task title, 1~256 bytes without control characters.
+     * @param description Indicates the optional task description, at most 1024 bytes.
+     * @param localId Indicates the generated globally unique local id of the task.
+     * @return Returns ERR_OK on success; others on failure.
+     */
+    int32_t CreateAgentTask(const std::string &title, const std::string &description,
+        std::string &localId) override;
+
+    /**
      * @brief Finishes the task with the specified task id.
      * @param taskId Indicates the attribution key of the task.
      * @return Returns ERR_OK on success; others on failure.

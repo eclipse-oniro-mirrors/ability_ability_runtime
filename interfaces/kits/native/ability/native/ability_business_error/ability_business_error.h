@@ -386,6 +386,9 @@ enum class AbilityErrorCode {
     // agent task manager: the task does not exist.
     ERROR_CODE_TASK_NOT_FOUND = 16000302,
 
+    // agent task manager: the global submitted task quota is exhausted.
+    ERROR_CODE_TASK_SUBMITTED_EXCEEDED = 16000303,
+
     ERROR_CODE_BUNDLE_NAME_INVALID = 18500001,
 };
 

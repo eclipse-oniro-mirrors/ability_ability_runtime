@@ -1096,6 +1096,9 @@ public:
      *         ERR_TASK_ALREADY_EXISTS if the task already exists.
      */
     int32_t StartTask(const std::string &taskId, const AppExecFwk::AgentTaskOptions &options) override;
+
+    int32_t CreateAgentTask(const std::string &title, const std::string &description,
+        std::string &localId) override;
     /**
      * Finishes the task with the specified task id; idempotent when the task is gone.
      * @param taskId Attribution key of the task.

@@ -54,6 +54,19 @@ struct TaskRecord {
     std::unique_ptr<TimeoutContext> timeoutCtx;
     bool el5LockHeld = false;
 };
+
+// SUBMITTED (pre-attribution) record of createAgentTask, keyed by the generated localId.
+struct SubmittedTaskRecord {
+    std::string localId;
+    std::string title;
+    std::string description;
+    int32_t creatorUid = -1;
+    pid_t creatorPid = -1;
+    uint32_t creatorTokenId = 0;
+    int32_t userId = -1;
+    std::string creatorBundleName;
+    int64_t createTimeMillis = 0;
+};
 }  // namespace AppExecFwk
 }  // namespace OHOS
 #endif  // OHOS_APP_EXECFWK_TASK_MGR_TASK_RECORD_H

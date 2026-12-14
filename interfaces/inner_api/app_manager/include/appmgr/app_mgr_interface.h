@@ -1493,6 +1493,21 @@ public:
     }
 
     /**
+     * @brief Creates a pre-attribution agent task with a system-generated localId.
+     * @param title Indicates the task title, 1~256 bytes without control characters.
+     * @param description Indicates the optional task description, at most 1024 bytes.
+     * @param localId Indicates the generated globally unique local id of the task.
+     * @return Returns ERR_OK on success; INVALID_PARAMETERS_ERR on invalid parameters;
+     *         ERR_PERMISSION_DENIED without ohos.permission.ACCESS_PUBLIC_AGENT_TASK;
+     *         INNER_ERR on generation failure.
+     */
+    virtual int32_t CreateAgentTask(const std::string &title, const std::string &description,
+        std::string &localId)
+    {
+        return ERR_OK;
+    }
+
+    /**
      * @brief Finishes the task with the specified task id.
      * @param taskId Indicates the attribution key of the task.
      * @return Returns ERR_OK on success; INVALID_PARAMETERS_ERR on invalid parameters;

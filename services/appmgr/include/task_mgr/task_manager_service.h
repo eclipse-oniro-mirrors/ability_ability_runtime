@@ -61,6 +61,17 @@ public:
     int32_t StartTask(const std::string &taskId, const AppExecFwk::AgentTaskOptions &options);
 
     /**
+     * @brief Creates a pre-attribution agent task with a system-generated localId.
+     * @param title Indicates the task title, 1~256 bytes without control characters.
+     * @param description Indicates the optional description, at most 1024 bytes.
+     * @param localId Indicates the generated local id handed back to the caller.
+     * @return Returns ERR_OK on success; INVALID_PARAMETERS_ERR on invalid
+     *         parameters; ERR_TASK_SUBMITTED_EXCEEDED when the global submitted
+     *         task quota is exhausted; INNER_ERR on generation failure.
+     */
+    int32_t CreateAgentTask(const std::string &title, const std::string &description, std::string &localId);
+
+    /**
      * @brief Finishes a task: validate, then clean up under the mutex; the pending timeout
      *        timer is stopped and the finish hook is notified after the mutex is released.
      * @param taskId Indicates the attribution key of the task.
@@ -387,6 +398,14 @@ private:
     void FinishTasksByCreatorInner(pid_t pid, int32_t uid);
 
     /**
+     * @brief Removes every SUBMITTED record whose creator matches the (pid, uid)
+     *        pair of the dead process; locks tasksMutex_ internally.
+     * @param pid Indicates the pid of the dead creator process.
+     * @param uid Indicates the uid of the dead creator process.
+     */
+    void RemoveSubmittedTasksByCreatorInner(pid_t pid, int32_t uid);
+
+    /**
      * @brief Removes a dead process from the managed set of every surviving task; locks
      *        tasksMutex_ internally.
      * @param pid Indicates the pid of the dead managed process.
@@ -516,6 +535,8 @@ private:
     static std::atomic<AttributionId> attributionRecordId_;
     ffrt::mutex tasksMutex_;
     std::unordered_map<std::string, TaskRecord> tasks_;
+    // SUBMITTED store keyed by the generated localId.
+    std::unordered_map<std::string, SubmittedTaskRecord> submittedTasks_;
     std::function<bool(pid_t)> pidValidator_;
     sptr<ITaskStateCallback> taskStateCallback_;
     // ---- CLI owner death backstop ----

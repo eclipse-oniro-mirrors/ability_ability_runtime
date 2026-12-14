@@ -118,6 +118,7 @@ void SetNativeTokenForTaskTest()
     const char *perms[] = {
         "ohos.permission.DUMP",
         "ohos.permission.GET_RUNNING_INFO",
+        "ohos.permission.ACCESS_PUBLIC_AGENT_TASK",
     };
     NativeTokenInfoParams infoInstance = {
         .dcapsNum = 0,
@@ -1626,6 +1627,141 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_AttributeTaskForA2A_ManagedU
     EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
 }
 
+/**
+ * @tc.number: TaskManagerService_CreateAgentTask_Param_0100
+ * @tc.name: create agent task with invalid titles
+ * @tc.desc: empty, oversized and control-character titles are rejected without storing a record.
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_CreateAgentTask_Param_0100, TestSize.Level1)
+{
+    auto &service = TaskManagerService::GetInstance();
+    std::string localId = "untouched";
+    EXPECT_EQ(service.CreateAgentTask("", "", localId), AAFwk::INVALID_PARAMETERS_ERR);
+    std::string tooLongTitle(TASK_TITLE_MAX_LEN + 1, 'a');
+    EXPECT_EQ(service.CreateAgentTask(tooLongTitle, "", localId), AAFwk::INVALID_PARAMETERS_ERR);
+    EXPECT_EQ(service.CreateAgentTask("bad\ntitle", "", localId), AAFwk::INVALID_PARAMETERS_ERR);
+    EXPECT_EQ(service.CreateAgentTask(std::string("a\0b", 3), "", localId), AAFwk::INVALID_PARAMETERS_ERR);
+    EXPECT_EQ(service.CreateAgentTask("del\x7f", "", localId), AAFwk::INVALID_PARAMETERS_ERR);
+    // rejected calls leave the output parameter empty
+    EXPECT_TRUE(localId.empty());
+    EXPECT_TRUE(service.submittedTasks_.empty());
+}
+
+/**
+ * @tc.number: TaskManagerService_CreateAgentTask_Param_0200
+ * @tc.name: create agent task with boundary and multibyte inputs
+ * @tc.desc: max-length title/description and multibyte UTF-8 pass; an oversized or
+ *           control-character description is rejected.
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_CreateAgentTask_Param_0200, TestSize.Level1)
+{
+    auto &service = TaskManagerService::GetInstance();
+    std::string localId;
+    std::string maxTitle(TASK_TITLE_MAX_LEN, 'a');
+    std::string maxDescription(TASK_DESCRIPTION_MAX_LEN, 'b');
+    EXPECT_EQ(service.CreateAgentTask(maxTitle, maxDescription, localId), ERR_OK);
+    std::string tooLongDescription(TASK_DESCRIPTION_MAX_LEN + 1, 'c');
+    EXPECT_EQ(service.CreateAgentTask("tms_param_0200", tooLongDescription, localId),
+        AAFwk::INVALID_PARAMETERS_ERR);
+    EXPECT_EQ(service.CreateAgentTask("tms_param_0200", "bad\ndescription", localId),
+        AAFwk::INVALID_PARAMETERS_ERR);
+    // multibyte UTF-8 bytes are all >= 0x80, so the control scan lets them pass
+    EXPECT_EQ(service.CreateAgentTask("中文标题", "描述文本", localId), ERR_OK);
+    service.OnProcessDied(TEST_CREATOR_PID, TEST_CREATOR_UID);
+    EXPECT_TRUE(service.submittedTasks_.empty());
+}
+
+/**
+ * @tc.number: TaskManagerService_CreateAgentTask_Normal_0100
+ * @tc.name: create agent task with a valid request
+ * @tc.desc: a valid request stores a submitted record keyed by the generated localId, whose
+ *           shape is UUID v4 (8-4-4-4-12, version nibble 4, RFC 4122 variant).
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_CreateAgentTask_Normal_0100, TestSize.Level1)
+{
+    auto &service = TaskManagerService::GetInstance();
+    std::string localId;
+    EXPECT_EQ(service.CreateAgentTask("tms_normal_title", "tms_normal_description", localId), ERR_OK);
+    ASSERT_EQ(localId.size(), 36U);
+    EXPECT_EQ(localId[8], '-');
+    EXPECT_EQ(localId[13], '-');
+    EXPECT_EQ(localId[18], '-');
+    EXPECT_EQ(localId[23], '-');
+    EXPECT_EQ(localId[14], '4');
+    EXPECT_TRUE(localId[19] == '8' || localId[19] == '9' || localId[19] == 'a' || localId[19] == 'b');
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        ASSERT_EQ(service.submittedTasks_.count(localId), 1U);
+        const auto &record = service.submittedTasks_.at(localId);
+        EXPECT_EQ(record.title, "tms_normal_title");
+        EXPECT_EQ(record.description, "tms_normal_description");
+        EXPECT_EQ(record.creatorUid, TEST_CREATOR_UID);
+        EXPECT_EQ(record.creatorPid, TEST_CREATOR_PID);
+        EXPECT_GT(record.createTimeMillis, 0);
+    }
+    // creator death is the only reclaim path of the submitted store
+    service.OnProcessDied(TEST_CREATOR_PID, TEST_CREATOR_UID);
+    EXPECT_EQ(service.submittedTasks_.count(localId), 0U);
+}
+
+/**
+ * @tc.number: TaskManagerService_CreateAgentTask_ProcessDied_0100
+ * @tc.name: reclaim submitted records on creator death
+ * @tc.desc: records of the dead creator are removed, records of other creators survive,
+ *           and generated ids are unique per creation.
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_CreateAgentTask_ProcessDied_0100, TestSize.Level1)
+{
+    auto &service = TaskManagerService::GetInstance();
+    std::string firstId;
+    std::string secondId;
+    std::string otherId;
+    EXPECT_EQ(service.CreateAgentTask("tms_die_first", "", firstId), ERR_OK);
+    EXPECT_EQ(service.CreateAgentTask("tms_die_second", "", secondId), ERR_OK);
+    EXPECT_NE(firstId, secondId);
+    SetTestCaller(TEST_OTHER_UID, TEST_OTHER_PID);
+    EXPECT_EQ(service.CreateAgentTask("tms_die_other", "", otherId), ERR_OK);
+    SetTestCaller(TEST_CREATOR_UID, TEST_CREATOR_PID);
+
+    service.OnProcessDied(TEST_CREATOR_PID, TEST_CREATOR_UID);
+    EXPECT_EQ(service.submittedTasks_.count(firstId), 0U);
+    EXPECT_EQ(service.submittedTasks_.count(secondId), 0U);
+    EXPECT_EQ(service.submittedTasks_.count(otherId), 1U);
+
+    service.OnProcessDied(TEST_OTHER_PID, TEST_OTHER_UID);
+    EXPECT_TRUE(service.submittedTasks_.empty());
+}
+
+/**
+ * @tc.number: TaskManagerService_CreateAgentTask_Quota_0100
+ * @tc.name: global submitted quota
+ * @tc.desc: the light store rejects further submissions at the global ceiling with
+ *           ERR_TASK_SUBMITTED_EXCEEDED and recovers once the creator dies.
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_CreateAgentTask_Quota_0100, TestSize.Level1)
+{
+    auto &service = TaskManagerService::GetInstance();
+    // Start from the live size: other creators' residue counts toward the same ceiling.
+    size_t existing = 0;
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        existing = service.submittedTasks_.size();
+    }
+    for (size_t i = existing; i < TASK_MAX_SUBMITTED_TOTAL; ++i) {
+        std::string localId;
+        EXPECT_EQ(service.CreateAgentTask("tms_quota_fill", "", localId), ERR_OK);
+    }
+    std::string rejected;
+    EXPECT_EQ(service.CreateAgentTask("tms_quota_reject", "", rejected),
+        AAFwk::ERR_TASK_SUBMITTED_EXCEEDED);
+    EXPECT_TRUE(rejected.empty());
+    service.OnProcessDied(TEST_CREATOR_PID, TEST_CREATOR_UID);
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        EXPECT_EQ(service.submittedTasks_.size(), existing);
+    }
+}
+
 class AppMgrServiceTaskTest : public testing::Test {
 public:
     static void SetUpTestCase(void);
@@ -2718,6 +2854,46 @@ HWTEST_F(AppMgrServiceTaskTest, AppMgrServiceTask_A2AManagedUid_0100, TestSize.L
     SetTestCaller(TEST_CREATOR_UID, TEST_CREATOR_PID);
     EXPECT_EQ(taskManager.FinishTask(taskId), ERR_OK);
     SetTestCaller(TEST_CREATOR_UID, TEST_CREATOR_PID);
+}
+
+/**
+ * @tc.number: AppMgrServiceTask_CreateAgentTask_0100
+ * @tc.name: create agent task without the permission
+ * @tc.desc: a caller without ohos.permission.ACCESS_PUBLIC_AGENT_TASK is rejected with
+ *           ERR_PERMISSION_DENIED and no record is stored.
+ */
+HWTEST_F(AppMgrServiceTaskTest, AppMgrServiceTask_CreateAgentTask_0100, TestSize.Level1)
+{
+    IPCSkeleton::SetCallingTokenID(0);
+    std::string localId = "untouched";
+    EXPECT_EQ(appMgrService_->CreateAgentTask("tms_gate_title", "", localId), ERR_PERMISSION_DENIED);
+    // the gate rejects without touching the output parameter
+    EXPECT_STREQ(localId.c_str(), "untouched");
+    EXPECT_TRUE(TaskManagerService::GetInstance().submittedTasks_.empty());
+    SetNativeTokenForTaskTest();
+}
+
+/**
+ * @tc.number: AppMgrServiceTask_CreateAgentTask_0200
+ * @tc.name: create agent task with the permission granted
+ * @tc.desc: a caller holding ohos.permission.ACCESS_PUBLIC_AGENT_TASK creates a submitted
+ *           record through the app manager service entry.
+ */
+HWTEST_F(AppMgrServiceTaskTest, AppMgrServiceTask_CreateAgentTask_0200, TestSize.Level1)
+{
+    std::string localId;
+    EXPECT_EQ(appMgrService_->CreateAgentTask("tms_gate_granted", "tms_gate_desc", localId), ERR_OK);
+    auto &service = TaskManagerService::GetInstance();
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        ASSERT_EQ(service.submittedTasks_.count(localId), 1U);
+        const auto &record = service.submittedTasks_.at(localId);
+        EXPECT_EQ(record.title, "tms_gate_granted");
+        EXPECT_EQ(record.creatorUid, TEST_CREATOR_UID);
+        EXPECT_EQ(record.creatorPid, TEST_CREATOR_PID);
+    }
+    service.OnProcessDied(TEST_CREATOR_PID, TEST_CREATOR_UID);
+    EXPECT_EQ(service.submittedTasks_.count(localId), 0U);
 }
 
 }  // namespace AppExecFwk

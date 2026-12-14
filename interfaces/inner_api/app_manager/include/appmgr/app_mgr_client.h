@@ -1960,6 +1960,8 @@ public:
      */
     int32_t StartTask(const std::string &taskId, const AppExecFwk::AgentTaskOptions &options);
 
+    int32_t CreateAgentTask(const std::string &title, const std::string &description, std::string &localId);
+
     /**
      * Finish a task. The caller must be the creating system app.
      *

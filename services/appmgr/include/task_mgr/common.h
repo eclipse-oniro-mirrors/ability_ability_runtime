@@ -32,6 +32,10 @@ constexpr int32_t TASK_PRIORITY_DEFAULT = TASK_PRIORITY_MEDIUM;
 constexpr size_t TASK_ID_MIN_LEN = 1;
 constexpr size_t TASK_ID_MAX_LEN = 256;
 
+// Input text limits of createAgentTask, in UTF-8 bytes; the NAPI layer carries its own copy.
+constexpr size_t TASK_TITLE_MAX_LEN = 256;
+constexpr size_t TASK_DESCRIPTION_MAX_LEN = 1024;
+
 // Task timeout is a system-wide inactivity window (no per-task input): the window opens
 // at task creation and restarts on every managed-process change.
 constexpr int32_t TASK_DEFAULT_TIMEOUT_SECONDS = 600;
@@ -54,6 +58,24 @@ constexpr int32_t AIMGR_SERVICE_UID = 3092;
 // inner header: services do not depend on cli_tool_framework. Drift is caught by the
 // on-device acceptance (samgr ListSystemAbilities shows 186).
 constexpr int32_t CLI_TOOL_MGR_SA_ID = 186;
+
+// Safety ceiling on the total number of SUBMITTED records; the per-app quota is
+// still deferred.
+constexpr size_t TASK_MAX_SUBMITTED_TOTAL = 1000;
+
+// Valid agent task text (title/description): length-bounded, no control characters.
+inline bool IsAgentTaskTextValid(const std::string &text, size_t maxLen)
+{
+    if (text.size() > maxLen) {
+        return false;
+    }
+    for (char c : text) {
+        if (static_cast<unsigned char>(c) < 0x20 || c == static_cast<char>(0x7f)) {
+            return false;
+        }
+    }
+    return true;
+}
 
 // Valid attribution key: length-bounded, no control characters (log injection guard).
 inline bool IsTaskIdValidForAttribution(const std::string &taskId)
