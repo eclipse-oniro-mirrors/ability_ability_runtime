@@ -20,6 +20,7 @@
 #include "ets_native_reference.h"
 #include "ets_runtime.h"
 #include "hilog_tag_wrapper.h"
+#include "resourceManager.h"
 
 namespace OHOS {
 namespace AbilityRuntime {
@@ -123,6 +124,32 @@ void EtsExtensionContext::ConfigurationUpdated(ani_env *env,
         TAG_LOGE(AAFwkTag::CONTEXT, "Object_SetFieldByName_Ref status: %{public}d", status);
         return;
     }
+}
+
+bool EtsExtensionContext::UpdateResourceManager(ani_env *env,
+    const std::shared_ptr<AppExecFwk::ETSNativeReference> &EtsContext, const std::shared_ptr<Context> &context)
+{
+    if (env == nullptr || EtsContext == nullptr || context == nullptr) {
+        TAG_LOGE(AAFwkTag::CONTEXT, "null env or EtsContext or context");
+        return false;
+    }
+    auto resourceManager = context->GetResourceManager();
+    if (resourceManager == nullptr) {
+        TAG_LOGE(AAFwkTag::CONTEXT, "null resourceManager");
+        return false;
+    }
+    ani_object resourceMgrObj = Global::Resource::ResMgrAddon::CreateResMgr(env, "", resourceManager, context);
+    if (resourceMgrObj == nullptr) {
+        TAG_LOGE(AAFwkTag::CONTEXT, "null resourceMgrObj");
+        return false;
+    }
+    ani_status status = env->Object_SetFieldByName_Ref(EtsContext->aniObj, "resourceManager",
+        reinterpret_cast<ani_ref>(resourceMgrObj));
+    if (status != ANI_OK) {
+        TAG_LOGE(AAFwkTag::CONTEXT, "Object_SetFieldByName_Ref status: %{public}d", status);
+        return false;
+    }
+    return true;
 }
 } // namespace AbilityRuntime
 } // namespace OHOS

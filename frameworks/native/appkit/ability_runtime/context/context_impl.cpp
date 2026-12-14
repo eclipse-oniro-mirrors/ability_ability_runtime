@@ -616,6 +616,42 @@ std::shared_ptr<Context> ContextImpl::CreateModuleContext(const std::string &bun
     return appContext;
 }
 
+bool ContextImpl::SetBrandColorForResourceManager(const std::shared_ptr<ContextImpl> &appContext,
+    std::shared_ptr<Context> inputContext)
+{
+    if (appContext == nullptr) {
+        TAG_LOGE(AAFwkTag::APPKIT, "null appContext");
+        return false;
+    }
+    std::string brandColor;
+    if (inputContext != nullptr) {
+        auto resourceManager = inputContext->GetResourceManager();
+        if (resourceManager != nullptr) {
+            brandColor = resourceManager->GetBrandColor();
+        }
+    } else {
+        auto resourceManager = GetResourceManager();
+        if (resourceManager != nullptr) {
+            brandColor = resourceManager->GetBrandColor();
+        }
+    }
+    TAG_LOGD(AAFwkTag::APPKIT, "brandColor: %{public}s", brandColor.c_str());
+    if (brandColor.empty()) {
+        return true;
+    }
+    auto resourceManager = appContext->GetResourceManager();
+    if (resourceManager == nullptr) {
+        TAG_LOGE(AAFwkTag::APPKIT, "null resourceManager");
+        return false;
+    }
+    auto ret = resourceManager->SetBrandColor(brandColor);
+    if (ret != Global::Resource::RState::SUCCESS) {
+        TAG_LOGE(AAFwkTag::APPKIT, "SetBrandColor failed, errCode: %{public}d", static_cast<int>(ret));
+        return false;
+    }
+    return true;
+}
+
 std::shared_ptr<Context> ContextImpl::CreateModuleContext(const std::string &moduleName)
 {
     return CreateModuleContext(GetBundleName(), moduleName, nullptr);
@@ -969,6 +1005,7 @@ void ContextImpl::InitResourceManager(const AppExecFwk::BundleInfo &bundleInfo,
             return;
         }
         appContext->SetResourceManager(resourceManager);
+        SetBrandColorForResourceManager(appContext, inputContext);
         return;
     }
 
@@ -1003,6 +1040,7 @@ void ContextImpl::InitResourceManager(const AppExecFwk::BundleInfo &bundleInfo,
     }
     UpdateResConfig(src, resourceManager);
     appContext->SetResourceManager(resourceManager);
+    SetBrandColorForResourceManager(appContext, inputContext);
 }
 
 std::shared_ptr<Global::Resource::ResourceManager> ContextImpl::InitOthersResourceManagerInner(

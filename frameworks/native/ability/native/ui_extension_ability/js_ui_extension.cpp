@@ -369,6 +369,10 @@ bool JsUIExtension::OnGetConfigurationStrategy(const sptr<AAFwk::SessionInfo> &s
         TAG_LOGE(AAFwkTag::UI_EXT, "ApplyBrandColorStrategy failed");
         return false;
     }
+    if (!JsExtensionContext::UpdateResourceManager(env, shellContextRef_, context)) {
+        TAG_LOGE(AAFwkTag::UI_EXT, "UpdateResourceManager failed");
+        return false;
+    }
     return true;
 }
 
