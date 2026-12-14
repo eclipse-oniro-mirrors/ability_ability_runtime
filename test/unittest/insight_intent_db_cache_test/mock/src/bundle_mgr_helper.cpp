@@ -28,6 +28,11 @@ ErrCode BundleMgrHelper::GetBundleInfoV9(const std::string &bundleName, int32_t 
     return ERR_OK;
 }
 
+ErrCode BundleMgrHelper::GetBundleInfosV9(int32_t flags, std::vector<BundleInfo> &bundleInfos, int32_t userId)
+{
+    return ERR_OK;
+}
+
 ErrCode BundleMgrHelper::GetJsonProfile(ProfileType profileType, const std::string &bundleName,
     const std::string &moduleName, std::string &profile, int32_t userId)
 {
