@@ -29,7 +29,7 @@
 
 namespace OHOS {
 namespace AAFwk {
-using ProxyClearProxyCallback = std::function<void(const wptr<IRemoteObject> &remote)>;
+using ClearProxyCallback = std::function<void(const wptr<IRemoteObject> &remote)>;
 constexpr int32_t DEFAULT_HIDE_SENSITIVE_TYPE = 4;
 #ifdef ABILITY_RUNTIME_FEATURE_SANDBOXMANAGER
 using namespace AccessControl::SandboxManager;
@@ -514,12 +514,12 @@ private:
 #endif // ABILITY_RUNTIME_FEATURE_SANDBOXMANAGER
     class UpmsDeathRecipient : public IRemoteObject::DeathRecipient {
     public:
-        explicit UpmsDeathRecipient(const ProxyClearProxyCallback& proxy) : proxy_(proxy) {}
+        explicit UpmsDeathRecipient(const ClearProxyCallback& proxy) : proxy_(proxy) {}
         ~UpmsDeathRecipient() = default;
         virtual void OnRemoteDied(const wptr<IRemoteObject>& remote) override;
 
     private:
-        ProxyClearProxyCallback proxy_;
+        ClearProxyCallback proxy_;
     };
 
 private:

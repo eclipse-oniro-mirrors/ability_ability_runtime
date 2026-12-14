@@ -438,6 +438,7 @@ sptr<IUriPermissionManager> UriPermissionManagerClient::ConnectUriPermService()
         };
         sptr<UpmsDeathRecipient> recipient(new UpmsDeathRecipient(onClearProxyCallback));
         uriPermMgr->AsObject()->AddDeathRecipient(recipient);
+        TAG_LOGI(AAFwkTag::URIPERMMGR, "register death recipient for uriperm service");
     }
     TAG_LOGD(AAFwkTag::URIPERMMGR, "End");
     return uriPermMgr;
@@ -513,6 +514,7 @@ void UriPermissionManagerClient::ClearProxy(const wptr<IRemoteObject> &remote)
     TAG_LOGD(AAFwkTag::URIPERMMGR, "call");
     std::lock_guard<std::mutex> lock(mutex_);
     if (uriPermMgr_ == nullptr) {
+        TAG_LOGI(AAFwkTag::URIPERMMGR, "ClearProxy: proxy is already null");
         return;
     }
     // Compare the remote binder object wrapped by the current proxy: several death recipients
@@ -521,7 +523,11 @@ void UriPermissionManagerClient::ClearProxy(const wptr<IRemoteObject> &remote)
     auto serviceRemote = uriPermMgr_->AsObject();
     if (serviceRemote != nullptr && serviceRemote == remote.promote()) {
         uriPermMgr_ = nullptr;
+        TAG_LOGI(AAFwkTag::URIPERMMGR, "ClearProxy: remote is the current proxy, proxy cleared");
+        return;
     }
+    TAG_LOGI(AAFwkTag::URIPERMMGR, "ClearProxy: remote is not the current proxy, proxy kept, "
+        "serviceRemoteNull:%{public}d", serviceRemote == nullptr);
 }
 
 void UriPermissionManagerClient::UpmsDeathRecipient::OnRemoteDied(const wptr<IRemoteObject>& remote)
