@@ -19414,7 +19414,10 @@ ErrCode AbilityManagerService::OpenLinkInner(const Want& want, sptr<IRemoteObjec
     std::string callerBundleName = want.GetStringParam(Want::PARAM_RESV_CALLER_BUNDLE_NAME);
     Want convertedWant = want;
     TAG_LOGD(AAFwkTag::ABILITYMGR, "hideFailureTipDialog: %{public}d", hideFailureTipDialog);
-    if (!WantUtils::IsShortUrl(want) || ((!IS_FOUNDATION_CALL || callerBundleName.empty()) &&
+    constexpr const char *SUBFOUNDATION_PROCESS_NAME = "subfoundation";
+    bool isTrustedCaller = IS_FOUNDATION_CALL ||
+        PermissionVerification::GetInstance()->CheckSpecificSystemAbilityAccessPermission(SUBFOUNDATION_PROCESS_NAME);
+    if (!WantUtils::IsShortUrl(want) || ((!isTrustedCaller || callerBundleName.empty()) &&
         WantUtils::GetCallerBundleName(callerBundleName) != ERR_OK)) {
         TAG_LOGI(AAFwkTag::ABILITYMGR, "start ability by default");
         OPEN_LINK_START_ABILITY(want, callerToken, userId, requestCode, removeInsightIntentFlag,
