@@ -53,6 +53,9 @@ struct TaskRecord {
     std::map<AttributionId, AttributionRecord> attributions;
     std::unique_ptr<TimeoutContext> timeoutCtx;
     bool el5LockHeld = false;
+    // True when the record was activated through the public agent channel
+    // (createAgentTask + startAgentTask) rather than the systemapi startTask.
+    bool fromAgentApi = false;
 };
 
 // SUBMITTED (pre-attribution) record of createAgentTask, keyed by the generated localId.

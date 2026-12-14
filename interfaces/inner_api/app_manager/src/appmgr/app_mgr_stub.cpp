@@ -527,6 +527,10 @@ int32_t AppMgrStub::OnRemoteRequestLaunchService(uint32_t code, MessageParcel &d
             return HandleStartTask(data, reply);
         case static_cast<uint32_t>(AppMgrInterfaceCode::CREATE_AGENT_TASK):
             return HandleCreateAgentTask(data, reply);
+        case static_cast<uint32_t>(AppMgrInterfaceCode::START_AGENT_TASK):
+            return HandleStartAgentTask(data, reply);
+        case static_cast<uint32_t>(AppMgrInterfaceCode::FINISH_AGENT_TASK):
+            return HandleFinishAgentTask(data, reply);
         case static_cast<uint32_t>(AppMgrInterfaceCode::FINISH_TASK):
             return HandleFinishTask(data, reply);
         case static_cast<uint32_t>(AppMgrInterfaceCode::REGISTER_PROCESS_LIFECYCLE_OBSERVER):
@@ -3145,6 +3149,31 @@ int32_t AppMgrStub::HandleCreateAgentTask(MessageParcel &data, MessageParcel &re
     }
     if (result == ERR_OK && !reply.WriteString16(Str8ToStr16(localId))) {
         TAG_LOGE(AAFwkTag::APPMGR, "write localId fail");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    return NO_ERROR;
+}
+
+int32_t AppMgrStub::HandleStartAgentTask(MessageParcel &data, MessageParcel &reply)
+{
+    HITRACE_METER(HITRACE_TAG_APP);
+    std::string localId = Str16ToStr8(data.ReadString16());
+    auto result = StartAgentTask(localId);
+    if (!reply.WriteInt32(result)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "write result fail");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    return NO_ERROR;
+}
+
+int32_t AppMgrStub::HandleFinishAgentTask(MessageParcel &data, MessageParcel &reply)
+{
+    HITRACE_METER(HITRACE_TAG_APP);
+    std::string localId = Str16ToStr8(data.ReadString16());
+    std::string reason = Str16ToStr8(data.ReadString16());
+    auto result = FinishAgentTask(localId, reason);
+    if (!reply.WriteInt32(result)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "write result fail");
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
     return NO_ERROR;

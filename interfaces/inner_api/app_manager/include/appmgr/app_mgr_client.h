@@ -1963,6 +1963,23 @@ public:
     int32_t CreateAgentTask(const std::string &title, const std::string &description, std::string &localId);
 
     /**
+     * @brief Activates the agent task with the specified local id; the caller must be
+     *        the creating process and hold ohos.permission.ACCESS_PUBLIC_AGENT_TASK.
+     * @param localId Indicates the task id returned by CreateAgentTask.
+     * @return Returns ERR_OK on success; others on failure.
+     */
+    int32_t StartAgentTask(const std::string &localId);
+
+    /**
+     * @brief Finishes the agent task with the specified local id; the caller must be
+     *        the creating process and hold ohos.permission.ACCESS_PUBLIC_AGENT_TASK.
+     * @param localId Indicates the task id returned by CreateAgentTask.
+     * @param reason Indicates the optional finish reason, at most 1024 bytes.
+     * @return Returns ERR_OK on success; others on failure.
+     */
+    int32_t FinishAgentTask(const std::string &localId, const std::string &reason);
+
+    /**
      * Finish a task. The caller must be the creating system app.
      *
      * @param taskId Attribution key of the task (1~256 characters).
@@ -1971,7 +1988,7 @@ public:
      */
     int32_t FinishTask(const std::string &taskId);
 
-    /*
+    /**
      * Attribute the target Agent process into the task after a successful A2A
      * connect. Best-effort: failures are logged and do NOT fail the connect result.
      *

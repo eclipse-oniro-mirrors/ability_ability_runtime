@@ -72,6 +72,30 @@ public:
     int32_t CreateAgentTask(const std::string &title, const std::string &description, std::string &localId);
 
     /**
+     * @brief Activates the agent task with the specified local id: ownership-checked
+     *        against the SUBMITTED record, then delegated to StartTaskInner with
+     *        fromAgentApi=true; the record is consumed and restored on failure.
+     * @param localId Indicates the task id returned by CreateAgentTask.
+     * @return Returns ERR_OK on success; INVALID_PARAMETERS_ERR on invalid parameters;
+     *         ERR_TASK_NOT_FOUND if the task does not exist or the caller is not the
+     *         creating process; ERR_TASK_ALREADY_EXISTS if the task is already activated.
+     */
+    int32_t StartAgentTask(const std::string &localId);
+
+    /**
+     * @brief Finishes the agent task: a never-activated record is reclaimed directly,
+     *        an activated one is delegated to FinishTaskInner; only the creating
+     *        process may call.
+     * @param localId Indicates the task id returned by CreateAgentTask.
+     * @param reason Indicates the optional finish reason, at most 1024 bytes without
+     *        control characters; consumed by the log line only.
+     * @return Returns ERR_OK on success; INVALID_PARAMETERS_ERR on invalid parameters;
+     *         ERR_TASK_NOT_FOUND if the task does not exist, is already terminal or
+     *         the caller is not the creating process.
+     */
+    int32_t FinishAgentTask(const std::string &localId, const std::string &reason);
+
+    /**
      * @brief Finishes a task: validate, then clean up under the mutex; the pending timeout
      *        timer is stopped and the finish hook is notified after the mutex is released.
      * @param taskId Indicates the attribution key of the task.
@@ -357,10 +381,12 @@ private:
      *        the system parameter window applies; otherwise [1, 86400]).
      * @param el5LockHeld Indicates the task already acquired the user's EL5 key access
      *        lock at start; recorded so the finish path releases exactly what was acquired.
+     * @param fromAgentApi True when the record is activated through the public agent
+     *        channel, tagging the TaskRecord for the agent-only finish path.
      * @return Returns ERR_OK on success; ERR_TASK_ALREADY_EXISTS if the task already exists.
      */
     int32_t StartTaskInner(const TaskCallerInfo &caller, const std::string &taskId, int32_t priority,
-        int32_t timeout, bool el5LockHeld);
+        int32_t timeout, bool el5LockHeld, bool fromAgentApi = false);
 
     /**
      * @brief Single-exit cleanup for all three finish paths (caller finish / timeout /

@@ -1099,11 +1099,16 @@ public:
 
     int32_t CreateAgentTask(const std::string &title, const std::string &description,
         std::string &localId) override;
+
+    int32_t StartAgentTask(const std::string &localId) override;
+
+    int32_t FinishAgentTask(const std::string &localId, const std::string &reason) override;
     /**
      * Finishes the task with the specified task id; idempotent when the task is gone.
      * @param taskId Attribution key of the task.
      * @return ERR_OK on success; ERR_TASK_NOT_FOUND if the task does not exist.
      */
+    int32_t FinishTask(const std::string &taskId) override;
     int32_t RegisterDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor) override;
     int32_t UnregisterDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor) override;
     int32_t StartDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor) override;
@@ -1123,7 +1128,6 @@ public:
     int32_t DisconnectLaunchService(sptr<IRemoteObject> callback) override;
     int32_t PublishLaunchService(sptr<IRemoteObject> scheduler) override;
     int32_t OnLaunchServiceStubReady(sptr<IRemoteObject> stub) override;
-    int32_t FinishTask(const std::string &taskId) override;
     int32_t AttributeTaskForA2A(const std::string &taskId, uint32_t callerTokenId,
         pid_t targetPid, int64_t &attributionId) override;
     int32_t UnregisterTaskForA2A(const std::string &taskId, int64_t attributionId) override;

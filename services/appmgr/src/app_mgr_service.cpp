@@ -315,6 +315,26 @@ int32_t AppMgrService::CreateAgentTask(const std::string &title, const std::stri
     return TaskManagerService::GetInstance().CreateAgentTask(title, description, localId);
 }
 
+int32_t AppMgrService::StartAgentTask(const std::string &localId)
+{
+    if (!AAFwk::PermissionVerification::GetInstance()->VerifyCallingPermission(
+        AAFwk::PermissionConstants::PERMISSION_ACCESS_PUBLIC_AGENT_TASK)) {
+        TAG_LOGW(AAFwkTag::APPMGR, "caller lacks ACCESS_PUBLIC_AGENT_TASK, rejected");
+        return ERR_PERMISSION_DENIED;
+    }
+    return TaskManagerService::GetInstance().StartAgentTask(localId);
+}
+
+int32_t AppMgrService::FinishAgentTask(const std::string &localId, const std::string &reason)
+{
+    if (!AAFwk::PermissionVerification::GetInstance()->VerifyCallingPermission(
+        AAFwk::PermissionConstants::PERMISSION_ACCESS_PUBLIC_AGENT_TASK)) {
+        TAG_LOGW(AAFwkTag::APPMGR, "caller lacks ACCESS_PUBLIC_AGENT_TASK, rejected");
+        return ERR_PERMISSION_DENIED;
+    }
+    return TaskManagerService::GetInstance().FinishAgentTask(localId, reason);
+}
+
 int32_t AppMgrService::FinishTask(const std::string &taskId)
 {
     if (!AAFwk::PermissionVerification::GetInstance()->IsSystemAppCall()) {

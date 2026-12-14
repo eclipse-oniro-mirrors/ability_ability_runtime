@@ -442,13 +442,30 @@ public:
         std::string &localId) override;
 
     /**
+     * @brief Activates the agent task with the specified local id, gated by the public
+     *        agent task permission; the SUBMITTED record is consumed.
+     * @param localId Indicates the task id returned by CreateAgentTask.
+     * @return Returns ERR_OK on success; others on failure.
+     */
+    int32_t StartAgentTask(const std::string &localId) override;
+
+    /**
+     * @brief Finishes the agent task with the specified local id, gated by the public
+     *        agent task permission.
+     * @param localId Indicates the task id returned by CreateAgentTask.
+     * @param reason Indicates the optional finish reason, at most 1024 bytes.
+     * @return Returns ERR_OK on success; others on failure.
+     */
+    int32_t FinishAgentTask(const std::string &localId, const std::string &reason) override;
+
+    /**
      * @brief Finishes the task with the specified task id.
      * @param taskId Indicates the attribution key of the task.
      * @return Returns ERR_OK on success; others on failure.
      */
     int32_t FinishTask(const std::string &taskId) override;
 
-    /*
+    /**
      * @brief Attributes the target Agent process into the task after a successful
      *        A2A connect. Best-effort: failures are logged and do NOT fail the
      *        connect result.

@@ -32,9 +32,11 @@ constexpr int32_t TASK_PRIORITY_DEFAULT = TASK_PRIORITY_MEDIUM;
 constexpr size_t TASK_ID_MIN_LEN = 1;
 constexpr size_t TASK_ID_MAX_LEN = 256;
 
-// Input text limits of createAgentTask, in UTF-8 bytes; the NAPI layer carries its own copy.
+// Input text limits of createAgentTask/finishAgentTask, in UTF-8 bytes; the NAPI layer
+// carries its own copy.
 constexpr size_t TASK_TITLE_MAX_LEN = 256;
 constexpr size_t TASK_DESCRIPTION_MAX_LEN = 1024;
+constexpr size_t TASK_REASON_MAX_LEN = 1024;
 
 // Task timeout is a system-wide inactivity window (no per-task input): the window opens
 // at task creation and restarts on every managed-process change.

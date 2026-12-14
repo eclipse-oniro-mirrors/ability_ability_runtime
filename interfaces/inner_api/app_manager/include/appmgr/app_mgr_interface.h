@@ -1508,6 +1508,35 @@ public:
     }
 
     /**
+     * @brief Activates the agent task with the specified local id; the SUBMITTED
+     *        record is consumed and the task enters the active set.
+     * @param localId Indicates the task id returned by CreateAgentTask.
+     * @return Returns ERR_OK on success; INVALID_PARAMETERS_ERR on invalid parameters;
+     *         ERR_PERMISSION_DENIED without ohos.permission.ACCESS_PUBLIC_AGENT_TASK;
+     *         ERR_TASK_NOT_FOUND if the task does not exist or the caller is not the
+     *         creating process; ERR_TASK_ALREADY_EXISTS if the task is already activated.
+     */
+    virtual int32_t StartAgentTask(const std::string &localId)
+    {
+        return ERR_OK;
+    }
+
+    /**
+     * @brief Finishes the agent task with the specified local id.
+     * @param localId Indicates the task id returned by CreateAgentTask.
+     * @param reason Indicates the optional finish reason, at most 1024 bytes without
+     *        control characters.
+     * @return Returns ERR_OK on success; INVALID_PARAMETERS_ERR on invalid parameters;
+     *         ERR_PERMISSION_DENIED without ohos.permission.ACCESS_PUBLIC_AGENT_TASK;
+     *         ERR_TASK_NOT_FOUND if the task does not exist, is already terminal or the
+     *         caller is not the creating process.
+     */
+    virtual int32_t FinishAgentTask(const std::string &localId, const std::string &reason)
+    {
+        return ERR_OK;
+    }
+
+    /**
      * @brief Finishes the task with the specified task id.
      * @param taskId Indicates the attribution key of the task.
      * @return Returns ERR_OK on success; INVALID_PARAMETERS_ERR on invalid parameters;
@@ -1519,7 +1548,7 @@ public:
         return ERR_OK;
     }
 
-    /*
+    /**
      * @brief Attributes the target Agent process into the task after a successful
      *        A2A connect. Performs ownership + alive-state verification, then
      *        registers an AttributionRecord with AttributionTool::A2A. Best-effort:
