@@ -19,6 +19,7 @@
 #include <memory>
 #include <optional>
 
+#include "ability_manager_errors.h"
 #include "array_wrapper.h"
 #include "cli_error_code.h"
 #include "insight_intent_execute_result.h"
@@ -217,5 +218,23 @@ HWTEST_F(InvokeFunctionCallbackClientTest, InvokeFunctionCallbackClient_ResultWr
     EXPECT_EQ(urisArr->GetLength(len), 0);
     EXPECT_EQ(len, 2);
 }
+/**
+ * @tc.name: InvokeFunctionCallbackClient_Canceled_0900
+ * @tc.desc: a framework cancellation (resultCode == AAFwk::INTENT_CANCELED) is
+ *           reported distinctly: innerError becomes ERR_FUNCTION_EXECUTE_CANCELED
+ *           instead of the generic ERR_FUNCTION_EXECUTE_FAILED.
+ * @tc.type: FUNC
+ */
+HWTEST_F(InvokeFunctionCallbackClientTest, InvokeFunctionCallbackClient_Canceled_0900,
+    TestSize.Level1)
+{
+    client_->ProcessInsightIntentExecute(AAFwk::INTENT_CANCELED, BuildIntentResult(0));
+    ASSERT_EQ(callCount_, 1);
+    ASSERT_TRUE(captured_.has_value());
+    EXPECT_TRUE(captured_->result.success);
+    EXPECT_EQ(captured_->result.errorCode, 0);
+    EXPECT_EQ(captured_->innerError, ERR_FUNCTION_EXECUTE_CANCELED);
+}
+
 } // namespace CliTool
 } // namespace OHOS
