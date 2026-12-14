@@ -47,7 +47,6 @@ private:
 
     static mutex instanceLock_;
     static mutex proxyLock_;
-    static mutex connectMutex_;
     static sptr<AbilityEcologicalRuleMgrServiceClient> instance_;
     static sptr<IAbilityEcologicalRuleMgrService> ecologicalRuleMgrServiceProxy_;
     static sptr<IRemoteObject::DeathRecipient> deathRecipient_;
