@@ -210,6 +210,7 @@ ohos_unittest("ability_manager_service_fourteenth_test") {
     "${ability_runtime_services_path}/abilitymgr/src/utils/keep_alive_utils.cpp",
     "${ability_runtime_services_path}/abilitymgr/src/utils/main_element_utils.cpp",
     "${ability_runtime_services_path}/abilitymgr/src/utils/modal_system_dialog_util.cpp",
+    "${ability_runtime_services_path}/abilitymgr/src/utils/broker_update_want_utils.cpp",
     "${ability_runtime_services_path}/abilitymgr/src/utils/multi_app_utils.cpp",
     "${ability_runtime_services_path}/abilitymgr/src/utils/multi_instance_utils.cpp",
     "mock/src/mock_app_mgr_util.cpp",

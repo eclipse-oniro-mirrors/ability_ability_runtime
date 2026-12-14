@@ -593,6 +593,45 @@ HWTEST_F(UpdateCallerInfoUtilTest, UpdateCallerInfo_0001, TestSize.Level1)
 }
 
 /**
+ * @tc.name: UpdateCallerInfoUtilTest_UpdateCallerInfo_CallerSign_0002
+ * @tc.desc: Non anco-shell/broker caller: ohos.anco.param.callerSignInfo is removed together
+ *           with the other anco caller params (forged value never reaches the target).
+ * @tc.type: FUNC
+ */
+HWTEST_F(UpdateCallerInfoUtilTest, UpdateCallerInfo_CallerSign_0002, TestSize.Level1)
+{
+    auto updateCallerUtil = std::make_shared<UpdateCallerInfoUtil>();
+    Want want;
+    want.SetParam("ohos.anco.param.callerSignInfo", std::string("forged_sign"));
+    want.SetParam("ohos.anco.param.callerUid", 4321);
+    want.SetParam("ohos.anco.param.callerBundleName", std::string("forged_bundle"));
+    sptr<IRemoteObject> callerToken = MockToken(AbilityType::PAGE);
+
+    // UT environment: caller is not the anco shell/broker, so the anco params are stripped.
+    updateCallerUtil->UpdateCallerInfo(want, callerToken);
+    EXPECT_FALSE(want.HasParameter("ohos.anco.param.callerSignInfo"));
+    EXPECT_FALSE(want.HasParameter("ohos.anco.param.callerUid"));
+    EXPECT_FALSE(want.HasParameter("ohos.anco.param.callerBundleName"));
+    // caller identity is still stamped
+    EXPECT_TRUE(want.HasParameter(Want::PARAM_RESV_CALLER_TOKEN));
+}
+
+/**
+ * @tc.name: UpdateCallerInfoUtilTest_UpdateCallerInfo_CallerSign_0003
+ * @tc.desc: Null callerToken (not anco shell/broker either): callerSignInfo is removed.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UpdateCallerInfoUtilTest, UpdateCallerInfo_CallerSign_0003, TestSize.Level1)
+{
+    auto updateCallerUtil = std::make_shared<UpdateCallerInfoUtil>();
+    Want want;
+    want.SetParam("ohos.anco.param.callerSignInfo", std::string("forged_sign"));
+
+    updateCallerUtil->UpdateCallerInfo(want, nullptr);
+    EXPECT_FALSE(want.HasParameter("ohos.anco.param.callerSignInfo"));
+}
+
+/**
  * @tc.name: UpdateCallerInfoUtilTest_UpdateSignatureInfo_0001
  * @tc.desc: Test UpdateSignatureInfo with isRemote = false
  * @tc.type: FUNC
@@ -654,6 +693,25 @@ HWTEST_F(UpdateCallerInfoUtilTest, UpdateAsCallerSourceInfo_0002, TestSize.Level
 
     updateCallerUtil->UpdateAsCallerSourceInfo(want, asCallerSourceToken, callerToken);
     EXPECT_FALSE(want.HasParameter(Want::PARAM_RESV_CALLER_ABILITY_NAME));
+}
+
+/**
+ * @tc.name: UpdateCallerInfoUtilTest_UpdateAsCallerSourceInfo_0003
+ * @tc.desc: Non anco-shell/broker caller: ohos.anco.param.callerSignInfo is removed by the
+ *           as-caller path as well.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UpdateCallerInfoUtilTest, UpdateAsCallerSourceInfo_0003, TestSize.Level1)
+{
+    auto updateCallerUtil = std::make_shared<UpdateCallerInfoUtil>();
+    Want want;
+    want.SetParam("ohos.anco.param.callerSignInfo", std::string("forged_sign"));
+    sptr<IRemoteObject> asCallerSourceToken = MockToken(AbilityType::PAGE);
+    sptr<IRemoteObject> callerToken = MockToken(AbilityType::SERVICE);
+
+    // UT environment: caller is not the anco shell/broker, so callerSignInfo is stripped.
+    updateCallerUtil->UpdateAsCallerSourceInfo(want, asCallerSourceToken, callerToken);
+    EXPECT_FALSE(want.HasParameter("ohos.anco.param.callerSignInfo"));
 }
 
 /**

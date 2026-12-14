@@ -18,5 +18,6 @@
 namespace OHOS {
 namespace AAFwk {
 bool MyFlag::isSystemAppCallRet = true;
+bool MyFlag::judgeCallerAllowedSystemApiRet = true;
 } // namespace AAFwk
 } // namespace OHOS

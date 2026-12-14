@@ -43,6 +43,7 @@ constexpr const char* DMS_CALLER_APP_ID = "ohos.dms.param.sourceCallerAppId";
 constexpr const char* DMS_CALLER_APP_IDENTIFIER = "ohos.dms.param.sourceCallerAppIdentifier";
 constexpr const char* PARAM_RESV_ANCO_CALLER_UID = "ohos.anco.param.callerUid";
 constexpr const char* PARAM_RESV_ANCO_CALLER_BUNDLENAME = "ohos.anco.param.callerBundleName";
+constexpr const char* PARAM_RESV_ANCO_CALLER_SIGNINFO = "ohos.anco.param.callerSignInfo";
 constexpr const char* WANT_PARAMS_APP_RESTART_FLAG = "ohos.aafwk.app.restart";
 constexpr const char* CALLER_REQUEST_CODE = "ohos.extra.param.key.callerRequestCode";
 constexpr const char* IS_SHELL_CALL = "isShellCall";
@@ -86,6 +87,8 @@ void UpdateCallerInfoUtil::UpdateCallerInfo(Want& want, const sptr<IRemoteObject
         TAG_LOGD(AAFwkTag::ABILITYMGR, "not call from anco or broker.");
         want.RemoveParam(PARAM_RESV_ANCO_CALLER_UID);
         want.RemoveParam(PARAM_RESV_ANCO_CALLER_BUNDLENAME);
+        // callerSignInfo is only trusted the anco shell/broker.
+        want.RemoveParam(PARAM_RESV_ANCO_CALLER_SIGNINFO);
     }
     ClearProtectedWantParam(want);
     int32_t tokenId = static_cast<int32_t>(IPCSkeleton::GetCallingTokenID());
@@ -204,6 +207,8 @@ void UpdateCallerInfoUtil::UpdateAsCallerSourceInfo(Want& want, sptr<IRemoteObje
         TAG_LOGD(AAFwkTag::ABILITYMGR, "not call from anco or broker.");
         want.RemoveParam(PARAM_RESV_ANCO_CALLER_UID);
         want.RemoveParam(PARAM_RESV_ANCO_CALLER_BUNDLENAME);
+       // callerSignInfo is only trusted the anco shell/broker.
+        want.RemoveParam(PARAM_RESV_ANCO_CALLER_SIGNINFO);
     }
     want.RemoveParam(Want::PARAM_RESV_CALLER_TOKEN);
     want.RemoveParam(Want::PARAM_RESV_CALLER_UID);
@@ -280,6 +285,8 @@ bool UpdateCallerInfoUtil::UpdateAsCallerInfoFromDialog(Want& want)
         if (uid != BROKER_UID && callerBundleName != SHELL_ASSISTANT_BUNDLENAME) {
             want.RemoveParam(PARAM_RESV_ANCO_CALLER_UID);
             want.RemoveParam(PARAM_RESV_ANCO_CALLER_BUNDLENAME);
+           // callerSignInfo is only trusted the anco shell/broker.
+            want.RemoveParam(PARAM_RESV_ANCO_CALLER_SIGNINFO);
         }
     };
     if (dialogCallerInfo == nullptr) {

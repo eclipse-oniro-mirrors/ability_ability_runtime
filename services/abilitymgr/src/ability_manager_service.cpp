@@ -144,6 +144,7 @@
 #include "utils/dump_utils.h"
 #include "utils/update_caller_info_util.h"
 #include "utils/modal_system_dialog_util.h"
+#include "utils/broker_update_want_utils.h"
 #include "utils/want_utils.h"
 #include "utils/window_options_utils.h"
 #include "utils/udmf_utils.h"
@@ -265,6 +266,7 @@ constexpr const char* BUNDLE_NAME_DIALOG = "com.ohos.amsdialog";
 constexpr const char* STR_PHONE = "phone";
 constexpr const char* PARAM_RESV_ANCO_CALLER_UID = "ohos.anco.param.callerUid";
 constexpr const char* PARAM_RESV_ANCO_CALLER_BUNDLENAME = "ohos.anco.param.callerBundleName";
+constexpr const char* PARAM_RESV_ANCO_CALLER_SIGNINFO = "ohos.anco.param.callerSignInfo";
 constexpr const char* PARAM_RESV_ANCO_IS_NEED_UPDATE_NAME = "ohos.anco.param.isNeedUpdateName";
 // Distributed continued session Id
 constexpr const char* DMS_CONTINUED_SESSION_ID = "ohos.dms.continueSessionId";
@@ -1572,6 +1574,8 @@ int AbilityManagerService::StartAbilityInner(StartAbilityWrapParam &param)
         param.want.RemoveParam(WINDOW_PARAMS_SOURCE_BUNDLENAME);
         param.want.RemoveParam(WINDOW_PARAMS_SOURCE_ABILITYNAME);
     }
+    // PendingWant consult for every caller (trusted callers never have the RemoteObject params removed).
+    BrokerUpdateWantUtils::ProcessBrokerPendingWant(param.want, param.requestCode, param.isFromOpenLink);
     int32_t oriValidUserId = GetValidUserId(param.userId);
 #ifdef ENABLE_CLONE_FOR_ACCOUNT
     if ((param.callerToken == nullptr || !CheckIfOperateRemote(param.want)) &&
@@ -1827,6 +1831,7 @@ int AbilityManagerService::StartAbilityInner(StartAbilityWrapParam &param)
             auto freeInstallParam = std::make_shared<FreeInstallParams>();
             freeInstallParam->isAsync = true;
             freeInstallParam->specifyTokenId = param.specifyTokenId;
+            freeInstallParam->isFromOpenLink = param.isFromOpenLink;
             result = freeInstallManager_->StartFreeInstall(localWant, validUserId, param.requestCode,
                 param.callerToken, freeInstallParam);
             AbilityEventUtil::SendStartAbilityErrorEvent(*eventInfo, result, "StartFreeInstall failed");
@@ -2730,6 +2735,8 @@ int AbilityManagerService::StartAbilityForOptionInner(const Want &want, const St
 {
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
     StartAbilityContext ctx;
+    // PendingWant consult for every caller (trusted callers never have the RemoteObject params removed)
+    BrokerUpdateWantUtils::ProcessBrokerPendingWant(const_cast<Want &>(want), requestCode);
     auto eventInfo = BuildEventInfo(want, userId);
     if (startOptions.windowCreateParams_ != nullptr) {
         sptr<Rosen::WindowCreateParams> windowCreateParams =
@@ -9627,6 +9634,8 @@ int AbilityManagerService::GenerateAbilityRequest(const Want &want, int requestC
         if (!StartAbilityUtils::IsCallFromAncoShellOrBroker(callerToken, ctx)) {
             localWant.RemoveParam(PARAM_RESV_ANCO_CALLER_UID);
             localWant.RemoveParam(PARAM_RESV_ANCO_CALLER_BUNDLENAME);
+            // callerSignInfo is only trusted the anco shell/broker.
+            localWant.RemoveParam(PARAM_RESV_ANCO_CALLER_SIGNINFO);
             localWant.RemoveParam(PARAM_RESV_ANCO_IS_NEED_UPDATE_NAME);
             localWant.SetParam(Want::PARAM_RESV_CALLER_TOKEN, static_cast<int32_t>(IPCSkeleton::GetCallingTokenID()));
             localWant.SetParam(Want::PARAM_RESV_CALLER_UID, IPCSkeleton::GetCallingUid());
@@ -19476,6 +19485,7 @@ int32_t AbilityManagerService::OpenLinkFreeInstallAtomicService(StartAbilityWrap
     auto freeInstallParam = std::make_shared<FreeInstallParams>();
     freeInstallParam->isAsync = true;
     freeInstallParam->isOpenAtomicServiceShortUrl = true;
+    freeInstallParam->isFromOpenLink = param.isFromOpenLink;
     freeInstallParam->originalWant = std::make_shared<Want>(originalWant);
     ErrCode retCode = freeInstallManager_->StartFreeInstall(param.want, GetValidUserId(param.userId),
         param.requestCode, param.callerToken, freeInstallParam);
