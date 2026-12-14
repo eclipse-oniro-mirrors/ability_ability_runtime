@@ -33,10 +33,10 @@ public:
     MockBundleManagerService() {};
     virtual ~MockBundleManagerService() {};
     MOCK_METHOD0(GetBundleInstaller, sptr<AppExecFwk::IBundleInstaller>());
-    MOCK_METHOD2(
-        GetHapModuleInfo, bool(const AppExecFwk::AbilityInfo &abilityInfo, AppExecFwk::HapModuleInfo &hapModuleInfo));
+    MOCK_METHOD2(GetHapModuleInfo,
+        ErrCode(const AppExecFwk::AbilityInfo &abilityInfo, AppExecFwk::HapModuleInfo &hapModuleInfo));
     MOCK_METHOD3(GetHapModuleInfo,
-        bool(const AppExecFwk::AbilityInfo &abilityInfo, int32_t userId, AppExecFwk::HapModuleInfo &hapModuleInfo));
+        ErrCode(const AppExecFwk::AbilityInfo &abilityInfo, int32_t userId, AppExecFwk::HapModuleInfo &hapModuleInfo));
     MOCK_METHOD1(GetAppType, std::string(const std::string &bundleName));
     MOCK_METHOD3(GetBaseSharedBundleInfos,
         ErrCode(const std::string &bundleName, std::vector<AppExecFwk::BaseSharedBundleInfo> &baseSharedBundleInfos,

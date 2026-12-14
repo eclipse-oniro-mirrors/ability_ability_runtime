@@ -476,7 +476,7 @@ HWTEST_F(AppMgrServiceInnerEighthTest, StartNativeProcessForDebugger_002, TestSi
     AAFwk::MyStatus::GetInstance().getBundleManagerHelper_ = std::make_shared<BundleMgrHelper>();
     AAFwk::MyStatus::GetInstance().getBundleInfoV9_ = ERR_OK;
     AAFwk::MyStatus::GetInstance().queryAbilityInfo_ = true;
-    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = true;
+    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = ERR_OK;
     AAFwk::MyStatus::GetInstance().queryAbilityInfoValue_ = {};
     AAFwk::MyStatus::GetInstance().isLogoutUser_ = true;
     AAFwk::MyStatus::GetInstance().queryAbilityInfoValue_.applicationInfo.appProvisionType =
@@ -500,7 +500,7 @@ HWTEST_F(AppMgrServiceInnerEighthTest, StartNativeProcessForDebugger_003, TestSi
     AAFwk::MyStatus::GetInstance().getBundleManagerHelper_ = std::make_shared<BundleMgrHelper>();
     AAFwk::MyStatus::GetInstance().getBundleInfoV9_ = ERR_OK;
     AAFwk::MyStatus::GetInstance().queryAbilityInfo_ = true;
-    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = true;
+    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = ERR_OK;
     AAFwk::MyStatus::GetInstance().queryAbilityInfoValue_ = {};
     AAFwk::MyStatus::GetInstance().checkAppRunning_ = nullptr;
     OHOS::AAFwk::MyStatus::GetInstance().getBoolParameter_ = false;
@@ -526,7 +526,7 @@ HWTEST_F(AppMgrServiceInnerEighthTest, StartNativeProcessForDebugger_004, TestSi
     AAFwk::MyStatus::GetInstance().getBundleManagerHelper_ = std::make_shared<BundleMgrHelper>();
     AAFwk::MyStatus::GetInstance().getBundleInfoV9_ = ERR_OK;
     AAFwk::MyStatus::GetInstance().queryAbilityInfo_ = true;
-    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = true;
+    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = ERR_OK;
     AAFwk::MyStatus::GetInstance().queryAbilityInfoValue_ = {};
     AAFwk::MyStatus::GetInstance().checkAppRunning_ = std::make_shared<AppRunningRecord>(nullptr, 0, "");
     OHOS::AAFwk::MyStatus::GetInstance().getBoolParameter_ = false;
@@ -553,7 +553,7 @@ HWTEST_F(AppMgrServiceInnerEighthTest, StartNativeProcessForDebugger_005, TestSi
     AAFwk::MyStatus::GetInstance().getBundleManagerHelper_ = std::make_shared<BundleMgrHelper>();
     AAFwk::MyStatus::GetInstance().getBundleInfoV9_ = ERR_OK;
     AAFwk::MyStatus::GetInstance().queryAbilityInfo_ = true;
-    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = true;
+    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = ERR_OK;
     AAFwk::MyStatus::GetInstance().queryAbilityInfoValue_ = {};
     AAFwk::MyStatus::GetInstance().checkAppRunning_ = std::make_shared<AppRunningRecord>(nullptr, 0, "");
     OHOS::AAFwk::MyStatus::GetInstance().getBoolParameter_ = false;
@@ -581,7 +581,7 @@ HWTEST_F(AppMgrServiceInnerEighthTest, StartNativeProcessForDebugger_006, TestSi
     AAFwk::MyStatus::GetInstance().getBundleManagerHelper_ = std::make_shared<BundleMgrHelper>();
     AAFwk::MyStatus::GetInstance().getBundleInfoV9_ = ERR_OK;
     AAFwk::MyStatus::GetInstance().queryAbilityInfo_ = true;
-    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = true;
+    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = ERR_OK;
     AAFwk::MyStatus::GetInstance().queryAbilityInfoValue_ = {};
     AAFwk::MyStatus::GetInstance().checkAppRunning_ = std::make_shared<AppRunningRecord>(nullptr, 0, "");
     OHOS::AAFwk::MyStatus::GetInstance().getBoolParameter_ = false;
@@ -3860,7 +3860,7 @@ HWTEST_F(AppMgrServiceInnerEighthTest, PreloadExtension_0500, TestSize.Level1)
     AAFwk::MyStatus::GetInstance().isLogoutUser_ = false;
     AAFwk::MyStatus::GetInstance().queryAbilityInfo_ = true;
     AAFwk::MyStatus::GetInstance().getBundleInfo_ = true;
-    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = true;
+    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = ERR_OK;
     appMgrServiceInner->taskHandler_ = nullptr;
 
     int32_t ret = appMgrServiceInner->PreloadExtension(want, appIndex, userId);

@@ -44,8 +44,8 @@ public:
     }
     std::string GetAppType(const std::string& bundleName) override;
     bool QueryAbilityInfo(const Want& want, AbilityInfo& abilityInfo) override;
-    bool GetHapModuleInfo(const AbilityInfo& abilityInfo, HapModuleInfo& hapModuleInfo) override;
-    bool GetHapModuleInfo(
+    ErrCode GetHapModuleInfo(const AbilityInfo& abilityInfo, HapModuleInfo& hapModuleInfo) override;
+    ErrCode GetHapModuleInfo(
         const AbilityInfo& abilityInfo, int32_t userId, HapModuleInfo& hapModuleInfo) override;
 
     bool ImplicitQueryInfoByPriority(const Want& want, int32_t flags, int32_t userId,
@@ -90,8 +90,8 @@ public:
     }
     std::string GetAppType(const std::string& bundleName) override;
     bool QueryAbilityInfo(const Want& want, AbilityInfo& abilityInfo) override;
-    bool GetHapModuleInfo(const AbilityInfo& abilityInfo, HapModuleInfo& hapModuleInfo) override;
-    bool GetHapModuleInfo(
+    ErrCode GetHapModuleInfo(const AbilityInfo& abilityInfo, HapModuleInfo& hapModuleInfo) override;
+    ErrCode GetHapModuleInfo(
         const AbilityInfo& abilityInfo, int32_t userId, HapModuleInfo& hapModuleInfo) override;
     ErrCode GetBaseSharedBundleInfos(const std::string &bundleName,
         std::vector<BaseSharedBundleInfo> &baseSharedBundleInfos,

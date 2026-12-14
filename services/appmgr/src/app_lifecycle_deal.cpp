@@ -91,8 +91,9 @@ void AppLifeCycleDeal::LaunchAbility(const std::shared_ptr<AbilityRunningRecord>
         if (isHookAbility) {
             auto bundleManagerHelper = DelayedSingleton<AppExecFwk::BundleMgrHelper>::GetInstance();
             HapModuleInfo hapModuleInfo;
-            if (!bundleManagerHelper->GetHapModuleInfo(*abilityInfo, hapModuleInfo)) {
-                TAG_LOGW(AAFwkTag::APPMGR, "GetHapModuleInfo fail");
+            ErrCode hapRet = bundleManagerHelper->GetHapModuleInfo(*abilityInfo, hapModuleInfo);
+            if (hapRet != ERR_OK) {
+                TAG_LOGW(AAFwkTag::APPMGR, "GetHapModuleInfo fail, err = %{public}d", hapRet);
                 return;
             }
             int32_t BASE_USER_RANGE = 200000;

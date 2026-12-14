@@ -49,7 +49,13 @@ public:
         HapModuleInfo &hapModuleInfo);
     bool GetBundleInfo(const std::string &bundleName, int32_t flags, BundleInfo &bundleInfo, int32_t userId);
     std::string GetAppIdByBundleName(const std::string &bundleName, const int32_t userId);
-    bool GetHapModuleInfo(const AbilityInfo &abilityInfo, HapModuleInfo &hapModuleInfo);
+    ErrCode GetHapModuleInfo(const AbilityInfo &abilityInfo, HapModuleInfo &hapModuleInfo);
+    /**
+     * @brief Converts the error code returned by GetHapModuleInfo into a readable message.
+     * @param errCode Indicates the error code returned by GetHapModuleInfo.
+     * @return Returns the readable message string of the error code.
+     */
+    std::string GetHapModuleInfoErrMsg(ErrCode errCode);
     ErrCode GetPluginHapModuleInfo(const std::string &hostBundleName, const std::string &pluginBundleName,
         const std::string &pluginModuleName, const int32_t userId, HapModuleInfo &hapModuleInfo);
     std::string GetAbilityLabel(const std::string &bundleName, const std::string &abilityName);
@@ -105,7 +111,7 @@ public:
     bool RegisterBundleEventCallback(const sptr<IBundleEventCallback> &bundleEventCallback);
     bool GetBundleInfos(
         const BundleFlag flag, std::vector<BundleInfo> &bundleInfos, int32_t userId = Constants::UNSPECIFIED_USERID);
-    bool GetHapModuleInfo(const AbilityInfo &abilityInfo, int32_t userId, HapModuleInfo &hapModuleInfo);
+    ErrCode GetHapModuleInfo(const AbilityInfo &abilityInfo, int32_t userId, HapModuleInfo &hapModuleInfo);
     bool QueryAppGalleryBundleName(std::string &bundleName);
     ErrCode GetUidByBundleName(const std::string &bundleName, int32_t userId, int32_t appCloneIndex);
     ErrCode GetAppProvisionInfo(const std::string &bundleName, int32_t userId, AppProvisionInfo &appProvisionInfo);

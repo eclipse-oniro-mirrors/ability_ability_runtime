@@ -181,28 +181,28 @@ std::string BundleMgrService::GetAppType(const std::string& bundleName)
     return "system";
 }
 
-bool BundleMgrService::GetHapModuleInfo(const AbilityInfo& abilityInfo, HapModuleInfo& hapModuleInfo)
+ErrCode BundleMgrService::GetHapModuleInfo(const AbilityInfo& abilityInfo, HapModuleInfo& hapModuleInfo)
 {
     hapModuleInfo.name = "Captain";
-    return true;
+    return ERR_OK;
 }
 
-bool BundleMgrService::GetHapModuleInfo(const AbilityInfo& abilityInfo, int32_t userId, HapModuleInfo& hapModuleInfo)
+ErrCode BundleMgrService::GetHapModuleInfo(const AbilityInfo& abilityInfo, int32_t userId, HapModuleInfo& hapModuleInfo)
 {
     hapModuleInfo.name = "Captain";
-    return true;
+    return ERR_OK;
 }
 
-bool BundleMgrProxy::GetHapModuleInfo(const AbilityInfo& abilityInfo, HapModuleInfo& hapModuleInfo)
+ErrCode BundleMgrProxy::GetHapModuleInfo(const AbilityInfo& abilityInfo, HapModuleInfo& hapModuleInfo)
 {
     hapModuleInfo.name = "Captain";
-    return true;
+    return ERR_OK;
 }
 
-bool BundleMgrProxy::GetHapModuleInfo(const AbilityInfo& abilityInfo, int32_t userId, HapModuleInfo& hapModuleInfo)
+ErrCode BundleMgrProxy::GetHapModuleInfo(const AbilityInfo& abilityInfo, int32_t userId, HapModuleInfo& hapModuleInfo)
 {
     hapModuleInfo.name = "Captain";
-    return true;
+    return ERR_OK;
 }
 
 bool BundleMgrService::GetBundleInfo(

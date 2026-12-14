@@ -7038,7 +7038,7 @@ HWTEST_F(UIAbilityLifecycleManagerTest, CallAbilityLocked_0001, TestSize.Level1)
 
 /**
  * @tc.name: IsHookModule_0001
- * @tc.desc: GetHapModuleInfo returns false, should return false
+ * @tc.desc: GetHapModuleInfo returns error, should return false
  */
 HWTEST_F(UIAbilityLifecycleManagerTest, IsHookModule_0001, TestSize.Level1)
 {
@@ -7051,7 +7051,7 @@ HWTEST_F(UIAbilityLifecycleManagerTest, IsHookModule_0001, TestSize.Level1)
 
 /**
  * @tc.name: IsHookModule_0002
- * @tc.desc: GetHapModuleInfo returns true, but abilitySrcEntryDelegator is empty, should return false
+ * @tc.desc: GetHapModuleInfo returns ERR_OK, but abilitySrcEntryDelegator is empty, should return false
  */
 HWTEST_F(UIAbilityLifecycleManagerTest, IsHookModule_0002, TestSize.Level1)
 {
@@ -7065,7 +7065,7 @@ HWTEST_F(UIAbilityLifecycleManagerTest, IsHookModule_0002, TestSize.Level1)
 
 /**
  * @tc.name: IsHookModule_0003
- * @tc.desc: GetHapModuleInfo returns true, abilityStageSrcEntryDelegator equals moduleName, should return false
+ * @tc.desc: GetHapModuleInfo returns ERR_OK, abilityStageSrcEntryDelegator equals moduleName, should return false
  */
 HWTEST_F(UIAbilityLifecycleManagerTest, IsHookModule_0003, TestSize.Level1)
 {

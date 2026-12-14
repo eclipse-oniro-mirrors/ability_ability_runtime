@@ -2007,7 +2007,7 @@ HWTEST_F(AppMgrServiceInnerNinthTest, StartSpecifiedProcess_0200, TestSize.Level
     AAFwk::MyStatus::GetInstance().getBundleManagerHelper_ = std::make_shared<BundleMgrHelper>();
     EXPECT_NE(appMgrServiceInner->remoteClientManager_->GetBundleManagerHelper(), nullptr);
     AAFwk::MyStatus::GetInstance().getBundleInfoV9_ = 0;
-    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = true;
+    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = ERR_OK;
     AAFwk::MyStatus::GetInstance().isLogoutUser_ = true;
     AAFwk::Want want;
     AppExecFwk::AbilityInfo abilityInfo;
@@ -2033,7 +2033,7 @@ HWTEST_F(AppMgrServiceInnerNinthTest, StartSpecifiedProcess_0300, TestSize.Level
     AAFwk::MyStatus::GetInstance().getBundleManagerHelper_ = std::make_shared<BundleMgrHelper>();
     EXPECT_NE(appMgrServiceInner->remoteClientManager_->GetBundleManagerHelper(), nullptr);
     AAFwk::MyStatus::GetInstance().getBundleInfoV9_ = 0;
-    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = true;
+    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = ERR_OK;
     AAFwk::MyStatus::GetInstance().isLogoutUser_ = false;
     AAFwk::MyStatus::GetInstance().masterProcessRunningRecord_ = nullptr;
     AAFwk::MyStatus::GetInstance().checkAppRunningCall_ = 0;
@@ -2069,7 +2069,7 @@ HWTEST_F(AppMgrServiceInnerNinthTest, StartSpecifiedProcess_0400, TestSize.Level
     AAFwk::MyStatus::GetInstance().getBundleManagerHelper_ = std::make_shared<BundleMgrHelper>();
     EXPECT_NE(appMgrServiceInner->remoteClientManager_->GetBundleManagerHelper(), nullptr);
     AAFwk::MyStatus::GetInstance().getBundleInfoV9_ = 0;
-    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = true;
+    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = ERR_OK;
     AAFwk::MyStatus::GetInstance().isLogoutUser_ = false;
     AAFwk::MyStatus::GetInstance().masterProcessRunningRecord_ = nullptr;
     AAFwk::MyStatus::GetInstance().checkAppRunningCall_ = 0;
@@ -2103,7 +2103,7 @@ HWTEST_F(AppMgrServiceInnerNinthTest, StartSpecifiedProcess_0500, TestSize.Level
     AAFwk::MyStatus::GetInstance().getBundleManagerHelper_ = std::make_shared<BundleMgrHelper>();
     EXPECT_NE(appMgrServiceInner->remoteClientManager_->GetBundleManagerHelper(), nullptr);
     AAFwk::MyStatus::GetInstance().getBundleInfoV9_ = 0;
-    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = true;
+    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = ERR_OK;
     AAFwk::MyStatus::GetInstance().isLogoutUser_ = false;
     AAFwk::MyStatus::GetInstance().v9BundleInfo_.name = "com.test.app";
     ApplicationInfo appInfo;
@@ -2152,7 +2152,7 @@ HWTEST_F(AppMgrServiceInnerNinthTest, StartSpecifiedProcess_0600, TestSize.Level
     AAFwk::MyStatus::GetInstance().getBundleManagerHelper_ = std::make_shared<BundleMgrHelper>();
     EXPECT_NE(appMgrServiceInner->remoteClientManager_->GetBundleManagerHelper(), nullptr);
     AAFwk::MyStatus::GetInstance().getBundleInfoV9_ = 0;
-    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = true;
+    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = ERR_OK;
     AAFwk::MyStatus::GetInstance().getSandboxHapModuleInfo_ = 0;
     AAFwk::MyStatus::GetInstance().isLogoutUser_ = false;
     AAFwk::MyStatus::GetInstance().masterProcessRunningRecord_ = nullptr;

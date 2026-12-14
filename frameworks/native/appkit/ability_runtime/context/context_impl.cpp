@@ -1319,8 +1319,9 @@ void ContextImpl::InitHapModuleInfo(const std::shared_ptr<AppExecFwk::AbilityInf
     }
 
     hapModuleInfo_ = std::make_shared<AppExecFwk::HapModuleInfo>();
-    if (!bundleMgr_->GetHapModuleInfo(*abilityInfo.get(), *hapModuleInfo_)) {
-        TAG_LOGE(AAFwkTag::APPKIT, "will retval false");
+    ErrCode hapRet = bundleMgr_->GetHapModuleInfo(*abilityInfo.get(), *hapModuleInfo_);
+    if (hapRet != ERR_OK) {
+        TAG_LOGE(AAFwkTag::APPKIT, "GetHapModuleInfo failed, err = %{public}d", hapRet);
     }
 }
 

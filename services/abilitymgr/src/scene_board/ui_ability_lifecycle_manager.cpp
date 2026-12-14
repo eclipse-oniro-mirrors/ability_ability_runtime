@@ -2509,8 +2509,9 @@ bool UIAbilityLifecycleManager::IsHookModule(const AbilityRequest &abilityReques
     }
 
     AppExecFwk::HapModuleInfo hapModuleInfo;
-    if (DelayedSingleton<AppExecFwk::BundleMgrHelper>::GetInstance()->GetHapModuleInfo(
-        abilityRequest.abilityInfo, hapModuleInfo)) {
+    ErrCode hapRet = DelayedSingleton<AppExecFwk::BundleMgrHelper>::GetInstance()->GetHapModuleInfo(
+        abilityRequest.abilityInfo, hapModuleInfo);
+    if (hapRet == ERR_OK) {
         TAG_LOGD(AAFwkTag::ABILITYMGR, "module:%{public}s, ability:%{public}s",
             hapModuleInfo.abilityStageSrcEntryDelegator.c_str(), hapModuleInfo.abilitySrcEntryDelegator.c_str());
         if (hapModuleInfo.abilitySrcEntryDelegator.empty() || hapModuleInfo.abilityStageSrcEntryDelegator.empty()) {
@@ -2530,6 +2531,8 @@ bool UIAbilityLifecycleManager::IsHookModule(const AbilityRequest &abilityReques
             return false;
         }
         return true;
+    } else {
+        TAG_LOGW(AAFwkTag::ABILITYMGR, "GetHapModuleInfo failed, err = %{public}d", hapRet);
     }
     return false;
 }

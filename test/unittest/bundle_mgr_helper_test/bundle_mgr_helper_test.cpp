@@ -88,7 +88,7 @@ HWTEST_F(BundleMgrHelperTest, BundleMgrHelperTest_GetHapModuleInfo_001, TestSize
     AbilityInfo abilityInfo;
     HapModuleInfo hapModuleInfo;
     auto ret = bundleMgrHelper->GetHapModuleInfo(abilityInfo, hapModuleInfo);
-    EXPECT_EQ(ret, false);
+    EXPECT_NE(ret, ERR_OK);
 }
 
 /**
@@ -428,7 +428,7 @@ HWTEST_F(BundleMgrHelperTest, BundleMgrHelperTest_GetHapModuleInfo_002, TestSize
     int32_t userId = DEFAULT_USERID;
     HapModuleInfo hapModuleInfo;
     auto ret = bundleMgrHelper->GetHapModuleInfo(abilityInfo, userId, hapModuleInfo);
-    EXPECT_EQ(ret, false);
+    EXPECT_NE(ret, ERR_OK);
 }
 
 /**
