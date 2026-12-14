@@ -586,12 +586,12 @@ HWTEST_F(CallContainerTest, Call_Container_Notify_Disconnect_On_Prelaunch_Timeou
 HWTEST_F(CallContainerTest, Call_Container_Death_Recipient_Map_Concurrent_001, TestSize.Level1)
 {
     std::shared_ptr<CallContainer> callContainer = get();
-    constexpr int32_t THREAD_NUM = 8;
-    constexpr int32_t LOOP_NUM = 50;
+    constexpr int32_t threadNum = 8;
+    constexpr int32_t loopNum = 50;
     std::vector<std::thread> threads;
-    for (int32_t i = 0; i < THREAD_NUM; ++i) {
+    for (int32_t i = 0; i < threadNum; ++i) {
         threads.emplace_back([callContainer]() {
-            for (int32_t j = 0; j < LOOP_NUM; ++j) {
+            for (int32_t j = 0; j < loopNum; ++j) {
                 sptr<IAbilityConnection> connect = sptr<AbilityConnectCallback>::MakeSptr();
                 callContainer->AddConnectDeathRecipient(connect);
                 callContainer->RemoveConnectDeathRecipient(connect);
