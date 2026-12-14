@@ -40,7 +40,7 @@ bool SubSpawnStateData::ReadFromParcel(Parcel &parcel)
         return false;
     }
     return true;
-};
+}
 
 SubSpawnStateData *SubSpawnStateData::Unmarshalling(Parcel &parcel)
 {
