@@ -6571,6 +6571,105 @@ HWTEST_F(AbilityManagerStubTest, SanitizeWantParams_SA_KeepsWindowParams, TestSi
     SetSelfTokenID(originalToken);
 }
 
+/*
+ * Feature: AbilityManagerService
+ * Function: SanitizeWantParams
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerStub SanitizeWantParams
+ * EnvConditions: third-party caller sets specifyTokenId in want params
+ * CaseDescription: Verify specifyTokenId param is stripped and unrelated params survive
+ */
+HWTEST_F(AbilityManagerStubTest, SanitizeWantParams_ThirdParty_StripsSpecifyTokenId, TestSize.Level1)
+{
+    uint64_t originalToken = GetSelfTokenID();
+    SetSelfTokenID(0);
+
+    Want want;
+    want.SetParam("specifyTokenId", 5);
+    want.SetParam("customParam", std::string("value"));
+
+    stub_->SanitizeWantParamsForTest(want);
+
+    EXPECT_FALSE(want.HasParameter("specifyTokenId"));
+    EXPECT_EQ(want.GetIntParam("specifyTokenId", 0), 0);
+    EXPECT_EQ(want.GetStringParam("customParam"), "value");
+
+    SetSelfTokenID(originalToken);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: SanitizeWantParams
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerStub SanitizeWantParams
+ * EnvConditions: SA caller sets specifyTokenId in want params
+ * CaseDescription: Verify specifyTokenId param is stripped even for SA caller
+ */
+HWTEST_F(AbilityManagerStubTest, SanitizeWantParams_SA_StripsSpecifyTokenId, TestSize.Level1)
+{
+    uint64_t originalToken = GetSelfTokenID();
+    const char *perms[] = { "ohos.permission.INTERACT_ACROSS_LOCAL_ACCOUNTS" };
+    NativeTokenInfoParams infoInstance = {
+        .dcapsNum = 0,
+        .permsNum = 1,
+        .aclsNum = 0,
+        .dcaps = nullptr,
+        .perms = perms,
+        .acls = nullptr,
+        .aplStr = "system_core",
+    };
+    infoInstance.processName = "ability_manager_stub_test";
+    uint64_t nativeToken = GetAccessTokenId(&infoInstance);
+    SetSelfTokenID(nativeToken);
+    Security::AccessToken::AccessTokenKit::ReloadNativeTokenInfo();
+
+    Want want;
+    want.SetParam("specifyTokenId", 5);
+    want.SetParam("ohos.multiwindow.suggestionSource", 1);
+
+    stub_->SanitizeWantParamsForTest(want);
+
+    EXPECT_FALSE(want.HasParameter("specifyTokenId"));
+    EXPECT_EQ(want.GetIntParam("specifyTokenId", 0), 0);
+    EXPECT_TRUE(want.HasParameter("ohos.multiwindow.suggestionSource"));
+
+    SetSelfTokenID(originalToken);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityInnerSpecifyTokenId
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerStub SanitizeWantParams
+ * EnvConditions: caller sets specifyTokenId both in want params and the dedicated parcel field
+ * CaseDescription: Verify the want param is stripped while the trusted dedicated field is kept
+ */
+HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_StartAbilityInnerSpecifyTokenId_StubSanitize_0100, TestSize.Level1)
+{
+    const uint32_t trustedTokenId = 56789;
+    MessageParcel data;
+    MessageParcel reply;
+
+    Want want;
+    want.SetElementName("", "com.test.bundle", "MainAbility", "entry");
+    want.SetParam("specifyTokenId", 12345);
+    ASSERT_TRUE(data.WriteParcelable(&want));
+    ASSERT_TRUE(data.WriteBool(false));
+    ASSERT_TRUE(data.WriteInt32(trustedTokenId));
+    ASSERT_TRUE(data.WriteInt32(USER_ID));
+    ASSERT_TRUE(data.WriteInt32(0));
+
+    Want capturedWant;
+    EXPECT_CALL(*stub_, StartAbilityWithSpecifyTokenId(_, _, trustedTokenId, USER_ID, _))
+        .Times(1)
+        .WillOnce(DoAll(SaveArg<0>(&capturedWant), Return(ERR_OK)));
+    auto res = stub_->StartAbilityInnerSpecifyTokenId(data, reply);
+    EXPECT_EQ(res, NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), ERR_OK);
+    EXPECT_FALSE(capturedWant.HasParameter("specifyTokenId"));
+    EXPECT_EQ(capturedWant.GetIntParam("specifyTokenId", 0), 0);
+}
+
 HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_SendWantSenderInner_StubSanitize_0100, TestSize.Level1)
 {
     auto stub = sptr<AbilityManagerStubImplMock>(new CapturingStub());

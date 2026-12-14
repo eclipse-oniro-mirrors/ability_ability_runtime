@@ -51,6 +51,7 @@ constexpr int32_t MAX_KILL_PROCESS_PID_COUNT = 100;
 constexpr int32_t SOFTBUS_SERVICE_UID = 1024;
 constexpr int32_t MAX_UPDATE_CONFIG_SIZE = 100;
 constexpr int32_t MAX_WANT_LIST_SIZE = 4;
+constexpr const char* SPECIFY_TOKEN_ID = "specifyTokenId";
 constexpr const char* WINDOW_PARAMS_SUGGESTION_SOURCE = "ohos.multiwindow.suggestionSource";
 constexpr const char* WINDOW_PARAMS_APP_LABEL = "ohos.multiwindow.appLabel";
 constexpr const char* WINDOW_PARAMS_SOURCE_BUNDLENAME = "ohos.multiwindow.sourceBundleName";
@@ -66,6 +67,7 @@ void AbilityManagerStub::SanitizeWantParams(Want &want)
 {
     AppExecFwk::InsightIntentExecuteParam::RemoveInsightIntent(want);
     AppExecFwk::SkillExecuteParam::RemoveSkillParam(want);
+    want.RemoveParam(SPECIFY_TOKEN_ID);
     // Pass-through of non-standard scheme uri is only allowed for system apps
     // and native processes. Third-party apps cannot set this flag, so the raw
     // uri is cleared here as the final interception point on the server side.
