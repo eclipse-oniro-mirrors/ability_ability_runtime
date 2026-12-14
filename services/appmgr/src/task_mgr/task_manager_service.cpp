@@ -18,6 +18,8 @@
 #include <algorithm>
 #include <charconv>
 #include <cinttypes>
+#include <cstddef>
+#include <cstdint>
 #include <chrono>
 #include <ctime>
 #include <vector>
@@ -34,8 +36,11 @@
 #include "application_state_observer_stub.h"
 #include "ipc_skeleton.h"
 #include "parameters.h"
+#include "task_mgr/crypto_helper.h"
 #include "task_mgr/process_schedule.h"
 #include "task_mgr/task_priority_judge.h"
+#include "saf_agent_fence.h"
+#include "saf_result_code.h"
 
 namespace OHOS {
 namespace AppExecFwk {
@@ -135,6 +140,18 @@ std::string AttributionsToString(const std::map<AttributionId, AttributionRecord
     return result;
 }
 
+/**
+ * @brief Zeroes a token buffer with volatile stores so the compiler cannot elide the
+ *        wipe (plain memset may drop the whole loop for a dead buffer).
+ */
+void WipeTokenBytes(void *data, size_t len)
+{
+    volatile uint8_t *p = static_cast<volatile uint8_t *>(data);
+    for (size_t i = 0; i < len; ++i) {
+        p[i] = 0;
+    }
+}
+
 bool ParsePidText(const std::string &pidText, pid_t &pid)
 {
     pid_t value = 0;
@@ -200,6 +217,24 @@ int32_t TaskManagerService::StartTask(const std::string &taskId, const AppExecFw
         return INVALID_PARAMETERS_ERR;
     }
     TaskCallerInfo caller = GetCallerInfo();
+    std::vector<uint8_t> authToken;
+    int32_t safRet = OHOS::Security::SAF::SafAgentFence::RetrieveAuthTokenByTaskId(
+        static_cast<uint32_t>(caller.uid), taskId, authToken);
+    if (safRet != SAF_SUCCESS) {
+        TAG_LOGW(AAFwkTag::APPMGR, "task rejected by security fence, ret: %{public}d", safRet);
+        return INVALID_PARAMETERS_ERR;
+    }
+    if (caller.userId > 0 && !authToken.empty()) {
+        int32_t el5Ret = CryptoHelper::GetInstance().DecryptUserKey(
+            static_cast<uint32_t>(caller.userId), authToken);
+        WipeTokenBytes(authToken.data(), authToken.size() * sizeof(uint8_t));
+        if (el5Ret != ERR_OK) {
+            TAG_LOGE(AAFwkTag::APPMGR, "unlock el5 failed, userId: %{public}d, ret: %{public}d",
+                caller.userId, el5Ret);
+            return INNER_ERR;
+        }
+        TAG_LOGI(AAFwkTag::APPMGR, "el5 user key unlocked, userId: %{public}d", caller.userId);
+    }
     RegisterScheduleListeners();
     auto &judge = TaskPriorityJudge::GetInstance();
     judge.TrackForeground(caller.pid);

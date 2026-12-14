@@ -31,8 +31,10 @@ ohos_unittest("task_manager_service_test") {
   sources = [
     "${ability_runtime_services_path}/appmgr/src/task_mgr/attribution_record.cpp",
     "${ability_runtime_services_path}/appmgr/src/task_mgr/common.cpp",
+    "mock/src/mock_crypto_helper.cpp",
     "mock/src/mock_ipc_skeleton.cpp",
     "mock/src/mock_parameter.cpp",
+    "mock/src/mock_saf_agent_fence.cpp",
     "task_manager_service_test.cpp",
     "task_priority_judge_test.cpp",
   ]
@@ -54,6 +56,7 @@ ohos_unittest("task_manager_service_test") {
     "access_token:libnativetoken",
     "access_token:libtoken_setproc",
     "appspawn:appspawn_client",
+    "asset:saf_agent_fence",
     "bundle_framework:appexecfwk_base",
     "bundle_framework:appexecfwk_core",
     "c_utils:utils",
