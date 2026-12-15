@@ -1229,5 +1229,64 @@ HWTEST_F(AppfreezeInnerTest, AppfreezeInner_SetThreadBlockDetectTime_002, TestSi
     GTEST_LOG_(INFO) << "AppfreezeInner_SetThreadBlockDetectTime_002 end";
 }
 
+/**
+ * @tc.name: AppfreezeInner_ResetMainFreezeHalfDetectTime_001
+ * @tc.desc: Verify ResetMainFreezeHalfDetectTime sets mainFreezeHalfDetectTime_ to 0.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppfreezeInnerTest, AppfreezeInner_ResetMainFreezeHalfDetectTime_001, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "AppfreezeInner_ResetMainFreezeHalfDetectTime_001 start";
+    appfreezeInner->mainFreezeHalfDetectTime_ = 12345;
+    EXPECT_NE(appfreezeInner->mainFreezeHalfDetectTime_, 0u);
+    appfreezeInner->ResetMainFreezeHalfDetectTime();
+    EXPECT_EQ(appfreezeInner->mainFreezeHalfDetectTime_, 0u);
+    GTEST_LOG_(INFO) << "AppfreezeInner_ResetMainFreezeHalfDetectTime_001 end";
+}
+
+/**
+ * @tc.name: AppfreezeInner_ResetMainFreezeHalfDetectTime_002
+ * @tc.desc: Verify ResetMainFreezeHalfDetectTime is idempotent when already 0.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppfreezeInnerTest, AppfreezeInner_ResetMainFreezeHalfDetectTime_002, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "AppfreezeInner_ResetMainFreezeHalfDetectTime_002 start";
+    appfreezeInner->mainFreezeHalfDetectTime_ = 0;
+    appfreezeInner->ResetMainFreezeHalfDetectTime();
+    EXPECT_EQ(appfreezeInner->mainFreezeHalfDetectTime_, 0u);
+    GTEST_LOG_(INFO) << "AppfreezeInner_ResetMainFreezeHalfDetectTime_002 end";
+}
+
+/**
+ * @tc.name: AppfreezeInner_ThreadBlock_ForegroundSnapshot_001
+ * @tc.desc: Verify ThreadBlock sets isInForeground matching isInBackground=false.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppfreezeInnerTest, AppfreezeInner_ThreadBlock_ForegroundSnapshot_001, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "AppfreezeInner_ThreadBlock_ForegroundSnapshot_001 start";
+    std::atomic_bool isSixSecondEvent = false;
+    appfreezeInner->isInForeground_ = false;
+    appfreezeInner->ThreadBlock(isSixSecondEvent, 0, 0, false);
+    EXPECT_TRUE(appfreezeInner->isInForeground_);
+    GTEST_LOG_(INFO) << "AppfreezeInner_ThreadBlock_ForegroundSnapshot_001 end";
+}
+
+/**
+ * @tc.name: AppfreezeInner_ThreadBlock_BackgroundSnapshot_001
+ * @tc.desc: Verify ThreadBlock sets isInForeground=false when isInBackground=true.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppfreezeInnerTest, AppfreezeInner_ThreadBlock_BackgroundSnapshot_001, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "AppfreezeInner_ThreadBlock_BackgroundSnapshot_001 start";
+    std::atomic_bool isSixSecondEvent = false;
+    appfreezeInner->isInForeground_ = true;
+    appfreezeInner->ThreadBlock(isSixSecondEvent, 0, 0, true);
+    EXPECT_FALSE(appfreezeInner->isInForeground_);
+    GTEST_LOG_(INFO) << "AppfreezeInner_ThreadBlock_BackgroundSnapshot_001 end";
+}
+
 }  // namespace AppExecFwk
 }  // namespace OHOS

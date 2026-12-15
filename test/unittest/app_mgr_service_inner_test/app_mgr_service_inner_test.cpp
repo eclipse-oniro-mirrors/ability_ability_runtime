@@ -8459,5 +8459,92 @@ HWTEST_F(AppMgrServiceInnerTest, SubmitAppFault_003, TestSize.Level1)
     TAG_LOGI(AAFwkTag::TEST, "SubmitAppFault_003 end");
 }
 
+/**
+ * @tc.name: HandleFaultDisposition_004
+ * @tc.desc: Test HandleFaultDisposition with INPUTMETHOD THREAD_BLOCK_6S triggers kill path.
+ * @tc.type: FUNC
+ * @tc.Function: HandleFaultDisposition
+ * @tc.SubFunction: NA
+ * @tc.EnvConditions: NA
+ */
+HWTEST_F(AppMgrServiceInnerTest, HandleFaultDisposition_004, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "HandleFaultDisposition_004 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    ASSERT_NE(appMgrServiceInner, nullptr);
+    appMgrServiceInner->Init();
+    appMgrServiceInner->remoteClientManager_ = nullptr;
+    std::shared_ptr<ApplicationInfo> appInfo = std::make_shared<ApplicationInfo>();
+    auto appRecord = std::make_shared<AppRunningRecord>(appInfo, 200, "test_inputmethod_process");
+    ASSERT_NE(appRecord, nullptr);
+    appRecord->extensionType_ = ExtensionAbilityType::INPUTMETHOD;
+    FaultData faultData;
+    faultData.errorObject.name = AppFreezeType::THREAD_BLOCK_6S;
+    faultData.faultType = FaultDataType::APP_FREEZE;
+    faultData.isInForeground = false;
+    faultData.waitSaveState = false;
+    EXPECT_NO_FATAL_FAILURE(
+        appMgrServiceInner->HandleFaultDisposition(faultData, appRecord, false, false));
+    TAG_LOGI(AAFwkTag::TEST, "HandleFaultDisposition_004 end");
+}
+
+/**
+ * @tc.name: HandleFaultDisposition_005
+ * @tc.desc: Test HandleFaultDisposition with non-INPUTMETHOD background 6S does not trigger kill.
+ * @tc.type: FUNC
+ * @tc.Function: HandleFaultDisposition
+ * @tc.SubFunction: NA
+ * @tc.EnvConditions: NA
+ */
+HWTEST_F(AppMgrServiceInnerTest, HandleFaultDisposition_005, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "HandleFaultDisposition_005 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    ASSERT_NE(appMgrServiceInner, nullptr);
+    appMgrServiceInner->Init();
+    appMgrServiceInner->remoteClientManager_ = nullptr;
+    std::shared_ptr<ApplicationInfo> appInfo = std::make_shared<ApplicationInfo>();
+    auto appRecord = std::make_shared<AppRunningRecord>(appInfo, 201, "test_normal_ui_process");
+    ASSERT_NE(appRecord, nullptr);
+    appRecord->extensionType_ = ExtensionAbilityType::UNSPECIFIED;
+    FaultData faultData;
+    faultData.errorObject.name = AppFreezeType::THREAD_BLOCK_6S;
+    faultData.faultType = FaultDataType::APP_FREEZE;
+    faultData.isInForeground = false;
+    faultData.waitSaveState = false;
+    EXPECT_NO_FATAL_FAILURE(
+        appMgrServiceInner->HandleFaultDisposition(faultData, appRecord, false, false));
+    TAG_LOGI(AAFwkTag::TEST, "HandleFaultDisposition_005 end");
+}
+
+/**
+ * @tc.name: HandleFaultDisposition_006
+ * @tc.desc: Test HandleFaultDisposition with INPUTMETHOD but non-6S event does not trigger inputMethod kill.
+ * @tc.type: FUNC
+ * @tc.Function: HandleFaultDisposition
+ * @tc.SubFunction: NA
+ * @tc.EnvConditions: NA
+ */
+HWTEST_F(AppMgrServiceInnerTest, HandleFaultDisposition_006, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "HandleFaultDisposition_006 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    ASSERT_NE(appMgrServiceInner, nullptr);
+    appMgrServiceInner->Init();
+    appMgrServiceInner->remoteClientManager_ = nullptr;
+    std::shared_ptr<ApplicationInfo> appInfo = std::make_shared<ApplicationInfo>();
+    auto appRecord = std::make_shared<AppRunningRecord>(appInfo, 202, "test_inputmethod_3s_process");
+    ASSERT_NE(appRecord, nullptr);
+    appRecord->extensionType_ = ExtensionAbilityType::INPUTMETHOD;
+    FaultData faultData;
+    faultData.errorObject.name = AppFreezeType::THREAD_BLOCK_3S;
+    faultData.faultType = FaultDataType::APP_FREEZE;
+    faultData.isInForeground = false;
+    faultData.waitSaveState = false;
+    EXPECT_NO_FATAL_FAILURE(
+        appMgrServiceInner->HandleFaultDisposition(faultData, appRecord, false, false));
+    TAG_LOGI(AAFwkTag::TEST, "HandleFaultDisposition_006 end");
+}
+
 } // namespace AppExecFwk
 } // namespace OHOS

@@ -9660,21 +9660,27 @@ void AppMgrServiceInner::HandleFaultDisposition(const FaultData& faultData,
         TAG_LOGE(AAFwkTag::APPDFR, "invalid freeze target snapshot, stop notify and kill, pid:%{public}d", pid);
         return;
     }
-    const bool isExit = AppfreezeManager::GetInstance()->CheckProcessExit(record->GetProcessName(),
-        faultData.errorObject.name, faultData.isInForeground);
+    const bool isInputMethodFreeze = (faultData.errorObject.name == AppFreezeType::THREAD_BLOCK_6S) &&
+        (record->GetExtensionType() == ExtensionAbilityType::INPUTMETHOD);
+    const bool isExit = isInputMethodFreeze || AppfreezeManager::GetInstance()->CheckProcessExit(
+        record->GetProcessName(), faultData.errorObject.name, faultData.isInForeground);
     if (faultData.faultType == FaultDataType::APP_FREEZE && isExit && faultData.waitSaveState) {
         AppRecoveryNotifyApp(pid, bundleName, FaultDataType::APP_FREEZE, "recoveryTimeout", recordId);
     }
     const bool needExit = saTimeout && (faultData.errorObject.name == AppFreezeType::APP_INPUT_BLOCK ||
         faultData.errorObject.name == AppFreezeType::LIFECYCLE_TIMEOUT);
 #ifdef APP_NO_RESPONSE_DIALOG
-    auto kill = [weak = weak_from_this(), pid, bundleName, faultData, needExit, recordId] {
-        if (auto inner = weak.lock()) {
-            inner->KillFaultApp(pid, bundleName, faultData, needExit, recordId);
-        }
-    };
-    ModalSystemAppFreezeUIExtension::GetInstance().ProcessAppFreeze(saTimeout || focusFlag,
-        faultData, std::to_string(pid), bundleName, kill);
+    if (isInputMethodFreeze) {
+        KillFaultApp(pid, bundleName, faultData, needExit, recordId);
+    } else {
+        auto kill = [weak = weak_from_this(), pid, bundleName, faultData, needExit, recordId] {
+            if (auto inner = weak.lock()) {
+                inner->KillFaultApp(pid, bundleName, faultData, needExit, recordId);
+            }
+        };
+        ModalSystemAppFreezeUIExtension::GetInstance().ProcessAppFreeze(saTimeout || focusFlag,
+            faultData, std::to_string(pid), bundleName, kill);
+    }
 #else
     if (saTimeout || isExit) {
         KillFaultApp(pid, bundleName, faultData, needExit, recordId);

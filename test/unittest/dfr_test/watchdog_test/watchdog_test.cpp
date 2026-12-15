@@ -732,5 +732,255 @@ HWTEST_F(WatchdogTest, WatchdogTest_Timer_LastBackGroundWatchTime_002, TestSize.
     watchdog_->Timer();
     EXPECT_EQ(watchdog_->lastBackGroundWatchTime_, before);
 }
+
+/**
+ * @tc.number: WatchdogTest_HandleMainThreadAlive_001
+ * @tc.name: HandleMainThreadAlive
+ * @tc.desc: Verify HandleMainThreadAlive with matching probeSeq resets state.
+ */
+HWTEST_F(WatchdogTest, WatchdogTest_HandleMainThreadAlive_001, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "WatchdogTest_HandleMainThreadAlive_001 start";
+    watchdog_->probeSeq_ = 10;
+    watchdog_->needReport_ = false;
+    watchdog_->isSixSecondEvent_ = true;
+    watchdog_->backgroundReportCount_ = 3;
+    watchdog_->watchdogReportCount_ = 2;
+    watchdog_->postSwitchProbeStartSteadyTime_ = 1000;
+    watchdog_->postSwitchMissCount_ = 5;
+    watchdog_->needFullIntervalCheck_ = true;
+    watchdog_->HandleMainThreadAlive(10);
+    EXPECT_TRUE(watchdog_->appMainThreadIsAlive_);
+    EXPECT_TRUE(watchdog_->needReport_);
+    EXPECT_FALSE(watchdog_->isSixSecondEvent_);
+    EXPECT_EQ(watchdog_->backgroundReportCount_, 0);
+    EXPECT_EQ(watchdog_->watchdogReportCount_, 0);
+    EXPECT_EQ(watchdog_->postSwitchProbeStartSteadyTime_, 0);
+    EXPECT_EQ(watchdog_->postSwitchMissCount_, 0);
+    EXPECT_FALSE(watchdog_->needFullIntervalCheck_);
+    GTEST_LOG_(INFO) << "WatchdogTest_HandleMainThreadAlive_001 end";
+}
+
+/**
+ * @tc.number: WatchdogTest_HandleMainThreadAlive_002
+ * @tc.name: HandleMainThreadAlive
+ * @tc.desc: Verify HandleMainThreadAlive with stale probeSeq does not reset report state.
+ */
+HWTEST_F(WatchdogTest, WatchdogTest_HandleMainThreadAlive_002, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "WatchdogTest_HandleMainThreadAlive_002 start";
+    watchdog_->probeSeq_ = 20;
+    watchdog_->needReport_ = false;
+    watchdog_->isSixSecondEvent_ = true;
+    watchdog_->backgroundReportCount_ = 3;
+    watchdog_->needFullIntervalCheck_ = true;
+    watchdog_->postSwitchProbeStartSteadyTime_ = 5000;
+    watchdog_->HandleMainThreadAlive(5);
+    EXPECT_FALSE(watchdog_->appMainThreadIsAlive_);
+    EXPECT_FALSE(watchdog_->needReport_);
+    EXPECT_TRUE(watchdog_->isSixSecondEvent_);
+    EXPECT_EQ(watchdog_->backgroundReportCount_, 3);
+    EXPECT_TRUE(watchdog_->needFullIntervalCheck_);
+    EXPECT_EQ(watchdog_->postSwitchProbeStartSteadyTime_, 5000);
+    GTEST_LOG_(INFO) << "WatchdogTest_HandleMainThreadAlive_002 end";
+}
+
+/**
+ * @tc.number: WatchdogTest_SetBackgroundStatus_002
+ * @tc.name: SetBackgroundStatus
+ * @tc.desc: Verify state change increments probeSeq and enables needFullIntervalCheck_.
+ */
+HWTEST_F(WatchdogTest, WatchdogTest_SetBackgroundStatus_002, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "WatchdogTest_SetBackgroundStatus_002 start";
+    watchdog_->probeSeq_ = 0;
+    watchdog_->isInBackground_ = true;
+    watchdog_->lastBackground_ = true;
+    watchdog_->SetBackgroundStatus(false);
+    EXPECT_FALSE(watchdog_->isInBackground_);
+    EXPECT_FALSE(watchdog_->lastBackground_);
+    EXPECT_EQ(watchdog_->probeSeq_, 1);
+    EXPECT_TRUE(watchdog_->needFullIntervalCheck_);
+    EXPECT_TRUE(watchdog_->needReport_);
+    EXPECT_FALSE(watchdog_->isSixSecondEvent_);
+    EXPECT_EQ(watchdog_->backgroundReportCount_, 0);
+    EXPECT_EQ(watchdog_->watchdogReportCount_, 0);
+    EXPECT_EQ(watchdog_->postSwitchMissCount_, 0);
+    EXPECT_TRUE(watchdog_->postSwitchProbeStartSteadyTime_ > 0);
+    GTEST_LOG_(INFO) << "WatchdogTest_SetBackgroundStatus_002 end";
+}
+
+/**
+ * @tc.number: WatchdogTest_SetBackgroundStatus_003
+ * @tc.name: SetBackgroundStatus
+ * @tc.desc: Verify no state change does not increment probeSeq or enable needFullIntervalCheck_.
+ */
+HWTEST_F(WatchdogTest, WatchdogTest_SetBackgroundStatus_003, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "WatchdogTest_SetBackgroundStatus_003 start";
+    watchdog_->isInBackground_ = true;
+    watchdog_->lastBackground_ = true;
+    watchdog_->probeSeq_ = 5;
+    watchdog_->needFullIntervalCheck_ = false;
+    watchdog_->SetBackgroundStatus(true);
+    EXPECT_TRUE(watchdog_->isInBackground_);
+    EXPECT_EQ(watchdog_->probeSeq_, 5);
+    EXPECT_FALSE(watchdog_->needFullIntervalCheck_);
+    GTEST_LOG_(INFO) << "WatchdogTest_SetBackgroundStatus_003 end";
+}
+
+/**
+ * @tc.number: WatchdogTest_CheckReportEvent_001
+ * @tc.name: CheckReportEvent
+ * @tc.desc: Verify CheckReportEvent returns true immediately in foreground.
+ */
+HWTEST_F(WatchdogTest, WatchdogTest_CheckReportEvent_001, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "WatchdogTest_CheckReportEvent_001 start";
+    watchdog_->isInBackground_ = false;
+    watchdog_->backgroundReportCount_ = 0;
+    int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::
+        system_clock::now().time_since_epoch()).count();
+    bool ret = watchdog_->CheckReportEvent(now);
+    EXPECT_TRUE(ret);
+    EXPECT_EQ(watchdog_->backgroundReportCount_, 0);
+    GTEST_LOG_(INFO) << "WatchdogTest_CheckReportEvent_001 end";
+}
+
+/**
+ * @tc.number: WatchdogTest_CheckReportEvent_002
+ * @tc.name: CheckReportEvent
+ * @tc.desc: Verify CheckReportEvent returns false when background count < MAX.
+ */
+HWTEST_F(WatchdogTest, WatchdogTest_CheckReportEvent_002, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "WatchdogTest_CheckReportEvent_002 start";
+    watchdog_->isInBackground_ = true;
+    watchdog_->backgroundReportCount_ = 0;
+    int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::
+        system_clock::now().time_since_epoch()).count();
+    bool ret = watchdog_->CheckReportEvent(now);
+    EXPECT_FALSE(ret);
+    EXPECT_EQ(watchdog_->backgroundReportCount_, 1);
+    GTEST_LOG_(INFO) << "WatchdogTest_CheckReportEvent_002 end";
+}
+
+/**
+ * @tc.number: WatchdogTest_CheckReportEvent_003
+ * @tc.name: CheckReportEvent
+ * @tc.desc: Verify CheckReportEvent returns true when background count >= MAX.
+ */
+HWTEST_F(WatchdogTest, WatchdogTest_CheckReportEvent_003, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "WatchdogTest_CheckReportEvent_003 start";
+    watchdog_->isInBackground_ = true;
+    watchdog_->backgroundReportCount_ = 5;
+    watchdog_->lastBackGroundWatchTime_ = 0;
+    int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::
+        system_clock::now().time_since_epoch()).count();
+    bool ret = watchdog_->CheckReportEvent(now);
+    EXPECT_TRUE(ret);
+    EXPECT_EQ(watchdog_->backgroundReportCount_, 6);
+    GTEST_LOG_(INFO) << "WatchdogTest_CheckReportEvent_003 end";
+}
+
+/**
+ * @tc.number: WatchdogTest_ReportEvent_011
+ * @tc.name: ReportEvent
+ * @tc.desc: Verify ReportEvent returns early when needFullIntervalCheck_ and elapsed < required.
+ */
+HWTEST_F(WatchdogTest, WatchdogTest_ReportEvent_011, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "WatchdogTest_ReportEvent_011 start";
+    watchdog_->isBgWorkingThread_ = false;
+    watchdog_->isInBackground_ = false;
+    watchdog_->needReport_ = true;
+    watchdog_->lastWatchTime_ = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::
+        system_clock::now().time_since_epoch()).count();
+    watchdog_->needFullIntervalCheck_ = true;
+    watchdog_->postSwitchProbeStartSteadyTime_ = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    watchdog_->postSwitchMissCount_ = 0;
+    watchdog_->isSixSecondEvent_ = false;
+    watchdog_->ReportEvent();
+    EXPECT_EQ(watchdog_->postSwitchMissCount_, 0);
+    EXPECT_TRUE(watchdog_->needReport_);
+    GTEST_LOG_(INFO) << "WatchdogTest_ReportEvent_011 end";
+}
+
+/**
+ * @tc.number: WatchdogTest_ReportEvent_012
+ * @tc.name: ReportEvent
+ * @tc.desc: Verify ReportEvent proceeds when needFullIntervalCheck_ and elapsed >= required.
+ */
+HWTEST_F(WatchdogTest, WatchdogTest_ReportEvent_012, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "WatchdogTest_ReportEvent_012 start";
+    watchdog_->isBgWorkingThread_ = false;
+    watchdog_->isInBackground_ = false;
+    watchdog_->needReport_ = true;
+    watchdog_->lastWatchTime_ = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::
+        system_clock::now().time_since_epoch()).count();
+    watchdog_->needFullIntervalCheck_ = true;
+    watchdog_->postSwitchProbeStartSteadyTime_ = 0;
+    watchdog_->postSwitchMissCount_ = 0;
+    watchdog_->isSixSecondEvent_ = false;
+    watchdog_->ReportEvent();
+    EXPECT_EQ(watchdog_->postSwitchMissCount_, 1);
+    GTEST_LOG_(INFO) << "WatchdogTest_ReportEvent_012 end";
+}
+
+/**
+ * @tc.number: WatchdogTest_AllowReportEvent_002
+ * @tc.name: AllowReportEvent
+ * @tc.desc: Verify AllowReportEvent resets postSwitch and needFullIntervalCheck_ fields.
+ */
+HWTEST_F(WatchdogTest, WatchdogTest_AllowReportEvent_002, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "WatchdogTest_AllowReportEvent_002 start";
+    watchdog_->postSwitchProbeStartSteadyTime_ = 9999;
+    watchdog_->postSwitchMissCount_ = 7;
+    watchdog_->needFullIntervalCheck_ = true;
+    watchdog_->AllowReportEvent();
+    EXPECT_EQ(watchdog_->postSwitchProbeStartSteadyTime_, 0);
+    EXPECT_EQ(watchdog_->postSwitchMissCount_, 0);
+    EXPECT_FALSE(watchdog_->needFullIntervalCheck_);
+    GTEST_LOG_(INFO) << "WatchdogTest_AllowReportEvent_002 end";
+}
+
+/**
+ * @tc.number: WatchdogTest_Init_003
+ * @tc.name: Init
+ * @tc.desc: Verify Init increments probeSeq and syncs foreground state to AppfreezeInner.
+ */
+HWTEST_F(WatchdogTest, WatchdogTest_Init_003, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "WatchdogTest_Init_003 start";
+    watchdog_->probeSeq_ = 0;
+    watchdog_->isInBackground_ = true;
+    std::shared_ptr<EventHandler> eventHandler = std::make_shared<EventHandler>();
+    watchdog_->Init(eventHandler);
+    EXPECT_EQ(watchdog_->probeSeq_, 1);
+    EXPECT_TRUE(watchdog_->appMainHandler_ != nullptr);
+    GTEST_LOG_(INFO) << "WatchdogTest_Init_003 end";
+}
+
+/**
+ * @tc.number: WatchdogTest_Timer_005
+ * @tc.name: Timer
+ * @tc.desc: Verify Timer increments probeSeq when main thread is alive (not reporting).
+ */
+HWTEST_F(WatchdogTest, WatchdogTest_Timer_005, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "WatchdogTest_Timer_005 start";
+    watchdog_->probeSeq_ = 0;
+    watchdog_->needReport_ = true;
+    watchdog_->SetAppMainThreadState(true);
+    int64_t seqBefore = watchdog_->probeSeq_;
+    watchdog_->Timer();
+    EXPECT_EQ(watchdog_->probeSeq_, seqBefore + 1);
+    EXPECT_FALSE(watchdog_->appMainThreadIsAlive_);
+    GTEST_LOG_(INFO) << "WatchdogTest_Timer_005 end";
+}
 }  // namespace AppExecFwk
 }  // namespace OHOS

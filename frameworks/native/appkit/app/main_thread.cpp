@@ -3535,7 +3535,10 @@ void MainThread::MainHandler::ProcessEvent(const OHOS::AppExecFwk::InnerEvent::P
     if (eventId == CHECK_MAIN_THREAD_IS_ALIVE) {
         auto mt = mainThreadObj_.promote();
         if (mt != nullptr) {
-            mt->CheckMainThreadIsAlive();
+            auto tmpWatchdog = mt->GetWatchdog();
+            if (tmpWatchdog != nullptr) {
+                tmpWatchdog->HandleMainThreadAlive(event->GetParam());
+            }
         }
     }
 }
