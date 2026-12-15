@@ -478,6 +478,7 @@ group("unittest") {
       "modular_object_ability_connection_test:unittest",
       "modular_object_connect_test:unittest",
       "modular_object_connection_manager_test:unittest",
+      "modular_object_event_receiver_test:unittest",
       "modular_object_extension_ability_test:unittest",
       "modular_object_extension_context_capi_test:unittest",
       "modular_object_extension_context_impl_event_handler_test:unittest",
