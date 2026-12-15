@@ -1975,7 +1975,7 @@ int AbilityManagerService::StartAbilityInner(StartAbilityWrapParam &param)
             return result;
         }
     }
-    auto callerTokenId = IPCSkeleton::GetCallingTokenID();
+    auto callerTokenId = (param.specifyTokenId > 0) ? param.specifyTokenId : IPCSkeleton::GetCallingTokenID();
     RemoveUnauthorizedLaunchReasonMessage(param.want, abilityRequest, callerTokenId);
     if (abilityInfo.type == AppExecFwk::AbilityType::SERVICE ||
         abilityInfo.type == AppExecFwk::AbilityType::EXTENSION) {
@@ -3121,7 +3121,8 @@ int AbilityManagerService::StartAbilityForOptionInner(const Want &want, const St
         abilityRequest.want.SetParam(SPECIFY_TOKEN_ID, static_cast<int32_t>(specifyTokenId));
         abilityRequest.specifyTokenId = specifyTokenId;
     }
-    auto callerTokenId = IPCSkeleton::GetCallingTokenID();
+    // SA proxied start (e.g. pending want trigger on behalf of its creator): verify launch reason by the real initiator.
+    auto callerTokenId = (specifyTokenId > 0) ? specifyTokenId : IPCSkeleton::GetCallingTokenID();
     RemoveUnauthorizedLaunchReasonMessage(want, abilityRequest, callerTokenId);
     abilityRequest.want.RemoveParam(PARAM_SPECIFIED_PROCESS_FLAG);
     if (Rosen::SceneBoardJudgement::IsSceneBoardEnabled()) {

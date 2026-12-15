@@ -1077,7 +1077,7 @@ void ImplicitStartProcessor::EraseUnauthorizedAppInfos(const AbilityRequest &req
     }
     // An ability that is not exported may only be started by the application itself, or with
     // PERMISSION_START_INVISIBLE_ABILITY.
-    bool canStartInvisible = request.specifyTokenId == 0 ||
+    bool hasInvisibleStartPermission = request.specifyTokenId == 0 ||
         PermissionVerification::GetInstance()->VerifyCallingPermission(
             PermissionConstants::PERMISSION_START_INVISIBLE_ABILITY, request.specifyTokenId);
     // Consistent with CheckStaticCfgPermission: permissions and skills.permissions are verified against the
@@ -1086,23 +1086,24 @@ void ImplicitStartProcessor::EraseUnauthorizedAppInfos(const AbilityRequest &req
     uint32_t tokenId = request.specifyTokenId != 0 ? request.specifyTokenId : IPCSkeleton::GetCallingTokenID();
     bool isSaCall = PermissionVerification::GetInstance()->IsSACallByTokenId(tokenId);
     for (auto it = dialogAppInfos.begin(); it != dialogAppInfos.end();) {
-        bool isInvisibleDenied = IsInvisibleAbilityDenied(*it, canStartInvisible, tokenId);
-        bool isStaticCfgDenied = IsStaticCfgPermissionDenied(request.want, *it, tokenId, isSaCall);
-        if (!isInvisibleDenied && !isStaticCfgDenied) {
+        if (IsInvisibleAbilityDenied(*it, hasInvisibleStartPermission, tokenId)) {
+            TAG_LOGW(AAFwkTag::ABILITYMGR, "Caller without permission, erase: %{public}s/%{public}s, "
+                "ability is not exported", it->bundleName.c_str(), it->abilityName.c_str());
+            it = dialogAppInfos.erase(it);
+        } else if (IsStaticCfgPermissionDenied(request.want, *it, tokenId, isSaCall)) {
+            TAG_LOGW(AAFwkTag::ABILITYMGR, "Caller without permission, erase: %{public}s/%{public}s, "
+                "static permission denied", it->bundleName.c_str(), it->abilityName.c_str());
+            it = dialogAppInfos.erase(it);
+        } else {
             ++it;
-            continue;
         }
-        TAG_LOGW(AAFwkTag::ABILITYMGR, "Caller without permission, erase: %{public}s/%{public}s, "
-            "invisible: %{public}d, staticCfgDenied: %{public}d", it->bundleName.c_str(), it->abilityName.c_str(),
-            isInvisibleDenied, isStaticCfgDenied);
-        it = dialogAppInfos.erase(it);
     }
 }
 
-bool ImplicitStartProcessor::IsInvisibleAbilityDenied(const DialogAppInfo &info, bool canStartInvisible,
-    uint32_t tokenId) const
+bool ImplicitStartProcessor::IsInvisibleAbilityDenied(const DialogAppInfo &info,
+    bool hasInvisibleStartPermission, uint32_t tokenId) const
 {
-    return !canStartInvisible && !info.visible && info.accessTokenId != tokenId;
+    return !info.visible && !hasInvisibleStartPermission && info.accessTokenId != tokenId;
 }
 
 bool ImplicitStartProcessor::IsStaticCfgPermissionDenied(const Want &want, const DialogAppInfo &info,
