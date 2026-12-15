@@ -1079,7 +1079,7 @@ void ImplicitStartProcessor::EraseUnauthorizedAppInfos(const AbilityRequest &req
     }
     uint32_t tokenId = request.specifyTokenId;
     bool isSaCall = PermissionVerification::GetInstance()->IsSACallByTokenId(tokenId);
-    bool canStartInvisible = isSaCall ||
+    bool isInvisibleStartAllowed = isSaCall ||
         PermissionVerification::GetInstance()->VerifyCallingPermission(
             PermissionConstants::PERMISSION_START_INVISIBLE_ABILITY, tokenId);
     for (auto it = dialogAppInfos.begin(); it != dialogAppInfos.end();) {
@@ -1089,7 +1089,7 @@ void ImplicitStartProcessor::EraseUnauthorizedAppInfos(const AbilityRequest &req
             continue;
         }
         const char *reason = nullptr;
-        if (IsInvisibleAbilityDenied(*it, canStartInvisible)) {
+        if (IsInvisibleAbilityDenied(*it, isInvisibleStartAllowed)) {
             reason = "ability is not exported";
         } else if (IsStaticCfgPermissionDenied(request.want, *it, tokenId)) {
             reason = "static permission denied";
@@ -1104,9 +1104,9 @@ void ImplicitStartProcessor::EraseUnauthorizedAppInfos(const AbilityRequest &req
     }
 }
 
-bool ImplicitStartProcessor::IsInvisibleAbilityDenied(const DialogAppInfo &info, bool canStartInvisible) const
+bool ImplicitStartProcessor::IsInvisibleAbilityDenied(const DialogAppInfo &info, bool isInvisibleStartAllowed) const
 {
-    return !info.visible && !canStartInvisible;
+    return !info.visible && !isInvisibleStartAllowed;
 }
 
 bool ImplicitStartProcessor::IsStaticCfgPermissionDenied(const Want &want, const DialogAppInfo &info,
