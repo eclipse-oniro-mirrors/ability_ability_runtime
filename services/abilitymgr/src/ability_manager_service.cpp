@@ -616,7 +616,8 @@ void AbilityManagerService::InitInterceptor()
     interceptorExecuter_->AddInterceptor("CrowdTest", std::make_shared<CrowdTestInterceptor>());
     interceptorExecuter_->AddInterceptor("Control", std::make_shared<ControlInterceptor>());
     interceptorExecuter_->AddInterceptor("ExtensionControl", std::make_shared<ExtensionControlInterceptor>());
-    interceptorExecuter_->AddInterceptor("DisposedRule", std::make_shared<DisposedRuleInterceptor>(taskHandler_));
+    disposedRuleInterceptor_ = std::make_shared<DisposedRuleInterceptor>(taskHandler_);
+    interceptorExecuter_->AddInterceptor("DisposedRule", disposedRuleInterceptor_);
     interceptorExecuter_->AddInterceptor("EcologicalRule", std::make_shared<EcologicalRuleInterceptor>());
 }
 
@@ -3955,6 +3956,20 @@ int AbilityManagerService::StartUIAbilityBySCBDefault(sptr<SessionInfo> sessionI
                 return result;
             }
             return DialogSessionManager::GetInstance().HandleErmsResultBySCB(abilityRequest, newWant);
+        }
+    } else if (sessionInfo->requestId == -1) {
+        TAG_LOGD(AAFwkTag::ABILITYMGR, "disposedRuleInterceptor_ called");
+        AbilityInterceptorParam interceptorParam = InterceptorParamBuilder(abilityRequest.want, requestCode,
+            currentUserId).WithUI(true).Visible(true).CallerToken(sessionInfo->callerToken)
+            .AbilityInfo(std::make_shared<AppExecFwk::AbilityInfo>(abilityInfo))
+            .Context<AbilityInterceptorParam::DisposedCtx>({appIndex, nullptr}).Build();
+        int result = disposedRuleInterceptor_ == nullptr ? ERR_INVALID_VALUE :
+            disposedRuleInterceptor_->DoProcess(interceptorParam);
+        if (result != ERR_OK) {
+            TAG_LOGE(AAFwkTag::ABILITYMGR, "disposedRuleInterceptor_ doProcess failed");
+            AbilityEventUtil::SendStartAbilityErrorEvent(*eventInfo, result,
+                "disposedRuleInterceptor_ doProcess failed", true);
+            return result;
         }
     }
 
