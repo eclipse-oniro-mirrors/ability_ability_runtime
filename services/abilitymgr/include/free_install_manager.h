@@ -48,7 +48,6 @@ struct FreeInstallInfo {
     bool isStartUIAbilityBySCBCalled = false;
     bool isFreeInstallFinished = false;
     bool isOpenAtomicServiceShortUrl = false;
-    bool isFromOpenLink = false;
     bool isFreeInstallFromService = false;
 };
 
@@ -59,7 +58,6 @@ struct FreeInstallParams {
     uint32_t accessTokenId = 0;
     bool isAsync = false;
     bool isOpenAtomicServiceShortUrl = false;
-    bool isFromOpenLink = false;
     bool skipStartFreeInstallPermissionCheck = false;
 };
 

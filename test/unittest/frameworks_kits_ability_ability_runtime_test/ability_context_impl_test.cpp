@@ -661,7 +661,7 @@ HWTEST_F(AbilityContextImplTest, Ability_Context_Impl_StartAbilityForResult_0100
     RuntimeTask task = [](const int32_t count, const Want& want, bool isInner)
     { GTEST_LOG_(INFO) << "Ability_Context_Impl_StartAbilityForResult_0100 task called"; };
     auto ret = context_->StartAbilityForResult(want, startOptions, requestCode, std::move(task));
-    EXPECT_NE(ret, ERR_OK);
+    EXPECT_EQ(ret, ERR_OK);
 }
 
 /**
@@ -757,7 +757,7 @@ HWTEST_F(AbilityContextImplTest, Ability_Context_Impl_StartAbilityForResult_NoRe
     RuntimeTask task = [](const int32_t count, const Want& want, bool isInner)
     { GTEST_LOG_(INFO) << "Ability_Context_Impl_StartAbilityForResult_NoRequestCode_0200 task called"; };
     auto ret = context_->StartAbilityForResult(want, startOptions, std::move(task));
-    EXPECT_NE(ret, ERR_OK);
+    EXPECT_EQ(ret, ERR_OK);
 }
 
 /**

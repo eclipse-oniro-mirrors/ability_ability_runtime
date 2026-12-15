@@ -432,6 +432,36 @@ public:
         int32_t userId = DEFAULT_INVAL_VALUE) override;
 
     /**
+     * Starts a new ability for result (startAbilityForResult family).
+     * The target user is resolved on the service side from the calling identity.
+     *
+     * @param want the want of the ability to start.
+     * @param callerToken caller ability token.
+     * @param requestCode the request code under which the result is reported.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    int StartAbilityForResult(
+        const Want &want,
+        const sptr<IRemoteObject> &callerToken,
+        int requestCode) override;
+
+    /**
+     * Starts a new ability for result with specific start options (dedicated for-result entry).
+     * The target user is resolved on the service side from the calling identity.
+     *
+     * @param want the want of the ability to start.
+     * @param startOptions Indicates the options used to start.
+     * @param callerToken caller ability token.
+     * @param requestCode the request code under which the result is reported.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    int StartAbilityForResult(
+        const Want &want,
+        const StartOptions &startOptions,
+        const sptr<IRemoteObject> &callerToken,
+        int requestCode) override;
+
+    /**
      * Start ui session ability with windowId and want.
      *
      * @param primaryWindowId the id of window.
@@ -1569,7 +1599,8 @@ public:
         bool isImplicit = false,
         bool isCallByShortcut = false,
         bool isCallByDelayed = false,
-        bool passthroughDisplayId = false);
+        bool passthroughDisplayId = false,
+        bool isStartAbilityForResult = false);
 
     int ImplicitStartAbility(
         const Want &want,
@@ -2707,7 +2738,8 @@ public:
 
     int StartUIAbilityForOptionWrap(const Want &want, const StartOptions &options, sptr<IRemoteObject> callerToken,
         bool isPendingWantCaller, int32_t userId, int requestCode, uint32_t callerTokenId = 0, bool isImplicit = false,
-        bool isCallByShortcut = false, bool isCallByDelayed = false, bool passthroughDisplayId = false);
+        bool isCallByShortcut = false, bool isCallByDelayed = false, bool passthroughDisplayId = false,
+        bool isStartAbilityForResult = false);
 
     /**
      * KillProcessForPermissionUpdate, call KillProcessForPermissionUpdate() through proxy object,

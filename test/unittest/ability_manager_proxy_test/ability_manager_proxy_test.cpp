@@ -3819,6 +3819,142 @@ HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_StartAbilityForResultAsCal
 
 /*
  * Feature: AbilityManagerService
+ * Function: StartAbilityForResult
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService StartAbilityForResult
+ * EnvConditions: NA
+ * CaseDescription: Verify the normal process of StartAbilityForResult with null callerToken
+ */
+HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_StartAbilityForResult_001, TestSize.Level1)
+{
+    EXPECT_CALL(*mock_, SendRequest(_, _, _, _))
+        .Times(1)
+        .WillOnce(Invoke(mock_.GetRefPtr(), &AbilityManagerStubMock::InvokeSendRequest));
+    Want want;
+    sptr<IRemoteObject> callerToken = nullptr;
+    int32_t requestCode = 100;
+    auto res = proxy_->StartAbilityForResult(want, callerToken, requestCode);
+    EXPECT_EQ(static_cast<uint32_t>(AbilityManagerInterfaceCode::START_ABILITY_FOR_RESULT), mock_->code_);
+    EXPECT_EQ(res, NO_ERROR);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForResult
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService StartAbilityForResult
+ * EnvConditions: NA
+ * CaseDescription: Verify the normal process of StartAbilityForResult with callerToken
+ */
+HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_StartAbilityForResult_002, TestSize.Level1)
+{
+    EXPECT_CALL(*mock_, SendRequest(_, _, _, _))
+        .Times(1)
+        .WillOnce(Invoke(mock_.GetRefPtr(), &AbilityManagerStubMock::InvokeSendRequest));
+    Want want;
+    sptr<IRemoteObject> callerToken = sptr<IRemoteObject>(new (std::nothrow) MockAbilityToken());
+    EXPECT_NE(callerToken, nullptr);
+    int32_t requestCode = 100;
+    auto res = proxy_->StartAbilityForResult(want, callerToken, requestCode);
+    EXPECT_EQ(static_cast<uint32_t>(AbilityManagerInterfaceCode::START_ABILITY_FOR_RESULT), mock_->code_);
+    EXPECT_EQ(res, NO_ERROR);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForResult
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService StartAbilityForResult
+ * EnvConditions: NA
+ * CaseDescription: Verify the abnormal process of StartAbilityForResult
+ */
+HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_StartAbilityForResult_003, TestSize.Level1)
+{
+    EXPECT_CALL(*mock_, SendRequest(_, _, _, _))
+        .Times(1)
+        .WillOnce(Invoke(mock_.GetRefPtr(), &AbilityManagerStubMock::InvokeErrorSendRequest));
+    Want want;
+    sptr<IRemoteObject> callerToken = sptr<IRemoteObject>(new (std::nothrow) MockAbilityToken());
+    EXPECT_NE(callerToken, nullptr);
+    int32_t requestCode = 100;
+    auto res = proxy_->StartAbilityForResult(want, callerToken, requestCode);
+    EXPECT_EQ(static_cast<uint32_t>(AbilityManagerInterfaceCode::START_ABILITY_FOR_RESULT), mock_->code_);
+    EXPECT_NE(res, NO_ERROR);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForResult with StartOptions
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService StartAbilityForResult
+ * EnvConditions: NA
+ * CaseDescription: Verify the normal process of StartAbilityForResult with StartOptions and null callerToken
+ */
+HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_StartAbilityForResultWithOptions_001, TestSize.Level1)
+{
+    EXPECT_CALL(*mock_, SendRequest(_, _, _, _))
+        .Times(1)
+        .WillOnce(Invoke(mock_.GetRefPtr(), &AbilityManagerStubMock::InvokeSendRequest));
+    Want want;
+    StartOptions startOptions;
+    sptr<IRemoteObject> callerToken = nullptr;
+    int32_t requestCode = 100;
+    auto res = proxy_->StartAbilityForResult(want, startOptions, callerToken, requestCode);
+    EXPECT_EQ(static_cast<uint32_t>(AbilityManagerInterfaceCode::START_ABILITY_FOR_RESULT_FOR_OPTIONS),
+        mock_->code_);
+    EXPECT_EQ(res, NO_ERROR);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForResult with StartOptions
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService StartAbilityForResult
+ * EnvConditions: NA
+ * CaseDescription: Verify the normal process of StartAbilityForResult with StartOptions and callerToken
+ */
+HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_StartAbilityForResultWithOptions_002, TestSize.Level1)
+{
+    EXPECT_CALL(*mock_, SendRequest(_, _, _, _))
+        .Times(1)
+        .WillOnce(Invoke(mock_.GetRefPtr(), &AbilityManagerStubMock::InvokeSendRequest));
+    Want want;
+    StartOptions startOptions;
+    sptr<IRemoteObject> callerToken = sptr<IRemoteObject>(new (std::nothrow) MockAbilityToken());
+    EXPECT_NE(callerToken, nullptr);
+    int32_t requestCode = 100;
+    auto res = proxy_->StartAbilityForResult(want, startOptions, callerToken, requestCode);
+    EXPECT_EQ(static_cast<uint32_t>(AbilityManagerInterfaceCode::START_ABILITY_FOR_RESULT_FOR_OPTIONS),
+        mock_->code_);
+    EXPECT_EQ(res, NO_ERROR);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForResult with StartOptions
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService StartAbilityForResult
+ * EnvConditions: NA
+ * CaseDescription: Verify the abnormal process of StartAbilityForResult with StartOptions
+ */
+HWTEST_F(AbilityManagerProxyTest, AbilityManagerProxy_StartAbilityForResultWithOptions_003, TestSize.Level1)
+{
+    EXPECT_CALL(*mock_, SendRequest(_, _, _, _))
+        .Times(1)
+        .WillOnce(Invoke(mock_.GetRefPtr(), &AbilityManagerStubMock::InvokeErrorSendRequest));
+    Want want;
+    StartOptions startOptions;
+    sptr<IRemoteObject> callerToken = sptr<IRemoteObject>(new (std::nothrow) MockAbilityToken());
+    EXPECT_NE(callerToken, nullptr);
+    int32_t requestCode = 100;
+    auto res = proxy_->StartAbilityForResult(want, startOptions, callerToken, requestCode);
+    EXPECT_EQ(static_cast<uint32_t>(AbilityManagerInterfaceCode::START_ABILITY_FOR_RESULT_FOR_OPTIONS),
+        mock_->code_);
+    EXPECT_NE(res, NO_ERROR);
+}
+
+/*
+ * Feature: AbilityManagerService
  * Function: StartUIAbilitiesInSplitWindowMode
  * SubFunction: NA
  * FunctionPoints: AbilityManagerService StartUIAbilitiesInSplitWindowMode

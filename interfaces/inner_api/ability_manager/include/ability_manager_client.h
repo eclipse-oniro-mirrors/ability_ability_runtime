@@ -491,6 +491,36 @@ public:
         int32_t userId = DEFAULT_INVAL_VALUE);
 
     /**
+     * Start an ability for result through the dedicated for-result entry. The service side
+     * positively identifies the request via the IPC method itself (whitelist flag).
+     * The target user is resolved on the service side from the calling identity.
+     *
+     * @param want The want of the ability to start for result.
+     * @param callerToken Token of the calling ability.
+     * @param requestCode Request code under which the result is reported.
+     * @return ERR_OK on success, others on failure.
+     */
+    ErrCode StartAbilityForResult(
+        const Want &want,
+        sptr<IRemoteObject> callerToken,
+        int requestCode);
+
+    /**
+     * Start an ability for result with StartOptions through the dedicated for-result entry
+     *
+     * @param want The want of the ability to start for result.
+     * @param startOptions Options for window display and process placement.
+     * @param callerToken Token of the calling ability.
+     * @param requestCode Request code under which the result is reported.
+     * @return ERR_OK on success, others on failure.
+     */
+    ErrCode StartAbilityForResult(
+        const Want &want,
+        const StartOptions &startOptions,
+        sptr<IRemoteObject> callerToken,
+        int requestCode);
+
+    /**
      * Start a secondary UIAbility bound to an existing primary window, producing a split-window
      * pair (linkage scene). Capability-gated: requires the product parameter
      * persist.ace.support_linkage_scene (SUPPORT_LINKE_SCENE) and SceneBoard enabled, otherwise

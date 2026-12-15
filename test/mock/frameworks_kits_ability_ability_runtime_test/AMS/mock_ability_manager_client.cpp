@@ -134,6 +134,34 @@ ErrCode AbilityManagerClient::StartAbility(
     return abms->StartAbility(want, callerToken, userId, requestCode);
 }
 
+ErrCode AbilityManagerClient::StartAbilityForResult(
+    const Want &want, sptr<IRemoteObject> callerToken, int requestCode)
+{
+    if (g_remoteObject == nullptr) {
+        g_remoteObject =
+            OHOS::DelayedSingleton<AppExecFwk::SysMrgClient>::GetInstance()->GetSystemAbility(ABILITY_MGR_SERVICE_ID);
+    }
+    if (g_remoteObject == nullptr) {
+        return ABILITY_SERVICE_NOT_CONNECTED;
+    }
+    sptr<IAbilityManager> abms = iface_cast<IAbilityManager>(g_remoteObject);
+    return abms->StartAbilityForResult(want, callerToken, requestCode);
+}
+
+ErrCode AbilityManagerClient::StartAbilityForResult(const Want &want, const StartOptions &startOptions,
+    sptr<IRemoteObject> callerToken, int requestCode)
+{
+    if (g_remoteObject == nullptr) {
+        g_remoteObject =
+            OHOS::DelayedSingleton<AppExecFwk::SysMrgClient>::GetInstance()->GetSystemAbility(ABILITY_MGR_SERVICE_ID);
+    }
+    if (g_remoteObject == nullptr) {
+        return ABILITY_SERVICE_NOT_CONNECTED;
+    }
+    sptr<IAbilityManager> abms = iface_cast<IAbilityManager>(g_remoteObject);
+    return abms->StartAbilityForResult(want, startOptions, callerToken, requestCode);
+}
+
 ErrCode AbilityManagerClient::StartAbilityByCall(const Want& want, sptr<IAbilityConnection> connect,
     sptr<IRemoteObject> callerToken, int32_t accountId, bool isSilent, bool promotePriority, bool isVisible)
 {

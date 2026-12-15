@@ -345,6 +345,8 @@ private:
 
     int StartAbilityForResultAsCallerInner(MessageParcel &data, MessageParcel &reply);
     int StartAbilityForResultAsCallerForOptionsInner(MessageParcel &data, MessageParcel &reply);
+    int StartAbilityForResultInner(MessageParcel &data, MessageParcel &reply);
+    int StartAbilityForResultForOptionsInner(MessageParcel &data, MessageParcel &reply);
     int32_t StartUIAbilitiesInSplitWindowModeInner(MessageParcel &data, MessageParcel &reply);
     int32_t StartUIAbilitiesInner(MessageParcel &data, MessageParcel &reply);
     int32_t RecordAppWithReasonByUserIdInner(MessageParcel &data, MessageParcel &reply);

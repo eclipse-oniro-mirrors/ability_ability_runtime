@@ -42,6 +42,7 @@
 #include "wm_animation_common.h"
 #include "ability_util.h"
 #include "global_constant.h"
+#include "process_options.h"
 
 using namespace testing;
 using namespace testing::ext;
@@ -1428,6 +1429,73 @@ HWTEST_F(AbilityManagerServiceFourthTest, StartAbilityForResultAsCaller_005, Tes
     auto ret = abilityMs_->StartAbilityForResultAsCaller(want, startOptions, callerToken, requestCode, userId);
     EXPECT_EQ(ret, ERR_NO_INIT);
     TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourthTest StartAbilityForResultAsCaller_005 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForResult
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService StartAbilityForResult
+ */
+HWTEST_F(AbilityManagerServiceFourthTest, StartAbilityForResult_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourthTest StartAbilityForResult_001 start");
+    Want want;
+    auto callerToken = MockToken(AbilityType::PAGE);
+    int requestCode{1};
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    auto ret = abilityMs_->StartAbilityForResult(want, callerToken, requestCode);
+    EXPECT_EQ(ret, ERR_INVALID_CALLER);
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourthTest StartAbilityForResult_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForResult
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService StartAbilityForResult
+ */
+HWTEST_F(AbilityManagerServiceFourthTest, StartAbilityForResult_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourthTest StartAbilityForResult_002 start");
+    Want want;
+    StartOptions startOptions;
+    auto callerToken = MockToken(AbilityType::PAGE);
+    int requestCode{1};
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    auto ret = abilityMs_->StartAbilityForResult(want, startOptions, callerToken, requestCode);
+    EXPECT_EQ(ret, ERR_INVALID_CALLER);
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourthTest StartAbilityForResult_002 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityForResult
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService StartAbilityForResult
+ * CaseDescription: For-result options entry must keep the same StartOptions preprocessing chain as
+ *                 StartAbility (CheckProcessOptions runs on this path too)
+ */
+HWTEST_F(AbilityManagerServiceFourthTest, StartAbilityForResult_003, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourthTest StartAbilityForResult_003 start");
+    Want want;
+    StartOptions startOptions;
+    startOptions.processOptions = std::make_shared<ProcessOptions>();
+    ASSERT_NE(startOptions.processOptions, nullptr);
+    startOptions.processOptions->processMode = ProcessMode::NEW_PROCESS_ATTACH_TO_PARENT;
+    auto callerToken = MockToken(AbilityType::PAGE);
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    auto &appUtils = AppUtils::GetInstance();
+    bool srcLoaded = appUtils.isStartOptionsWithProcessOptions_.isLoaded;
+    bool srcValue = appUtils.isStartOptionsWithProcessOptions_.value;
+    appUtils.isStartOptionsWithProcessOptions_.isLoaded = true;
+    appUtils.isStartOptionsWithProcessOptions_.value = false;
+    auto ret = abilityMs_->StartAbilityForResult(want, startOptions, callerToken, 1);
+    EXPECT_EQ(ret, ERR_CAPABILITY_NOT_SUPPORT);
+    appUtils.isStartOptionsWithProcessOptions_.isLoaded = srcLoaded;
+    appUtils.isStartOptionsWithProcessOptions_.value = srcValue;
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourthTest StartAbilityForResult_003 end");
 }
 
 /*

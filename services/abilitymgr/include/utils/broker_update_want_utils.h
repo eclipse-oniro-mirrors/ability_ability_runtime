@@ -28,13 +28,13 @@ struct BrokerUpdateWantUtils {
      * the adapter is unavailable) they are removed - but only for third-party callers.
      * Trusted callers (SA / shell / system app) go through the same consult yet never have
      * the RemoteObject params removed, regardless of the so result.
-     * Gating: only requests whose service-entry requestCode is positive (the for-result
-     * marker, the same signal the result-delivery logic keys on) are processed. openLink
-     * starts (isFromOpenLink - they also register a positive requestCode when a callback is
-     * set) and OpenAtomicService starts (JUMP screen mode) are excluded, as is any
-     * client-stampable want param.
+     * Gating: the isStartAbilityForResult whitelist flag is set only by the dedicated
+     * StartAbilityForResult IPC entry (and its internal propagation), so every other
+     * start family entry (plain startAbility, openLink, OpenAtomicService, as-caller, ...)
+     * is excluded structurally; the flag cannot be forged by any client-stampable want param.
+     * The resolved (valid) target userId is forwarded to the so so it can resolve user-scoped components.
      */
-    static void ProcessBrokerPendingWant(Want &want, int32_t requestCode, bool isFromOpenLink = false);
+    static void ProcessBrokerPendingWant(Want &want, bool isStartAbilityForResult, int32_t userId);
 
     /**
      * Remove every RemoteObject-typed param from the want.

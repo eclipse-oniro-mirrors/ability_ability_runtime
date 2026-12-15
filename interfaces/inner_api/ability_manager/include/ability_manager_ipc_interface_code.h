@@ -848,6 +848,12 @@ enum class AbilityManagerInterfaceCode {
 
     // enter kiosk mode with exit policy
     ENTER_KIOSK_MODE_WITH_EXIT_POLICY = 6199,
+
+    // start ability for result (startAbilityForResult family, dedicated for-result entry)
+    START_ABILITY_FOR_RESULT = 6200,
+
+    // start ability for result with start options (dedicated for-result entry)
+    START_ABILITY_FOR_RESULT_FOR_OPTIONS = 6201,
 };
 }  // namespace AAFwk
 }  // namespace OHOS

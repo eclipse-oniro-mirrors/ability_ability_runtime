@@ -31,7 +31,7 @@ namespace {
 constexpr const char* BROKER_WANT_ADAPTER_SO = "libams_broker_ext.z.so";
 constexpr const char* BROKER_WANT_ADAPTER_FUNC = "UpdatePendingWant";
 
-using BrokerUpdatePendingWantFunc = int32_t (*)(Want &want);
+using BrokerUpdatePendingWantFunc = int32_t (*)(Want &want, int32_t userId);
 
 DllWrapper<BrokerUpdatePendingWantFunc>& GetBrokerDllWrapper()
 {
@@ -40,16 +40,10 @@ DllWrapper<BrokerUpdatePendingWantFunc>& GetBrokerDllWrapper()
 }
 }  // namespace
 
-void BrokerUpdateWantUtils::ProcessBrokerPendingWant(Want &want, int32_t requestCode, bool isFromOpenLink)
+void BrokerUpdateWantUtils::ProcessBrokerPendingWant(Want &want, bool isStartAbilityForResult, int32_t userId)
 {
-    // Only startAbilityForResult requests are processed (openLink-originated starts are excluded
-    // via isFromOpenLink)
-    if (requestCode <= 0 || !want.GetBoolParam(Want::PARAM_RESV_FOR_RESULT, false) || isFromOpenLink) {
-        return;
-    }
-    // OpenAtomicService-with-result also carries a positive requestCode and stamps
-    // PARAM_RESV_FOR_RESULT; it is the only JUMP screen mode writer, so exclude it here.
-    if (want.GetIntParam(SCREEN_MODE_KEY, ScreenMode::IDLE_SCREEN_MODE)  == ScreenMode::JUMP_SCREEN_MODE) {
+    // Only startAbilityForResult requests are processed.
+    if (!isStartAbilityForResult) {
         return;
     }
     // Only third-party callers remove RemoteObject params; trusted callers (SA / shell / system app) do not.
@@ -67,7 +61,7 @@ void BrokerUpdateWantUtils::ProcessBrokerPendingWant(Want &want, int32_t request
     }
     // Hit (ret 0): the so has updated the want to the display component, keep the params.
     // Miss (non-0): strip them for third-party callers, fail-closed.
-    int32_t ret = updateFunc(want);
+    int32_t ret = updateFunc(want, userId);
     if (ret != ERR_OK) {
         TAG_LOGW(AAFwkTag::ABILITYMGR,
             "pending want not hit in-lake component, ret: %{public}d", ret);
