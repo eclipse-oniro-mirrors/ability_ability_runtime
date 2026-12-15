@@ -1072,46 +1072,46 @@ void ImplicitStartProcessor::AddAbilityInfoToDialogInfos(const AddInfoParam &par
 void ImplicitStartProcessor::EraseUnauthorizedAppInfos(const AbilityRequest &request,
     std::vector<DialogAppInfo> &dialogAppInfos)
 {
-    if (dialogAppInfos.empty()) {
+    // Only a start performed on behalf of another application (specifyTokenId != 0) is checked here. Otherwise
+    // the candidates carry no permissions/skills, and the checks are left to the second pass.
+    if (request.specifyTokenId == 0 || dialogAppInfos.empty()) {
         return;
     }
-    // An ability that is not exported may only be started by the application itself, or with
-    // PERMISSION_START_INVISIBLE_ABILITY.
-    bool hasInvisibleStartPermission = request.specifyTokenId == 0 ||
-        PermissionVerification::GetInstance()->VerifyCallingPermission(
-            PermissionConstants::PERMISSION_START_INVISIBLE_ABILITY, request.specifyTokenId);
-    // Consistent with CheckStaticCfgPermission: permissions and skills.permissions are verified against the
-    // application on whose behalf the implicit start is performed, or the caller itself when no application
-    // is specified.
-    uint32_t tokenId = request.specifyTokenId != 0 ? request.specifyTokenId : IPCSkeleton::GetCallingTokenID();
+    uint32_t tokenId = request.specifyTokenId;
     bool isSaCall = PermissionVerification::GetInstance()->IsSACallByTokenId(tokenId);
+    bool canStartInvisible = isSaCall ||
+        PermissionVerification::GetInstance()->VerifyCallingPermission(
+            PermissionConstants::PERMISSION_START_INVISIBLE_ABILITY, tokenId);
     for (auto it = dialogAppInfos.begin(); it != dialogAppInfos.end();) {
-        if (IsInvisibleAbilityDenied(*it, hasInvisibleStartPermission, tokenId)) {
-            TAG_LOGW(AAFwkTag::ABILITYMGR, "Caller without permission, erase: %{public}s/%{public}s, "
-                "ability is not exported", it->bundleName.c_str(), it->abilityName.c_str());
-            it = dialogAppInfos.erase(it);
-        } else if (IsStaticCfgPermissionDenied(request.want, *it, tokenId, isSaCall)) {
-            TAG_LOGW(AAFwkTag::ABILITYMGR, "Caller without permission, erase: %{public}s/%{public}s, "
-                "static permission denied", it->bundleName.c_str(), it->abilityName.c_str());
-            it = dialogAppInfos.erase(it);
-        } else {
+        // SA and the application on whose behalf the start is performed may start anything they own.
+        if (isSaCall || it->accessTokenId == tokenId) {
             ++it;
+            continue;
         }
+        const char *reason = nullptr;
+        if (IsInvisibleAbilityDenied(*it, canStartInvisible)) {
+            reason = "ability is not exported";
+        } else if (IsStaticCfgPermissionDenied(request.want, *it, tokenId)) {
+            reason = "static permission denied";
+        }
+        if (reason == nullptr) {
+            ++it;
+            continue;
+        }
+        TAG_LOGW(AAFwkTag::ABILITYMGR, "Caller without permission, erase: %{public}s/%{public}s, %{public}s",
+            it->bundleName.c_str(), it->abilityName.c_str(), reason);
+        it = dialogAppInfos.erase(it);
     }
 }
 
-bool ImplicitStartProcessor::IsInvisibleAbilityDenied(const DialogAppInfo &info,
-    bool hasInvisibleStartPermission, uint32_t tokenId) const
+bool ImplicitStartProcessor::IsInvisibleAbilityDenied(const DialogAppInfo &info, bool canStartInvisible) const
 {
-    return !info.visible && !hasInvisibleStartPermission && info.accessTokenId != tokenId;
+    return !info.visible && !canStartInvisible;
 }
 
 bool ImplicitStartProcessor::IsStaticCfgPermissionDenied(const Want &want, const DialogAppInfo &info,
-    uint32_t tokenId, bool isSaCall) const
+    uint32_t tokenId) const
 {
-    if (isSaCall || info.accessTokenId == tokenId) {
-        return false;
-    }
     auto abilityMgr = DelayedSingleton<AbilityManagerService>::GetInstance();
     return abilityMgr->CheckCandidateStaticCfgPermission(want, info.permissions, info.skills, tokenId) !=
         AppExecFwk::Constants::PERMISSION_GRANTED;
