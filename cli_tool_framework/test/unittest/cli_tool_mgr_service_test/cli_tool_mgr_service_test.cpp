@@ -39,6 +39,8 @@
 #undef protected
 
 #include "ability_manager_errors.h"
+#include "ability_manager_client.h"
+#include "app_mgr_client.h"
 #include "app_service_manager.h"
 #include "cli_error_code.h"
 #include "cli_tool_app_state_observer.h"
@@ -46,7 +48,8 @@
 #include "cli_tool_data_manager_mock.h"
 #include "services_appmgr_test/include/mock_app_mgr_service.h"
 #include "permission_util_mock.h"
-#include "task_attribution_manager.h"
+#include "task_attribution_util.h"
+#include "singleton.h"
 #include "cli_hook_interface_stub.h"
 #include "exec_cmd_param.h"
 #include "exec_result_wrap.h"
@@ -236,12 +239,26 @@ public:
                 cv.wait(lock, [this] { return !blockRegister; });
             }
         }
-        ++registerCalls;
-        lastRegisterTaskId = taskId;
-        lastRegisterPid = pid;
-        lastRegisterTool = tool;
-        lastRegisterCallerUid = callerUid;
-        attributionId = registerRet == ERR_OK ? registerAttributionId : 0;
+        // Sequential issuing (same-taskId multi-session isolation): the n-th register hands
+        // out base+n so concurrent records provably hold distinct attribution handles. The
+        // counter and the issued value are computed under the endpoint mutex: the two
+        // attaches of one test run on two ffrt workers CONCURRENTLY, and an unsynchronized
+        // increment/read pair could read the same post-increment value twice and hand the
+        // SAME handle to both callers (observed once on-device: 6003 vs 6003).
+        int64_t issued = 0;
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            ++registerCalls;
+            lastRegisterTaskId = taskId;
+            lastRegisterPid = pid;
+            lastRegisterTool = tool;
+            lastRegisterCallerUid = callerUid;
+            issued = sequentialAttribution
+                ? sequentialAttributionBase + registerCalls
+                : registerAttributionId;
+        }
+        cv.notify_all();
+        attributionId = registerRet == ERR_OK ? issued : 0;
         return registerRet;
     }
 
@@ -254,6 +271,11 @@ public:
             lastUnregisterTaskId = taskId;
             lastUnregisterAttributionId = attributionId;
             lastUnregisterCallerUid = callerUid;
+            // Batch detach observability (multi-record teardown): keep every call so tests
+            // can assert on unordered collections of detached handles.
+            unregisterTaskIds.emplace_back(taskId);
+            unregisterAttributionIds.emplace_back(attributionId);
+            unregisterCallerUids.emplace_back(callerUid);
             unregisterThreadId = std::this_thread::get_id();
         }
         cv.notify_all();
@@ -282,6 +304,13 @@ public:
     int32_t registerRet = ERR_OK;
     int32_t unregisterRet = ERR_OK;
     int64_t registerAttributionId = ATTR_TEST_ATTRIBUTION_ID;
+    // Sequential issuing knobs (off by default; enabled per-case for the isolation tests).
+    bool sequentialAttribution = false;
+    int64_t sequentialAttributionBase = 0;
+    // Batch detach observability (append-only).
+    std::vector<std::string> unregisterTaskIds;
+    std::vector<int64_t> unregisterAttributionIds;
+    std::vector<int32_t> unregisterCallerUids;
     // Interleaving control (SEC-01): park flag + entered counter for the attach entry point.
     std::atomic<bool> blockRegister {false};
     int registerEntered = 0;
@@ -306,6 +335,17 @@ bool WaitForRegisterEntered(int expectedEntries)
         [&expectedEntries] { return g_mockAppMgr->registerEntered >= expectedEntries; });
 }
 
+// Drain discipline (SEC-01 rejection path): wait until the parked register call has fully
+// returned (its second critical section already wrote the counters), so no worker write
+// leaks past the case boundary into the next case's fresh mock. Notified by the mock's
+// post-critical-section notify_all (same pattern as WaitForUnregister).
+bool WaitForRegisterCompleted(int expectedCalls)
+{
+    std::unique_lock<std::mutex> lock(g_mockAppMgr->mtx);
+    return g_mockAppMgr->cv.wait_for(lock, std::chrono::milliseconds(ATTR_TEST_WAIT_MS),
+        [&expectedCalls] { return g_mockAppMgr->registerCalls >= expectedCalls; });
+}
+
 // The attach write-back lands the terminal attribution state after the register IPC returns,
 // so registerCalls alone is observable too early: poll the state itself. The state is guarded
 // by sessionsMutex_: read it under the same lock. Acquiring that lock also orders the worker's
@@ -325,6 +365,36 @@ bool WaitForAttributionState(const ServicePtr &service, const RecordPtr &record,
     }
     std::lock_guard<ffrt::mutex> guard(service->sessionsMutex_);
     return record->attributionState == state;
+}
+
+// Session-record factory for the per-record isolation cases: the record is identical except
+// for the session identity and the anchor pid, so only the differing parts stay visible
+// at the call site and the long cases stay within the 50-line budget.
+std::shared_ptr<SessionRecord> MakeAttributedRecord(const std::string &sessionId,
+    const std::string &taskId, pid_t processId, int32_t callerUid)
+{
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = sessionId;
+    record->taskId = taskId;
+    record->processId = processId;
+    record->callerUid = callerUid;
+    return record;
+}
+
+// Pre-attached record factory for the caller-death batch-teardown cases: an ATTACHED record
+// with a given attribution handle, pinned to one caller and with no live process.
+std::shared_ptr<SessionRecord> MakeAttachedRecord(const std::string &sessionId, const std::string &taskId,
+    int64_t attributionId, pid_t callerPid, int32_t callerUid)
+{
+    auto record = std::make_shared<SessionRecord>();
+    record->sessionId = sessionId;
+    record->taskId = taskId;
+    record->callerPid = callerPid;
+    record->processId = -1;
+    record->attributionId = attributionId;
+    record->attributionState = AttributionState::ATTACHED;
+    record->callerUid = callerUid;
+    return record;
 }
 } // namespace {
 } // namespace CliTool
@@ -463,11 +533,25 @@ void CliToolManagerServiceTest::SetUp()
     CliToolDataManagerMock::Reset();
     CliFunctionDataManagerMock::Reset();
     EventDispatcher::GetInstance().ClearAll();
+    // Skill-dispatch capture mock (shadowed ability_manager_client.h): fresh knobs and
+    // capture state per case so the skill-path assertions cannot read the previous case's
+    // request.
+    {
+        auto abilityMgrClient = AAFwk::AbilityManagerClient::GetInstance();
+        abilityMgrClient->mockQueryRet_ = ERR_OK;
+        abilityMgrClient->mockSkillTypeValue_ = 0; // 0 = APP_SKILL, never INDEPENDENT (-1)
+        abilityMgrClient->mockExecuteRet_ = ERR_OK;
+        abilityMgrClient->executeCalled_ = false;
+        abilityMgrClient->lastRequest_ = {};
+        abilityMgrClient->lastCallback_ = nullptr;
+    }
     // Fresh endpoint per case: attribution counters must not leak between cases.
+    // Drop the DelayedSingleton static reference first so this case starts from a fresh
+    // client with no cached connection; its first connect reaches the fresh endpoint above.
+    // (Drain discipline: every async attribution case waits for its mock counters before
+    // ending, so nothing in flight spans this reset.)
+    DelayedSingleton<AppExecFwk::AppMgrClient>::DestroyInstance();
     g_mockAppMgr = new MockAppMgrEndpoint();
-    // Drop the cached AppMgrClient connection so this case's calls reach the fresh endpoint above
-    // (the client survives cases; without this, case N's attribution IPC hits case 1's dead endpoint).
-    TaskAttributionManager::GetInstance().ResetConnection();
     std::lock_guard<ffrt::mutex> guard(service_->sessionsMutex_);
     service_->sessionRecords_.clear();
     service_->bundleObservers_.clear();
@@ -6454,6 +6538,47 @@ HWTEST_F(CliToolManagerServiceTest, ExecCmd_TaskIdHookScenario_0100, TestSize.Le
 }
 
 /**
+ * @tc.name: CliToolManagerService_ExecCmd_TaskIdHookModifyIgnored_0100
+ * @tc.desc: The ExecCmd before-hook face is read-only: the hook saw the
+ *           authoritative taskId, then tried to inject its own — the server
+ *           re-asserts the authoritative value after the round-trip (snapshot +
+ *           re-assert, mirroring ExecTool) and the call is not blocked by the
+ *           modification. Completes the ExecTool/ExecCmd symmetry of
+ *           ExecTool_TaskIdHookModifyIgnored_0100.
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, ExecCmd_TaskIdHookModifyIgnored_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ExecCmd_TaskIdHookModifyIgnored_0100 start");
+
+    auto hook = sptr<MockCliHook>::MakeSptr();
+    ASSERT_NE(hook, nullptr);
+    service_->isDeveloperMode_ = true;
+    service_->cliHook_ = hook;
+    service_->cliHookActiveMethods_ = 0;
+    hook->modifyTaskId = true;
+
+    ExecCmdParam param;
+    param.cmd = "echo test";
+    param.execCmdOptions.isShellCommand = false; // bypass the unset capability param (hook fires before routing)
+    param.execCmdOptions.taskId = "task_hook-004";
+    sptr<TestScheduler> scheduler = new TestScheduler();
+
+    int32_t result = service_->ExecCmd(param, "event_hook_modify_cmd_task", scheduler, "sub_hook_modify_cmd");
+
+    // The hook observed the authoritative value before its own injection, and the
+    // injection did not break the call (the server-side re-assert keeps the snapshot).
+    EXPECT_EQ(hook->beforeCallCmdCount, 1);
+    EXPECT_EQ(hook->lastBeforeCmdTaskId, "task_hook-004");
+    EXPECT_NE(hook->lastBeforeCmdTaskId, "hook_injected_task");
+    EXPECT_TRUE(result == ERR_NO_INIT || result == ERR_NOT_HAP || result == ERR_INVALID_PARAM ||
+        result == ERR_TOOL_NOT_EXIST || IsPermissionGateResult(result));
+
+    service_->cliHook_ = nullptr;
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ExecCmd_TaskIdHookModifyIgnored_0100 end");
+}
+
+/**
  * @tc.name: CliToolManagerService_ExecTool_TaskIdInvalid_0100
  * @tc.desc: An invalid-format taskId is treated as "not provided": the call
  *           completes with the same result as a not-carried taskId (no new
@@ -6472,11 +6597,11 @@ HWTEST_F(CliToolManagerServiceTest, ExecTool_TaskIdInvalid_0100, TestSize.Level1
     std::string tooLong(TRACE_ID_MAX_LEN + 1, 'a');
     std::string illegal = "task;rm -rf";
     param.options.taskId = tooLong;
-    int32_t overlongResult = service_->ExecTool(param, "event_long_task", scheduler);
+    int32_t tooLongResult = service_->ExecTool(param, "event_long_task", scheduler);
     param.options.taskId = illegal;
     int32_t illegalResult = service_->ExecTool(param, "event_bad_task", scheduler);
 
-    EXPECT_EQ(notCarried, overlongResult);
+    EXPECT_EQ(notCarried, tooLongResult);
     EXPECT_EQ(notCarried, illegalResult);
 
     TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ExecTool_TaskIdInvalid_0100 end");
@@ -6500,11 +6625,11 @@ HWTEST_F(CliToolManagerServiceTest, ExecCmd_TaskIdInvalid_0100, TestSize.Level1)
     std::string tooLong(TRACE_ID_MAX_LEN + 1, 'a');
     std::string illegal = "task;rm -rf";
     param.execCmdOptions.taskId = tooLong;
-    int32_t overlongResult = service_->ExecCmd(param, "event_cmd_long_task", scheduler, "sub_invalid");
+    int32_t tooLongResult = service_->ExecCmd(param, "event_cmd_long_task", scheduler, "sub_invalid");
     param.execCmdOptions.taskId = illegal;
     int32_t illegalResult = service_->ExecCmd(param, "event_cmd_bad_task", scheduler, "sub_invalid");
 
-    EXPECT_EQ(notCarried, overlongResult);
+    EXPECT_EQ(notCarried, tooLongResult);
     EXPECT_EQ(notCarried, illegalResult);
 
     TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ExecCmd_TaskIdInvalid_0100 end");
@@ -6731,6 +6856,80 @@ HWTEST_F(CliToolManagerServiceTest, AttachTaskAttribution_0100, TestSize.Level1)
     ReapAnchor(anchorPid);
 
     TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_AttachTaskAttribution_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_AttachTaskAttribution_SameTaskId_TwoSessions_0100
+ * @tc.desc: per-record isolation for a shared taskId: two concurrent sessions
+ *           carrying the SAME attribution key attach independently (distinct
+ *           attribution handles issued in registration order), and finalizing one
+ *           consumes only its own handle — the other stays ATTACHED until its own
+ *           termination, then releases its own handle
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, AttachTaskAttribution_SameTaskId_TwoSessions_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_AttachTaskAttribution_SameTaskId_TwoSessions_0100 start");
+
+    constexpr int64_t seqBase = 6001;
+    g_mockAppMgr->sequentialAttribution = true; // 1st register -> 6002, 2nd -> 6003
+    g_mockAppMgr->sequentialAttributionBase = seqBase;
+
+    // Two independent pid-ns-style anchors (each with its own command child), same taskId.
+    const std::string sharedTaskId = "task_same_two_sessions_0100";
+    pid_t commandPidA = -1;
+    pid_t anchorPidA = ForkAnchorWithCommand(commandPidA);
+    ASSERT_GT(anchorPidA, 0);
+    auto recordA = MakeAttributedRecord("same_task_session_A", sharedTaskId, anchorPidA, ATTR_TEST_CALLER_UID);
+    service_->AddSessionRecord(recordA);
+
+    pid_t commandPidB = -1;
+    pid_t anchorPidB = ForkAnchorWithCommand(commandPidB);
+    ASSERT_GT(anchorPidB, 0);
+    auto recordB = MakeAttributedRecord("same_task_session_B", sharedTaskId, anchorPidB, ATTR_TEST_CALLER_UID);
+    service_->AddSessionRecord(recordB);
+
+    service_->AttachTaskAttribution(recordA);
+    service_->AttachTaskAttribution(recordB);
+    EXPECT_TRUE(WaitForAttributionState(service_, recordA, AttributionState::ATTACHED));
+    EXPECT_TRUE(WaitForAttributionState(service_, recordB, AttributionState::ATTACHED));
+
+    // Both records attached under the shared key, each holding its OWN handle.
+    EXPECT_EQ(g_mockAppMgr->registerCalls, 2);
+    const int64_t handleA = recordA->attributionId;
+    const int64_t handleB = recordB->attributionId;
+    EXPECT_NE(handleA, handleB);
+
+    // Finalize session A only: A's handle is detached; B keeps its handle and state.
+    service_->WaitPid(recordA->processId, 0, 0);
+    EXPECT_TRUE(WaitForUnregister(1));
+    {
+        std::unique_lock<std::mutex> lock(g_mockAppMgr->mtx);
+        EXPECT_EQ(g_mockAppMgr->unregisterAttributionIds.size(), 1u);
+        EXPECT_EQ(g_mockAppMgr->unregisterAttributionIds[0], handleA);
+    }
+    EXPECT_EQ(recordA->attributionState, AttributionState::CONSUMED);
+    {
+        std::lock_guard<ffrt::mutex> guard(service_->sessionsMutex_);
+        EXPECT_EQ(recordB->attributionState, AttributionState::ATTACHED);
+        EXPECT_EQ(recordB->attributionId, handleB);
+    }
+
+    // Finalize B afterwards: the detach sequence is exactly [A's handle, B's handle] —
+    // nothing of A's leaks twice and nothing of B's went out early.
+    service_->WaitPid(recordB->processId, 0, 0);
+    EXPECT_TRUE(WaitForUnregister(2));
+    {
+        std::unique_lock<std::mutex> lock(g_mockAppMgr->mtx);
+        ASSERT_EQ(g_mockAppMgr->unregisterAttributionIds.size(), 2u);
+        EXPECT_EQ(g_mockAppMgr->unregisterAttributionIds[0], handleA);
+        EXPECT_EQ(g_mockAppMgr->unregisterAttributionIds[1], handleB);
+    }
+
+    ReapAnchorAndCommand(anchorPidA, commandPidA);
+    ReapAnchorAndCommand(anchorPidB, commandPidB);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_AttachTaskAttribution_SameTaskId_TwoSessions_0100 end");
 }
 
 /**
@@ -7009,6 +7208,73 @@ HWTEST_F(CliToolManagerServiceTest, OnProcessDied_Detach_0100, TestSize.Level1)
 }
 
 /**
+ * @tc.name: CliToolManagerService_OnProcessDied_Detach_0200
+ * @tc.desc: caller-death batch teardown: when one caller dies holding MULTIPLE
+ *           attributed sessions, the hand-rolled collect/post loop pairs
+ *           taskId / attributionId / uid by index and detaches every record of
+ *           that caller — the surviving caller's records are untouched
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, OnProcessDied_Detach_0200, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_OnProcessDied_Detach_0200 start");
+
+    constexpr pid_t dyingCallerPid = 2010;
+    constexpr int64_t handleFirst = 7001;
+    constexpr int64_t handleSecond = 7002;
+
+    // Two attributed sessions of the SAME caller (distinct attribution handles).
+    auto recordFirst = MakeAttachedRecord("died_batch_first_session", "task_died_batch_first_0200",
+        handleFirst, dyingCallerPid, ATTR_TEST_CALLER_UID);
+    service_->AddSessionRecord(recordFirst);
+
+    auto recordSecond = MakeAttachedRecord("died_batch_second_session", "task_died_batch_second_0200",
+        handleSecond, dyingCallerPid, ATTR_TEST_CALLER_UID);
+    service_->AddSessionRecord(recordSecond);
+
+    // Control: a record of a DIFFERENT caller must survive the sweep.
+    auto surviving = MakeAttachedRecord("died_batch_survivor_session", "task_died_batch_survivor_0200",
+        7003, dyingCallerPid + 1, ATTR_TEST_CALLER_UID); // survivor handle, never detached
+    service_->AddSessionRecord(surviving);
+
+    service_->OnProcessDied("test.bundle", dyingCallerPid);
+
+    // Both handles of the dead caller were detached (index-paired taskId/id/uid),
+    // in any order; the survivor's handle was not.
+    EXPECT_TRUE(WaitForUnregister(2));
+    {
+        std::unique_lock<std::mutex> lock(g_mockAppMgr->mtx);
+        EXPECT_EQ(g_mockAppMgr->unregisterCalls, 2);
+        ASSERT_EQ(g_mockAppMgr->unregisterAttributionIds.size(), 2u);
+        EXPECT_NE(std::find(g_mockAppMgr->unregisterAttributionIds.begin(),
+            g_mockAppMgr->unregisterAttributionIds.end(), handleFirst),
+            g_mockAppMgr->unregisterAttributionIds.end());
+        EXPECT_NE(std::find(g_mockAppMgr->unregisterAttributionIds.begin(),
+            g_mockAppMgr->unregisterAttributionIds.end(), handleSecond),
+            g_mockAppMgr->unregisterAttributionIds.end());
+        for (int64_t detached : g_mockAppMgr->unregisterAttributionIds) {
+            EXPECT_NE(detached, 7003); // survivor untouched
+        }
+        EXPECT_EQ(g_mockAppMgr->unregisterCallerUids.size(), 2u);
+        for (int32_t uid : g_mockAppMgr->unregisterCallerUids) {
+            EXPECT_EQ(uid, ATTR_TEST_CALLER_UID);
+        }
+        EXPECT_NE(std::find(g_mockAppMgr->unregisterTaskIds.begin(),
+            g_mockAppMgr->unregisterTaskIds.end(), "task_died_batch_first_0200"),
+            g_mockAppMgr->unregisterTaskIds.end());
+        EXPECT_NE(std::find(g_mockAppMgr->unregisterTaskIds.begin(),
+            g_mockAppMgr->unregisterTaskIds.end(), "task_died_batch_second_0200"),
+            g_mockAppMgr->unregisterTaskIds.end());
+    }
+    // Both records of the dead caller were removed; the survivor's record remains.
+    EXPECT_EQ(service_->GetSessionRecord(recordFirst->sessionId), nullptr);
+    EXPECT_EQ(service_->GetSessionRecord(recordSecond->sessionId), nullptr);
+    EXPECT_EQ(service_->GetSessionRecord(surviving->sessionId), surviving);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_OnProcessDied_Detach_0200 end");
+}
+
+/**
  * @tc.name: CliToolManagerService_HandleProcessTimeout_NoDetach_0100
  * @tc.desc: timeout path: HandleProcessTimeout kills the process and
  *           reports the timeout but does NOT detach by itself — the detach
@@ -7221,9 +7487,16 @@ HWTEST_F(CliToolManagerServiceTest, AttachTaskAttribution_RelayDetach_0300, Test
     g_mockAppMgr->blockRegister = false;
     g_mockAppMgr->cv.notify_all();
 
-    std::unique_lock<std::mutex> lock(g_mockAppMgr->mtx);
-    EXPECT_EQ(g_mockAppMgr->unregisterCalls, 0);
-    EXPECT_EQ(record->attributionState, AttributionState::CONSUMED);
+    {
+        std::unique_lock<std::mutex> lock(g_mockAppMgr->mtx);
+        EXPECT_EQ(g_mockAppMgr->unregisterCalls, 0);
+        EXPECT_EQ(record->attributionState, AttributionState::CONSUMED);
+    }
+
+    // Drain the parked register before leaving the case: its second critical section must
+    // land inside this case (the next SetUp's DestroyInstance does not wait, so a late
+    // worker write would hit the next case's fresh mock).
+    ASSERT_TRUE(WaitForRegisterCompleted(1));
 
     ReapAnchorAndCommand(anchorPid, commandPid);
 
@@ -7652,12 +7925,19 @@ HWTEST_F(CliToolManagerServiceTest, AttachTaskAttribution_UnresolvedNoRegister_0
 /**
  * @tc.name: CliToolManagerService_SetupAndStartSkillSession_DispatchFail_0100
  * @tc.desc: failed dispatch rolls the session record back with zero
- *           attribution side effects (skill attribution is AMS-owned)
+ *           attribution side effects (skill attribution is owned by AbilityManagerService).
+ *           The dispatch seam (AbilityManagerClient mock) is pinned to the
+ *           production not-connected error the real client returns when AbilityManagerService
+ *           is unreachable, so the rollback contract is driven deterministically
+ *           instead of relying on the process having no AbilityManagerService.
  * @tc.type: FUNC
  */
 HWTEST_F(CliToolManagerServiceTest, SetupAndStartSkillSession_DispatchFail_0100, TestSize.Level1)
 {
     TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_SetupAndStartSkillSession_DispatchFail_0100 start");
+
+    auto abilityMgrClient = AAFwk::AbilityManagerClient::GetInstance();
+    abilityMgrClient->mockExecuteRet_ = AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
 
     ExecToolParam param;
     param.toolName = "ohos-arkTSScript";
@@ -7669,11 +7949,155 @@ HWTEST_F(CliToolManagerServiceTest, SetupAndStartSkillSession_DispatchFail_0100,
     auto ret = service_->SetupAndStartSkillSession(param, "event_skill_dispatch", toolInfo);
 
     EXPECT_NE(ret, ERR_OK);
+    EXPECT_TRUE(abilityMgrClient->executeCalled_);
     EXPECT_TRUE(service_->GetSessionRecords().empty());
     std::unique_lock<std::mutex> lock(g_mockAppMgr->mtx);
     EXPECT_EQ(g_mockAppMgr->unregisterCalls, 0);
 
     TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_SetupAndStartSkillSession_DispatchFail_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_SetupAndStartSkillSession_TaskIdStamped_0100
+ * @tc.desc: skill dispatch stamping: the request handed to AbilityManagerService carries the sanitized
+ *           options taskId as the attribution key, the IPC caller uid as the forensic
+ *           creator anchor, the caller tokenId and the tool call id; a successful
+ *           dispatch leaves a SKILL session record registered with the same taskId
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, SetupAndStartSkillSession_TaskIdStamped_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_SetupAndStartSkillSession_TaskIdStamped_0100 start");
+
+    constexpr int32_t stampCallerUid = 4321;
+    IPCSkeleton::SetCallingUid(stampCallerUid);
+    auto abilityMgrClient = AAFwk::AbilityManagerClient::GetInstance();
+    abilityMgrClient->mockExecuteRet_ = ERR_OK;
+
+    ExecToolParam param;
+    param.toolName = "ohos-arkTSScript";
+    param.args.SetParam("bundleName", AAFwk::String::Box("com.example.skill.host"));
+    param.args.SetParam("skillName", AAFwk::String::Box("testSkill"));
+    param.options.taskId = "task_skill_stamp_0100";
+    param.options.toolCallId = "tc_skill_stamp_0100";
+    ToolInfo toolInfo;
+
+    int32_t ret = service_->SetupAndStartSkillSession(param, "event_skill_stamp", toolInfo);
+
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_TRUE(abilityMgrClient->executeCalled_);
+    // The dispatch request is stamped from the sanitized options and the IPC context.
+    EXPECT_EQ(abilityMgrClient->lastRequest_.taskId, "task_skill_stamp_0100");
+    EXPECT_EQ(abilityMgrClient->lastRequest_.callerUid, stampCallerUid);
+    EXPECT_EQ(abilityMgrClient->lastRequest_.callerTokenId,
+        static_cast<uint32_t>(IPCSkeleton::GetCallingTokenID()));
+    EXPECT_EQ(abilityMgrClient->lastRequest_.toolCallId, "tc_skill_stamp_0100");
+    EXPECT_NE(abilityMgrClient->lastCallback_, nullptr);
+    // The session record survives as a SKILL session carrying the same attribution key.
+    auto records = service_->GetSessionRecords();
+    ASSERT_EQ(records.size(), 1u);
+    EXPECT_EQ(records[0]->sessionType, SessionType::SKILL);
+    EXPECT_EQ(records[0]->taskId, "task_skill_stamp_0100");
+
+    IPCSkeleton::Reset();
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_SetupAndStartSkillSession_TaskIdStamped_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_SetupAndStartSkillSession_TaskIdInvalid_Empty_0100
+ * @tc.desc: invalid taskIds (too-long / illegal characters) are treated as "not
+ *           provided" before they can ride the skill dispatch: the ExecuteInAppSkill
+ *           request carries an empty taskId and the call itself is not blocked (same
+ *           sanitize contract as the CLI path, asserted here on the skill path end
+ *           to end through ExecTool)
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, SetupAndStartSkillSession_TaskIdInvalid_Empty_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_SetupAndStartSkillSession_TaskIdInvalid_Empty_0100 start");
+
+    auto abilityMgrClient = AAFwk::AbilityManagerClient::GetInstance();
+    abilityMgrClient->mockQueryRet_ = ERR_OK;
+    abilityMgrClient->mockSkillTypeValue_ = 0; // APP_SKILL: dispatch to the skill path
+    abilityMgrClient->mockExecuteRet_ = ERR_OK;
+    sptr<TestScheduler> scheduler = new TestScheduler();
+
+    ExecToolParam param;
+    param.toolName = "ohos-arkTSScript";
+    param.args.SetParam("bundleName", AAFwk::String::Box("com.example.skill.host"));
+    param.args.SetParam("skillName", AAFwk::String::Box("testSkill"));
+    param.options.toolCallId = "tc_skill_invalid_0100";
+
+    std::string tooLong(TRACE_ID_MAX_LEN + 1, 'a');
+    param.options.taskId = tooLong;
+    int32_t tooLongResult = service_->ExecTool(param, "event_skill_invalid_long", scheduler);
+
+    // The skill dispatch is not blocked by the invalid key, and the request the ability manager
+    // would register from carries an EMPTY taskId (the key never survives as-is).
+    EXPECT_EQ(tooLongResult, ERR_OK);
+    EXPECT_TRUE(abilityMgrClient->executeCalled_);
+    EXPECT_TRUE(abilityMgrClient->lastRequest_.taskId.empty());
+    {
+        std::lock_guard<ffrt::mutex> guard(service_->sessionsMutex_);
+        for (const auto &record : service_->sessionRecords_) {
+            EXPECT_TRUE(record.second->taskId.empty());
+        }
+    }
+
+    // Second form: illegal characters, same contract.
+    abilityMgrClient->executeCalled_ = false;
+    param.options.taskId = "task;skill;invalid";
+    int32_t illegalResult = service_->ExecTool(param, "event_skill_invalid_chars", scheduler);
+
+    EXPECT_EQ(illegalResult, ERR_OK);
+    EXPECT_TRUE(abilityMgrClient->executeCalled_);
+    EXPECT_TRUE(abilityMgrClient->lastRequest_.taskId.empty());
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_SetupAndStartSkillSession_TaskIdInvalid_Empty_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_ExecTool_SkillPath_NoClimgrAttach_0100
+ * @tc.desc: attribution ownership on the skill path: after a successful skill
+ *           dispatch the attribution registration belongs to the ability-manager side (cold
+ *           UIAbility attach / warm dispatch anchor), so climgr never registers the
+ *           managed process itself — zero RegisterManagedProcess calls and the
+ *           session record stays attributionState NONE despite carrying the taskId
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, ExecTool_SkillPath_NoClimgrAttach_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ExecTool_SkillPath_NoClimgrAttach_0100 start");
+
+    auto abilityMgrClient = AAFwk::AbilityManagerClient::GetInstance();
+    abilityMgrClient->mockQueryRet_ = ERR_OK;
+    abilityMgrClient->mockSkillTypeValue_ = 0; // APP_SKILL: dispatch to the skill path
+    abilityMgrClient->mockExecuteRet_ = ERR_OK;
+    sptr<TestScheduler> scheduler = new TestScheduler();
+
+    ExecToolParam param;
+    param.toolName = "ohos-arkTSScript";
+    param.args.SetParam("bundleName", AAFwk::String::Box("com.example.skill.host"));
+    param.args.SetParam("skillName", AAFwk::String::Box("testSkill"));
+    param.options.taskId = "task_skill_no_attach_0100";
+
+    int32_t result = service_->ExecTool(param, "event_skill_no_attach", scheduler);
+
+    // Dispatch succeeded with a carried attribution key...
+    EXPECT_EQ(result, ERR_OK);
+    EXPECT_TRUE(abilityMgrClient->executeCalled_);
+    EXPECT_EQ(abilityMgrClient->lastRequest_.taskId, "task_skill_no_attach_0100");
+    // ...but the climgr side never attached: no register call, record un-attached.
+    {
+        std::unique_lock<std::mutex> lock(g_mockAppMgr->mtx);
+        EXPECT_EQ(g_mockAppMgr->registerCalls, 0);
+    }
+    auto records = service_->GetSessionRecords();
+    ASSERT_EQ(records.size(), 1u);
+    EXPECT_FALSE(records[0]->taskId.empty());
+    EXPECT_EQ(records[0]->attributionState, AttributionState::NONE);
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ExecTool_SkillPath_NoClimgrAttach_0100 end");
 }
 
 /**

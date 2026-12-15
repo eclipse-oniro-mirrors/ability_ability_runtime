@@ -440,7 +440,9 @@ int32_t AppScheduler::RegisterManagedProcess(const std::string &taskId, int32_t 
     status.asRegisterManagedPid_ = pid;
     status.asRegisterManagedTool_ = tool;
     status.asRegisterManagedCallerUid_ = callerUid;
-    attributionId = status.asRegisterManagedAttributionId_;
+    attributionId = status.asSequentialAttributionId_
+        ? status.asRegisterManagedAttributionId_ + status.asRegisterManagedCount_
+        : status.asRegisterManagedAttributionId_;
     return status.asRegisterManagedRet_;
 }
 
@@ -454,6 +456,7 @@ int32_t AppScheduler::UnregisterManagedProcess(const std::string &taskId, int64_
     status.asUnregisterManagedTaskId_ = taskId;
     status.asUnregisterManagedAttributionId_ = attributionId;
     status.asUnregisterManagedCallerUid_ = callerUid;
+    status.asUnregisterManagedAttributionIds_.emplace_back(attributionId);
     return ERR_OK;
 }
 } // namespace AAFwk

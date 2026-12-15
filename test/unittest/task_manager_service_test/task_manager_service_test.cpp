@@ -41,7 +41,9 @@
 
 #include "ability_manager_errors.h"
 #include "app_mgr_service_dump_error_code.h"
+#include "errors.h"
 #include "hilog_tag_wrapper.h"
+#include "isystem_ability_status_change.h"
 #include "message_parcel.h"
 
 using namespace testing;
@@ -63,6 +65,11 @@ constexpr int32_t TEST_FOUNDATION_UID = 5523;
 constexpr int64_t TEST_SLEEP_MILLIS = 20;
 // same bit the access token kit checks in IsSystemAppByFullTokenID
 constexpr uint64_t TEST_SYSTEM_APP_FLAG = (1ULL << 32);
+// Registrant-channel stamps as applied by the app_mgr_service trusted gate
+// (raw GetCallingUid at the moment of the climgr IPC).
+constexpr int32_t TEST_CLI_OWNER_UID = AIMGR_SERVICE_UID;  // direct climgr channel
+constexpr pid_t TEST_CLI_OWNER_PID = 300;                   // the aimgr process pid
+constexpr pid_t TEST_CLI_OWNER_RELOADED_PID = 301;
 const std::string TEST_TASK_PREFIX = "tms_tdd_";
 
 std::string MakeTaskId(const std::string &tag)
@@ -675,16 +682,16 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_RegisterAttribution_0100, Te
     EXPECT_EQ(service.RegisterAttribution(taskId, attribution, firstId), ERR_OK);
     EXPECT_GT(firstId, 0);
     EXPECT_NE(service.DumpActiveTasks().find(std::to_string(firstId) + ":" +
-        std::to_string(TEST_MANAGED_PID) + "(insight)"), std::string::npos);
+        std::to_string(TEST_MANAGED_PID) + "(insight"), std::string::npos);
 
     attribution.tool = AttributionTool::CLI;
     AttributionId secondId = 0;
     EXPECT_EQ(service.RegisterAttribution(taskId, attribution, secondId), ERR_OK);
     EXPECT_NE(secondId, firstId);
     EXPECT_NE(service.DumpActiveTasks().find(std::to_string(firstId) + ":" +
-        std::to_string(TEST_MANAGED_PID) + "(insight)"), std::string::npos);
+        std::to_string(TEST_MANAGED_PID) + "(insight"), std::string::npos);
     EXPECT_NE(service.DumpActiveTasks().find(std::to_string(secondId) + ":" +
-        std::to_string(TEST_MANAGED_PID) + "(cli)"), std::string::npos);
+        std::to_string(TEST_MANAGED_PID) + "(cli"), std::string::npos);
     EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
 }
 
@@ -780,10 +787,10 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_UnregisterManagedProcess_010
     AttributionId attributionId = 0;
     EXPECT_EQ(service.RegisterAttribution(taskId, attribution, attributionId), ERR_OK);
     EXPECT_NE(service.DumpActiveTasks().find(std::to_string(attributionId) + ":" +
-        std::to_string(TEST_MANAGED_PID) + "(a2a)"), std::string::npos);
+        std::to_string(TEST_MANAGED_PID) + "(a2a"), std::string::npos);
     EXPECT_EQ(service.UnregisterManagedProcess(taskId, attributionId), ERR_OK);
     EXPECT_EQ(service.DumpActiveTasks().find(std::to_string(attributionId) + ":" +
-        std::to_string(TEST_MANAGED_PID) + "(a2a)"), std::string::npos);
+        std::to_string(TEST_MANAGED_PID) + "(a2a"), std::string::npos);
     EXPECT_EQ(service.UnregisterManagedProcess(taskId, attributionId),
         AAFwk::ERR_ATTRIBUTION_NOT_FOUND);
     EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
@@ -860,12 +867,12 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_OnProcessDied_0200, TestSize
     AttributionId attributionId = 0;
     EXPECT_EQ(service.RegisterAttribution(taskId, attribution, attributionId), ERR_OK);
     EXPECT_NE(service.DumpActiveTasks().find(std::to_string(attributionId) + ":" +
-        std::to_string(TEST_MANAGED_PID) + "(ability)"), std::string::npos);
+        std::to_string(TEST_MANAGED_PID) + "(ability"), std::string::npos);
 
     service.OnProcessDied(TEST_MANAGED_PID, TEST_OTHER_UID);
     std::string dump = service.DumpActiveTasks();
     EXPECT_EQ(dump.find(std::to_string(attributionId) + ":" +
-        std::to_string(TEST_MANAGED_PID) + "(ability)"), std::string::npos);
+        std::to_string(TEST_MANAGED_PID) + "(ability"), std::string::npos);
     EXPECT_NE(dump.find(taskId), std::string::npos);
     EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
 }
@@ -1005,7 +1012,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_OnProcessDied_KeepsTask_0100
     // the task survives: it stays in the dump without the dead pid in the attribution set
     std::string dump = service.DumpActiveTasks();
     EXPECT_NE(dump.find("task ID #" + taskId), std::string::npos);
-    EXPECT_EQ(dump.find(std::to_string(TEST_MANAGED_PID) + "(cli)"), std::string::npos);
+    EXPECT_EQ(dump.find(std::to_string(TEST_MANAGED_PID) + "(cli"), std::string::npos);
     {
         std::lock_guard<std::mutex> lock(sched.scheduleMutex_);
         EXPECT_TRUE(sched.pidEntries_.empty());
@@ -1222,7 +1229,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_DumpActiveTasks_0100, TestSi
     EXPECT_NE(dump.find("priority [MEDIUM(200)]"), std::string::npos);
     EXPECT_NE(dump.find("creator uid ["), std::string::npos);
     EXPECT_NE(dump.find("managed processes [" + std::to_string(attributionId) + ":" +
-        std::to_string(TEST_MANAGED_PID) + "(cli)]"), std::string::npos);
+        std::to_string(TEST_MANAGED_PID) + "(cli"), std::string::npos);
     EXPECT_NE(dump.find("sched level [task:MEDIUM(200)]"), std::string::npos);
     EXPECT_NE(dump.find("remain timeout ["), std::string::npos);
     EXPECT_NE(dump.find("create time ["), std::string::npos);
@@ -1244,7 +1251,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_DumpRegisterManagedProcess_0
     EXPECT_EQ(service.DumpRegisterManagedProcess(taskId, std::to_string(TEST_MANAGED_PID), "insight",
         result), ERR_OK);
     EXPECT_NE(result.find("register ok, attributionId="), std::string::npos);
-    EXPECT_NE(service.DumpActiveTasks().find(":" + std::to_string(TEST_MANAGED_PID) + "(insight)"),
+    EXPECT_NE(service.DumpActiveTasks().find(":" + std::to_string(TEST_MANAGED_PID) + "(insight"),
         std::string::npos);
     EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
 }
@@ -1270,12 +1277,12 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_DumpRegisterVirtualScreen_01
             attributionId = item.first;
             EXPECT_EQ(item.second.tool, AttributionTool::VIRTUAL_SCREEN_ABILITY);
         }
-        EXPECT_NE(service.DumpActiveTasks().find("(virtual_screen_ability)"), std::string::npos);
+        EXPECT_NE(service.DumpActiveTasks().find("(virtual_screen_ability,owner="), std::string::npos);
 
         result.clear();
         EXPECT_EQ(service.DumpUnregisterManagedProcess(taskId, std::to_string(attributionId), result), ERR_OK);
         EXPECT_EQ(result, "unregister ok\n");
-        EXPECT_EQ(service.DumpActiveTasks().find("(virtual_screen_ability)"), std::string::npos);
+        EXPECT_EQ(service.DumpActiveTasks().find("(virtual_screen_ability,owner="), std::string::npos);
         EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
     }
 
@@ -1367,7 +1374,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_DumpUnregisterManagedProcess
         ERR_OK);
     EXPECT_EQ(result, "unregister ok\n");
     EXPECT_EQ(service.DumpActiveTasks().find(std::to_string(attributionId) + ":" +
-        std::to_string(TEST_MANAGED_PID) + "(cli)"), std::string::npos);
+        std::to_string(TEST_MANAGED_PID) + "(cli"), std::string::npos);
 
     result.clear();
     EXPECT_EQ(service.DumpUnregisterManagedProcess(taskId, "not_an_id", result),
@@ -1718,7 +1725,7 @@ HWTEST_F(AppMgrServiceTaskTest, AppMgrServiceTask_DumpTask_0200, TestSize.Level1
     EXPECT_EQ(appMgrService_->Dump(MakeDumpArgs({"--task", "register", taskId,
         std::to_string(TEST_MANAGED_PID), "insight"}), result), ERR_OK);
     EXPECT_NE(result.find("register ok, attributionId="), std::string::npos);
-    EXPECT_NE(service.DumpActiveTasks().find(":" + std::to_string(TEST_MANAGED_PID) + "(insight)"),
+    EXPECT_NE(service.DumpActiveTasks().find(":" + std::to_string(TEST_MANAGED_PID) + "(insight"),
         std::string::npos);
     std::string idText = result.substr(result.find("=") + 1);
     idText.pop_back();
@@ -1871,7 +1878,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_AttributeProcessForAbility_0
         -1, TEST_MANAGED_PID, 0, attributionId), ERR_OK);
     EXPECT_NE(attributionId, 0);
     EXPECT_NE(service.DumpActiveTasks().find(std::to_string(attributionId) + ":" +
-        std::to_string(TEST_MANAGED_PID) + "(ability)"), std::string::npos);
+        std::to_string(TEST_MANAGED_PID) + "(ability"), std::string::npos);
     int64_t newDeadline = 0;
     {
         std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
@@ -1910,7 +1917,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_AttributeProcessForAbility_0
     EXPECT_EQ(service.AttributeProcessForAbility(taskId, TEST_OTHER_UID, TEST_OTHER_PID,
         -1, TEST_MANAGED_PID, 0, attributionId), AAFwk::ERR_TASK_NOT_FOUND);
     EXPECT_EQ(attributionId, 0);
-    EXPECT_EQ(service.DumpActiveTasks().find(std::to_string(TEST_MANAGED_PID) + "(ability)"),
+    EXPECT_EQ(service.DumpActiveTasks().find(std::to_string(TEST_MANAGED_PID) + "(ability"),
         std::string::npos);
     EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
 }
@@ -1930,7 +1937,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_AttributeProcessForAbility_0
     EXPECT_EQ(service.AttributeProcessForAbility(taskId, TEST_OTHER_UID, TEST_OTHER_PID,
         -1, TEST_MANAGED_PID, 0, attributionId), AAFwk::ERR_TASK_NOT_FOUND);
     EXPECT_EQ(attributionId, 0);
-    EXPECT_EQ(service.DumpActiveTasks().find(std::to_string(TEST_MANAGED_PID) + "(ability)"),
+    EXPECT_EQ(service.DumpActiveTasks().find(std::to_string(TEST_MANAGED_PID) + "(ability"),
         std::string::npos);
     // a negative uid is not the creator either
     EXPECT_EQ(service.AttributeProcessForAbility(taskId, -1, TEST_CREATOR_PID, -1, TEST_MANAGED_PID, 0,
@@ -1957,7 +1964,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_AttributeProcessForAbility_0
     // never-existing task
     EXPECT_EQ(service.AttributeProcessForAbility(MakeTaskId("attr_0400_none"), TEST_CREATOR_UID,
         TEST_CREATOR_PID, -1, TEST_MANAGED_PID, 0, attributionId), AAFwk::ERR_TASK_NOT_FOUND);
-    EXPECT_EQ(service.DumpActiveTasks().find(std::to_string(TEST_MANAGED_PID) + "(ability)"),
+    EXPECT_EQ(service.DumpActiveTasks().find(std::to_string(TEST_MANAGED_PID) + "(ability"),
         std::string::npos);
 }
 
@@ -1989,7 +1996,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_AttributeProcessForAbility_0
     EXPECT_EQ(service.FinishTask("x"), ERR_OK);
     EXPECT_EQ(service.AttributeProcessForAbility(taskId, TEST_CREATOR_UID, TEST_CREATOR_PID, 0, -1, 0,
         attributionId), AAFwk::INVALID_PARAMETERS_ERR);
-    EXPECT_EQ(service.DumpActiveTasks().find("(ability)"), std::string::npos);
+    EXPECT_EQ(service.DumpActiveTasks().find("(ability"), std::string::npos);
     EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
 }
 
@@ -2333,6 +2340,225 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_UnregisterManagedProcessForC
 
     EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
 }
+
+/**
+ * @tc.number: TaskManagerService_CliOwnerDeathSweep_0100
+ * @tc.name: sweep CLI attributions of the dead climgr owner
+ * @tc.desc: OnCliOwnerDied removes only owner-stamped CLI records; the task record
+ *           and its own lifecycle survive; the schedule index is released in the
+ *           same critical section (a later unregister observes the removed timing)
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_CliOwnerDeathSweep_0100, TestSize.Level1)
+{
+    auto &service = TaskManagerService::GetInstance();
+    ResetJudgeState();
+    ResetScheduleState();
+    service.OnCliOwnerResumed();  // normalize the singleton state shared across tests
+    SetTestCaller(TEST_CREATOR_UID, TEST_CREATOR_PID);
+    std::string taskId = MakeTaskId("cli_owner_sweep_0100");
+    EXPECT_EQ(service.StartTask(taskId, MakeTaskOptions(0)), ERR_OK);
+
+    // Mirror the production chain: the app_mgr_service gate stamps ownerUid from the
+    // raw calling uid (aimgr), while callerUid stays the task creator's uid.
+    SetTestCaller(TEST_CLI_OWNER_UID, TEST_CLI_OWNER_PID);
+    AttributionRecord attribution;
+    attribution.pid = TEST_MANAGED_PID;
+    attribution.tool = AttributionTool::CLI;
+    attribution.ownerUid = TEST_CLI_OWNER_UID;
+    AttributionId ownerId = 0;
+    EXPECT_EQ(service.RegisterManagedProcessForCaller(taskId, attribution, TEST_CREATOR_UID, ownerId),
+        ERR_OK);
+    EXPECT_GT(ownerId, 0);
+
+    service.OnCliOwnerDied();
+
+    // The swept record is gone: unregister observes the legal already-removed timing.
+    EXPECT_EQ(service.UnregisterManagedProcessForCaller(taskId, ownerId, TEST_CREATOR_UID),
+        AAFwk::ERR_ATTRIBUTION_NOT_FOUND);
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        EXPECT_TRUE(service.tasks_[taskId].attributions.empty());  // task record survives
+    }
+    {
+        auto &sched = ProcessSchedule::GetInstance();
+        std::lock_guard<std::mutex> lock(sched.scheduleMutex_);
+        auto it = sched.taskToPids_.find(taskId);
+        if (it != sched.taskToPids_.end()) {
+            EXPECT_EQ(it->second.count(TEST_MANAGED_PID), 0u);  // schedule index released
+        }
+    }
+    SetTestCaller(TEST_CREATOR_UID, TEST_CREATOR_PID);  // restore identity for FinishTask
+    EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
+}
+
+/**
+ * @tc.number: TaskManagerService_CliOwnerDeathSweep_0200
+ * @tc.name: sweep scope is (ownerUid == AIMGR && tool == CLI)
+ * @tc.desc: ability-manager-relay CLI (owner=5523), ownerless direct-call CLI (owner=0 — the
+ *           dump/insight channel that bypasses the trusted gate) and a non-CLI record
+ *           stamped owner=AIMGR all survive; only the direct-climgr CLI record is swept
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_CliOwnerDeathSweep_0200, TestSize.Level1)
+{
+    auto &service = TaskManagerService::GetInstance();
+    ResetJudgeState();
+    ResetScheduleState();
+    service.OnCliOwnerResumed();  // normalize the singleton state shared across tests
+    SetTestCaller(TEST_CREATOR_UID, TEST_CREATOR_PID);
+    std::string taskId = MakeTaskId("cli_owner_sweep_0200");
+    EXPECT_EQ(service.StartTask(taskId, MakeTaskOptions(0)), ERR_OK);
+
+    auto registerRecord = [&service, &taskId](pid_t pid, int32_t ownerUid,
+        AttributionTool tool) -> AttributionId {
+        AttributionRecord attribution;
+        attribution.pid = pid;
+        attribution.tool = tool;
+        attribution.ownerUid = ownerUid;
+        AttributionId id = 0;
+        EXPECT_EQ(service.RegisterManagedProcessForCaller(taskId, attribution,
+            TEST_CREATOR_UID, id), ERR_OK);
+        return id;
+    };
+    // direct climgr (swept) / ability-manager skill relay, stamped 5523 by IN_PROCESS_CALL (kept) /
+    // ownerless direct-call channel: dump/insight bypass the trusted gate (kept)
+    AttributionId directId = registerRecord(TEST_MANAGED_PID, TEST_CLI_OWNER_UID,
+        AttributionTool::CLI);
+    AttributionId relayId = registerRecord(TEST_MANAGED_PID + 1, 5523,
+        AttributionTool::CLI);  // ability-manager relay uid; the skill executor shares the CLI tool value
+    AttributionId inprocId = registerRecord(TEST_MANAGED_PID + 2, 0,
+        AttributionTool::CLI);
+    // defense in depth of the tool filter: even an AIMGR-stamped non-CLI record is kept
+    AttributionId abilityId = registerRecord(TEST_MANAGED_PID + 3, TEST_CLI_OWNER_UID,
+        AttributionTool::ABILITY);
+
+    service.OnCliOwnerDied();
+
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        auto &attributions = service.tasks_[taskId].attributions;
+        EXPECT_EQ(attributions.count(directId), 0u);
+        EXPECT_NE(attributions.count(relayId), 0u);
+        EXPECT_NE(attributions.count(inprocId), 0u);
+        EXPECT_NE(attributions.count(abilityId), 0u);
+        EXPECT_EQ(attributions.size(), 3u);
+    }
+    EXPECT_EQ(service.UnregisterManagedProcessForCaller(taskId, relayId, TEST_CREATOR_UID), ERR_OK);
+    EXPECT_EQ(service.UnregisterManagedProcessForCaller(taskId, inprocId, TEST_CREATOR_UID), ERR_OK);
+    EXPECT_EQ(service.UnregisterManagedProcessForCaller(taskId, abilityId, TEST_CREATOR_UID), ERR_OK);
+    EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
+}
+
+/**
+ * @tc.number: TaskManagerService_CliOwnerDeathSweep_0300
+ * @tc.name: stale in-flight guard and the resume path
+ * @tc.desc: while the dead flag is set, every direct-climgr-channel registration is
+ *           rejected regardless of the registrant pid — the window is total, with no
+ *           pid comparison and no resume-on-fresh-pid; the samgr OnAdd signal
+ *           (OnCliOwnerResumed) is the only channel re-opener
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_CliOwnerDeathSweep_0300, TestSize.Level1)
+{
+    auto &service = TaskManagerService::GetInstance();
+    ResetJudgeState();
+    ResetScheduleState();
+    service.OnCliOwnerResumed();  // normalize the singleton state shared across tests
+    SetTestCaller(TEST_CREATOR_UID, TEST_CREATOR_PID);
+    std::string taskId = MakeTaskId("cli_owner_sweep_0300");
+    EXPECT_EQ(service.StartTask(taskId, MakeTaskOptions(0)), ERR_OK);
+
+    auto registerCli = [&service, &taskId](pid_t registrantPid) {
+        SetTestCaller(TEST_CLI_OWNER_UID, registrantPid);
+        AttributionRecord attribution;
+        attribution.pid = TEST_MANAGED_PID;
+        attribution.tool = AttributionTool::CLI;
+        attribution.ownerUid = TEST_CLI_OWNER_UID;
+        AttributionId id = 0;
+        int32_t ret = service.RegisterManagedProcessForCaller(taskId, attribution,
+            TEST_CREATOR_UID, id);
+        SetTestCaller(TEST_CREATOR_UID, TEST_CREATOR_PID);  // restore identity for FinishTask
+        return ret;
+    };
+
+    EXPECT_EQ(registerCli(TEST_CLI_OWNER_PID), ERR_OK);         // accepted while alive
+    service.OnCliOwnerDied();                                    // dead: the window is total
+    EXPECT_EQ(registerCli(TEST_CLI_OWNER_PID), AAFwk::INNER_ERR); // dead registrant pid rejected
+    EXPECT_EQ(registerCli(TEST_CLI_OWNER_RELOADED_PID), AAFwk::INNER_ERR); // fresh pid too
+    EXPECT_EQ(registerCli(TEST_CLI_OWNER_PID), AAFwk::INNER_ERR); // retry: no accidental resume
+    service.OnCliOwnerResumed();                                 // samgr OnAdd: the only resume path
+    EXPECT_EQ(registerCli(TEST_CLI_OWNER_RELOADED_PID), ERR_OK);
+
+    EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
+}
+
+/**
+ * @tc.number: TaskManagerService_OwnerStampAtGate_0100
+ * @tc.name: the trusted gate stamps ownerUid from the raw calling uid
+ * @tc.desc: AppMgrService::RegisterManagedProcess is the single authoritative stamp
+ *           point: a raw 3092 caller stamps the AIMGR owner (death-sweep target), a
+ *           raw 5523 caller stamps the ability-manager skill relay (never swept), an untrusted
+ *           caller is rejected before any record exists — locking the cross-file
+ *           contract that only the raw IPC uid decides the stamp, never callerUid
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_OwnerStampAtGate_0100, TestSize.Level1)
+{
+    auto &service = TaskManagerService::GetInstance();
+    ResetJudgeState();
+    ResetScheduleState();
+    service.OnCliOwnerResumed();  // normalize the singleton state shared across tests
+    SetTestCaller(TEST_CREATOR_UID, TEST_CREATOR_PID);
+    std::string taskId = MakeTaskId("owner_stamp_at_gate_0100");
+    EXPECT_EQ(service.StartTask(taskId, MakeTaskOptions(0)), ERR_OK);
+
+    // The wrapper goes straight to the TaskManagerService singleton, so a bare
+    // AppMgrService instance is enough (no Init/event handler needed).
+    sptr<AppMgrService> appMgr = new (std::nothrow) AppMgrService();
+    ASSERT_NE(appMgr, nullptr);
+
+    // Direct climgr channel: the raw calling uid 3092 stamps the record AIMGR-owned.
+    SetTestCaller(TEST_CLI_OWNER_UID, TEST_CLI_OWNER_PID);
+    AttributionId cliId = 0;
+    EXPECT_EQ(appMgr->RegisterManagedProcess(taskId, TEST_MANAGED_PID,
+        static_cast<int32_t>(AttributionTool::CLI), TEST_CREATOR_UID, cliId), ERR_OK);
+    EXPECT_GT(cliId, 0);
+
+    // ability-manager skill relay channel: the raw calling uid 5523 stamps foundation — the
+    // stamp never comes from the forwarded callerUid, which is the creator's uid.
+    SetTestCaller(5523, TEST_CLI_OWNER_PID + 1);
+    AttributionId relayId = 0;
+    EXPECT_EQ(appMgr->RegisterManagedProcess(taskId, TEST_MANAGED_PID + 1,
+        static_cast<int32_t>(AttributionTool::CLI), TEST_CREATOR_UID, relayId), ERR_OK);
+    EXPECT_GT(relayId, 0);
+
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        auto &attributions = service.tasks_[taskId].attributions;
+        EXPECT_EQ(attributions[cliId].ownerUid, TEST_CLI_OWNER_UID);   // 3092 stamped
+        EXPECT_EQ(attributions[relayId].ownerUid, 5523);               // 5523 stamped
+    }
+
+    // Untrusted caller: rejected before any record exists (no attribution leaked).
+    SetTestCaller(TEST_OTHER_UID, TEST_OTHER_PID);
+    AttributionId rejectedId = 0;
+    EXPECT_EQ(appMgr->RegisterManagedProcess(taskId, TEST_MANAGED_PID + 2,
+        static_cast<int32_t>(AttributionTool::CLI), TEST_CREATOR_UID, rejectedId),
+        AAFwk::ERR_NOT_SYSTEM_APP);
+    EXPECT_EQ(rejectedId, 0);
+
+    // The stamp decides the sweep: the 3092 record is removed on the CLI owner
+    // death, the 5523 record survives it.
+    service.OnCliOwnerDied();
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        auto &attributions = service.tasks_[taskId].attributions;
+        EXPECT_EQ(attributions.count(cliId), 0u);
+        EXPECT_NE(attributions.count(relayId), 0u);
+    }
+
+    SetTestCaller(TEST_CREATOR_UID, TEST_CREATOR_PID);
+    EXPECT_EQ(service.UnregisterManagedProcessForCaller(taskId, relayId, TEST_CREATOR_UID), ERR_OK);
+    EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
+}
+
 /**
  * @tc.number: AppMgrServiceTask_CliManagedUid_0100
  * @tc.name: CLI targetUid comes from the existing callerUid channel
@@ -2340,6 +2566,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_UnregisterManagedProcessForC
  */
 HWTEST_F(AppMgrServiceTaskTest, AppMgrServiceTask_CliManagedUid_0100, TestSize.Level1)
 {
+    TaskManagerService::GetInstance().OnCliOwnerResumed();  // normalize the shared death-watch state
     IPCSkeleton::SetCallingUid(0);
     IPCSkeleton::SetCallingPid(TEST_CREATOR_PID);
     std::string taskId = MakeTaskId("cli_managed_uid_0100");
@@ -2425,6 +2652,7 @@ HWTEST_F(AppMgrServiceTaskTest, AppMgrServiceTask_SkillCliManagedUid_0100, TestS
  */
 HWTEST_F(AppMgrServiceTaskTest, AppMgrServiceTask_InsightManagedUid_0100, TestSize.Level1)
 {
+    TaskManagerService::GetInstance().OnCliOwnerResumed();  // normalize the shared death-watch state
     auto appInfo = std::make_shared<ApplicationInfo>();
     appInfo->uid = TEST_TARGET_UID;
     BundleInfo bundleInfo;

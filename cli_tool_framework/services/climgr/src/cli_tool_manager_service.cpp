@@ -55,7 +55,7 @@
 #include "process_manager.h"
 #include "proc_scanner.h"
 #include "session_record.h"
-#include "task_attribution_manager.h"
+#include "task_attribution_util.h"
 #include "tool_util.h"
 #include "want_params.h"
 #include "want_params_wrapper.h"
@@ -791,8 +791,7 @@ void CliToolManagerService::FinishCommandAttribution(std::shared_ptr<DiscoverySt
     }
     // Sync IPC outside any lock (lock-held long IPC is forbidden).
     int64_t attributionId = 0;
-    int32_t ret = TaskAttributionManager::GetInstance().AttachProcess(state->taskId, commandPid,
-        state->callerUid, attributionId);
+    int32_t ret = RegisterCliTaskAttribution(state->taskId, commandPid, state->callerUid, attributionId);
     // Phase 3+4 — reconcile the verdict under the lock; a teardown that consumed while the IPC
     // was in flight leaves this side the single finisher, compensating its own registration.
     if (WriteBackAttachResult(record, "AttachTaskAttribution", ret == ERR_OK, ret, commandPid, state->taskId,
@@ -822,7 +821,7 @@ void CliToolManagerService::PostDetachTaskAttribution(const std::string &taskId,
     }
     // The synchronous unregister IPC must not run inline on the reaper/timeout thread.
     ffrt::submit([taskId, attributionId, callerUid]() {
-        int32_t ret = TaskAttributionManager::GetInstance().DetachProcess(taskId, attributionId, callerUid);
+        int32_t ret = UnregisterCliTaskAttribution(taskId, attributionId, callerUid);
         if (ret != ERR_OK) {
             TAG_LOGW(AAFwkTag::CLI_TOOL,
                 "PostDetachTaskAttribution detach ret=%{public}d, "

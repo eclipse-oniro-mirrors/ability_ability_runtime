@@ -27,6 +27,12 @@ ohos_unittest("cli_tool_mgr_service_test") {
   module_out_path = module_output_path
 
   include_dirs = [
+    # Shadow search path (FIRST on purpose): the trimmed mock "ability_manager_client.h"
+    # below must win over the real inner-api header when the production
+    # cli_tool_manager_service.cpp is compiled into this target (the skill-dispatch
+    # entry points are captured in-mock). The other mock headers here
+    # (ipc_skeleton.h / parameters.h) keep their existing shadow roles.
+    "${cli_tool_framework_path}/test/unittest/cli_tool_mgr_service_test/mock/include",
     "${ability_runtime_innerkits_path}/ability_manager/include",
     "${ability_runtime_innerkits_path}/app_manager/include/appmgr",
     "${ability_runtime_services_path}/common/include",
@@ -58,9 +64,10 @@ ohos_unittest("cli_tool_mgr_service_test") {
     "${cli_tool_framework_path}/services/climgr/src/process_manager.cpp",
     "${cli_tool_framework_path}/services/climgr/src/proc_scanner.cpp",
     "${cli_tool_framework_path}/services/climgr/src/session_record.cpp",
-    "${cli_tool_framework_path}/services/climgr/src/task_attribution_manager.cpp",
+    "${cli_tool_framework_path}/services/climgr/src/task_attribution_util.cpp",
     "${cli_tool_framework_path}/services/climgr/src/tool_util.cpp",
     "${cli_tool_framework_path}/services/common/src/ccm_util.cpp",
+    "mock/src/ability_manager_client.cpp",
     "mock/src/accesstoken_kit.cpp",
     "mock/src/ipc_skeleton.cpp",
     "mock/src/mock_parameters.cpp",

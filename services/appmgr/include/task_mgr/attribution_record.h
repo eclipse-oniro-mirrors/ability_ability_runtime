@@ -24,8 +24,8 @@ namespace OHOS {
 namespace AppExecFwk {
 
 // Wire values of the registering tool; the enum is not exported across the service boundary,
-// so CLI is mirrored as plain int32_t constants in climgr (task_attribution_manager.h) and the
-// AMS skill executor (skill_execute_manager.cpp); the climgr copy is pinned by the static_assert
+// so CLI is mirrored as plain int32_t constants in climgr (task_attribution_util.h) and the
+// ability-manager skill executor (skill_execute_manager.cpp); the climgr copy is pinned by the static_assert
 // in task_attribution_manager_test.cpp. Reordering breaks the mirrors silently: never reshuffle,
 // only append.
 enum class AttributionTool : int32_t {
@@ -50,6 +50,14 @@ struct AttributionRecord {
     AttributionTool tool = AttributionTool::UNKNOWN;
     // Registration time, assigned by the task manager.
     int64_t attributedTimeMillis = 0;
+    // Registrant channel, stamped server-side from the raw IPC caller at the trusted
+    // attribution gate (AppMgrService::RegisterManagedProcess): AIMGR_SERVICE_UID =
+    // climgr direct (the death-sweep target), 5523 = ability-manager skill relay (arrives under
+    // IN_PROCESS_CALL, so the stamp is this process uid; pid is an appmgr-managed
+    // process with its own death path, never swept), 0 = ownerless (gate-bypassing
+    // in-process callers: dump / insight direct calls, never swept). NOT the task
+    // creator's uid.
+    int32_t ownerUid = 0;
 };
 
 const char *AttributionToolToString(AttributionTool tool);

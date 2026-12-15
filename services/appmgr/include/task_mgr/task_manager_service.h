@@ -30,6 +30,7 @@
 #include "appmgr/agent_task_options.h"
 
 namespace OHOS {
+class ISystemAbilityStatusChange;
 namespace AppExecFwk {
     
 class TaskManagerService {
@@ -115,6 +116,33 @@ public:
     void RegisterScheduleListeners();
 
     /**
+     * @brief Lazily subscribes the CLI-owner death watch: a samgr status listener on
+     *        SA 186 (climgr, hosted in the aimgr process). One-shot wiring with
+     *        retry-on-failure, mirroring RegisterScheduleListeners — a failed
+     *        subscription is retried on the next climgr registration. samgr
+     *        unsubscribes automatically when this process dies, so no manual
+     *        teardown exists or is needed.
+     */
+    void EnsureCliOwnerWatch();
+
+    /**
+     * @brief Handles the death of the climgr hosting process (aimgr): sweeps every
+     *        CLI attribution registered through the direct climgr channel
+     *        (ownerUid == AIMGR_SERVICE_UID) from all live tasks and releases their
+     *        schedule entries under the same mutex. Idempotent; callable from any
+     *        thread (the samgr callback arrives on a binder thread). The task records
+     *        themselves survive and keep their own timeout lifecycle — only the
+     *        attribution is cancelled.
+     */
+    void OnCliOwnerDied();
+
+    /**
+     * @brief Marks the CLI owner as alive again (SA 186 was loaded on demand);
+     *        re-enables registrations from the direct climgr channel.
+     */
+    void OnCliOwnerResumed();
+
+    /**
      * @brief Registers a process into the task owned by the caller (trusted in-process /
      *        uid-gated channels), skipping the pid-liveness check — the reporter holds
      *        first-hand liveness: climgr (the pid is its fork child) or SkillExecuteManager
@@ -197,6 +225,12 @@ public:
      * @brief Attributes a process through the startAbility-family channel with the target
      *        application uid and display id. The service derives ABILITY or
      *        VIRTUAL_SCREEN_ABILITY from displayId and does not persist displayId itself.
+     *        Liveness check plus creator-only ownership check (the caller uid must be
+     *        the creator uid; a managed member carrying the key is not a trusted reporter).
+     *        The caller identity is the IPC-proven one captured by the ability manager
+     *        convergence point (never Want-supplied by the caller). A spoofed or replayed
+     *        taskId is not trusted: no attribution happens and a security log is recorded,
+     *        while the startup itself proceeds unaffected.
      * @param taskId Indicates the attribution key carried by the reserved Want parameter.
      * @param callerUid Indicates the IPC-proven uid of the startAbility caller.
      * @param callerPid Indicates the IPC-proven pid of the startAbility caller.
@@ -334,6 +368,15 @@ private:
         AttributionId &attributionId);
 
     /**
+     * @brief Removes every CLI attribution whose registrant stamp matches ownerUid;
+     *        locks tasksMutex_ internally and releases the schedule entries under the
+     *        same mutex (same discipline as RemoveManagedProcessFromAllTasksInner and
+     *        UnregisterManagedProcessInner).
+     * @param ownerUid Indicates the registrant uid stamped at the trusted gate.
+     */
+    void RemoveCliAttributionsByOwnerInner(int32_t ownerUid);
+
+    /**
      * @brief Attributes an entity into the task and restarts its inactivity timeout
      *        window; locks tasksMutex_ internally, and stops the replaced timer only
      *        after the mutex is released.
@@ -444,6 +487,16 @@ private:
     std::unordered_map<std::string, TaskRecord> tasks_;
     std::function<bool(pid_t)> pidValidator_;
     sptr<ITaskStateCallback> taskStateCallback_;
+    // ---- CLI owner death backstop ----
+    // Set by the death signal, cleared by the resume signal (samgr OnAddSystemAbility);
+    // read racily outside tasksMutex_ — a stale true only delays the next climgr-channel
+    // registration until the resume signal, never a wrong sweep.
+    std::atomic<bool> cliOwnerDead_ { false };
+    // The samgr status listener held by the singleton (created in EnsureCliOwnerWatch
+    // before the subscribe attempt): samgr keeps its own reference while subscribed and
+    // this one keeps the stub alive for the process lifetime, so it never destructs
+    // mid-callback and the samgr-side idempotency key (the listener object) is stable.
+    sptr<ISystemAbilityStatusChange> cliOwnerListener_;
 };
 }  // namespace AppExecFwk
 }  // namespace OHOS
