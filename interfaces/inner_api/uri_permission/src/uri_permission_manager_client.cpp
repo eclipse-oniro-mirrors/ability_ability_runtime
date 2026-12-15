@@ -433,11 +433,12 @@ sptr<IUriPermissionManager> UriPermissionManagerClient::ConnectUriPermService()
             TAG_LOGE(AAFwkTag::URIPERMMGR, "GetUriPermMgr failed");
             return nullptr;
         }
-        const auto& onClearProxyCallback = [] {
-            UriPermissionManagerClient::GetInstance().ClearProxy();
+        const auto& onClearProxyCallback = [](const wptr<IRemoteObject> &remote) {
+            UriPermissionManagerClient::GetInstance().ClearProxy(remote);
         };
         sptr<UpmsDeathRecipient> recipient(new UpmsDeathRecipient(onClearProxyCallback));
         uriPermMgr->AsObject()->AddDeathRecipient(recipient);
+        TAG_LOGI(AAFwkTag::URIPERMMGR, "register death recipient for uriperm service");
     }
     TAG_LOGD(AAFwkTag::URIPERMMGR, "End");
     return uriPermMgr;
@@ -508,17 +509,31 @@ void UriPermissionManagerClient::OnLoadSystemAbilityFail()
     SetUriPermMgr(nullptr);
 }
 
-void UriPermissionManagerClient::ClearProxy()
+void UriPermissionManagerClient::ClearProxy(const wptr<IRemoteObject> &remote)
 {
     TAG_LOGD(AAFwkTag::URIPERMMGR, "call");
     std::lock_guard<std::mutex> lock(mutex_);
-    uriPermMgr_ = nullptr;
+    if (uriPermMgr_ == nullptr) {
+        TAG_LOGI(AAFwkTag::URIPERMMGR, "ClearProxy: proxy is already null");
+        return;
+    }
+    // Compare the remote binder object wrapped by the current proxy: several death recipients
+    // may be registered on an old remote, and a late notification must not clear a proxy
+    // that has been reconnected to a new remote.
+    auto serviceRemote = uriPermMgr_->AsObject();
+    if (serviceRemote != nullptr && serviceRemote == remote.promote()) {
+        uriPermMgr_ = nullptr;
+        TAG_LOGI(AAFwkTag::URIPERMMGR, "ClearProxy: remote is the current proxy, proxy cleared");
+        return;
+    }
+    TAG_LOGI(AAFwkTag::URIPERMMGR, "ClearProxy: remote is not the current proxy, proxy kept, "
+        "serviceRemoteNull:%{public}d", serviceRemote == nullptr);
 }
 
-void UriPermissionManagerClient::UpmsDeathRecipient::OnRemoteDied([[maybe_unused]] const wptr<IRemoteObject>& remote)
+void UriPermissionManagerClient::UpmsDeathRecipient::OnRemoteDied(const wptr<IRemoteObject>& remote)
 {
     TAG_LOGE(AAFwkTag::URIPERMMGR, "call");
-    proxy_();
+    proxy_(remote);
 }
 
 void UriPermissionManagerClient::SetUriPermServiceStarted()
