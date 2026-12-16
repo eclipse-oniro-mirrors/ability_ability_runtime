@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021-2025 Huawei Device Co., Ltd.
+ * Copyright (c) 2021-2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -35,6 +35,7 @@
 #include "fa_ability_context.h"
 #include "iability_callback.h"
 #include "want_agent.h"
+
 #include "appexecfwk_errors.h"
 #include "iremote_object.h"
 #include "pac_map.h"
@@ -61,8 +62,8 @@ namespace AbilityRuntime {
 class Runtime;
 }
 #ifdef SUPPORT_SCREEN
-class KeyEvent;
 namespace MMI {
+class KeyEvent;
 class PointerEvent;
 }
 namespace Ace {

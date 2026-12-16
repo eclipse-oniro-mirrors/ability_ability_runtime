@@ -44,15 +44,6 @@
         "type": "service"
       },
       {
-        "name": "SwitchUserDialog",
-        "srcEntrance": "./ets/ServiceExtAbility/SwitchUserServiceExtAbility.ts",
-        "description": "$string:SwitchUserServiceExtAbility_desc",
-        "icon": "$media:icon",
-        "label":"$string:SwitchUserServiceExtAbility_label",
-        "visible": false,
-        "type": "service"
-      },
-      {
         "name": "CommonSelectPickerAbility",
         "srcEntrance": "./ets/ServiceExtAbility/SelectorExtensionAbility.ets",
         "description": "SelectorExtensionAbility",
@@ -61,6 +52,15 @@
         "type": "sys/commonUI",
         "visible": false,
         "exported": false
+      },
+      {
+        "name": "SwitchUserDialog",
+        "srcEntrance": "./ets/ServiceExtAbility/SwitchUserServiceExtAbility.ts",
+        "description": "$string:SwitchUserServiceExtAbility_desc",
+        "icon": "$media:icon",
+        "label":"$string:SwitchUserServiceExtAbility_label",
+        "visible": false,
+        "type": "service"
       },
       {
         "name": "AssertFaultDialog",
