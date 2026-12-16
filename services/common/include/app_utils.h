@@ -198,11 +198,39 @@ public:
     bool IsSupportNativeChildProcess();
 
     /**
-     * IsSupportMultiInstance, check if it supports multi-instance.
+     * IsSupportMultiInstance, check if the multi-instance feature takes effect.
+     * The feature requires the multi-instance switch enabled, and for devices
+     * supporting window pc mode switch, the device must be in pc mode.
      *
-     * @return Whether it supports multi-instance.
+     * @return Whether the multi-instance feature takes effect.
      */
     bool IsSupportMultiInstance();
+
+    /**
+     * IsSupportWindowPcModeSwitch, check if the device supports window pc mode switch.
+     * The value is loaded from the system parameter once and cached.
+     *
+     * @return Whether the device supports window pc mode switch.
+     */
+    bool IsSupportWindowPcModeSwitch();
+
+    /**
+     * IsPcMode, check if the device is currently in pc mode.
+     * The value is read from the system parameter on each call and is not cached,
+     * so that a device form switch takes effect immediately.
+     *
+     * @return Whether the device is currently in pc mode.
+     */
+    bool IsPcMode();
+
+    /**
+     * IsPcModeSatisfied, check if the pc mode constraint is satisfied.
+     * For devices supporting window pc mode switch, the device must be in pc mode;
+     * for devices not supporting the switch, the constraint is always satisfied.
+     *
+     * @return Whether the pc mode constraint is satisfied.
+     */
+    bool IsPcModeSatisfied();
 
     /**
      * IsAllowResidentInExtremeMemory, check if it allows resident in extrem low memory.
@@ -496,6 +524,7 @@ private:
     volatile DeviceConfiguration<bool> isLaunchEmbededUIAbility_ = {false, false};
     volatile DeviceConfiguration<bool> isSupportNativeChildProcess_ = {false, false};
     volatile DeviceConfiguration<bool> isSupportMultiInstance_ = {false, false};
+    volatile DeviceConfiguration<bool> isSupportWindowPcModeSwitch_ = {false, false};
     std::mutex isConnectSupportCrossUserMutex_;
     volatile DeviceConfiguration<bool> isConnectSupportCrossUser_ = {false, false};
     volatile DeviceConfiguration<bool> isSupportAppServiceExtension_ = {false, false};

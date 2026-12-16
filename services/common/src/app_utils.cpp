@@ -79,6 +79,8 @@ constexpr const char* COLLABORATOR_BROKER_UID = "const.sys.abilityms.collaborato
 constexpr const char* COLLABORATOR_BROKER_RESERVE_UID = "const.sys.abilityms.collaborator_broker_reserve_uid";
 constexpr const char* MAX_CHILD_PROCESS = "const.max_native_child_process";
 constexpr const char* SUPPORT_MULTI_INSTANCE = "const.abilityms.support_multi_instance";
+constexpr const char* SUPPORT_WINDOW_PCMODE_SWITCH = "const.window.support_window_pcmode_switch";
+constexpr const char* IS_PC_MODE = "persist.sceneboard.ispcmode";
 constexpr const char* MIGRATE_CLIENT_BUNDLE_NAME = "const.sys.abilityms.migrate_client_bundle_name";
 constexpr const char* CONNECT_SUPPORT_CROSS_USER = "const.abilityms.connect_support_cross_user";
 constexpr const char* SUPPORT_APP_SERVICE_EXTENSION = "const.abilityms.support_app_service";
@@ -680,8 +682,36 @@ bool AppUtils::IsSupportMultiInstance()
         isSupportMultiInstance_.value = system::GetBoolParameter(SUPPORT_MULTI_INSTANCE, false);
         isSupportMultiInstance_.isLoaded = true;
     }
-    TAG_LOGD(AAFwkTag::DEFAULT, "called %{public}d", isSupportMultiInstance_.value);
-    return isSupportMultiInstance_.value;
+    bool result = isSupportMultiInstance_.value && IsPcModeSatisfied();
+    TAG_LOGD(AAFwkTag::DEFAULT, "called %{public}d, switch:%{public}d", result, isSupportMultiInstance_.value);
+    return result;
+}
+
+bool AppUtils::IsSupportWindowPcModeSwitch()
+{
+    if (!isSupportWindowPcModeSwitch_.isLoaded) {
+        isSupportWindowPcModeSwitch_.value = system::GetBoolParameter(SUPPORT_WINDOW_PCMODE_SWITCH, false);
+        isSupportWindowPcModeSwitch_.isLoaded = true;
+    }
+    TAG_LOGD(AAFwkTag::DEFAULT, "called %{public}d", isSupportWindowPcModeSwitch_.value);
+    return isSupportWindowPcModeSwitch_.value;
+}
+
+bool AppUtils::IsPcMode()
+{
+    // Read the pc mode state from the system parameter on each call instead of caching it,
+    // so that a device form switch takes effect immediately.
+    bool isPcMode = system::GetBoolParameter(IS_PC_MODE, false);
+    TAG_LOGD(AAFwkTag::DEFAULT, "called %{public}d", isPcMode);
+    return isPcMode;
+}
+
+bool AppUtils::IsPcModeSatisfied()
+{
+    if (!IsSupportWindowPcModeSwitch()) {
+        return true;
+    }
+    return IsPcMode();
 }
 
 std::string AppUtils::GetMigrateClientBundleName()
