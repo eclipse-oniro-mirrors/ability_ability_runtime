@@ -241,7 +241,20 @@ int32_t TaskManagerService::StartTask(const std::string &taskId, const AppExecFw
     int32_t priority = judge.JudgeLevel(caller.pid);
     TAG_LOGI(AAFwkTag::APPMGR, "judged priority: %{public}d for caller uid: %{public}d",
         priority, caller.uid);
-    return StartTaskInner(caller, taskId, priority, options.timeout);
+    int32_t ret = StartTaskInner(caller, taskId, priority, options.timeout);
+    if (ret == ERR_OK && caller.userId > 0) {
+        // Per-task hold: acquire on start, release on finish. Lock semantics across
+        // concurrent tasks of one user (e.g. reference counting) are owned by the
+        // el5 filekey manager; an acquire failure here is best-effort.
+        int32_t el5Ret = CryptoHelper::GetInstance().AcquireUserAccess(caller.userId);
+        if (el5Ret != ERR_OK) {
+            TAG_LOGE(AAFwkTag::APPMGR, "acquire el5 user access failed, userId: %{public}d, ret: %{public}d",
+                caller.userId, el5Ret);
+        } else {
+            TAG_LOGI(AAFwkTag::APPMGR, "el5 user access acquired, userId: %{public}d", caller.userId);
+        }
+    }
+    return ret;
 }
 
 int32_t TaskManagerService::FinishTask(const std::string &taskId)
@@ -353,6 +366,18 @@ int32_t TaskManagerService::FinishTaskInner(const std::string &taskId, TaskFinis
         timerCtx.reset();
     } else {
         ReleaseTimeoutContext(std::move(timerCtx));
+    }
+    // Per-task hold: release the creator user's EL5 key access lock on every
+    // successful finish path (caller finish / timeout / creator death all reach
+    // here); lock semantics are owned by the el5 filekey manager.
+    if (taskUserId > 0) {
+        int32_t el5Ret = CryptoHelper::GetInstance().ReleaseUserAccess(taskUserId);
+        if (el5Ret != ERR_OK) {
+            TAG_LOGE(AAFwkTag::APPMGR, "release el5 user access failed, userId: %{public}d, ret: %{public}d",
+                taskUserId, el5Ret);
+        } else {
+            TAG_LOGI(AAFwkTag::APPMGR, "el5 user access released, userId: %{public}d", taskUserId);
+        }
     }
     if (callback) {
         callback->OnTaskFinished(taskId, taskUserId);

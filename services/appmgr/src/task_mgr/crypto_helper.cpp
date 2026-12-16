@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "ability_manager_errors.h"
+#include "el5_filekey_manager_kit.h"
 #include "hilog_tag_wrapper.h"
 #include "if_system_ability_manager.h"
 #include "iservice_registry.h"
@@ -54,6 +55,16 @@ int32_t CryptoHelper::DecryptUserKey(uint32_t userId, const std::vector<uint8_t>
     }
     // token-only unlock: the secret stays empty by storage-side contract
     return mgr->DecryptEl5UserKey(userId, token, std::vector<uint8_t>());
+}
+
+int32_t CryptoHelper::AcquireUserAccess(int32_t userId)
+{
+    return OHOS::Security::AccessToken::El5FilekeyManagerKit::AcquireUserAccess(userId);
+}
+
+int32_t CryptoHelper::ReleaseUserAccess(int32_t userId)
+{
+    return OHOS::Security::AccessToken::El5FilekeyManagerKit::ReleaseUserAccess(userId);
 }
 }  // namespace AppExecFwk
 }  // namespace OHOS

@@ -29,11 +29,16 @@ class IStorageManager;
 namespace AppExecFwk {
 /**
  * @brief Bridges the task lifecycle to the EL5 user-key crypto interface of the
- *        storage manager: StartTask unlocks (decrypts) the caller user's EL5 key with
- *        the SAF agent fence token (the secret stays empty by design).
+ *        storage manager and the EL5 key access lock of the el5 filekey manager:
+ *        StartTask unlocks (decrypts) the caller user's EL5 key with the SAF agent
+ *        fence token (the secret stays empty by design), and acquires / releases
+ *        the user's EL5 key access lock on task start / finish (lock semantics
+ *        across concurrent tasks, e.g. reference counting, are owned by the
+ *        el5 filekey manager).
  * @note Stateless singleton. The real path performs synchronous cross-SA IPC, so
  *       callers must not hold locks across the calls (OH-7 lock rule). Unit tests
- *       replace DecryptUserKey by symbol interposition (mock_crypto_helper.cpp).
+ *       replace DecryptUserKey / AcquireUserAccess / ReleaseUserAccess by symbol
+ *       interposition (mock_crypto_helper.cpp).
  */
 class CryptoHelper {
 public:
@@ -48,6 +53,23 @@ public:
      *         failure (the caller maps it into its own error space).
      */
     [[nodiscard]] int32_t DecryptUserKey(uint32_t userId, const std::vector<uint8_t> &token);
+
+    /**
+     * @brief Holds the user's EL5 key access lock through the el5 filekey manager:
+     *        while held, the user's app keys are not unloaded on screen lock.
+     * @param userId Indicates the OS account id of the task creator.
+     * @return Returns ERR_OK on success (including the policy-disabled best-effort
+     *         success), or the el5 filekey manager error code on failure.
+     */
+    [[nodiscard]] int32_t AcquireUserAccess(int32_t userId);
+
+    /**
+     * @brief Releases the user's EL5 key access lock held by AcquireUserAccess.
+     * @param userId Indicates the OS account id of the task creator.
+     * @return Returns ERR_OK on success, or the el5 filekey manager error code on
+     *         failure.
+     */
+    [[nodiscard]] int32_t ReleaseUserAccess(int32_t userId);
 
 private:
     CryptoHelper() = default;
