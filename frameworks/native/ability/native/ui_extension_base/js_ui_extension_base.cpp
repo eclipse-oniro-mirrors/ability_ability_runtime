@@ -842,7 +842,6 @@ bool JsUIExtensionBase::HandleSessionCreate(const AAFwk::Want &want, const sptr<
         if (parentOption == nullptr) {
             return false;
         }
-        parentOption->SetWindowSceneId(sessionInfo->windowSceneId);
         TAG_LOGI(AAFwkTag::UI_EXT, "UpdateExtensionParent called, componentId: %{public}" PRIu64
             ", persistentId: %{public}d, hostWindowId: %{public}u, realHostWindowId: %{public}d",
             componentId, sessionInfo->persistentId, sessionInfo->hostWindowId, sessionInfo->realHostWindowId);

@@ -639,7 +639,6 @@ bool EtsUIExtension::HandleSessionCreate(const AAFwk::Want &want, const sptr<AAF
         if (parentOption == nullptr) {
             return false;
         }
-        parentOption->SetWindowSceneId(sessionInfo->windowSceneId);
         TAG_LOGI(AAFwkTag::UI_EXT, "UpdateExtensionParent called, componentId: %{public}" PRIu64
             ", persistentId: %{public}d, hostWindowId: %{public}u, realHostWindowId: %{public}d",
             compId, sessionInfo->persistentId, sessionInfo->hostWindowId, sessionInfo->realHostWindowId);
