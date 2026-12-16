@@ -62,6 +62,8 @@ ohos_unittest("cli_tool_mgr_service_test") {
     "${cli_tool_framework_path}/services/climgr/src/tool_util.cpp",
     "${cli_tool_framework_path}/services/common/src/ccm_util.cpp",
     "mock/src/accesstoken_kit.cpp",
+    "mock/src/bundle_mgr_helper_mock.cpp",
+    "mock/src/hisysevent_mock.cpp",
     "mock/src/ipc_skeleton.cpp",
     "mock/src/mock_parameters.cpp",
     "mock/src/permission_util_mock.cpp",

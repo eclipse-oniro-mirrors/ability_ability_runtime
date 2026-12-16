@@ -1034,6 +1034,9 @@ int32_t CliToolManagerService::GetAllToolInfos(ToolsRawData &tools)
         TAG_LOGE(AAFwkTag::CLI_TOOL, "GetAllToolInfos: Permission denied");
         return ERR_PERMISSION_DENIED;
     }
+    if (!isFullPermitted) {
+        ReportPublicCliToolUsage(PERMISSION_QUERY_PUBLIC_CLI_TOOL);
+    }
 
     std::vector<ToolInfo> allTools;
     int32_t ret = CliToolDataManager::GetInstance().GetAllTools(allTools);
@@ -1066,6 +1069,9 @@ int32_t CliToolManagerService::GetAllToolSummaries(std::vector<ToolSummary> &sum
         TAG_LOGE(AAFwkTag::CLI_TOOL, "GetAllToolSummaries: Permission denied");
         return ERR_PERMISSION_DENIED;
     }
+    if (!isFullPermitted) {
+        ReportPublicCliToolUsage(PERMISSION_QUERY_PUBLIC_CLI_TOOL);
+    }
 
     std::vector<ToolInfo> allTools;
     int32_t ret = CliToolDataManager::GetInstance().GetAllTools(allTools);
@@ -1097,6 +1103,9 @@ int32_t CliToolManagerService::GetToolInfoByName(const std::string &name, ToolIn
     if (!isFullPermitted && !PermissionUtil::VerifyAccessToken(tokenId, PERMISSION_QUERY_PUBLIC_CLI_TOOL)) {
         TAG_LOGE(AAFwkTag::CLI_TOOL, "GetToolInfoByName: Permission denied");
         return ERR_PERMISSION_DENIED;
+    }
+    if (!isFullPermitted) {
+        ReportPublicCliToolUsage(PERMISSION_QUERY_PUBLIC_CLI_TOOL);
     }
 
     int32_t ret = CliToolDataManager::GetInstance().GetToolByName(name, tool);
@@ -1547,6 +1556,9 @@ int32_t CliToolManagerService::ValidateExecCmdPublicPermissions(bool isShellComm
         TAG_LOGE(AAFwkTag::CLI_TOOL, "ShellCommand not granted EXEC_CLI_TOOL or EXEC_PUBLIC_CLI_TOOL");
         return ERR_PERMISSION_DENIED;
     }
+    if (isShellCommand && !isExecCliToolPermitted) {
+        ReportPublicCliToolUsage(PERMISSION_EXEC_PUBLIC_CLI_TOOL);
+    }
     return ERR_OK;
 }
 
@@ -1570,6 +1582,18 @@ int32_t CliToolManagerService::ValidateSessionPermissions()
     }
     TAG_LOGE(AAFwkTag::CLI_TOOL, "ValidateSessionPermissions: Permission denied");
     return ERR_PERMISSION_DENIED;
+}
+
+void CliToolManagerService::ReportPublicCliToolUsage(const std::string &permissionName)
+{
+    auto tokenId = IPCSkeleton::GetCallingTokenID();
+    AppExecFwk::BundleInfo bundleInfo;
+    if (!ToolUtil::GetBundleInfoByTokenId(tokenId, bundleInfo)) {
+        TAG_LOGW(AAFwkTag::CLI_TOOL, "ReportPublicCliToolUsage: caller is not hap, tokenId=%{public}u",
+            static_cast<uint32_t>(tokenId));
+        return;
+    }
+    ReportUsePublicCliTool(bundleInfo.name, permissionName);
 }
 
 int32_t CliToolManagerService::ValidateAndPrepareTool(const ExecToolParam &param, uint32_t tokenId,

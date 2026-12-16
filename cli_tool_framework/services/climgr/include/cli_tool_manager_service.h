@@ -437,6 +437,7 @@ private:
         const sptr<ICliToolManagerScheduler> &scheduler);
     int32_t ValidateSessionLimit();
     int32_t ValidateSessionPermissions();
+    void ReportPublicCliToolUsage(const std::string &permissionName);
 
     /**
      * @brief Reject callers other than the foundation process (native token) for function write APIs.
