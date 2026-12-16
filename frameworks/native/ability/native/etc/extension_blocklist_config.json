@@ -1107,6 +1107,19 @@
             "wifiext",
             "wifiManager",
             "wifiManagerExt"
+        ],
+        "EnterpriseAuthExtension": [
+            "pcService.StatusBarViewExtensionAbility",
+            "pcService.encryptedUsbManager",
+            "pcService.enterpriseDeployRestore",
+            "pcService.fileGuard",
+            "pcService.modeSwitchManager",
+            "pcService.openFileBoost",
+            "pcService.quickBarManager",
+            "pcService.recoveryKeyService",
+            "pcService.statusBar",
+            "pcService.statusBarManager",
+            "pcService.virusRemediation"
         ]
     }
 }
