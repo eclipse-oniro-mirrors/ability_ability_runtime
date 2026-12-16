@@ -16,12 +16,15 @@
 #ifndef LAUNCH_SERVICE_IAM_MOCK_H
 #define LAUNCH_SERVICE_IAM_MOCK_H
 
-#include "user_launch_service_client.h"
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+#include "user_launch_service_client_callback.h"
 #include "iam_common_defines.h"
 
 namespace OHOS::UserIam::UserAuth {
-class LaunchServiceIAMMock : public UserLaunchServiceClient {
-public:
+struct LaunchServiceIAMMock {
     static LaunchServiceIAMMock &Instance();
 
     void Reset()
@@ -34,51 +37,6 @@ public:
         lastToken.clear();
         records.clear();
         pending.reset();
-    }
-
-    void RegisterLaunchService(const std::vector<LaunchServiceRegisterInfo> &,
-        const std::shared_ptr<LaunchServiceListCallback> &callback) override
-    {
-        callback->OnResult(result, records);
-    }
-
-    void UnRegisterLaunchService(int32_t, const std::optional<LaunchServiceKey> &,
-        const std::shared_ptr<LaunchServiceCallback> &callback) override
-    {
-        ++unregisterCalls;
-        callback->OnResult(result);
-    }
-
-    void GetLaunchServiceInfo(int32_t, const std::optional<LaunchServiceKey> &,
-        const std::shared_ptr<LaunchServiceListCallback> &callback) override
-    {
-        callback->OnResult(result, records);
-    }
-
-    void GetLaunchServiceList(const std::optional<int32_t> &,
-        const std::shared_ptr<LaunchServiceListCallback> &callback) override
-    {
-        ++listCalls;
-        callback->OnResult(result, records);
-    }
-
-    void SetLaunchServiceState(int32_t uid, const std::vector<uint8_t> &token, LaunchServiceState state,
-        const std::shared_ptr<LaunchServiceCallback> &callback) override
-    {
-        lastUid = uid;
-        lastToken = token;
-        lastState = state;
-        pending = callback;
-    }
-
-    int32_t SetDaemonAllowedlist(int32_t, const std::vector<std::string> &, bool) override
-    {
-        return result;
-    }
-
-    int32_t SetDaemonForbiddenlist(int32_t, const std::vector<std::string> &, bool) override
-    {
-        return result;
     }
 
     int32_t result = SUCCESS;

@@ -14,14 +14,76 @@
  */
 
 #include "launch_service_iam_mock.h"
+
+#include "user_launch_service_client_impl.h"
+
 namespace OHOS::UserIam::UserAuth {
 LaunchServiceIAMMock &LaunchServiceIAMMock::Instance()
 {
     static LaunchServiceIAMMock instance;
     return instance;
 }
+
+UserLaunchServiceImpl::UserLaunchServiceImpl() = default;
+UserLaunchServiceImpl::~UserLaunchServiceImpl() = default;
+
+template <>
+UserLaunchServiceImpl &IamSingleton<UserLaunchServiceImpl>::GetInstance()
+{
+    static UserLaunchServiceImpl instance;
+    return instance;
+}
+
 UserLaunchServiceClient &UserLaunchServiceClient::GetInstance()
 {
-    return LaunchServiceIAMMock::Instance();
+    return UserLaunchServiceImpl::GetInstance();
 }
+
+void UserLaunchServiceImpl::RegisterLaunchService(const std::vector<LaunchServiceRegisterInfo> &,
+    const std::shared_ptr<LaunchServiceListCallback> &callback)
+{
+    auto &mock = LaunchServiceIAMMock::Instance();
+    if (callback != nullptr) {
+        callback->OnResult(mock.result, mock.records);
+    }
 }
+
+void UserLaunchServiceImpl::UnRegisterLaunchService(int32_t, const std::optional<LaunchServiceKey> &,
+    const std::shared_ptr<LaunchServiceCallback> &callback)
+{
+    auto &mock = LaunchServiceIAMMock::Instance();
+    ++mock.unregisterCalls;
+    if (callback != nullptr) {
+        callback->OnResult(mock.result);
+    }
+}
+
+void UserLaunchServiceImpl::GetLaunchServiceInfo(int32_t, const std::optional<LaunchServiceKey> &,
+    const std::shared_ptr<LaunchServiceListCallback> &callback)
+{
+    auto &mock = LaunchServiceIAMMock::Instance();
+    if (callback != nullptr) {
+        callback->OnResult(mock.result, mock.records);
+    }
+}
+
+void UserLaunchServiceImpl::GetLaunchServiceList(const std::optional<int32_t> &,
+    const std::shared_ptr<LaunchServiceListCallback> &callback)
+{
+    auto &mock = LaunchServiceIAMMock::Instance();
+    ++mock.listCalls;
+    if (callback != nullptr) {
+        callback->OnResult(mock.result, mock.records);
+    }
+}
+
+void UserLaunchServiceImpl::SetLaunchServiceState(int32_t uid, const std::vector<uint8_t> &token,
+    LaunchServiceState activeState, const std::shared_ptr<LaunchServiceCallback> &callback)
+{
+    auto &mock = LaunchServiceIAMMock::Instance();
+    mock.lastUid = uid;
+    mock.lastToken = token;
+    mock.lastState = activeState;
+    mock.pending = callback;
+}
+} // namespace OHOS::UserIam::UserAuth
