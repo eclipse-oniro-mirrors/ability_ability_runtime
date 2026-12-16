@@ -531,50 +531,91 @@ void CliFunctionDataManager::RestoreIfStoreEmpty()
 void CliFunctionDataManager::BackupKvStore()
 {
     std::lock_guard<std::mutex> lock(kvStorePtrMutex_);
-    auto now = std::chrono::steady_clock::now();
-    if (now - lastBackupTime_ < BACKUP_MIN_INTERVAL) {
-        ScheduleBackupFlush(now);
+    if (backupFlushScheduled_) {
+        // A task is already pending; it will cover this mutation. A running task
+        // serializes via the lock and later mutations re-arm scheduling.
         return;
     }
-    if (!CheckKvStore()) {
-        TAG_LOGE(AAFwkTag::CLI_TOOL, "null kvStore");
+    int64_t delayUs = 0;
+    auto elapsed = std::chrono::steady_clock::now() - lastBackupTime_;
+    if (elapsed < BACKUP_MIN_INTERVAL) {
+        delayUs = std::chrono::duration_cast<std::chrono::microseconds>(
+            BACKUP_MIN_INTERVAL - elapsed).count();
+    }
+    auto ffrtTaskHandle = ffrt::submit_h([]() {
+        CliFunctionDataManager::GetInstance().ExecuteBackupTask();
+    }, {}, {}, ffrt::task_attr().name("CliFunctionBackup")
+        .delay(static_cast<uint64_t>(delayUs > 0 ? delayUs : 0)));
+    if (ffrtTaskHandle == nullptr) {
+        // Submit failed: leave the flag unset so the next mutation reschedules.
+        TAG_LOGE(AAFwkTag::CLI_TOOL, "submit backup task failed");
         return;
     }
+    // Set only after a successful submit: the lock is held across the whole function,
+    // so the task's claim (same lock) cannot run before the flag is set. No rollback.
+    backupFlushScheduled_ = true;
+}
+
+void CliFunctionDataManager::FlushBackupKvStoreForShutdown()
+{
+    std::lock_guard<std::mutex> lock(kvStorePtrMutex_);
+    // backupFlushScheduled_ tracks known backup debt: set when a mutation schedules
+    // the async task, cleared only by the task body. False means no known debt: the
+    // mutations are already covered, or their debt was never registered (the
+    // Put-to-schedule gap and a failed submit lose this debt; accepted, the data is
+    // re-derived on next start).
+    if (!backupFlushScheduled_) {
+        return;
+    }
+    if (kvStorePtr_ == nullptr) {
+        // Store never opened or already closed: nothing to flush, and shutdown must
+        // not create a store.
+        backupFlushScheduled_ = false;
+        return;
+    }
+    // Side-effect free flush: no heal on the shutdown path, corruption recovery is
+    // left to the next start. A failed submit already lost this debt (accepted).
+    backupFlushScheduled_ = false;
+    DoBackupLocked(false);
+}
+
+void CliFunctionDataManager::ExecuteBackupTask()
+{
+    std::lock_guard<std::mutex> lock(kvStorePtrMutex_);
+    // The task is no longer pending once it starts: clear the flag first so every
+    // exit path below re-arms scheduling for later mutations.
+    backupFlushScheduled_ = false;
+    if (kvStorePtr_ == nullptr) {
+        // Store not open (restore in progress or never initialized): the next successful
+        // mutation re-schedules a backup. Keep the throttle anchor so this skip does
+        // not postpone a real backup.
+        TAG_LOGD(AAFwkTag::CLI_TOOL, "backup task skipped, store not open");
+        return;
+    }
+    // Anchor the throttle window: mutations arriving later compute the next delay
+    // from this fresh anchor, so no task runs with a stale delay.
+    lastBackupTime_ = std::chrono::steady_clock::now();
+    DoBackupLocked();
+}
+
+void CliFunctionDataManager::DoBackupLocked(bool heal)
+{
     DistributedKv::Status status = kvStorePtr_->Backup(CLI_FUNCTIONS_BACKUP_NAME, STORAGE_DIR);
     if (status != DistributedKv::Status::SUCCESS) {
         // Never delete the previous backup on failure: it is the last recoverable snapshot.
         TAG_LOGE(AAFwkTag::CLI_TOOL, "kvStore backup error: %{public}d, retry", static_cast<int>(status));
         status = RetryBackup();
-        DetectAndHealCorruptedStore(status);
+        if (heal) {
+            DetectAndHealCorruptedStore(status);
+        } else {
+            // Shutdown flush keeps the store untouched: the previous backup file is
+            // kept, recovery runs on the next start.
+            TAG_LOGE(AAFwkTag::CLI_TOOL, "shutdown flush backup failed: %{public}d, skip heal",
+                static_cast<int>(status));
+        }
     }
     TAG_LOGI(AAFwkTag::CLI_TOOL, "kvStore backup result:%{public}d, backup name: %{public}s, baseDir: %{public}s",
         static_cast<int>(status), CLI_FUNCTIONS_BACKUP_NAME, STORAGE_DIR);
-    lastBackupTime_ = now;
-}
-
-void CliFunctionDataManager::ScheduleBackupFlush(const std::chrono::steady_clock::time_point &now)
-{
-    if (backupFlushScheduled_) {
-        return;
-    }
-    backupFlushScheduled_ = true;
-    auto delayUs = std::chrono::duration_cast<std::chrono::microseconds>(
-        BACKUP_MIN_INTERVAL - (now - lastBackupTime_)).count();
-    TAG_LOGI(AAFwkTag::CLI_TOOL, "kvStore backup deferred, flush task scheduled");
-    auto ffrtTaskHandle = ffrt::submit_h([]() {
-        auto &instance = CliFunctionDataManager::GetInstance();
-        {
-            std::lock_guard<std::mutex> instanceLock(instance.kvStorePtrMutex_);
-            instance.backupFlushScheduled_ = false;
-        }
-        instance.BackupKvStore();
-    }, {}, {}, ffrt::task_attr().name("CliFunctionBackupFlush")
-        .delay(static_cast<uint64_t>(delayUs > 0 ? delayUs : 0)));
-    if (ffrtTaskHandle == nullptr) {
-        // Submit failed: restore the flag so the next write can schedule again.
-        TAG_LOGE(AAFwkTag::CLI_TOOL, "submit backup flush failed, restore flag");
-        backupFlushScheduled_ = false;
-    }
 }
 
 DistributedKv::Status CliFunctionDataManager::RetryBackup()

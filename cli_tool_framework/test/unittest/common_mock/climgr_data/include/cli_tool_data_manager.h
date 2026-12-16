@@ -46,6 +46,7 @@ public:
     int32_t EnsureFunctionsInitialized();
     int32_t ResetNamespaceFunctions(int32_t userId, const std::string &functionNamespace,
         const std::vector<FunctionInfo> &functions, int32_t &successCount);
+    void FlushBackupKvStoreForShutdown();
 };
 } // namespace CliTool
 } // namespace OHOS

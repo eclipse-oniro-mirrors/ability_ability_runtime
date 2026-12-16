@@ -457,6 +457,9 @@ void CliToolManagerService::OnStop()
 {
     TAG_LOGI(AAFwkTag::CLI_TOOL, "climgr stop");
     initialized_ = false;
+    // Graceful-stop flush: persist the latest mutations so recovery after restart does
+    // not depend on a possibly queued async backup task.
+    CliFunctionDataManager::GetInstance().FlushBackupKvStoreForShutdown();
 
     // Collect the active kill targets (sandbox anchors) before clearing sessions: every kill
     // keys on the anchor pid alone (Killpg revert), so the resolved command pid is no longer

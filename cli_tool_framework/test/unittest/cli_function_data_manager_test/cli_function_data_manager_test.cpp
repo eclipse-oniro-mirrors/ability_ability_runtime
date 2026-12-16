@@ -1918,7 +1918,7 @@ HWTEST_F(CliFunctionDataManagerTest, CliFunctionDataManager_ResetNamespaceFuncti
 
 /**
  * @tc.name: CliFunctionDataManager_BackupKvStore_004
- * @tc.desc: Test backup DB_ERROR with readable store does not trigger rebuild
+ * @tc.desc: Backup task body with DB_ERROR and a readable store does not trigger rebuild
  * @tc.type: FUNC
  */
 HWTEST_F(CliFunctionDataManagerTest, CliFunctionDataManager_BackupKvStore_004, TestSize.Level1)
@@ -1927,15 +1927,197 @@ HWTEST_F(CliFunctionDataManagerTest, CliFunctionDataManager_BackupKvStore_004, T
 
     auto mockStore = std::make_shared<MockSingleKvStore>();
     CliFunctionDataManager::GetInstance().kvStorePtr_ = mockStore;
-    CliFunctionDataManager::GetInstance().lastBackupTime_ = std::chrono::steady_clock::time_point{};
     CliFunctionDataManager::GetInstance().backupFlushScheduled_ = true;
     mockStore->Backup_ = DistributedKv::Status::DB_ERROR;
-    CliFunctionDataManager::GetInstance().BackupKvStore();
+    CliFunctionDataManager::GetInstance().ExecuteBackupTask();
     EXPECT_EQ(mockStore->backupCallCount_, 2);
     EXPECT_EQ(CliFunctionDataManager::GetInstance().kvStorePtr_, mockStore);
-    CliFunctionDataManager::GetInstance().backupFlushScheduled_ = false;
+    // The task body claims the task: the pending flag is cleared.
+    EXPECT_FALSE(CliFunctionDataManager::GetInstance().backupFlushScheduled_);
 
     TAG_LOGI(AAFwkTag::CLI_TOOL, "CliFunctionDataManager_BackupKvStore_004 end");
+}
+
+/**
+ * @tc.name: CliFunctionDataManager_BackupKvStore_005
+ * @tc.desc: BackupKvStore dedups when a task is already pending; no extra task is submitted
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliFunctionDataManagerTest, CliFunctionDataManager_BackupKvStore_005, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::CLI_TOOL, "CliFunctionDataManager_BackupKvStore_005 start");
+
+    auto mockStore = std::make_shared<MockSingleKvStore>();
+    CliFunctionDataManager::GetInstance().kvStorePtr_ = mockStore;
+    CliFunctionDataManager::GetInstance().backupFlushScheduled_ = true;
+    CliFunctionDataManager::GetInstance().BackupKvStore();
+    // Dedup path: no backup executed, the pending flag stays set.
+    EXPECT_EQ(mockStore->backupCallCount_, 0);
+    EXPECT_TRUE(CliFunctionDataManager::GetInstance().backupFlushScheduled_);
+    CliFunctionDataManager::GetInstance().backupFlushScheduled_ = false;
+    CliFunctionDataManager::GetInstance().kvStorePtr_ = nullptr;
+
+    TAG_LOGI(AAFwkTag::CLI_TOOL, "CliFunctionDataManager_BackupKvStore_005 end");
+}
+
+/**
+ * @tc.name: CliFunctionDataManager_BackupKvStore_006
+ * @tc.desc: BackupKvStore sets the pending flag and submits one task; the backup itself
+ * runs asynchronously on the ffrt worker
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliFunctionDataManagerTest, CliFunctionDataManager_BackupKvStore_006, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::CLI_TOOL, "CliFunctionDataManager_BackupKvStore_006 start");
+
+    auto mockStore = std::make_shared<MockSingleKvStore>();
+    CliFunctionDataManager::GetInstance().kvStorePtr_ = mockStore;
+    // Future anchor makes the task delay ~BACKUP_MIN_INTERVAL + 1h: the submitted
+    // ffrt task never runs within this test process, keeping the assertions
+    // deterministic and later cases free of async interference.
+    CliFunctionDataManager::GetInstance().lastBackupTime_ =
+        std::chrono::steady_clock::now() + std::chrono::hours(1);
+    CliFunctionDataManager::GetInstance().backupFlushScheduled_ = false;
+    CliFunctionDataManager::GetInstance().BackupKvStore();
+    // Scheduling only: no synchronous backup, the flag is left for the async task.
+    EXPECT_EQ(mockStore->backupCallCount_, 0);
+    EXPECT_TRUE(CliFunctionDataManager::GetInstance().backupFlushScheduled_);
+    CliFunctionDataManager::GetInstance().backupFlushScheduled_ = false;
+    CliFunctionDataManager::GetInstance().lastBackupTime_ = std::chrono::steady_clock::time_point{};
+    CliFunctionDataManager::GetInstance().kvStorePtr_ = nullptr;
+
+    TAG_LOGI(AAFwkTag::CLI_TOOL, "CliFunctionDataManager_BackupKvStore_006 end");
+}
+
+/**
+ * @tc.name: CliFunctionDataManager_ExecuteBackupTask_001
+ * @tc.desc: Backup task claims the pending flag and the throttle anchor, then backs up
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliFunctionDataManagerTest, CliFunctionDataManager_ExecuteBackupTask_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::CLI_TOOL, "CliFunctionDataManager_ExecuteBackupTask_001 start");
+
+    auto mockStore = std::make_shared<MockSingleKvStore>();
+    CliFunctionDataManager::GetInstance().kvStorePtr_ = mockStore;
+    CliFunctionDataManager::GetInstance().backupFlushScheduled_ = true;
+    auto before = std::chrono::steady_clock::now();
+    CliFunctionDataManager::GetInstance().ExecuteBackupTask();
+    EXPECT_EQ(mockStore->backupCallCount_, 1);
+    EXPECT_FALSE(CliFunctionDataManager::GetInstance().backupFlushScheduled_);
+    // Claim anchors the throttle window at execution time.
+    EXPECT_GT(CliFunctionDataManager::GetInstance().lastBackupTime_, before);
+
+    TAG_LOGI(AAFwkTag::CLI_TOOL, "CliFunctionDataManager_ExecuteBackupTask_001 end");
+}
+
+/**
+ * @tc.name: CliFunctionDataManager_ExecuteBackupTask_002
+ * @tc.desc: Backup task with a closed store skips the backup, clears the pending flag
+ * and does not move the throttle anchor
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliFunctionDataManagerTest, CliFunctionDataManager_ExecuteBackupTask_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::CLI_TOOL, "CliFunctionDataManager_ExecuteBackupTask_002 start");
+
+    CliFunctionDataManager::GetInstance().kvStorePtr_ = nullptr;
+    CliFunctionDataManager::GetInstance().backupFlushScheduled_ = true;
+    auto anchor = std::chrono::steady_clock::now() - std::chrono::seconds(10);
+    CliFunctionDataManager::GetInstance().lastBackupTime_ = anchor;
+    CliFunctionDataManager::GetInstance().ExecuteBackupTask();
+    EXPECT_FALSE(CliFunctionDataManager::GetInstance().backupFlushScheduled_);
+    // Skip path keeps the anchor: a skipped task must not postpone a real backup.
+    EXPECT_EQ(CliFunctionDataManager::GetInstance().lastBackupTime_, anchor);
+
+    TAG_LOGI(AAFwkTag::CLI_TOOL, "CliFunctionDataManager_ExecuteBackupTask_002 end");
+}
+
+/**
+ * @tc.name: CliFunctionDataManager_FlushBackupKvStoreForShutdown_001
+ * @tc.desc: Shutdown flush with a pending backup debt backs up an open store without
+ * throttle and clears the pending flag
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliFunctionDataManagerTest, CliFunctionDataManager_FlushBackupKvStoreForShutdown_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::CLI_TOOL, "CliFunctionDataManager_FlushBackupKvStoreForShutdown_001 start");
+
+    auto mockStore = std::make_shared<MockSingleKvStore>();
+    CliFunctionDataManager::GetInstance().kvStorePtr_ = mockStore;
+    CliFunctionDataManager::GetInstance().backupFlushScheduled_ = true;
+    CliFunctionDataManager::GetInstance().FlushBackupKvStoreForShutdown();
+    EXPECT_EQ(mockStore->backupCallCount_, 1);
+    EXPECT_FALSE(CliFunctionDataManager::GetInstance().backupFlushScheduled_);
+    CliFunctionDataManager::GetInstance().kvStorePtr_ = nullptr;
+
+    TAG_LOGI(AAFwkTag::CLI_TOOL, "CliFunctionDataManager_FlushBackupKvStoreForShutdown_001 end");
+}
+
+/**
+ * @tc.name: CliFunctionDataManager_FlushBackupKvStoreForShutdown_002
+ * @tc.desc: Shutdown flush with a never-opened store is a no-op that still clears the
+ * pending flag and does not create a store
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliFunctionDataManagerTest, CliFunctionDataManager_FlushBackupKvStoreForShutdown_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::CLI_TOOL, "CliFunctionDataManager_FlushBackupKvStoreForShutdown_002 start");
+
+    CliFunctionDataManager::GetInstance().kvStorePtr_ = nullptr;
+    CliFunctionDataManager::GetInstance().backupFlushScheduled_ = true;
+    CliFunctionDataManager::GetInstance().FlushBackupKvStoreForShutdown();
+    EXPECT_EQ(CliFunctionDataManager::GetInstance().kvStorePtr_, nullptr);
+    EXPECT_FALSE(CliFunctionDataManager::GetInstance().backupFlushScheduled_);
+
+    TAG_LOGI(AAFwkTag::CLI_TOOL, "CliFunctionDataManager_FlushBackupKvStoreForShutdown_002 end");
+}
+
+/**
+ * @tc.name: CliFunctionDataManager_FlushBackupKvStoreForShutdown_003
+ * @tc.desc: Shutdown flush without a pending backup debt (flag unset, e.g. the async
+ * task already ran) does not back up again
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliFunctionDataManagerTest, CliFunctionDataManager_FlushBackupKvStoreForShutdown_003, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::CLI_TOOL, "CliFunctionDataManager_FlushBackupKvStoreForShutdown_003 start");
+
+    auto mockStore = std::make_shared<MockSingleKvStore>();
+    CliFunctionDataManager::GetInstance().kvStorePtr_ = mockStore;
+    CliFunctionDataManager::GetInstance().backupFlushScheduled_ = false;
+    CliFunctionDataManager::GetInstance().FlushBackupKvStoreForShutdown();
+    EXPECT_EQ(mockStore->backupCallCount_, 0);
+    EXPECT_FALSE(CliFunctionDataManager::GetInstance().backupFlushScheduled_);
+    CliFunctionDataManager::GetInstance().kvStorePtr_ = nullptr;
+
+    TAG_LOGI(AAFwkTag::CLI_TOOL, "CliFunctionDataManager_FlushBackupKvStoreForShutdown_003 end");
+}
+
+/**
+ * @tc.name: CliFunctionDataManager_FlushBackupKvStoreForShutdown_004
+ * @tc.desc: Shutdown flush keeps the store untouched on backup failure: even with a
+ * failing probe the corrupted-store rebuild (heal) is skipped
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliFunctionDataManagerTest, CliFunctionDataManager_FlushBackupKvStoreForShutdown_004, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::CLI_TOOL, "CliFunctionDataManager_FlushBackupKvStoreForShutdown_004 start");
+
+    auto mockStore = std::make_shared<MockSingleKvStore>();
+    CliFunctionDataManager::GetInstance().kvStorePtr_ = mockStore;
+    CliFunctionDataManager::GetInstance().backupFlushScheduled_ = true;
+    mockStore->Backup_ = DistributedKv::Status::DB_ERROR;
+    // A real heal would probe via GetEntries and rebuild on failure; heal is skipped
+    // on the shutdown path, so the probe must never run and the store must stay.
+    mockStore->GetEntries_ = DistributedKv::Status::DATA_CORRUPTED;
+    CliFunctionDataManager::GetInstance().FlushBackupKvStoreForShutdown();
+    EXPECT_EQ(mockStore->backupCallCount_, 2);
+    EXPECT_EQ(CliFunctionDataManager::GetInstance().kvStorePtr_, mockStore);
+    EXPECT_FALSE(CliFunctionDataManager::GetInstance().backupFlushScheduled_);
+    CliFunctionDataManager::GetInstance().kvStorePtr_ = nullptr;
+
+    TAG_LOGI(AAFwkTag::CLI_TOOL, "CliFunctionDataManager_FlushBackupKvStoreForShutdown_004 end");
 }
 
 /**
