@@ -27,6 +27,7 @@
 #include "skill/skill_execute_param.h"
 #include "ability_manager_errors.h"
 #include "hilog_tag_wrapper.h"
+#include "server_constant.h"
 #include "string_wrapper.h"
 
 using namespace testing;
@@ -956,6 +957,43 @@ HWTEST_F(UpdateCallerInfoUtilTest, CacheRestoreTaskId_0004, TestSize.Level1)
     Want scbWant; // no key on the round trip either
     updateCallerUtil.RestoreCallerInfoToWant(scbWant, info);
     EXPECT_FALSE(scbWant.HasParameter(Want::PARAM_RESV_AGENT_TASK_ID));
+}
+
+/**
+ * @tc.name: UpdateCallerInfoUtilTest_CacheRestoreIsCallByScb_0001
+ * @tc.desc: The cached isCallByScb flag is restored to the want, overriding the SCB copy.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UpdateCallerInfoUtilTest, CacheRestoreIsCallByScb_0001, TestSize.Level1)
+{
+    auto& updateCallerUtil = UpdateCallerInfoUtil::GetInstance();
+
+    // Cache stamped false (as CacheAbilitySessionInfo does for a non-SCB entry).
+    AbilitySessionInfo info;
+    info.isCallByScb = false;
+
+    // SCB round trip returned a forged/dropped value: the cache overwrites it.
+    Want scbWant;
+    scbWant.SetParam(AbilityRuntime::ServerConstant::IS_CALL_BY_SCB, true);
+    updateCallerUtil.RestoreCallerInfoToWant(scbWant, info);
+    EXPECT_FALSE(scbWant.GetBoolParam(AbilityRuntime::ServerConstant::IS_CALL_BY_SCB, true));
+}
+
+/**
+ * @tc.name: UpdateCallerInfoUtilTest_CacheRestoreIsCallByScb_0002
+ * @tc.desc: A want without the flag gets the cached value written back.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UpdateCallerInfoUtilTest, CacheRestoreIsCallByScb_0002, TestSize.Level1)
+{
+    auto& updateCallerUtil = UpdateCallerInfoUtil::GetInstance();
+
+    AbilitySessionInfo info;
+    info.isCallByScb = true;
+
+    Want scbWant; // round trip dropped the flag entirely
+    updateCallerUtil.RestoreCallerInfoToWant(scbWant, info);
+    EXPECT_TRUE(scbWant.GetBoolParam(AbilityRuntime::ServerConstant::IS_CALL_BY_SCB, false));
 }
 
 /**

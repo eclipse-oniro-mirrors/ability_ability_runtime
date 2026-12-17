@@ -30,6 +30,7 @@
 #include "exec_options.h"
 #include "permission_verification.h"
 #include "scene_board_judgement.h"
+#include "server_constant.h"
 #include "start_ability_utils.h"
 #include "startup_util.h"
 
@@ -474,6 +475,7 @@ void UpdateCallerInfoUtil::RestoreCallerInfoToWant(Want &want, const AbilitySess
     } else {
         want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, info.taskId);
     }
+    want.SetParam(AbilityRuntime::ServerConstant::IS_CALL_BY_SCB, info.isCallByScb);
     RestoreIntentAndSkillParams(want, info);
 }
 
