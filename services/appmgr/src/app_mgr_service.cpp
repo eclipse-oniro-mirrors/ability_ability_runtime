@@ -32,6 +32,7 @@
 #include "app_utils.h"
 #include "application_state_filter.h"
 #include "child_process_state_observer_manager.h"
+#include "sub_spawn_state_observer_manager.h"
 #include "datetime_ex.h"
 #include "task_mgr/common.h"
 #include "fd_guard.h"
@@ -2382,6 +2383,40 @@ int32_t AppMgrService::UnregisterChildProcessStateObserver(const sptr<IChildProc
     }
     return DelayedSingleton<ChildProcessStateObserverManager>::GetInstance()->UnregisterChildProcessStateObserver(
         observer);
+}
+
+int32_t AppMgrService::RegisterSubSpawnStateObserver(const sptr<ISubSpawnStateObserver> &observer)
+{
+    if (!IsReady()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "not ready");
+        return ERR_INVALID_OPERATION;
+    }
+    if (!AAFwk::PermissionVerification::GetInstance()->IsSACall()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "caller is not system ability");
+        return ERR_PERMISSION_DENIED;
+    }
+    if (AAFwk::PermissionVerification::GetInstance()->VerifyAppStateObserverPermission() == ERR_PERMISSION_DENIED) {
+        TAG_LOGE(AAFwkTag::APPMGR, "verification failed");
+        return ERR_PERMISSION_DENIED;
+    }
+    return DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->RegisterSubSpawnStateObserver(observer);
+}
+
+int32_t AppMgrService::UnregisterSubSpawnStateObserver(const sptr<ISubSpawnStateObserver> &observer)
+{
+    if (!IsReady()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "not ready");
+        return ERR_INVALID_OPERATION;
+    }
+    if (!AAFwk::PermissionVerification::GetInstance()->IsSACall()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "caller is not system ability");
+        return ERR_PERMISSION_DENIED;
+    }
+    if (AAFwk::PermissionVerification::GetInstance()->VerifyAppStateObserverPermission() == ERR_PERMISSION_DENIED) {
+        TAG_LOGE(AAFwkTag::APPMGR, "verification failed");
+        return ERR_PERMISSION_DENIED;
+    }
+    return DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->UnregisterSubSpawnStateObserver(observer);
 }
 
 int32_t AppMgrService::UpdateRenderState(pid_t renderPid, int32_t state)

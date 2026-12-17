@@ -810,6 +810,20 @@ public:
     virtual int32_t UnregisterChildProcessStateObserver(const sptr<IChildProcessStateObserver> &observer) override;
 
     /**
+     * Register subspawn state observer.
+     * @param observer Subspawn state observer.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    virtual int32_t RegisterSubSpawnStateObserver(const sptr<ISubSpawnStateObserver> &observer) override;
+
+    /**
+     * Unregister subspawn state observer.
+     * @param observer Subspawn state observer.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    virtual int32_t UnregisterSubSpawnStateObserver(const sptr<ISubSpawnStateObserver> &observer) override;
+
+    /**
      * Register KIA interceptor.
      * @param interceptor KIA interceptor.
      * @return Returns ERR_OK on success, others on failure.

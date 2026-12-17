@@ -34,6 +34,7 @@
 #include "iapplication_state_observer.h"
 #include "iapp_state_callback.h"
 #include "ichild_process_state_observer.h"
+#include "isub_spawn_state_observer.h"
 #include "iconfiguration_observer.h"
 #include "image_error_handler_interface.h"
 #include "image_process_state_observer_interface.h"
@@ -1344,6 +1345,24 @@ public:
      *         ERROR_SERVICE_NOT_CONNECTED when the service is unavailable.
      */
     int32_t UnregisterChildProcessStateObserver(const sptr<IChildProcessStateObserver> &observer);
+
+    /**
+     * Register an observer for subspawn process state changes.
+     *
+     * @param observer Subspawn state observer.
+     * @return ERR_OK on success, server error code otherwise;
+     *         ERROR_SERVICE_NOT_CONNECTED when the service is unavailable.
+     */
+    int32_t RegisterSubSpawnStateObserver(const sptr<ISubSpawnStateObserver> &observer);
+
+    /**
+     * Unregister a subspawn state observer.
+     *
+     * @param observer The observer to remove.
+     * @return ERR_OK on success, server error code otherwise;
+     *         ERROR_SERVICE_NOT_CONNECTED when the service is unavailable.
+     */
+    int32_t UnregisterSubSpawnStateObserver(const sptr<ISubSpawnStateObserver> &observer);
 
     /**
      * Update the foreground/background state of a render process; registered

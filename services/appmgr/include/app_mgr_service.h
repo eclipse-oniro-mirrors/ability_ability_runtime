@@ -29,6 +29,7 @@
 #include "app_mgr_constants.h"
 #include "app_mgr_service_event_handler.h"
 #include "app_mgr_service_inner.h"
+#include "isub_spawn_state_observer.h"
 #include "hyper_snap_error_record.h"
 #include "app_mgr_stub.h"
 #include "app_record_id.h"
@@ -903,6 +904,22 @@ public:
      * @return Returns ERR_OK on success, others on failure.
      */
     int32_t UnregisterChildProcessStateObserver(const sptr<IChildProcessStateObserver> &observer) override;
+
+    /**
+     * @brief register a subspawn state observer to receive created/died events.
+     * @param observer the subspawn state observer to receive notify.
+     *
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    int32_t RegisterSubSpawnStateObserver(const sptr<ISubSpawnStateObserver> &observer) override;
+
+    /**
+     * @brief unregister a subspawn state observer registered before.
+     * @param observer the subspawn state observer registered before.
+     *
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    int32_t UnregisterSubSpawnStateObserver(const sptr<ISubSpawnStateObserver> &observer) override;
 
     /**
      * @brief update a render process state.
