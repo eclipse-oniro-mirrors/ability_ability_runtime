@@ -1646,5 +1646,128 @@ HWTEST_F(AbilityConnectManagerFourthTest, CleanA2ATaskAttributionsByTaskId_007, 
     connectManager->GetServiceMap().clear();
     TAG_LOGI(AAFwkTag::TEST, "CleanA2ATaskAttributionsByTaskId_007 end");
 }
+
+/*
+ * Feature: AbilityConnectManager
+ * Function: GetUIExtensionBySessionFromServiceMap
+ * SubFunction: NA
+ * FunctionPoints: Match a service-map record by persistentId and, when the saved
+ *                 sessionToken is set, additionally by sessionToken.
+ * EnvConditions: NA
+ * CaseDescription: Verify the following:
+ * 1. Saved sessionToken is non-null and matches the requested sessionToken → record found
+ */
+HWTEST_F(AbilityConnectManagerFourthTest, GetUIExtensionBySessionFromServiceMap_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "GetUIExtensionBySessionFromServiceMap_001 start");
+    auto connectManager = std::make_shared<AbilityConnectManager>(0);
+    ASSERT_NE(connectManager, nullptr);
+
+    auto abilityRecord = InitAbilityRecord();
+    ASSERT_NE(abilityRecord, nullptr);
+
+    int32_t persistentId = 100;
+    Rosen::SessionInfo rosenInfo;
+    sptr<Rosen::Session> sessionToken = new (std::nothrow) Rosen::Session(rosenInfo);
+    ASSERT_NE(sessionToken, nullptr);
+
+    sptr<SessionInfo> savedSessionInfo = new (std::nothrow) SessionInfo();
+    ASSERT_NE(savedSessionInfo, nullptr);
+    savedSessionInfo->persistentId = persistentId;
+    savedSessionInfo->sessionToken = sessionToken;
+    abilityRecord->SetSessionInfo(savedSessionInfo);
+    connectManager->AddToServiceMap("testKey", abilityRecord);
+
+    sptr<SessionInfo> querySessionInfo = new (std::nothrow) SessionInfo();
+    ASSERT_NE(querySessionInfo, nullptr);
+    querySessionInfo->persistentId = persistentId;
+    querySessionInfo->sessionToken = sessionToken;
+
+    auto ret = connectManager->GetUIExtensionBySessionFromServiceMap(querySessionInfo);
+    EXPECT_NE(ret, nullptr);
+    connectManager->GetServiceMap().clear();
+    TAG_LOGI(AAFwkTag::TEST, "GetUIExtensionBySessionFromServiceMap_001 end");
+}
+
+/*
+ * Feature: AbilityConnectManager
+ * Function: GetUIExtensionBySessionFromServiceMap
+ * SubFunction: NA
+ * FunctionPoints: Match a service-map record by persistentId and sessionToken.
+ * EnvConditions: NA
+ * CaseDescription: Verify the following:
+ * 1. Saved sessionToken is non-null and differs from the requested sessionToken → nullptr
+ */
+HWTEST_F(AbilityConnectManagerFourthTest, GetUIExtensionBySessionFromServiceMap_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "GetUIExtensionBySessionFromServiceMap_002 start");
+    auto connectManager = std::make_shared<AbilityConnectManager>(0);
+    ASSERT_NE(connectManager, nullptr);
+
+    auto abilityRecord = InitAbilityRecord();
+    ASSERT_NE(abilityRecord, nullptr);
+
+    int32_t persistentId = 100;
+    Rosen::SessionInfo rosenInfo;
+    sptr<Rosen::Session> savedToken = new (std::nothrow) Rosen::Session(rosenInfo);
+    ASSERT_NE(savedToken, nullptr);
+
+    sptr<SessionInfo> savedSessionInfo = new (std::nothrow) SessionInfo();
+    ASSERT_NE(savedSessionInfo, nullptr);
+    savedSessionInfo->persistentId = persistentId;
+    savedSessionInfo->sessionToken = savedToken;
+    abilityRecord->SetSessionInfo(savedSessionInfo);
+    connectManager->AddToServiceMap("testKey", abilityRecord);
+
+    Rosen::SessionInfo otherRosenInfo;
+    sptr<Rosen::Session> otherToken = new (std::nothrow) Rosen::Session(otherRosenInfo);
+    ASSERT_NE(otherToken, nullptr);
+
+    sptr<SessionInfo> querySessionInfo = new (std::nothrow) SessionInfo();
+    ASSERT_NE(querySessionInfo, nullptr);
+    querySessionInfo->persistentId = persistentId;
+    querySessionInfo->sessionToken = otherToken;
+
+    auto ret = connectManager->GetUIExtensionBySessionFromServiceMap(querySessionInfo);
+    EXPECT_EQ(ret, nullptr);
+    connectManager->GetServiceMap().clear();
+    TAG_LOGI(AAFwkTag::TEST, "GetUIExtensionBySessionFromServiceMap_002 end");
+}
+
+/*
+ * Feature: AbilityConnectManager
+ * Function: GetUIExtensionBySessionFromServiceMap
+ * SubFunction: NA
+ * FunctionPoints: Match a service-map record by persistentId only when the saved
+ *                 sessionToken is null.
+ * EnvConditions: NA
+ * CaseDescription: Verify the following:
+ * 1. Saved sessionToken is null → record matched by persistentId only
+ */
+HWTEST_F(AbilityConnectManagerFourthTest, GetUIExtensionBySessionFromServiceMap_003, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "GetUIExtensionBySessionFromServiceMap_003 start");
+    auto connectManager = std::make_shared<AbilityConnectManager>(0);
+    ASSERT_NE(connectManager, nullptr);
+
+    auto abilityRecord = InitAbilityRecord();
+    ASSERT_NE(abilityRecord, nullptr);
+
+    int32_t persistentId = 100;
+    sptr<SessionInfo> savedSessionInfo = new (std::nothrow) SessionInfo();
+    ASSERT_NE(savedSessionInfo, nullptr);
+    savedSessionInfo->persistentId = persistentId;
+    abilityRecord->SetSessionInfo(savedSessionInfo);
+    connectManager->AddToServiceMap("testKey", abilityRecord);
+
+    sptr<SessionInfo> querySessionInfo = new (std::nothrow) SessionInfo();
+    ASSERT_NE(querySessionInfo, nullptr);
+    querySessionInfo->persistentId = persistentId;
+
+    auto ret = connectManager->GetUIExtensionBySessionFromServiceMap(querySessionInfo);
+    EXPECT_NE(ret, nullptr);
+    connectManager->GetServiceMap().clear();
+    TAG_LOGI(AAFwkTag::TEST, "GetUIExtensionBySessionFromServiceMap_003 end");
+}
 }  // namespace AAFwk
 }  // namespace OHOS
