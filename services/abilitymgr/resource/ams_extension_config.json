@@ -498,9 +498,6 @@
         },
         {
             "extension_type_name": "enterpriseAuth",
-            "third_party_app_blocked_flag": true,
-            "auto_disconnect_time": -1,
-            "need_create_sandbox": false,
             "screen_unlock_access": {
                 "defaultInterception": true
             }
