@@ -28,7 +28,7 @@ constexpr const char* ERROR_MSG_OK = "OK.";
 constexpr const char* ERROR_MSG_PERMISSION_DENIED = "The application does not have permission to call the interface.";
 constexpr const char* ERROR_MSG_NOT_SYSTEM_APP = "The application is not system-app, can not use system-api.";
 constexpr const char* ERROR_MSG_INVALID_PARAM = "Invalid input parameter.";
-constexpr const char* ERROR_MSG_CAPABILITY_NOT_SUPPORT = "Capability not support.";
+constexpr const char* ERROR_MSG_CAPABILITY_NOT_SUPPORT = "Capability not supported.";
 constexpr const char* ERROR_MSG_EMULATOR_NOT_SUPPORTED =
     "The capability is not supported on the emulator at this time.";
 constexpr const char* ERROR_MSG_INNER = "Internal error.";

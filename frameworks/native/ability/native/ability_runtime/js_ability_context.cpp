@@ -3375,7 +3375,8 @@ napi_value JsAbilityContext::OnShowAbility(napi_env env, NapiCallbackInfo& info)
     if (info.argc > ARGC_ZERO) {
         if (!CheckTypeForNapiValue(env, info.argv[INDEX_ZERO], napi_object)) {
             TAG_LOGE(AAFwkTag::CONTEXT, "parse params failed");
-            ThrowInvalidParamError(env, "Parse param params failed, params must be ShowParams.");
+            ThrowInvalidParamError(env, "Parameter error. Possible causes: 1. Mandatory parameters are left "
+                "unspecified; 2. Incorrect parameter types; 3. Parameter verification failed.");
             return CreateJsUndefined(env);
         }
         napi_value windowShowParamsObj = nullptr;
@@ -3385,7 +3386,8 @@ napi_value JsAbilityContext::OnShowAbility(napi_env env, NapiCallbackInfo& info)
             Rosen::WindowShowParams paramsTmp;
             if (!Rosen::ConvertWindowShowParamsFromJsValue(env, windowShowParamsObj, paramsTmp)) {
                 TAG_LOGE(AAFwkTag::CONTEXT, "parse windowShowParams failed");
-                ThrowInvalidParamError(env, "Parse param params failed, params must be ShowParams.");
+                ThrowInvalidParamError(env, "Parameter error. Possible causes: 1. Mandatory parameters are left "
+                "unspecified; 2. Incorrect parameter types; 3. Parameter verification failed.");
                 return CreateJsUndefined(env);
             }
             params = std::make_shared<Rosen::WindowShowParams>(paramsTmp);
@@ -3412,7 +3414,7 @@ napi_value JsAbilityContext::ChangeAbilityVisibility(
             HandleScope handleScope(env);
             auto context = weak.lock();
             if (!context) {
-                TAG_LOGW(AAFwkTag::CONTEXT, "null context");
+                TAG_LOGE(AAFwkTag::CONTEXT, "null context");
                 task.Reject(env, CreateJsError(env, AbilityErrorCode::ERROR_CODE_INVALID_CONTEXT));
                 return;
             }
