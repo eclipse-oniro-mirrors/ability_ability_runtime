@@ -224,11 +224,8 @@ void SubSpawnManager::AsyncCreateSubSpawn(int32_t uid,
             return;
         }
 
-        {
-            std::lock_guard<std::mutex> lock(GetInstance().mutex_);
-            if (!GetInstance().NotifySubSpawnCreatedLocked(uid, subSpawnPid, bundleName)) {
-                return;
-            }
+        if (!GetInstance().NotifySubSpawnCreated(uid, subSpawnPid, bundleName)) {
+            return;
         }
 
         TAG_LOGI(AAFwkTag::APPMGR, "subspawn ready, pid:%{public}d, uid:%{public}d",
@@ -335,8 +332,9 @@ void SubSpawnManager::OnSubSpawnExited(pid_t subSpawnPid)
         subSpawnPid, uid, killReason.c_str());
 }
 
-bool SubSpawnManager::NotifySubSpawnCreatedLocked(int32_t uid, pid_t subSpawnPid, const std::string &bundleName)
+bool SubSpawnManager::NotifySubSpawnCreated(int32_t uid, pid_t subSpawnPid, const std::string &bundleName)
 {
+    std::lock_guard<std::mutex> lock(mutex_);
     // The lookup and the created submission share one critical section: a concurrent
     // died path either runs before this section (record erased, died sent alone) or
     // after it (died queued behind the created dispatch task).

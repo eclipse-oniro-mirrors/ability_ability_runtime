@@ -1049,11 +1049,7 @@ HWTEST_F(SubSpawnManagerTest, SubSpawnNotifyOrder_001, TestSize.Level1)
     auto record = MakeReadyRecord(41001, "com.order.app", 6100);
     ASSERT_NE(record, nullptr);
     InsertRecord(41001, record);
-    {
-        auto &mgr = SubSpawnManager::GetInstance();
-        std::lock_guard<std::mutex> lock(mgr.mutex_);
-        ASSERT_TRUE(mgr.NotifySubSpawnCreatedLocked(41001, 6100, "com.order.app"));
-    }
+    ASSERT_TRUE(SubSpawnManager::GetInstance().NotifySubSpawnCreated(41001, 6100, "com.order.app"));
     SubSpawnManager::GetInstance().OnSubSpawnExited(6100);
 
     ASSERT_TRUE(observer->WaitForEventCount(2, std::chrono::seconds(2)));
@@ -1084,11 +1080,7 @@ HWTEST_F(SubSpawnManagerTest, SubSpawnDiedWithoutCreated_001, TestSize.Level1)
     ASSERT_TRUE(observer->WaitForEventCount(1, std::chrono::seconds(2)));
     EXPECT_EQ(observer->GetEvents(), (std::vector<std::string> {"died"}));
 
-    {
-        auto &mgr = SubSpawnManager::GetInstance();
-        std::lock_guard<std::mutex> lock(mgr.mutex_);
-        EXPECT_FALSE(mgr.NotifySubSpawnCreatedLocked(41002, 6101, "com.suppress.app"));
-    }
+    EXPECT_FALSE(SubSpawnManager::GetInstance().NotifySubSpawnCreated(41002, 6101, "com.suppress.app"));
     EXPECT_EQ(observer->GetEvents().size(), 1);
 
     ASSERT_EQ(DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->UnregisterSubSpawnStateObserver(

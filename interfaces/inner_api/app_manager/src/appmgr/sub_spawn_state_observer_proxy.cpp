@@ -21,9 +21,6 @@
 
 namespace OHOS {
 namespace AppExecFwk {
-namespace {
-const int32_t ERR_INVALID_STUB = 32;
-}
 SubSpawnStateObserverProxy::SubSpawnStateObserverProxy(
     const sptr<IRemoteObject> &impl) : IRemoteProxy<ISubSpawnStateObserver>(impl)
 {}
@@ -53,7 +50,7 @@ void SubSpawnStateObserverProxy::OnSubSpawnProcessCreated(const SubSpawnStateDat
 
     int32_t ret = SendTransactCmd(
         static_cast<uint32_t>(ISubSpawnStateObserver::ON_SUB_SPAWN_PROCESS_CREATED), data, reply, option);
-    if (ret != NO_ERROR && ret != ERR_INVALID_STUB) {
+    if (ret != NO_ERROR) {
         TAG_LOGW(AAFwkTag::APPMGR, "SendRequest is failed, error code: %{public}d", ret);
     }
 }
@@ -74,7 +71,7 @@ void SubSpawnStateObserverProxy::OnSubSpawnProcessDied(const SubSpawnStateData &
 
     int32_t ret = SendTransactCmd(
         static_cast<uint32_t>(ISubSpawnStateObserver::ON_SUB_SPAWN_PROCESS_DIED), data, reply, option);
-    if (ret != NO_ERROR && ret != ERR_INVALID_STUB) {
+    if (ret != NO_ERROR) {
         TAG_LOGW(AAFwkTag::APPMGR, "SendRequest is failed, error code: %{public}d", ret);
     }
 }

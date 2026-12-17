@@ -760,7 +760,7 @@ HWTEST_F(SubSpawnStateObserverManagerTest, SubSpawnStateObserverProxy_003, TestS
 
 /**
  * @tc.name: SubSpawnStateObserverProxy_004
- * @tc.desc: Proxy completes when SendRequest fails, both for a logged and a silent error code
+ * @tc.desc: Proxy completes when SendRequest fails with different error codes
  */
 HWTEST_F(SubSpawnStateObserverManagerTest, SubSpawnStateObserverProxy_004, TestSize.Level1)
 {
@@ -775,7 +775,7 @@ HWTEST_F(SubSpawnStateObserverManagerTest, SubSpawnStateObserverProxy_004, TestS
     // Generic failure is logged by the proxy.
     remoteObject->SetSendRequestResult(ERR_TRANSACTION_FAILED);
     EXPECT_NO_THROW(proxy.OnSubSpawnProcessCreated(data));
-    // 32 equals ERR_INVALID_STUB in the proxy implementation and is silently ignored.
+    // Any nonzero return is handled identically by the proxy (warn only, no throw).
     remoteObject->SetSendRequestResult(32);
     EXPECT_NO_THROW(proxy.OnSubSpawnProcessDied(data));
     EXPECT_EQ(remoteObject->GetLastCode(), static_cast<uint32_t>(ISubSpawnStateObserver::ON_SUB_SPAWN_PROCESS_DIED));

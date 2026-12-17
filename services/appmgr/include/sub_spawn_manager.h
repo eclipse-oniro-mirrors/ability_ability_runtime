@@ -71,10 +71,10 @@ private:
 
     std::string QuerySocketNameByUid(int32_t uid);
 
-    // mutex_ must be held: submit the created notification only while the record
+    // Takes mutex_ internally: submit the created notification only while the record
     // still exists; returns false when the record is already gone, in which case
     // the died notification was sent alone (died without created is tolerated).
-    bool NotifySubSpawnCreatedLocked(int32_t uid, pid_t subSpawnPid, const std::string &bundleName);
+    bool NotifySubSpawnCreated(int32_t uid, pid_t subSpawnPid, const std::string &bundleName);
 
     // mutex_ must be held: submit the died notification together with the record
     // erasure in one critical section, keeping the per-subspawn order CREATED -> DIED
