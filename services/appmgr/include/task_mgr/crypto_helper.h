@@ -57,6 +57,8 @@ public:
     /**
      * @brief Holds the user's EL5 key access lock through the el5 filekey manager:
      *        while held, the user's app keys are not unloaded on screen lock.
+     *        Must only be called after DecryptUserKey succeeded for the user: the
+     *        el5 filekey manager does not take the lock for an undecrypted key.
      * @param userId Indicates the OS account id of the task creator.
      * @return Returns ERR_OK on success (including the policy-disabled best-effort
      *         success), or the el5 filekey manager error code on failure.

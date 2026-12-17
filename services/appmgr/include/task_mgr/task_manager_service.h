@@ -281,10 +281,12 @@ private:
      * @param priority Indicates the judged task level.
      * @param timeout Indicates the optional task window in seconds (0 means unspecified,
      *        the system parameter window applies; otherwise [1, 86400]).
+     * @param el5LockHeld Indicates the task already acquired the user's EL5 key access
+     *        lock at start; recorded so the finish path releases exactly what was acquired.
      * @return Returns ERR_OK on success; ERR_TASK_ALREADY_EXISTS if the task already exists.
      */
     int32_t StartTaskInner(const TaskCallerInfo &caller, const std::string &taskId, int32_t priority,
-        int32_t timeout);
+        int32_t timeout, bool el5LockHeld);
 
     /**
      * @brief Single-exit cleanup for all three finish paths (caller finish / timeout /
