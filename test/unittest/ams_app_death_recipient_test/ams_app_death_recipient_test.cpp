@@ -163,8 +163,8 @@ const std::shared_ptr<AppRunningRecord> AppDeathRecipientTest::GetAppRunningReco
 sptr<IRemoteObject> AppDeathRecipientTest::GetApp(int32_t pid, int size)
 {
     EXPECT_CALL(*mockBundleMgr, GetHapModuleInfo(testing::_, testing::_, testing::_))
-        .WillOnce(testing::Return(true))
-        .WillRepeatedly(testing::Return(true));
+        .WillOnce(testing::Return(ERR_OK))
+        .WillRepeatedly(testing::Return(ERR_OK));
     auto abilityInfo = GetAbilityInfoByIndex(pid);
     auto appInfo = GetApplicationByIndex(pid);
     sptr<IRemoteObject> token = new MockAbilityToken();

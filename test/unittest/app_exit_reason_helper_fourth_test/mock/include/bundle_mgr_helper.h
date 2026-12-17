@@ -18,6 +18,7 @@
 
 #include "ability_keep_alive_service.h"
 #include "app_control_interface.h"
+#include "appexecfwk_errors.h"
 #include "bundle_info.h"
 
 namespace OHOS {
@@ -96,9 +97,9 @@ public:
         return false;
     }
 
-    bool GetHapModuleInfo(const AbilityInfo& abilityInfo, HapModuleInfo& hapModuleInfo)
+    ErrCode GetHapModuleInfo(const AbilityInfo& abilityInfo, HapModuleInfo& hapModuleInfo)
     {
-        return false;
+        return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
     }
 
     std::string GetAbilityLabel(const std::string& bundleName, const std::string& abilityName)
@@ -228,9 +229,9 @@ public:
         return false;
     }
 
-    bool GetHapModuleInfo(const AbilityInfo& abilityInfo, int32_t userId, HapModuleInfo& hapModuleInfo)
+    ErrCode GetHapModuleInfo(const AbilityInfo& abilityInfo, int32_t userId, HapModuleInfo& hapModuleInfo)
     {
-        return false;
+        return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
     }
 
     bool QueryAppGalleryBundleName(std::string& bundleName)

@@ -3040,16 +3040,16 @@ bool AppMgrServiceInner::GetBundleAndHapInfo(const AbilityInfo &abilityInfo,
         TAG_LOGE(AAFwkTag::APPMGR, "getBundleInfo fail");
         return false;
     }
-    bool hapQueryResult = false;
+    ErrCode hapQueryResult = ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
     if (appIndex == 0 || appIndex == AbilityRuntime::GlobalConstant::PC_TABLET_INDEX ||
         AbilityRuntime::GlobalConstant::IsAppCloneIndex(appIndex) ||
         AbilityRuntime::GlobalConstant::IsSandboxCloneIndex(appIndex)) {
         hapQueryResult = IN_PROCESS_CALL(bundleMgrHelper->GetHapModuleInfo(abilityInfo, userId, hapModuleInfo));
     } else {
-        hapQueryResult = (IN_PROCESS_CALL(bundleMgrHelper->GetSandboxHapModuleInfo(abilityInfo, appIndex, userId, hapModuleInfo)) == 0);
+        hapQueryResult = IN_PROCESS_CALL(bundleMgrHelper->GetSandboxHapModuleInfo(abilityInfo, appIndex, userId, hapModuleInfo));
     }
-    if (!hapQueryResult) {
-        TAG_LOGE(AAFwkTag::APPMGR, "getHapModuleInfo fail");
+    if (hapQueryResult != ERR_OK) {
+        TAG_LOGE(AAFwkTag::APPMGR, "getHapModuleInfo fail, err = %{public}d", hapQueryResult);
         return false;
     }
     return true;

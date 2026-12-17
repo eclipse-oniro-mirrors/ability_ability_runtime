@@ -44,8 +44,8 @@ public:
 
     virtual bool GetApplicationInfo(
         const std::string& appName, const ApplicationFlag flag, const int userId, ApplicationInfo& appInfo) override;
-    virtual bool GetHapModuleInfo(const AbilityInfo& abilityInfo, HapModuleInfo& hapModuleInfo);
-    virtual bool GetHapModuleInfo(
+    virtual ErrCode GetHapModuleInfo(const AbilityInfo& abilityInfo, HapModuleInfo& hapModuleInfo);
+    virtual ErrCode GetHapModuleInfo(
         const AbilityInfo& abilityInfo, int32_t userId, HapModuleInfo& hapModuleInfo) override;
     virtual bool QueryKeepAliveBundleInfos(std::vector<BundleInfo>& bundleInfos) override
     {
@@ -101,8 +101,8 @@ public:
     virtual bool GetBundleInfos(
         const BundleFlag flag, std::vector<BundleInfo>& bundleInfos, int32_t userId) override;
     virtual bool GetBundleGids(const std::string& bundleName, std::vector<int>& gids) override;
-    virtual bool GetHapModuleInfo(const AbilityInfo& abilityInfo, HapModuleInfo& hapModuleInfo);
-    virtual bool GetHapModuleInfo(
+    virtual ErrCode GetHapModuleInfo(const AbilityInfo& abilityInfo, HapModuleInfo& hapModuleInfo);
+    virtual ErrCode GetHapModuleInfo(
         const AbilityInfo& abilityInfo, int32_t userId, HapModuleInfo& hapModuleInfo) override;
     virtual bool QueryKeepAliveBundleInfos(std::vector<BundleInfo>& bundleInfos) override
     {

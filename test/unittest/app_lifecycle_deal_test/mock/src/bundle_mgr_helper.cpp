@@ -47,9 +47,9 @@ bool GetBundleInfo(const std::string &bundleName, const BundleFlag flag, BundleI
     return true;
 }
 
-bool GetHapModuleInfo(const AbilityInfo &abilityInfo, int32_t userId, HapModuleInfo &hapModuleInfo)
+ErrCode GetHapModuleInfo(const AbilityInfo &abilityInfo, int32_t userId, HapModuleInfo &hapModuleInfo)
 {
-    return true;
+    return ERR_OK;
 }
 
 ErrCode BundleMgrHelper::GetDualModeBundleInfo(

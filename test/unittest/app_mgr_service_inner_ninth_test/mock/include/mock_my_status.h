@@ -36,7 +36,7 @@ public:
     ErrCode getBundleInfoV9_ = ERR_OK;
     ErrCode getCloneBundleInfo_ = ERR_OK;
     ErrCode getSandboxBundleInfo_ = ERR_OK;
-    bool getHapModuleInfo_ = false;
+    ErrCode getHapModuleInfo_ = ERR_OK;
     ErrCode getSandboxHapModuleInfo_ = ERR_OK;
     bool isLogoutUser_ = false;
     pid_t getCallingUid_ = 0;

@@ -115,7 +115,7 @@ std::string BundleMgrHelper::GetAppIdByBundleName(const std::string& bundleName,
     return "";
 }
 
-bool BundleMgrHelper::GetHapModuleInfo(const AbilityInfo& abilityInfo, HapModuleInfo& hapModuleInfo)
+ErrCode BundleMgrHelper::GetHapModuleInfo(const AbilityInfo& abilityInfo, HapModuleInfo& hapModuleInfo)
 {
     return ERR_OK;
 }
@@ -299,9 +299,9 @@ bool BundleMgrHelper::GetBundleInfos(
     return false;
 }
 
-bool BundleMgrHelper::GetHapModuleInfo(const AbilityInfo& abilityInfo, int32_t userId, HapModuleInfo& hapModuleInfo)
+ErrCode BundleMgrHelper::GetHapModuleInfo(const AbilityInfo& abilityInfo, int32_t userId, HapModuleInfo& hapModuleInfo)
 {
-    return false;
+    return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
 }
 
 bool BundleMgrHelper::QueryAppGalleryBundleName(std::string& bundleName)

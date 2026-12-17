@@ -2694,8 +2694,9 @@ void MainThread::HandleUpdateApplicationInfoInstalled(const ApplicationInfo &app
             abilityInfo.bundleName = appInfo.bundleName;
             abilityInfo.package = moduleName;
             HapModuleInfo hapModuleInfo;
-            if (!bundleMgrHelper->GetHapModuleInfo(abilityInfo, hapModuleInfo)) {
-                TAG_LOGE(AAFwkTag::APPKIT, "GetHapModuleInfo failed");
+            ErrCode hapRet = bundleMgrHelper->GetHapModuleInfo(abilityInfo, hapModuleInfo);
+            if (hapRet != ERR_OK) {
+                TAG_LOGE(AAFwkTag::APPKIT, "GetHapModuleInfo failed, err = %{public}d", hapRet);
                 return;
             }
             static_cast<AbilityRuntime::JsRuntime&>(*runtime).UpdatePkgContextInfoJson(hapModuleInfo.moduleName,

@@ -122,12 +122,12 @@ public:
         return ERR_OK;
     }
 
-    bool GetHapModuleInfo(const AbilityInfo &abilityInfo, int32_t userId, HapModuleInfo &hapModuleInfo)
+    ErrCode GetHapModuleInfo(const AbilityInfo &abilityInfo, int32_t userId, HapModuleInfo &hapModuleInfo)
     {
         switch (userId) {
             case UID_CHECK_BUNDLE_INFO_FAILED:
                 hapModuleInfo.moduleType = AppExecFwk::ModuleType::ENTRY;
-                return false;
+                return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
             case UID_CHECK_NOT_ENTRY_HAP_MODULE_INFO:
                 hapModuleInfo.moduleType = AppExecFwk::ModuleType::FEATURE;
                 break;
@@ -135,7 +135,7 @@ public:
                 hapModuleInfo.moduleType = AppExecFwk::ModuleType::ENTRY;
                 break;
         }
-        return true;
+        return ERR_OK;
     }
 
     bool QueryExtensionAbilityInfos(const Want &want, const int32_t &flag, const int32_t &userId,

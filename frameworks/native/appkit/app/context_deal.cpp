@@ -466,8 +466,9 @@ bool ContextDeal::HapModuleInfoRequestInit()
     }
 
     hapModuleInfoLocal_ = std::make_shared<HapModuleInfo>();
-    if (!ptr->GetHapModuleInfo(*abilityInfo_.get(), *hapModuleInfoLocal_)) {
-        TAG_LOGE(AAFwkTag::APPKIT, "will retval false");
+    ErrCode hapRet = ptr->GetHapModuleInfo(*abilityInfo_.get(), *hapModuleInfoLocal_);
+    if (hapRet != ERR_OK) {
+        TAG_LOGE(AAFwkTag::APPKIT, "GetHapModuleInfo failed, err = %{public}d", hapRet);
         return false;
     }
     return true;

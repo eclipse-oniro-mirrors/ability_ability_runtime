@@ -109,7 +109,7 @@ std::string BundleMgrHelper::GetAppIdByBundleName(const std::string& bundleName,
     return "";
 }
 
-bool BundleMgrHelper::GetHapModuleInfo(const AbilityInfo& abilityInfo, HapModuleInfo& hapModuleInfo)
+ErrCode BundleMgrHelper::GetHapModuleInfo(const AbilityInfo& abilityInfo, HapModuleInfo& hapModuleInfo)
 {
     return AAFwk::MyStatus::GetInstance().getHapModuleInfo_;
 }
@@ -304,7 +304,7 @@ bool BundleMgrHelper::GetBundleInfos(
     return false;
 }
 
-bool BundleMgrHelper::GetHapModuleInfo(const AbilityInfo& abilityInfo, int32_t userId, HapModuleInfo& hapModuleInfo)
+ErrCode BundleMgrHelper::GetHapModuleInfo(const AbilityInfo& abilityInfo, int32_t userId, HapModuleInfo& hapModuleInfo)
 {
     return AAFwk::MyStatus::GetInstance().getHapModuleInfo_;
 }

@@ -4841,11 +4841,13 @@ int AbilityManagerService::PreloadUIExtensionAbilityInner(
     const auto &abilityInfo = abilityRequest.abilityInfo;
     abilityRequest.moduleProcess = "";
     AppExecFwk::HapModuleInfo hapModuleInfo;
-    if (DelayedSingleton<AppExecFwk::BundleMgrHelper>::GetInstance()->GetHapModuleInfo(
-        abilityRequest.abilityInfo, hapModuleInfo) &&
-        abilityRequest.abilityInfo.process == hapModuleInfo.process) {
+    ErrCode hapRet = DelayedSingleton<AppExecFwk::BundleMgrHelper>::GetInstance()->GetHapModuleInfo(
+        abilityRequest.abilityInfo, hapModuleInfo);
+    if (hapRet == ERR_OK && abilityRequest.abilityInfo.process == hapModuleInfo.process) {
         TAG_LOGD(AAFwkTag::UI_EXT, "hapModule process: %{public}s", hapModuleInfo.process.c_str());
         abilityRequest.moduleProcess = hapModuleInfo.process;
+    } else if (hapRet != ERR_OK) {
+        TAG_LOGW(AAFwkTag::UI_EXT, "GetHapModuleInfo failed, err = %{public}d", hapRet);
     }
     auto res = JudgeAbilityVisibleControl(abilityInfo);
     if (res != ERR_OK) {
@@ -5604,11 +5606,13 @@ int AbilityManagerService::StartUIExtensionAbility(const sptr<SessionInfo> &exte
 
     abilityRequest.moduleProcess = "";
     AppExecFwk::HapModuleInfo hapModuleInfo;
-    if (DelayedSingleton<AppExecFwk::BundleMgrHelper>::GetInstance()->GetHapModuleInfo(
-        abilityRequest.abilityInfo, hapModuleInfo) &&
-        abilityRequest.abilityInfo.process == hapModuleInfo.process) {
+    ErrCode hapRet = DelayedSingleton<AppExecFwk::BundleMgrHelper>::GetInstance()->GetHapModuleInfo(
+        abilityRequest.abilityInfo, hapModuleInfo);
+    if (hapRet == ERR_OK && abilityRequest.abilityInfo.process == hapModuleInfo.process) {
         TAG_LOGD(AAFwkTag::UI_EXT, "hapModule process: %{public}s", hapModuleInfo.process.c_str());
         abilityRequest.moduleProcess = hapModuleInfo.process;
+    } else if (hapRet != ERR_OK) {
+        TAG_LOGW(AAFwkTag::UI_EXT, "GetHapModuleInfo failed, err = %{public}d", hapRet);
     }
 
     abilityRequest.userId = validUserId;
@@ -9658,8 +9662,12 @@ int AbilityManagerService::GenerateAbilityRequest(const Want &want, int requestC
     bool isSkipLifecycleDisabled = false;
     if (request.abilityInfo.applicationInfo.allowMultiProcess) {
         AppExecFwk::HapModuleInfo hapModuleInfo;
-        isSkipLifecycleDisabled = DelayedSingleton<AppExecFwk::BundleMgrHelper>::GetInstance()->GetHapModuleInfo(
-            request.abilityInfo, hapModuleInfo) && request.abilityInfo.process == hapModuleInfo.process;
+        ErrCode hapRet = DelayedSingleton<AppExecFwk::BundleMgrHelper>::GetInstance()->GetHapModuleInfo(
+            request.abilityInfo, hapModuleInfo);
+        if (hapRet != ERR_OK) {
+            TAG_LOGW(AAFwkTag::ABILITYMGR, "GetHapModuleInfo failed, err = %{public}d", hapRet);
+        }
+        isSkipLifecycleDisabled = (hapRet == ERR_OK) && request.abilityInfo.process == hapModuleInfo.process;
     }
     if (request.abilityInfo.extensionAbilityType == AppExecFwk::ExtensionAbilityType::BACKUP &&
         !isSkipLifecycleDisabled) {
