@@ -273,6 +273,35 @@ private:
     bool PrecheckTaskForA2A(const std::string &taskId, uint32_t callerTokenId);
 
     /**
+     * @brief Prepares the EL5 user-key protection of the starting task: unlocks (decrypts)
+     *        the caller user's EL5 key with the SAF fence token and acquires the user's
+     *        EL5 key access lock (the lock is only taken for a decrypted key, so the
+     *        acquire strictly follows the decrypt). The fence token bytes are wiped right
+     *        after the decrypt regardless of its outcome. Skipped (with el5LockHeld left
+     *        false) when the caller is not a real account user or the fence returned no
+     *        token. Cross-SA work happens inside, so the caller must not hold locks
+     *        (OH-7 lock rule).
+     * @param caller Indicates the captured caller identity.
+     * @param authToken Indicates the SAF fence token bytes; wiped before return.
+     * @param el5LockHeld Indicates whether the EL5 key access lock was acquired.
+     * @return Returns ERR_OK on success or when no EL5 protection is needed; INNER_ERR
+     *         when the unlock or the lock acquisition failed.
+     */
+    int32_t PrepareEl5UserAccess(const TaskCallerInfo &caller, std::vector<uint8_t> &authToken,
+        bool &el5LockHeld);
+
+    /**
+     * @brief Releases the EL5 key access lock acquired by PrepareEl5UserAccess. Called on
+     *        the rollback path when the task could not be started, and on every finish
+     *        path of a task that holds the lock (caller finish / timeout / creator death
+     *        all reach it through FinishTaskInner). The underlying release is asynchronous
+     *        fire-and-forget, so only the request acceptance is observed here and the real
+     *        outcome reaches the log through the el5 result receiver.
+     * @param userId Indicates the OS account id whose lock is released.
+     */
+    void ReleaseEl5UserAccess(int32_t userId);
+
+    /**
      * @brief Creates the task record and starts its timeout timer; locks tasksMutex_
      *        internally. The priority is the level judged by TaskPriorityJudge for the
      *        creating caller (no longer passed in by the caller).
