@@ -1598,11 +1598,8 @@ std::shared_ptr<AppRunningRecord> AppMgrServiceInner::CreateAppRunningRecordFrom
         appRecord->SetExtensionSandBoxFlag(imageAppRecord->GetExtensionSandBoxFlag());
         appRecord->SetMainProcess(imageAppRecord->IsMainProcess());
         appRecord->SetJITEnabled(imageAppRecord->IsJITEnabled());
-        appRecord->GetPriorityObject()->SetPid(imageAppRecord->GetPid());
-        appRecord->SetUid(imageAppRecord->GetUid());
         appRecord->SetStartMsg(imageAppRecord->GetStartMsg());
         appRecord->SetAppMgrServiceInner(weak_from_this());
-        appRecord->SetSpawned();
         appRecord->SetDebugApp(imageAppRecord->IsDebugApp());
         appRecord->SetAppDeathRecipient(imageAppRecord->GetAppDeathRecipient());
         appRecord->SetApplicationClient(imageInfo->appScheduler);
@@ -1624,7 +1621,7 @@ int32_t AppMgrServiceInner::TryToUseImageInfo(std::shared_ptr<AbilityInfo> abili
     std::shared_ptr<ApplicationInfo> appInfo, sptr<IRemoteObject> token, const std::string& callerKey,
     int32_t appIndex, const std::string& processName, const std::string& instanceKey,
     const std::string& specifiedProcessFlag, const std::string& customProcessFlag,
-    std::shared_ptr<AppRunningRecord>& appRecord, bool isPrelaunch)
+    std::shared_ptr<AppRunningRecord>& appRecord, AppExecFwk::PreloadMode preloadMode)
 {
     HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
     if (appRunningManager_ == nullptr || appInfo == nullptr || abilityInfo == nullptr) {
@@ -1662,11 +1659,10 @@ int32_t AppMgrServiceInner::TryToUseImageInfo(std::shared_ptr<AbilityInfo> abili
         TAG_LOGE(AAFwkTag::APPMGR, "Saved FORK_FROM_SNAPSHOT error: CreateAppRunningRecordFromImageInfo failed");
         return ERR_OK;
     }
-    if (isPrelaunch) {
-        appRecord->SetPreloadMode(PreloadMode::PRE_LAUNCH);
-    }
+    appRecord->SetPreloadMode(preloadMode);
+    int32_t originalPid = imageInfo->baseAppRecord->GetPid();
     int32_t workPid = -1;
-    AAFwk::ResSchedUtil::GetInstance().ReportForkAllEventToRSS(imageInfo->imagePid, appRecord->GetPid(),
+    AAFwk::ResSchedUtil::GetInstance().ReportForkAllEventToRSS(imageInfo->imagePid, originalPid,
         imageInfo->abilityInfo, FORK_ALL_LIVING_BEGIN);
     DelayedSingleton<AppStateObserverManager>::GetInstance()->OnPreForkAllWorkProcess(imageInfo);
     auto startMsg = appRecord->GetStartMsg();
@@ -1681,9 +1677,9 @@ int32_t AppMgrServiceInner::TryToUseImageInfo(std::shared_ptr<AbilityInfo> abili
         return ERR_NO_INIT;
     }
     auto errCode = spawnClient->StartProcess(startMsg, workPid);
-    AAFwk::ResSchedUtil::GetInstance().ReportForkAllEventToRSS(imageInfo->imagePid, appRecord->GetPid(),
+    AAFwk::ResSchedUtil::GetInstance().ReportForkAllEventToRSS(imageInfo->imagePid, originalPid,
         imageInfo->abilityInfo, FORK_ALL_LIVING_END);
-    if (errCode == ERR_OK && workPid != appRecord->GetPid()) {
+    if (errCode == ERR_OK && workPid != originalPid) {
         errCode = EINVAL;
         TAG_LOGE(AAFwkTag::APPMGR, "workPid is not right");
     }
@@ -1700,6 +1696,9 @@ int32_t AppMgrServiceInner::TryToUseImageInfo(std::shared_ptr<AbilityInfo> abili
 
         return ERR_OK;
     }
+    appRecord->GetPriorityObject()->SetPid(workPid);
+    appRecord->SetUid(imageInfo->baseAppRecord->GetUid());
+    appRecord->SetSpawned();
     TAG_LOGI(AAFwkTag::APPMGR, "fork from image success, imagePid:%{public}d, workpid:%{public}d", imageInfo->imagePid,
         workPid);
 
@@ -1712,7 +1711,7 @@ int32_t AppMgrServiceInner::TryToUseImageInfo(std::shared_ptr<AbilityInfo> abili
     if (!appExistFlag) {
         OnAppStarted(appRecord);
     }
-    SendProcessStartEvent(appRecord, isPrelaunch, appRecord->GetPreloadMode());
+    SendProcessStartEvent(appRecord, preloadMode != PreloadMode::PRELOAD_NONE, appRecord->GetPreloadMode());
     ffrt::submit([appRecord, abilityInfo, innerServiceWeak = weak_from_this()]() {
         auto innerService = innerServiceWeak.lock();
         CHECK_POINTER_AND_RETURN_LOG(innerService, "get appMgrServiceInner fail");
@@ -1975,13 +1974,12 @@ void AppMgrServiceInner::HandlePreloadApplication(const PreloadRequest &request)
     std::shared_ptr<AppRunningRecord> appRecord;
     if (request.preloadMode == AppExecFwk::PreloadMode::PRESS_DOWN) {
         auto ret = TryToUseImageInfo(abilityInfo, appInfo, nullptr, "", request.appIndex, processName,
-            "", specifiedProcessFlag, "", appRecord, false);
+            "", specifiedProcessFlag, "", appRecord, PreloadMode::PRELOAD_MODULE);
         if (ret != ERR_OK) {
             return;
         }
         if (appRecord != nullptr) {
             TAG_LOGI(AAFwkTag::APPMGR, "press_down, use image");
-            appRecord->SetPreloadMode(PreloadMode::PRELOAD_MODULE);
             appRecord->SetPreloadState(PreloadState::PRELOADED);
             ReportEventToRSS(*abilityInfo, appRecord);
             return;
@@ -2436,7 +2434,8 @@ void AppMgrServiceInner::LoadAbility(std::shared_ptr<AbilityInfo> abilityInfo, s
     bool isProcessReuse = false;
     if (!appRecord) {
         auto ret = TryToUseImageInfo(abilityInfo, appInfo, loadParam->token, callerKey, appIndex, processName,
-            loadParam->instanceKey, specifiedProcessFlag, customProcessFlag, appRecord, loadParam->isPrelaunch);
+            loadParam->instanceKey, specifiedProcessFlag, customProcessFlag, appRecord,
+            loadParam->isPrelaunch ? PreloadMode::PRE_LAUNCH : PreloadMode::PRELOAD_NONE);
         if (ret != ERR_OK) {
             return;
         }
@@ -7742,7 +7741,7 @@ void AppMgrServiceInner::StartSpecifiedAbility(const AAFwk::Want &want, const Ap
         "", nullptr, instanceKey, customProcessFlag);
     if (!appRecord) {
         auto ret = TryToUseImageInfo(abilityInfoPtr, appInfo, nullptr, "", appIndex, processName,
-            instanceKey, "", customProcessFlag, appRecord, false);
+            instanceKey, "", customProcessFlag, appRecord, PreloadMode::PRELOAD_NONE);
         if (ret != ERR_OK) {
             return;
         }
