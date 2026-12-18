@@ -22,6 +22,33 @@
 namespace OHOS {
 namespace AAFwk {
 constexpr int32_t CONVERT_CALLBACK_TIMEOUT_SECONDS = 2; // 2s
+namespace {
+// invalid params for all callers
+constexpr const char* PICKER_ERMS_POLICY = "ability.params.picker.erms.policy";
+constexpr const char* COMPONENT_STARTUP_NEW_RULES = "component.startup.newRules";
+constexpr const char* REQUEST_TOKEN_KEY = "ohos.ability.params.request.token";
+constexpr const char* REQUEST_CALLBACK_KEY = "ohos.ability.params.request.callback";
+constexpr const char* REUSING_WINDOW = "ohos.ability_runtime.reusing_window";
+constexpr const char* SPECIFY_TOKEN_ID = "specifyTokenId";
+// invalid params for third-party callers
+constexpr const char* ANCO_PENDING_REQUEST = "ancoPendingRequest";
+constexpr const char* KEY_SESSION_ID = "com.ohos.param.sessionId";
+constexpr const char* DIALOG_SESSION_ID = "dialogSessionId";
+constexpr const char* PARAM_FREE_INSTALL_FROM_REMOTE_KEY = "freeInstallFromRemote";
+constexpr const char* HIDDEN_START_AUTOSTARTUP = "hiddenStartAutoStartup";
+constexpr const char* IS_CALL_BY_SCB = "isCallBySCB";
+constexpr const char* IS_SELECTOR = "isSelector";
+constexpr const char* IS_SHELL_CALL = "isShellCall";
+constexpr const char* PARAM_CALLER_TOKEN = "ohos.aafwk.param.callerToken";
+constexpr const char* PAGE_CONFIG = "ohos.abilityRuntime.pageConfig";
+constexpr const char* WINDOW_PARAMS_SUGGESTION_SOURCE = "ohos.multiwindow.suggestionSource";
+constexpr const char* WINDOW_PARAMS_APP_LABEL = "ohos.multiwindow.appLabel";
+constexpr const char* WINDOW_PARAMS_SOURCE_BUNDLENAME = "ohos.multiwindow.sourceBundleName";
+constexpr const char* WINDOW_PARAMS_SOURCE_ABILITYNAME = "ohos.multiwindow.sourceAbilityName";
+constexpr const char* COLD_START = "coldStart";
+constexpr const char* KEY_IS_APP_RUNNING = "com.ohos.param.isAppRunning";
+constexpr const char* PARAM_IS_SKIP_ERMS_FORM_SCB = "ohos.ability.params.isSkipErmsFromSCB";
+}
 
 int32_t WantUtils::GetCallerBundleName(std::string &callerBundleName)
 {
@@ -104,6 +131,39 @@ bool WantUtils::IsNormalApp(uint32_t targetType)
     }
 #endif
     return false;
+}
+
+void WantUtils::RemoveInvalidParam(Want &want)
+{
+    // invalid params for all callers
+    want.RemoveParam(PICKER_ERMS_POLICY);
+    want.RemoveParam(COMPONENT_STARTUP_NEW_RULES);
+    want.RemoveParam(REQUEST_TOKEN_KEY);
+    want.RemoveParam(REQUEST_CALLBACK_KEY);
+    want.RemoveParam(REUSING_WINDOW);
+    want.RemoveParam(SPECIFY_TOKEN_ID);
+}
+
+void WantUtils::Remove3rdInvalidParam(Want &want)
+{
+    // invalid params for third-party callers
+    want.RemoveParam(ANCO_PENDING_REQUEST);
+    want.RemoveParam(KEY_SESSION_ID);
+    want.RemoveParam(DIALOG_SESSION_ID);
+    want.RemoveParam(PARAM_FREE_INSTALL_FROM_REMOTE_KEY);
+    want.RemoveParam(HIDDEN_START_AUTOSTARTUP);
+    want.RemoveParam(IS_CALL_BY_SCB);
+    want.RemoveParam(IS_SELECTOR);
+    want.RemoveParam(IS_SHELL_CALL);
+    want.RemoveParam(PARAM_CALLER_TOKEN);
+    want.RemoveParam(PAGE_CONFIG);
+    want.RemoveParam(WINDOW_PARAMS_SUGGESTION_SOURCE);
+    want.RemoveParam(WINDOW_PARAMS_APP_LABEL);
+    want.RemoveParam(WINDOW_PARAMS_SOURCE_BUNDLENAME);
+    want.RemoveParam(WINDOW_PARAMS_SOURCE_ABILITYNAME);
+    want.RemoveParam(COLD_START);
+    want.RemoveParam(KEY_IS_APP_RUNNING);
+    want.RemoveParam(PARAM_IS_SKIP_ERMS_FORM_SCB);
 }
 }  // namespace AAFwk
 }  // namespace OHOS

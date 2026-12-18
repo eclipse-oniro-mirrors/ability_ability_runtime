@@ -34,6 +34,7 @@
 #include "mission_listener_interface.h"
 #include "mission_snapshot.h"
 #include "snapshot.h"
+#include "utils/want_utils.h"
 #include "wm_animation_common.h"
 #ifdef SUPPORT_SCREEN
 #include "pixel_map.h"
@@ -51,11 +52,9 @@ constexpr int32_t MAX_KILL_PROCESS_PID_COUNT = 100;
 constexpr int32_t SOFTBUS_SERVICE_UID = 1024;
 constexpr int32_t MAX_UPDATE_CONFIG_SIZE = 100;
 constexpr int32_t MAX_WANT_LIST_SIZE = 4;
-constexpr const char* SPECIFY_TOKEN_ID = "specifyTokenId";
-constexpr const char* WINDOW_PARAMS_SUGGESTION_SOURCE = "ohos.multiwindow.suggestionSource";
-constexpr const char* WINDOW_PARAMS_APP_LABEL = "ohos.multiwindow.appLabel";
-constexpr const char* WINDOW_PARAMS_SOURCE_BUNDLENAME = "ohos.multiwindow.sourceBundleName";
-constexpr const char* WINDOW_PARAMS_SOURCE_ABILITYNAME = "ohos.multiwindow.sourceAbilityName";
+constexpr const char* PICKER_ERMS_POLICY = "ability.params.picker.erms.policy";
+constexpr const char* REQUEST_TOKEN_KEY = "ohos.ability.params.request.token";
+constexpr const char* REQUEST_CALLBACK_KEY = "ohos.ability.params.request.callback";
 } // namespace
 AbilityManagerStub::AbilityManagerStub()
 {}
@@ -67,7 +66,7 @@ void AbilityManagerStub::SanitizeWantParams(Want &want)
 {
     AppExecFwk::InsightIntentExecuteParam::RemoveInsightIntent(want);
     AppExecFwk::SkillExecuteParam::RemoveSkillParam(want);
-    want.RemoveParam(SPECIFY_TOKEN_ID);
+    WantUtils::RemoveInvalidParam(want);
     // Pass-through of non-standard scheme uri is only allowed for system apps
     // and native processes. Third-party apps cannot set this flag, so the raw
     // uri is cleared here as the final interception point on the server side.
@@ -84,10 +83,7 @@ void AbilityManagerStub::SanitizeWantParams(Want &want)
 
     if (!PermissionVerification::GetInstance()->JudgeCallerIsAllowedToUseSystemAPI()) {
         TAG_LOGI(AAFwkTag::ABILITYMGR, "3rd want rm multiwindow");
-        want.RemoveParam(WINDOW_PARAMS_SUGGESTION_SOURCE);
-        want.RemoveParam(WINDOW_PARAMS_APP_LABEL);
-        want.RemoveParam(WINDOW_PARAMS_SOURCE_BUNDLENAME);
-        want.RemoveParam(WINDOW_PARAMS_SOURCE_ABILITYNAME);
+        WantUtils::Remove3rdInvalidParam(want);
     }
 }
 
@@ -3723,7 +3719,17 @@ int AbilityManagerStub::HandleRequestDialogService(MessageParcel &data, MessageP
         TAG_LOGE(AAFwkTag::ABILITYMGR, "null want");
         return ERR_INVALID_VALUE;
     }
+    bool hasRequestToken = want->HasParameter(REQUEST_TOKEN_KEY);
+    bool hasRequestCallback = want->HasParameter(REQUEST_CALLBACK_KEY);
+    sptr<IRemoteObject> requestToken = want->GetRemoteObject(REQUEST_TOKEN_KEY);
+    sptr<IRemoteObject> requestCallback = want->GetRemoteObject(REQUEST_CALLBACK_KEY);
     SanitizeWantParams(*want);
+    if (hasRequestToken) {
+        want->SetParam(REQUEST_TOKEN_KEY, requestToken);
+    }
+    if (hasRequestCallback) {
+        want->SetParam(REQUEST_CALLBACK_KEY, requestCallback);
+    }
 
     sptr<IRemoteObject> callerToken = data.ReadRemoteObject();
     if (!callerToken) {
@@ -4052,7 +4058,12 @@ int AbilityManagerStub::SendDialogResultInner(MessageParcel &data, MessageParcel
         TAG_LOGE(AAFwkTag::ABILITYMGR, "want null");
         return ERR_INVALID_VALUE;
     }
+    bool hasErmsPolicy = want->HasParameter(PICKER_ERMS_POLICY);
+    auto ermsPolicy = want->GetIntParam(PICKER_ERMS_POLICY, 1);
     SanitizeWantParams(*want);
+    if (hasErmsPolicy) {
+        want->SetParam(PICKER_ERMS_POLICY, ermsPolicy);
+    }
     want->AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
     std::string dialogSessionId = data.ReadString();
     bool isAllow = data.ReadBool();
