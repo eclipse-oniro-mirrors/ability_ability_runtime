@@ -34,6 +34,9 @@
 #include "app_state_observer_manager.h"
 #include "application_state_filter.h"
 #include "application_state_observer_stub.h"
+#include "if_system_ability_manager.h"
+#include "iservice_registry.h"
+#include "system_ability_status_change_stub.h"
 #include "ipc_skeleton.h"
 #include "parameters.h"
 #include "task_mgr/crypto_helper.h"
@@ -79,6 +82,37 @@ public:
             abilityStateData.pid, abilityStateData.abilityState, enteringForeground);
         TaskManagerService::GetInstance().OnAbilityForegroundChanged(
             abilityStateData.pid, static_cast<unsigned long>(token), enteringForeground);
+    }
+};
+
+// samgr calls these back over IPC when SA 186 is removed (the aimgr hosting process
+// died — kill -9 included — or the SA was gracefully unloaded) or added (reloaded on
+// demand). OnRemoveSystemAbility does not distinguish the two: on a graceful unload
+// climgr's OnStop has already detached every record and the sweep is a no-op that
+// merely backstops the OnStop/detach race; on a process death it is the only signal.
+class CliToolSaDeathListener : public SystemAbilityStatusChangeStub {
+public:
+    CliToolSaDeathListener() = default;
+    ~CliToolSaDeathListener() override = default;
+
+    void OnAddSystemAbility(int32_t systemAbilityId, const std::string &deviceId) override
+    {
+        if (systemAbilityId != CLI_TOOL_MGR_SA_ID) {
+            return;
+        }
+        TAG_LOGI(AAFwkTag::APPMGR, "climgr sa loaded, cli owner channel resumes");
+        TaskManagerService::GetInstance().OnCliOwnerResumed();
+    }
+
+    void OnRemoveSystemAbility(int32_t systemAbilityId, const std::string &deviceId) override
+    {
+        if (systemAbilityId != CLI_TOOL_MGR_SA_ID) {
+            return;
+        }
+        // SA 186 exists only in the aimgr process: object death == hosting process
+        // death. samgr additionally reports the SaCrash hisysevent on the same chain.
+        TAG_LOGI(AAFwkTag::APPMGR, "climgr sa removed, cli owner death handling");
+        TaskManagerService::GetInstance().OnCliOwnerDied();
     }
 };
 
@@ -135,7 +169,8 @@ std::string AttributionsToString(const std::map<AttributionId, AttributionRecord
             result += ";";
         }
         result += std::to_string(it->first) + ":" + std::to_string(it->second.pid) +
-            "(" + AttributionToolToString(it->second.tool) + ")";
+            "(" + AttributionToolToString(it->second.tool) + ",owner=" +
+            std::to_string(it->second.ownerUid) + ")";
     }
     return result;
 }
@@ -470,6 +505,41 @@ void TaskManagerService::RegisterScheduleListeners()
     }
 }
 
+void TaskManagerService::EnsureCliOwnerWatch()
+{
+    // One-shot wiring with retry-on-failure, mirroring RegisterScheduleListeners:
+    // static mutex + flag, retried from every climgr-channel registration until samgr
+    // accepts it (covers the samgr late-start window). This process' death
+    // unsubscribes us automatically on samgr's side, so no teardown path exists.
+    // The flag is only read under the mutex: this runs at IPC frequency, so the
+    // uncontended lock is free and a lock-free fast path would only race on it.
+    static std::mutex watchMutex;
+    static bool subscribed = false;
+    std::lock_guard<std::mutex> lock(watchMutex);
+    if (subscribed) {
+        return;
+    }
+    if (cliOwnerListener_ == nullptr) {
+        cliOwnerListener_ = sptr<CliToolSaDeathListener>(new (std::nothrow) CliToolSaDeathListener());
+    }
+    if (cliOwnerListener_ == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "create cli owner watch listener failed");
+        return;
+    }
+    auto saManager = SystemAbilityManagerClient::GetInstance().GetSystemAbilityManager();
+    if (saManager == nullptr) {
+        TAG_LOGW(AAFwkTag::APPMGR, "samgr unavailable, cli owner watch retried on next register");
+        return;
+    }
+    int32_t ret = saManager->SubscribeSystemAbility(CLI_TOOL_MGR_SA_ID, cliOwnerListener_);
+    if (ret != ERR_OK) {
+        TAG_LOGW(AAFwkTag::APPMGR, "subscribe cli owner watch failed, ret: %{public}d", ret);
+        return;
+    }
+    subscribed = true;
+    TAG_LOGI(AAFwkTag::APPMGR, "cli owner watch subscribed, sa: %{public}d", CLI_TOOL_MGR_SA_ID);
+}
+
 void TaskManagerService::FinishTasksByCreatorInner(pid_t pid, int32_t uid)
 {
     std::vector<std::string> creatorTaskIds;
@@ -512,6 +582,49 @@ void TaskManagerService::RemoveManagedProcessFromAllTasksInner(pid_t pid)
     ProcessSchedule::GetInstance().OnProcessDied(pid);
 }
 
+void TaskManagerService::OnCliOwnerDied()
+{
+    cliOwnerDead_.store(true, std::memory_order_release);
+    TAG_LOGI(AAFwkTag::APPMGR, "cli owner (climgr host) died, sweeping cli attributions");
+    RemoveCliAttributionsByOwnerInner(AIMGR_SERVICE_UID);
+}
+
+void TaskManagerService::OnCliOwnerResumed()
+{
+    cliOwnerDead_.store(false, std::memory_order_release);
+    TAG_LOGI(AAFwkTag::APPMGR, "cli owner resumed");
+}
+
+void TaskManagerService::RemoveCliAttributionsByOwnerInner(int32_t ownerUid)
+{
+    // Erase task records under tasksMutex_, then release it before taking scheduleMutex_.
+    // Attribution ids are globally unique, so concurrent finish/death cleanup is idempotent
+    // and a resumed climgr registration cannot be mistaken for one of these swept ids.
+    std::vector<std::pair<std::string, AttributionId>> sweptAttributions;
+    {
+        std::lock_guard<ffrt::mutex> lock(tasksMutex_);
+        for (auto &item : tasks_) {
+            auto &attributions = item.second.attributions;
+            for (auto it = attributions.begin(); it != attributions.end();) {
+                if (it->second.ownerUid == ownerUid && it->second.tool == AttributionTool::CLI) {
+                    TAG_LOGI(AAFwkTag::APPMGR, "cli attribution swept by owner death, taskId: %{public}s, "
+                        "pid: %{public}d, attributionId: %{public}" PRId64,
+                        item.first.c_str(), it->second.pid, it->first);
+                    sweptAttributions.emplace_back(item.first, it->first);
+                    it = attributions.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        }
+    }
+    for (const auto &item : sweptAttributions) {
+        ProcessSchedule::GetInstance().OnAttributionRemoved(item.first, item.second);
+    }
+    TAG_LOGI(AAFwkTag::APPMGR, "cli owner death handled, uid: %{public}d, swept: %{public}zu",
+        ownerUid, sweptAttributions.size());
+}
+
 int32_t TaskManagerService::RegisterAttribution(const std::string &taskId,
     const AttributionRecord &attribution, AttributionId &attributionId)
 {
@@ -552,6 +665,23 @@ int32_t TaskManagerService::RegisterManagedProcessForCaller(const std::string &t
         TAG_LOGW(AAFwkTag::APPMGR, "invalid param, taskId size: %{public}zu, pid: %{public}d, "
             "toolType: %{public}d", taskId.size(), attribution.pid, toolType);
         return INVALID_PARAMETERS_ERR;
+    }
+    // R1 stale in-flight guard: a register IPC that left the dying climgr before the
+    // death sweep lands here still carrying the dead process's pid (the IPC stub calls
+    // this in-process, the binder pid remains the climgr one — app_mgr_service.cpp
+    // RegisterManagedProcess tail). While the dead flag is set the direct climgr
+    // channel is rejected outright — no pid comparison: a reloaded climgr gets a new
+    // pid, and samgr delivers the SA 186 OnAddSystemAbility resume before the
+    // reloaded climgr can send any IPC, so the OnAdd signal is the only channel
+    // re-opener. Also wire the death watch on the first climgr-channel registration,
+    // retried until samgr accepts it.
+    if (attribution.ownerUid == AIMGR_SERVICE_UID) {
+        EnsureCliOwnerWatch();
+        if (cliOwnerDead_.load(std::memory_order_acquire)) {
+            TAG_LOGW(AAFwkTag::APPMGR, "stale register from dead cli owner rejected, taskId: "
+                "%{public}s, pid: %{public}d", taskId.c_str(), IPCSkeleton::GetCallingPid());
+            return INNER_ERR;
+        }
     }
     {
         std::lock_guard<ffrt::mutex> lock(tasksMutex_);
@@ -713,8 +843,8 @@ int32_t TaskManagerService::RegisterManagedProcessInner(const std::string &taskI
         it->second.attributions[newId] = stored;
         attributionId = newId;
         TAG_LOGI(AAFwkTag::APPMGR, "attribution registered, taskId: %{public}s, "
-            "attributionId: %{public}" PRId64 ", pid: %{public}d, tool: %{public}s",
-            taskId.c_str(), newId, stored.pid, AttributionToolToString(stored.tool));
+            "attributionId: %{public}" PRId64 ", pid: %{public}d, tool: %{public}s, owner: %{public}d",
+            taskId.c_str(), newId, stored.pid, AttributionToolToString(stored.tool), stored.ownerUid);
         if (stored.uid < 0 &&
             (stored.tool == AttributionTool::CLI || stored.tool == AttributionTool::VIRTUAL_SCREEN_ABILITY)) {
             TAG_LOGW(AAFwkTag::APPMGR, "controlled attribution uid missing, scheduling suppressed, "

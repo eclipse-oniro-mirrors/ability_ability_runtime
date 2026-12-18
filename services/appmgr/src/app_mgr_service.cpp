@@ -79,11 +79,7 @@ constexpr size_t INDEX_TWO = 2;
 constexpr size_t INDEX_THREE = 3;
 constexpr size_t INDEX_FOUR = 4;
 const int32_t HIDUMPER_SERVICE_UID = 1212;
-// climgr (SA 186) runs in the aimgr process and is the sole allowed caller of the
-// attribution IPC face; uid 3092 per base/startup/init/services/etc/passwd:183 and
-// cli_tool_framework/etc/profile/aimgr.cfg — keep both in sync.
-const int32_t AIMGR_SERVICE_UID = 3092;
-// Foundation uid: AMS (SA 180) relays climgr-stamped attribution requests here.
+// Foundation uid: the ability manager (SA 180) relays climgr-stamped attribution requests here.
 const int32_t FOUNDATION_UID = 5523;
 constexpr int32_t RESOURCE_MANAGER_UID = 1096;
 constexpr const int INDEX_PID = 1;
@@ -345,7 +341,7 @@ bool IsTaskIdSanitized(const std::string &taskId)
 
 bool IsTrustedAttributionCaller()
 {
-    // climgr stamps the creator uid itself; foundation (AMS) only relays it.
+    // climgr stamps the creator uid itself; foundation (the ability manager) only relays it.
     auto callingUid = IPCSkeleton::GetCallingUid();
     return callingUid == AIMGR_SERVICE_UID || callingUid == FOUNDATION_UID;
 }
@@ -369,6 +365,14 @@ int32_t AppMgrService::RegisterManagedProcess(const std::string &taskId, int32_t
     AttributionRecord attribution;
     attribution.pid = pid;
     attribution.tool = static_cast<AttributionTool>(tool);
+    // Stamp the registrant channel from the raw IPC caller: the single authoritative
+    // identity point of the attribution face (same trust source as the
+    // IsTrustedAttributionCaller gate above). climgr direct IPC stamps 3092; the ability manager
+    // skill relay arrives under IN_PROCESS_CALL (AppScheduler resets the binder identity
+    // to this process) and stamps 5523 — thread residue never leaks into the stamp.
+    // callerUid stays the task creator's uid — climgr self-reports it, the ability-manager relay
+    // forwards it; it is NOT the registrant.
+    attribution.ownerUid = IPCSkeleton::GetCallingUid();
     // Only direct climgr CLI uses creatorUid; foundation-relayed Skill resolves its target process uid.
     if (attribution.tool == AttributionTool::CLI && IPCSkeleton::GetCallingUid() == AIMGR_SERVICE_UID) {
         attribution.uid = callerUid;

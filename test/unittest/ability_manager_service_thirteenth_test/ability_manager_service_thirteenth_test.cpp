@@ -33,7 +33,9 @@
 #include "message_parcel.h"
 #include "mission_list_manager.h"
 #include "mock_my_status.h"
+#include "mock_skill_sa_chain.h"
 #include "skill_execute_manager.h"
+#include "skill/skill_execute_callback_stub.h"
 #include "skill/skill_execute_param.h"
 #include "start_ability_context.h"
 #include "start_ability_utils.h"
@@ -6064,10 +6066,12 @@ void ResetSkillAttributionStatus()
     status.asRegisterManagedCallerUid_ = 0;
     status.asRegisterManagedRet_ = ERR_OK;
     status.asRegisterManagedAttributionId_ = SKILL_TEST_ATTRIBUTION_ID;
+    status.asSequentialAttributionId_ = false;
     status.asRegisterManagedHook_ = nullptr;
     status.asUnregisterManagedCount_ = 0;
     status.asUnregisterManagedTaskId_.clear();
     status.asUnregisterManagedAttributionId_ = 0;
+    status.asUnregisterManagedAttributionIds_.clear();
     status.asUnregisterManagedCallerUid_ = 0;
     status.atkGetHapTokenInfoRet_ = -1;
     status.atkHapTokenInfoBundleName_.clear();
@@ -6533,7 +6537,7 @@ HWTEST_F(AbilityManagerServiceThirteenthTest,
         SKILL_TEST_TARGET_BUNDLE);
     EXPECT_EQ(status.asRegisterManagedCount_, 1);
 
-    // The test process has no AMS event handler, so PostSkillExecuteTimeout cannot seed the
+    // The test process has no ability-manager event handler, so PostSkillExecuteTimeout cannot seed the
     // seq map. Seed it exactly as the handler path would (the seq is read from the live
     // record) and drive the production OnTimeout entry directly.
     int64_t requestCodeSeq = -1;
@@ -6656,6 +6660,212 @@ HWTEST_F(AbilityManagerServiceThirteenthTest, SkillExecuteAttribution_ColdAttach
     EXPECT_EQ(manager->ExecuteSkillDone(requestCode, ERR_OK, result, SKILL_TEST_TARGET_BUNDLE), ERR_OK);
     EXPECT_EQ(status.asUnregisterManagedCount_, 1);
     EXPECT_EQ(status.asUnregisterManagedAttributionId_, SKILL_TEST_ATTRIBUTION_ID);
+}
+
+namespace {
+// Probe on the skill dispatch callback: OnLaunchFailed fires the callback BEFORE the
+// record is removed, so the probe snapshots the live record state (the service-layer
+// taskId pre-filter and callerUid degrade verdicts) exactly at the dispatch point.
+class SkillDispatchRecordProbe : public SkillExecuteCallbackStub {
+public:
+    void OnExecuteDone(const std::string &requestCode, int32_t resultCode,
+        const AppExecFwk::SkillExecuteResult &result) override
+    {
+        ++calls;
+        lastResultCode = resultCode;
+        lastRequestCode = requestCode;
+        // Same-thread read under the caller-held SkillExecuteManager mutex (the probe runs
+        // inside OnLaunchFailed's lock): plain find is race-free here.
+        auto manager = DelayedSingleton<SkillExecuteManager>::GetInstance();
+        auto it = manager->records_.find(requestCode);
+        sawLiveRecord = (it != manager->records_.end());
+        if (sawLiveRecord) {
+            liveTaskId = it->second->taskId;
+            liveCallerUid = it->second->callerUid;
+        }
+    }
+
+    int calls = 0;
+    int32_t lastResultCode = 0;
+    std::string lastRequestCode;
+    bool sawLiveRecord = false;
+    std::string liveTaskId;
+    int32_t liveCallerUid = 0;
+};
+
+// RAII for the samgr -> BMS -> SkillManager chain plus the BundleMgrHelper client cache:
+// the dispatch call may wire the mock BMS into the helper singleton, so the saved client
+// pointer is restored on scope exit (the AppServiceConnectTest fixture pattern).
+class SkillSaChainScope {
+public:
+    SkillSaChainScope()
+    {
+        helper_ = DelayedSingleton<AppExecFwk::BundleMgrHelper>::GetInstance();
+        savedBundleMgr_ = helper_->bundleMgr_;
+        auto &status = MyStatus::GetInstance();
+        // The AbilityManagerServiceThirteenthTest fixture has an EMPTY SetUp (no cross-case
+        // state reset): earlier cases legitimately leave permPermission_ / token-info knobs
+        // at non-default values. The dispatch entry under test requires the SA-caller
+        // verdict (CheckSkillPermission) and a resolvable caller token, so pin both for the
+        // scope and restore the saved values on exit.
+        savedPermPermission_ = status.permPermission_;
+        savedAtkGetHapTokenInfo_ = status.atkGetHapTokenInfo_;
+        savedIpcGetCallingUid_ = status.ipcGetCallingUid_;
+        status.permPermission_ = 1; // IS_SA_CALL: CheckSkillPermission requires it
+        status.atkGetHapTokenInfo_ = -1; // fall through to the Ret_/BundleName seam
+        InstallSkillSaChain();
+        // Empty abilityName: GenerateSkillWant deterministically fails (the default-ability
+        // resolution needs a real BMS the mock does not emulate), so OnLaunchFailed drives
+        // the probe synchronously while the record is still live.
+        ResetSkillSaChain(SKILL_TEST_TARGET_BUNDLE, SKILL_TEST_MODULE, SKILL_TEST_SKILL_NAME);
+        SkillSaChain().abilityName_ = "";
+        status.atkGetHapTokenInfoRet_ = 0;
+        status.atkHapTokenInfoBundleName_ = SKILL_TEST_CALLER_BUNDLE;
+    }
+
+    ~SkillSaChainScope()
+    {
+        UninstallSkillSaChain();
+        if (helper_ != nullptr) {
+            helper_->bundleMgr_ = savedBundleMgr_;
+        }
+        auto &status = MyStatus::GetInstance();
+        status.permPermission_ = savedPermPermission_;
+        status.atkGetHapTokenInfo_ = savedAtkGetHapTokenInfo_;
+        status.ipcGetCallingUid_ = savedIpcGetCallingUid_;
+        // ResetSkillAttributionStatus() ran before the scope, so (-1, "") is the baseline.
+        status.atkGetHapTokenInfoRet_ = -1;
+        status.atkHapTokenInfoBundleName_.clear();
+    }
+
+private:
+    std::shared_ptr<AppExecFwk::BundleMgrHelper> helper_;
+    sptr<AppExecFwk::IBundleMgr> savedBundleMgr_;
+    int savedPermPermission_ = 1;
+    int savedAtkGetHapTokenInfo_ = -1;
+    int32_t savedIpcGetCallingUid_ = 1;
+};
+
+// Seed the app-side request the way climgr (the only in-flight producer) would.
+AppExecFwk::SkillExecuteRequest MakeSkillDispatchRequest(const std::string &taskId,
+    int32_t callerUid)
+{
+    AppExecFwk::SkillExecuteRequest request;
+    request.callerTokenId = SKILL_TEST_CALLER_TOKEN_ID;
+    request.bundleName = SKILL_TEST_TARGET_BUNDLE;
+    request.moduleName = SKILL_TEST_MODULE;
+    request.skillName = SKILL_TEST_SKILL_NAME;
+    request.scriptPath = "/data/test/skill.js";
+    request.functionName = "runSkill";
+    request.toolCallId = "tc-dispatch-probe";
+    request.taskId = taskId;
+    request.callerUid = callerUid;
+    return request;
+}
+} // namespace
+
+/*
+ * Feature: AbilityManagerService
+ * Name: AbilityManagerService_ExecuteInAppSkillWithTokenId_CallerUidDegraded_Anchorless_0100
+ * Function: AbilityManagerService::ExecuteInAppSkillWithTokenId
+ * SubFunction: NA
+ * FunctionPoints: the forensic creator uid is honored ONLY when climgr (aimgr uid) is the
+ *                 direct IPC caller — any other caller degrades to -1 (anchorless), even
+ *                 with a positive request.callerUid and a carried taskId; the anchorless
+ *                 record produces zero attribution side effects on the terminal sweep
+ */
+HWTEST_F(AbilityManagerServiceThirteenthTest,
+    ExecuteInAppSkillWithTokenId_CallerUidDegraded_Anchorless_0100, TestSize.Level1)
+{
+    ResetSkillAttributionStatus();
+    auto &status = MyStatus::GetInstance();
+    auto manager = DelayedSingleton<SkillExecuteManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    SkillSaChainScope saChain;
+    // Direct IPC caller is NOT the aimgr uid (3092): the anchor must degrade to -1.
+    constexpr int32_t nonAimgrCallingUid = 5555;
+    status.ipcGetCallingUid_ = nonAimgrCallingUid;
+
+    auto request = MakeSkillDispatchRequest("task-degraded-anchorless-0100", SKILL_TEST_CALLER_UID);
+    auto probe = sptr<SkillDispatchRecordProbe>::MakeSptr();
+    ASSERT_NE(probe, nullptr);
+
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs, nullptr);
+    auto ret = abilityMs->ExecuteInAppSkillWithTokenId(request, probe);
+
+    // Degradation took effect at the service entry: the record's anchor is -1 despite the
+    // positive callerUid the request carried.
+    EXPECT_NE(ret, ERR_OK);
+    EXPECT_EQ(probe->calls, 1);
+    ASSERT_TRUE(probe->sawLiveRecord);
+    EXPECT_EQ(probe->liveCallerUid, -1);
+    EXPECT_EQ(probe->liveTaskId, "task-degraded-anchorless-0100");
+    // Anchorless record: the terminal sweep has zero attribution side effects.
+    EXPECT_EQ(status.asRegisterManagedCount_, 0);
+    EXPECT_EQ(status.asUnregisterManagedCount_, 0);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Name: SkillExecuteAttribution_TargetDiedBatch_013
+ * Function: SkillExecuteManager::OnTargetProcessDied
+ * SubFunction: NA
+ * FunctionPoints: the hitCodes batch loop — two in-flight records of the SAME target bundle
+ *                 latched to the SAME pid, holding DISTINCT attribution handles, are swept
+ *                 together by one death: each callback receives ERR_SKILL_EXECUTE_TARGET_DIED
+ *                 exactly once, both handles are unregistered, and records_ keeps neither
+ */
+HWTEST_F(AbilityManagerServiceThirteenthTest, SkillExecuteAttribution_TargetDiedBatch_013,
+    TestSize.Level1)
+{
+    ResetSkillAttributionStatus();
+    auto &status = MyStatus::GetInstance();
+    auto manager = DelayedSingleton<SkillExecuteManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    // Sequential issuing: 1st register -> 2, 2nd -> 3 (distinct handles for both records).
+    status.asSequentialAttributionId_ = true;
+
+    auto callbackFirst = sptr<SkillDispatchRecordProbe>::MakeSptr();
+    ASSERT_NE(callbackFirst, nullptr);
+    auto callbackSecond = sptr<SkillDispatchRecordProbe>::MakeSptr();
+    ASSERT_NE(callbackSecond, nullptr);
+
+    std::string requestCodeFirst = manager->CreateExecuteRecord(nullptr, SKILL_TEST_TARGET_BUNDLE,
+        SKILL_TEST_CALLER_BUNDLE, SKILL_TEST_CALLER_TOKEN_ID, callbackFirst,
+        "skill-attribution-013a", "task-013a", SKILL_TEST_CALLER_UID);
+    std::string requestCodeSecond = manager->CreateExecuteRecord(nullptr, SKILL_TEST_TARGET_BUNDLE,
+        SKILL_TEST_CALLER_BUNDLE, SKILL_TEST_CALLER_TOKEN_ID, callbackSecond,
+        "skill-attribution-013b", "task-013b", SKILL_TEST_CALLER_UID);
+    EXPECT_EQ(requestCodeFirst, "skill-attribution-013a");
+    EXPECT_EQ(requestCodeSecond, "skill-attribution-013b");
+
+    // Both records latch onto the SAME target pid (the warm-host double dispatch shape).
+    manager->RegisterAttributionForRecord(requestCodeFirst, SKILL_TEST_HOST_PID,
+        SKILL_TEST_TARGET_BUNDLE);
+    manager->RegisterAttributionForRecord(requestCodeSecond, SKILL_TEST_HOST_PID,
+        SKILL_TEST_TARGET_BUNDLE);
+    EXPECT_EQ(status.asRegisterManagedCount_, 2);
+
+    manager->OnTargetProcessDied(SKILL_TEST_TARGET_BUNDLE, SKILL_TEST_HOST_PID);
+
+    // Both callbacks fired exactly once with the target-died verdict.
+    EXPECT_EQ(callbackFirst->calls, 1);
+    EXPECT_EQ(callbackFirst->lastResultCode, ERR_SKILL_EXECUTE_TARGET_DIED);
+    EXPECT_EQ(callbackSecond->calls, 1);
+    EXPECT_EQ(callbackSecond->lastResultCode, ERR_SKILL_EXECUTE_TARGET_DIED);
+    // Both distinct handles went out through the batch unregister (order not guaranteed).
+    EXPECT_EQ(status.asUnregisterManagedCount_, 2);
+    ASSERT_EQ(status.asUnregisterManagedAttributionIds_.size(), 2u);
+    EXPECT_NE(std::find(status.asUnregisterManagedAttributionIds_.begin(),
+        status.asUnregisterManagedAttributionIds_.end(), 2),
+        status.asUnregisterManagedAttributionIds_.end());
+    EXPECT_NE(std::find(status.asUnregisterManagedAttributionIds_.begin(),
+        status.asUnregisterManagedAttributionIds_.end(), 3),
+        status.asUnregisterManagedAttributionIds_.end());
+    // records_ keeps neither of the two swept records.
+    EXPECT_EQ(manager->records_.find(requestCodeFirst), manager->records_.end());
+    EXPECT_EQ(manager->records_.find(requestCodeSecond), manager->records_.end());
 }
 
 /*

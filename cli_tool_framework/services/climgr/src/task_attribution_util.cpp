@@ -13,39 +13,37 @@
  * limitations under the License.
  */
 
-#include "task_attribution_manager.h"
+#include "task_attribution_util.h"
 
 #include "ability_manager_errors.h"
 #include "app_mgr_client.h"
 #include "errors.h"
 #include "exec_options.h"
 #include "hilog_tag_wrapper.h"
+#include "singleton.h"
 
 #include <cinttypes>
 
 namespace OHOS {
 namespace CliTool {
 
-TaskAttributionManager &TaskAttributionManager::GetInstance()
-{
-    static TaskAttributionManager instance;
-    return instance;
-}
-
-void TaskAttributionManager::ResetConnection()
-{
-    appMgrClient_ = std::make_unique<AppExecFwk::AppMgrClient>();
-}
-
-int32_t TaskAttributionManager::AttachProcess(const std::string &taskId, pid_t pid, int32_t callerUid,
-    int64_t &attributionId)
+int32_t RegisterCliTaskAttribution(const std::string &taskId, pid_t pid, int32_t callerUid, int64_t &attributionId)
 {
     attributionId = 0;
     if (taskId.empty() || !IsValidTraceId(taskId) || pid <= 0) {
         TAG_LOGW(AAFwkTag::CLI_TOOL, "attach skipped: invalid taskId or pid: %{public}d", pid);
         return AAFwk::INVALID_PARAMETERS_ERR;
     }
-    AppExecFwk::AppMgrClient *appMgrClient = appMgrClient_.get();
+    // Standard in-repo client acquisition (js_task_manager pattern): DelayedSingleton keeps
+    // a process-wide static strong reference, the local shared_ptr only pins the instance
+    // for this synchronous call. Connection caching, death re-registration and thread
+    // safety are built into AppMgrClient.
+    auto appMgrClient = DelayedSingleton<AppExecFwk::AppMgrClient>::GetInstance();
+    if (appMgrClient == nullptr) {
+        TAG_LOGW(AAFwkTag::CLI_TOOL, "attach failed: appmgr client unavailable, taskId: %{public}s",
+            taskId.c_str());
+        return AAFwk::INNER_ERR;
+    }
     if (appMgrClient->ConnectAppMgrService() != AppExecFwk::AppMgrResultCode::RESULT_OK) {
         TAG_LOGW(AAFwkTag::CLI_TOOL, "attach failed: appmgr unreachable, taskId: %{public}s",
             taskId.c_str());
@@ -61,13 +59,17 @@ int32_t TaskAttributionManager::AttachProcess(const std::string &taskId, pid_t p
     return result;
 }
 
-int32_t TaskAttributionManager::DetachProcess(const std::string &taskId, int64_t attributionId,
-    int32_t callerUid)
+int32_t UnregisterCliTaskAttribution(const std::string &taskId, int64_t attributionId, int32_t callerUid)
 {
     if (taskId.empty() || attributionId <= 0) {
         return ERR_OK;
     }
-    AppExecFwk::AppMgrClient *appMgrClient = appMgrClient_.get();
+    auto appMgrClient = DelayedSingleton<AppExecFwk::AppMgrClient>::GetInstance();
+    if (appMgrClient == nullptr) {
+        TAG_LOGW(AAFwkTag::CLI_TOOL, "detach failed: appmgr client unavailable, taskId: %{public}s",
+            taskId.c_str());
+        return AAFwk::INNER_ERR;
+    }
     if (appMgrClient->ConnectAppMgrService() != AppExecFwk::AppMgrResultCode::RESULT_OK) {
         TAG_LOGW(AAFwkTag::CLI_TOOL, "detach failed: appmgr unreachable, taskId: %{public}s",
             taskId.c_str());
