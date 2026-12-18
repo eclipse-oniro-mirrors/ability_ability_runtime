@@ -16,6 +16,8 @@ group("unittest") {
 
   deps = [
     "ets_insight_intent_context_test:unittest",
+    "ets_insight_intent_entry_test:unittest",
+    "ets_insight_intent_func_test:unittest",
     "ets_insight_intent_tool_call_id_test:unittest",
     "function_call_convert_test:unittest",
     "insight_intent_cancellation_signal_test:unittest",
