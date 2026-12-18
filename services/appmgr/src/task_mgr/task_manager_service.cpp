@@ -380,7 +380,7 @@ int32_t TaskManagerService::FinishTaskInner(const std::string &taskId, TaskFinis
     // start (only a task whose user key was decrypted first ever holds one) on every
     // successful finish path (caller finish / timeout / creator death all reach here);
     // the release is asynchronous fire-and-forget, its outcome is logged by the el5
-    // result callback; lock semantics are owned by the el5 filekey manager.
+    // result receiver; lock semantics are owned by the el5 filekey manager.
     if (el5LockHeld) {
         int32_t el5Ret = CryptoHelper::GetInstance().ReleaseUserAccess(taskUserId);
         if (el5Ret != ERR_OK) {

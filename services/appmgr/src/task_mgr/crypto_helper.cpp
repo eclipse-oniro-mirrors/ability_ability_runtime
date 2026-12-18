@@ -25,7 +25,7 @@
 #include "ability_manager_errors.h"
 #include "el5_filekey_manager_error.h"
 #include "el5_filekey_manager_kit.h"
-#include "el5_filekey_user_access_callback.h"
+#include "el5_filekey_user_access_receiver.h"
 #include "hilog_tag_wrapper.h"
 #include "if_system_ability_manager.h"
 #include "iservice_registry.h"
@@ -48,26 +48,24 @@ namespace {
 constexpr int32_t EL5_USER_ACCESS_RESULT_WAIT_MS = 1000;
 
 // Collects the asynchronous acquire result for the bounded in-call wait of AcquireUserAccess.
-class AcquireResultWaiter : public OHOS::Security::AccessToken::El5FilekeyUserAccessCallback {
+// The receiver form carries only the result code, so the user id is bound in for logging.
+class AcquireResultWaiter : public OHOS::Security::AccessToken::El5FilekeyUserAccessResultReceiver {
 public:
-    AcquireResultWaiter() : resultFuture_(resultPromise_.get_future()) {}
+    explicit AcquireResultWaiter(int32_t userId) : userId_(userId), resultFuture_(resultPromise_.get_future()) {}
     ~AcquireResultWaiter() override = default;
 
-    void OnAcquireResult(int32_t userId, int32_t resultCode) override
+    // Called exactly once per request by the sdk (also with EFM_ERR_REMOTE_CONNECTION
+    // when the el5 service dies before the result is delivered); the guard only exists
+    // as defense in depth against a double delivery.
+    void OnResult(int32_t resultCode) override
     {
         TAG_LOGI(AAFwkTag::APPMGR, "el5 user access acquire result, userId: %{public}d, ret: %{public}d",
-            userId, resultCode);
+            userId_, resultCode);
         std::lock_guard<std::mutex> lock(resultMutex_);
         if (!resultDelivered_) {
             resultDelivered_ = true;
             resultPromise_.set_value(resultCode);
         }
-    }
-
-    void OnReleaseResult(int32_t userId, int32_t resultCode) override
-    {
-        TAG_LOGW(AAFwkTag::APPMGR, "unexpected el5 user access release result, userId: %{public}d, ret: %{public}d",
-            userId, resultCode);
     }
 
     /**
@@ -88,6 +86,7 @@ public:
     }
 
 private:
+    int32_t userId_;
     std::mutex resultMutex_;
     std::promise<int32_t> resultPromise_;
     std::future<int32_t> resultFuture_;
@@ -95,26 +94,24 @@ private:
 };
 
 // Fire-and-forget release logger: no caller consumes the release outcome, so the
-// asynchronous result only needs to reach the log.
-class ReleaseResultLogger : public OHOS::Security::AccessToken::El5FilekeyUserAccessCallback {
+// asynchronous result only needs to reach the log (user id bound in for context).
+class ReleaseResultLogger : public OHOS::Security::AccessToken::El5FilekeyUserAccessResultReceiver {
 public:
+    explicit ReleaseResultLogger(int32_t userId) : userId_(userId) {}
     ~ReleaseResultLogger() override = default;
 
-    void OnAcquireResult(int32_t userId, int32_t resultCode) override
-    {
-        TAG_LOGW(AAFwkTag::APPMGR, "unexpected el5 user access acquire result, userId: %{public}d, ret: %{public}d",
-            userId, resultCode);
-    }
-
-    void OnReleaseResult(int32_t userId, int32_t resultCode) override
+    void OnResult(int32_t resultCode) override
     {
         if (resultCode != OHOS::Security::AccessToken::EFM_SUCCESS) {
             TAG_LOGE(AAFwkTag::APPMGR, "el5 user access release result failed, userId: %{public}d, ret: %{public}d",
-                userId, resultCode);
+                userId_, resultCode);
             return;
         }
-        TAG_LOGI(AAFwkTag::APPMGR, "el5 user access released, userId: %{public}d", userId);
+        TAG_LOGI(AAFwkTag::APPMGR, "el5 user access released, userId: %{public}d", userId_);
     }
+
+private:
+    int32_t userId_;
 };
 }  // namespace
 
@@ -149,11 +146,11 @@ int32_t CryptoHelper::DecryptUserKey(uint32_t userId, const std::vector<uint8_t>
 int32_t CryptoHelper::AcquireUserAccess(int32_t userId)
 {
     // The el5 interface holds the lock asynchronously: the kit call only accepts the request,
-    // the real outcome arrives on the callback. Wait for it here so the task is only created
+    // the real outcome arrives on the receiver. Wait for it here so the task is only created
     // when the lock is really held, exactly like the former synchronous interface (and the
     // acquire still strictly follows the successful DecryptUserKey above).
-    std::shared_ptr<AcquireResultWaiter> waiter = std::make_shared<AcquireResultWaiter>();
-    int32_t ret = OHOS::Security::AccessToken::El5FilekeyManagerKit::AcquireUserAccess(userId, waiter);
+    std::shared_ptr<AcquireResultWaiter> waiter = std::make_shared<AcquireResultWaiter>(userId);
+    int32_t ret = OHOS::Security::AccessToken::El5FilekeyManagerKit::AcquireUserAccessLock(userId, waiter);
     if (ret != OHOS::Security::AccessToken::EFM_SUCCESS) {
         TAG_LOGE(AAFwkTag::APPMGR, "request el5 user access failed, userId: %{public}d, ret: %{public}d",
             userId, ret);
@@ -161,10 +158,13 @@ int32_t CryptoHelper::AcquireUserAccess(int32_t userId)
     }
     int32_t resultCode = AAFwk::INNER_ERR;
     if (!waiter->WaitForResult(resultCode)) {
-        // The request was accepted but the result callback was lost, so the lock state is
-        // unknown: fail closed and send a best-effort release as the safety net. The el5
-        // service processes its requests in arrival order, so the release lands behind a
-        // still-running acquire and cannot drop a lock held by someone else.
+        // The request was accepted but the result was lost, so the lock state is unknown:
+        // fail closed and send a best-effort release as the safety net, so an actually
+        // acquired lock cannot leak (unlike the EFM_ERR_REMOTE_CONNECTION path, the el5
+        // service is still alive here, so an executed acquire has persisted). The el5
+        // service processes its requests in arrival order, so the release pairs with this
+        // acquire and can never overtake it; the residual risk is that a lost result hides
+        // a business failure of the acquire, in which case the release is spurious.
         TAG_LOGE(AAFwkTag::APPMGR, "wait el5 user access result timeout, userId: %{public}d", userId);
         ReleaseUserAccess(userId);
         return AAFwk::INNER_ERR;
@@ -182,8 +182,8 @@ int32_t CryptoHelper::ReleaseUserAccess(int32_t userId)
     // Fire-and-forget: the release outcome is never consumed by the task lifecycle, so the
     // finish path only waits for the request acceptance and the asynchronous result goes to
     // the log through ReleaseResultLogger (kept alive by the kit until the result delivery).
-    std::shared_ptr<ReleaseResultLogger> logger = std::make_shared<ReleaseResultLogger>();
-    int32_t ret = OHOS::Security::AccessToken::El5FilekeyManagerKit::ReleaseUserAccess(userId, logger);
+    std::shared_ptr<ReleaseResultLogger> logger = std::make_shared<ReleaseResultLogger>(userId);
+    int32_t ret = OHOS::Security::AccessToken::El5FilekeyManagerKit::ReleaseUserAccessLock(userId, logger);
     if (ret != OHOS::Security::AccessToken::EFM_SUCCESS) {
         TAG_LOGE(AAFwkTag::APPMGR, "request el5 user access release failed, userId: %{public}d, ret: %{public}d",
             userId, ret);

@@ -36,11 +36,12 @@ namespace AppExecFwk {
  *        across concurrent tasks, e.g. reference counting, are owned by the
  *        el5 filekey manager).
  * @note Stateless singleton. The el5 filekey manager interface is asynchronous
- *       (request acceptance is synchronous, the result is delivered on a callback):
- *       AcquireUserAccess waits for the result in-call, so callers must not hold
- *       locks across the calls (OH-7 lock rule); ReleaseUserAccess is
- *       fire-and-forget and only reports the request acceptance. Unit tests
- *       replace DecryptUserKey by symbol interposition (mock_crypto_helper.cpp).
+ *       (request acceptance is synchronous, the result is delivered on a receiver,
+ *       exactly once per request): AcquireUserAccess waits for the result in-call,
+ *       so callers must not hold locks across the calls (OH-7 lock rule);
+ *       ReleaseUserAccess is fire-and-forget and only reports the request
+ *       acceptance. Unit tests replace DecryptUserKey by symbol interposition
+ *       (mock_crypto_helper.cpp).
  */
 class CryptoHelper {
 public:
@@ -63,8 +64,9 @@ public:
      *        el5 filekey manager does not take the lock for an undecrypted key.
      *        The el5 interface is asynchronous: this helper posts the request and
      *        restores the former synchronous contract by waiting (bounded) for the
-     *        asynchronous result, so it returns only once the lock is really held
-     *        (or the outcome is definitely known).
+     *        asynchronous result (delivered exactly once on the result receiver),
+     *        so it returns only once the lock is really held (or the outcome is
+     *        definitely known).
      * @param userId Indicates the OS account id of the task creator.
      * @return Returns ERR_OK on success (including the policy-disabled best-effort
      *         success); the el5 filekey manager error code when the request was
