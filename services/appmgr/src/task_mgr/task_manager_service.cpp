@@ -257,7 +257,7 @@ int32_t TaskManagerService::StartTask(const std::string &taskId, const AppExecFw
             TAG_LOGE(AAFwkTag::APPMGR, "rollback el5 user access failed, userId: %{public}d, ret: %{public}d",
                 caller.userId, releaseRet);
         } else {
-            TAG_LOGI(AAFwkTag::APPMGR, "el5 user access rolled back, userId: %{public}d", caller.userId);
+            TAG_LOGI(AAFwkTag::APPMGR, "el5 user access rollback requested, userId: %{public}d", caller.userId);
         }
     }
     return ret;
@@ -379,14 +379,15 @@ int32_t TaskManagerService::FinishTaskInner(const std::string &taskId, TaskFinis
     // Per-task hold: release the EL5 key access lock this task actually acquired at
     // start (only a task whose user key was decrypted first ever holds one) on every
     // successful finish path (caller finish / timeout / creator death all reach here);
-    // lock semantics are owned by the el5 filekey manager.
+    // the release is asynchronous fire-and-forget, its outcome is logged by the el5
+    // result callback; lock semantics are owned by the el5 filekey manager.
     if (el5LockHeld) {
         int32_t el5Ret = CryptoHelper::GetInstance().ReleaseUserAccess(taskUserId);
         if (el5Ret != ERR_OK) {
             TAG_LOGE(AAFwkTag::APPMGR, "release el5 user access failed, userId: %{public}d, ret: %{public}d",
                 taskUserId, el5Ret);
         } else {
-            TAG_LOGI(AAFwkTag::APPMGR, "el5 user access released, userId: %{public}d", taskUserId);
+            TAG_LOGI(AAFwkTag::APPMGR, "el5 user access release requested, userId: %{public}d", taskUserId);
         }
     }
     if (callback) {

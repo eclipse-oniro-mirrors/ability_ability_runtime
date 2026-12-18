@@ -35,10 +35,12 @@ namespace AppExecFwk {
  *        the user's EL5 key access lock on task start / finish (lock semantics
  *        across concurrent tasks, e.g. reference counting, are owned by the
  *        el5 filekey manager).
- * @note Stateless singleton. The real path performs synchronous cross-SA IPC, so
- *       callers must not hold locks across the calls (OH-7 lock rule). Unit tests
- *       replace DecryptUserKey / AcquireUserAccess / ReleaseUserAccess by symbol
- *       interposition (mock_crypto_helper.cpp).
+ * @note Stateless singleton. The el5 filekey manager interface is asynchronous
+ *       (request acceptance is synchronous, the result is delivered on a callback):
+ *       AcquireUserAccess waits for the result in-call, so callers must not hold
+ *       locks across the calls (OH-7 lock rule); ReleaseUserAccess is
+ *       fire-and-forget and only reports the request acceptance. Unit tests
+ *       replace DecryptUserKey by symbol interposition (mock_crypto_helper.cpp).
  */
 class CryptoHelper {
 public:
@@ -59,17 +61,27 @@ public:
      *        while held, the user's app keys are not unloaded on screen lock.
      *        Must only be called after DecryptUserKey succeeded for the user: the
      *        el5 filekey manager does not take the lock for an undecrypted key.
+     *        The el5 interface is asynchronous: this helper posts the request and
+     *        restores the former synchronous contract by waiting (bounded) for the
+     *        asynchronous result, so it returns only once the lock is really held
+     *        (or the outcome is definitely known).
      * @param userId Indicates the OS account id of the task creator.
      * @return Returns ERR_OK on success (including the policy-disabled best-effort
-     *         success), or the el5 filekey manager error code on failure.
+     *         success); the el5 filekey manager error code when the request was
+     *         rejected or the asynchronous result reported failure; INNER_ERR when
+     *         the result was lost (a best-effort release is sent then, so an
+     *         actually acquired lock cannot leak).
      */
     [[nodiscard]] int32_t AcquireUserAccess(int32_t userId);
 
     /**
      * @brief Releases the user's EL5 key access lock held by AcquireUserAccess.
+     *        Fire-and-forget: returns after the asynchronous release request is
+     *        accepted, the real outcome is logged asynchronously and never waited
+     *        for, so this never adds the lock-operation latency to the caller.
      * @param userId Indicates the OS account id of the task creator.
-     * @return Returns ERR_OK on success, or the el5 filekey manager error code on
-     *         failure.
+     * @return Returns ERR_OK when the request was accepted, or the el5 filekey
+     *         manager error code on rejection.
      */
     [[nodiscard]] int32_t ReleaseUserAccess(int32_t userId);
 
