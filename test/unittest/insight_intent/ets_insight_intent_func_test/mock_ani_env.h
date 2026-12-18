@@ -96,6 +96,10 @@ public:
 
     static Value &Get(ani_ref ref)
     {
+        if (ref == nullptr) {
+            static Value defaultValue;
+            return defaultValue;
+        }
         return *reinterpret_cast<Value *>(ref);
     }
 
@@ -296,6 +300,14 @@ private:
 
     void InitClasses()
     {
+        InitClassApis();
+        InitMethodBindings();
+        InitMethodLookups();
+        InitReferences();
+    }
+
+    void InitClassApis()
+    {
         api_.FindClass = [](ani_env *env, const char *name, ani_class *result) {
             auto &mock = From(env);
             ++mock.findClassCalls;
@@ -322,15 +334,25 @@ private:
             }
             return ANI_OK;
         };
+    }
+
+    static void RecordBindMethods(MockInsightIntentAniEnv &mock, const ani_native_function *methods,
+        ani_size nr_methods)
+    {
+        for (ani_size i = 0; i < nr_methods; ++i) {
+            if (methods[i].name != nullptr) {
+                mock.boundMethodNames.push_back(methods[i].name);
+            }
+        }
+    }
+
+    void InitMethodBindings()
+    {
         api_.Class_BindNativeMethods = [](ani_env *env, ani_class, const ani_native_function *methods,
             ani_size nr_methods) {
             auto &mock = From(env);
             ++mock.bindNativeMethodsCalls;
-            for (ani_size i = 0; i < nr_methods; ++i) {
-                if (methods[i].name != nullptr) {
-                    mock.boundMethodNames.push_back(methods[i].name);
-                }
-            }
+            RecordBindMethods(mock, methods, nr_methods);
             if (!mock.bindNativeMethodsQueue.empty()) {
                 auto status = mock.bindNativeMethodsQueue.front();
                 mock.bindNativeMethodsQueue.erase(mock.bindNativeMethodsQueue.begin());
@@ -338,6 +360,10 @@ private:
             }
             return mock.bindNativeMethodsStatus;
         };
+    }
+
+    void InitMethodLookups()
+    {
         api_.Class_FindMethod = [](ani_env *env, ani_class, const char *name, const char *,
             ani_method *result) {
             auto &mock = From(env);
@@ -368,6 +394,10 @@ private:
                 static_cast<uintptr_t>(ToStaticMethodId(name)));
             return ANI_OK;
         };
+    }
+
+    void InitReferences()
+    {
         api_.GlobalReference_Create = [](ani_env *env, ani_ref ref, ani_ref *result) {
             auto &mock = From(env);
             ++mock.globalRefCreateCalls;
@@ -385,6 +415,24 @@ private:
 
     void InitObjects()
     {
+        InitObjectCreation();
+        InitObjectFields();
+    }
+
+    static void SetObjectClass(MockInsightIntentAniEnv &mock, ani_class cls, ani_object object)
+    {
+        if (cls == nullptr) {
+            return;
+        }
+        auto id = reinterpret_cast<uintptr_t>(cls);
+        const auto it = mock.classNames_.find(id);
+        if (it != mock.classNames_.end()) {
+            Get(object).instanceClass = it->second;
+        }
+    }
+
+    void InitObjectCreation()
+    {
         api_.Object_New_V = [](ani_env *env, ani_class cls, ani_method, ani_object *result, va_list) {
             auto &mock = From(env);
             ++mock.objectNewCalls;
@@ -392,17 +440,15 @@ private:
                 return mock.objectNewStatus;
             }
             auto object = mock.NewObject();
-            if (cls != nullptr) {
-                auto id = reinterpret_cast<uintptr_t>(cls);
-                const auto it = mock.classNames_.find(id);
-                if (it != mock.classNames_.end()) {
-                    Get(object).instanceClass = it->second;
-                }
-            }
+            SetObjectClass(mock, cls, object);
             Get(object).wantParams = mock.objectNewWantParams;
             *result = object;
             return ANI_OK;
         };
+    }
+
+    void InitObjectFields()
+    {
         api_.Object_SetFieldByName_Long = [](ani_env *env, ani_object object, const char *name,
             ani_long value) {
             auto &mock = From(env);
@@ -430,148 +476,162 @@ private:
         };
     }
 
+    static void SetRefResult(ani_ref *result, ani_ref value)
+    {
+        if (result != nullptr) {
+            *result = value;
+        }
+    }
+
+    static ani_status HandleCallMethodRef(ani_env *env, ani_object object, ani_method method,
+        ani_ref *result, va_list args)
+    {
+        auto &mock = From(env);
+        auto id = static_cast<MethodId>(reinterpret_cast<uintptr_t>(method));
+        if (id == MethodId::RECORD_GET) {
+            ++mock.recordGetCalls;
+            if (mock.recordGetStatus != ANI_OK) {
+                return mock.recordGetStatus;
+            }
+            ani_ref key = va_arg(args, ani_ref);
+            if (result == nullptr) {
+                return ANI_INVALID_ARGS;
+            }
+            *result = nullptr;
+            if (key == nullptr) {
+                return ANI_INVALID_ARGS;
+            }
+            const auto &properties = Get(object).properties;
+            const auto it = properties.find(Get(key).isString ? Get(key).text : std::string());
+            if (it != properties.end()) {
+                *result = it->second;
+            }
+            return ANI_OK;
+        }
+        SetRefResult(result, nullptr);
+        return ANI_OK;
+    }
+
+    static ani_status HandleCallMethodVoid(ani_env *env, ani_object object, ani_method method, va_list args)
+    {
+        auto &mock = From(env);
+        auto id = static_cast<MethodId>(reinterpret_cast<uintptr_t>(method));
+        if (id == MethodId::RECORD_SET) {
+            ++mock.recordSetCalls;
+            if (mock.recordSetStatus != ANI_OK) {
+                return mock.recordSetStatus;
+            }
+            ani_ref key = va_arg(args, ani_ref);
+            ani_ref value = va_arg(args, ani_ref);
+            if (key != nullptr && Get(key).isString) {
+                Get(object).properties[Get(key).text] = value;
+            }
+            return ANI_OK;
+        }
+        if (id == MethodId::CALL_PROMISE) {
+            ++mock.callPromiseCalls;
+            if (mock.callPromiseStatus != ANI_OK) {
+                return mock.callPromiseStatus;
+            }
+            mock.lastPromiseArg = va_arg(args, ani_ref);
+            return ANI_OK;
+        }
+        return ANI_OK;
+    }
+
     void InitCalls()
     {
-        api_.Object_CallMethod_Ref_V = [](ani_env *env, ani_object object, ani_method method,
-            ani_ref *result, va_list args) {
-            auto &mock = From(env);
-            auto id = static_cast<MethodId>(reinterpret_cast<uintptr_t>(method));
-            if (id == MethodId::RECORD_GET) {
-                ++mock.recordGetCalls;
-                if (mock.recordGetStatus != ANI_OK) {
-                    return mock.recordGetStatus;
-                }
-                ani_ref key = va_arg(args, ani_ref);
-                if (result == nullptr) {
-                    return ANI_INVALID_ARGS;
-                }
-                *result = nullptr;
-                if (key == nullptr) {
-                    return ANI_INVALID_ARGS;
-                }
-                const auto &properties = Get(object).properties;
-                const auto it = properties.find(Get(key).isString ? Get(key).text : std::string());
-                if (it != properties.end()) {
-                    *result = it->second;
-                }
-                return ANI_OK;
+        api_.Object_CallMethod_Ref_V = HandleCallMethodRef;
+        api_.Object_CallMethod_Void_V = HandleCallMethodVoid;
+    }
+
+    static void RecordStaticArgs(MockInsightIntentAniEnv &mock, const ani_value *args)
+    {
+        if (args != nullptr) {
+            mock.lastStaticCallHadArgs = true;
+            mock.lastStaticCallFirstArg = args[0].r;
+        }
+    }
+
+    static ani_status HandleStaticVoidV(ani_env *env, ani_class, ani_static_method, va_list)
+    {
+        auto &mock = From(env);
+        ++mock.staticVoidCalls;
+        return mock.staticVoidCallStatus;
+    }
+
+    static ani_status HandleStaticVoidA(ani_env *env, ani_class, ani_static_method, const ani_value *args)
+    {
+        auto &mock = From(env);
+        ++mock.staticVoidACalls;
+        if (mock.staticVoidCallStatus != ANI_OK) {
+            return mock.staticVoidCallStatus;
+        }
+        RecordStaticArgs(mock, args);
+        return ANI_OK;
+    }
+
+    static ani_status HandleStaticRefV(ani_env *env, ani_class, ani_static_method, ani_ref *result, va_list)
+    {
+        auto &mock = From(env);
+        ++mock.staticRefCalls;
+        if (mock.staticRefCallStatus != ANI_OK) {
+            return mock.staticRefCallStatus;
+        }
+        SetRefResult(result, mock.staticRefResult);
+        return ANI_OK;
+    }
+
+    static ani_status HandleStaticRefA(ani_env *env, ani_class, ani_static_method, ani_ref *result,
+        const ani_value *args)
+    {
+        auto &mock = From(env);
+        ++mock.staticRefACalls;
+        if (mock.staticRefCallStatus != ANI_OK) {
+            return mock.staticRefCallStatus;
+        }
+        RecordStaticArgs(mock, args);
+        SetRefResult(result, mock.staticRefResult);
+        return ANI_OK;
+    }
+
+    static ani_status HandleStaticBooleanV(ani_env *env, ani_class, ani_static_method method,
+        ani_boolean *result, va_list args)
+    {
+        auto &mock = From(env);
+        auto id = static_cast<StaticMethodId>(reinterpret_cast<uintptr_t>(method));
+        if (id == StaticMethodId::IS_PROMISE) {
+            ++mock.isPromiseCalls;
+            if (mock.isPromiseCallStatus != ANI_OK) {
+                return mock.isPromiseCallStatus;
             }
-            if (result != nullptr) {
-                *result = nullptr;
-            }
+            *result = mock.isPromiseValue;
             return ANI_OK;
-        };
-        api_.Object_CallMethod_Void_V = [](ani_env *env, ani_object object, ani_method method,
-            va_list args) {
-            auto &mock = From(env);
-            auto id = static_cast<MethodId>(reinterpret_cast<uintptr_t>(method));
-            if (id == MethodId::RECORD_SET) {
-                ++mock.recordSetCalls;
-                if (mock.recordSetStatus != ANI_OK) {
-                    return mock.recordSetStatus;
-                }
-                ani_ref key = va_arg(args, ani_ref);
-                ani_ref value = va_arg(args, ani_ref);
-                if (key != nullptr && Get(key).isString) {
-                    Get(object).properties[Get(key).text] = value;
-                }
-                return ANI_OK;
+        }
+        if (id == StaticMethodId::UNWRAP_RECORD) {
+            ++mock.unwrapCalls;
+            if (mock.unwrapStatus != ANI_OK) {
+                return mock.unwrapStatus;
             }
-            if (id == MethodId::CALL_PROMISE) {
-                ++mock.callPromiseCalls;
-                if (mock.callPromiseStatus != ANI_OK) {
-                    return mock.callPromiseStatus;
-                }
-                mock.lastPromiseArg = va_arg(args, ani_ref);
-                return ANI_OK;
+            ani_ref record = va_arg(args, ani_ref);
+            auto destination = reinterpret_cast<AAFwk::WantParams *>(va_arg(args, ani_long));
+            if (destination != nullptr && record != nullptr) {
+                *destination = Get(record).wantParams;
             }
+            *result = mock.unwrapSuccess;
             return ANI_OK;
-        };
+        }
+        *result = ANI_FALSE;
+        return ANI_OK;
     }
 
     void InitStaticCalls()
     {
-        api_.Class_CallStaticMethod_Void_V = [](ani_env *env, ani_class, ani_static_method,
-            va_list) {
-            auto &mock = From(env);
-            ++mock.staticVoidCalls;
-            return mock.staticVoidCallStatus;
-        };
-        api_.Class_CallStaticMethod_Void_A = [](ani_env *env, ani_class, ani_static_method,
-            const ani_value *args) {
-            auto &mock = From(env);
-            ++mock.staticVoidACalls;
-            if (mock.staticVoidCallStatus != ANI_OK) {
-                return mock.staticVoidCallStatus;
-            }
-            if (args != nullptr) {
-                mock.lastStaticCallHadArgs = true;
-                mock.lastStaticCallFirstArg = args[0].r;
-            }
-            return ANI_OK;
-        };
-        api_.Class_CallStaticMethod_Ref_V = [](ani_env *env, ani_class, ani_static_method,
-            ani_ref *result, va_list) {
-            auto &mock = From(env);
-            ++mock.staticRefCalls;
-            if (mock.staticRefCallStatus != ANI_OK) {
-                return mock.staticRefCallStatus;
-            }
-            if (result != nullptr) {
-                *result = mock.staticRefResult;
-            }
-            return ANI_OK;
-        };
-        api_.Class_CallStaticMethod_Ref_A = [](ani_env *env, ani_class, ani_static_method,
-            ani_ref *result, const ani_value *args) {
-            auto &mock = From(env);
-            ++mock.staticRefACalls;
-            if (mock.staticRefCallStatus != ANI_OK) {
-                return mock.staticRefCallStatus;
-            }
-            if (args != nullptr) {
-                mock.lastStaticCallHadArgs = true;
-                mock.lastStaticCallFirstArg = args[0].r;
-            }
-            if (result != nullptr) {
-                *result = mock.staticRefResult;
-            }
-            return ANI_OK;
-        };
-        api_.Class_CallStaticMethod_Boolean_V = [](ani_env *env, ani_class, ani_static_method method,
-            ani_boolean *result, va_list args) {
-            auto &mock = From(env);
-            auto id = static_cast<StaticMethodId>(reinterpret_cast<uintptr_t>(method));
-            if (id == StaticMethodId::IS_PROMISE) {
-                ++mock.isPromiseCalls;
-                if (mock.isPromiseCallStatus != ANI_OK) {
-                    return mock.isPromiseCallStatus;
-                }
-                if (result != nullptr) {
-                    *result = mock.isPromiseValue;
-                }
-                return ANI_OK;
-            }
-            if (id == StaticMethodId::UNWRAP_RECORD) {
-                ++mock.unwrapCalls;
-                if (mock.unwrapStatus != ANI_OK) {
-                    return mock.unwrapStatus;
-                }
-                ani_ref record = va_arg(args, ani_ref);
-                auto destination = reinterpret_cast<AAFwk::WantParams *>(va_arg(args, ani_long));
-                if (destination != nullptr && record != nullptr) {
-                    *destination = Get(record).wantParams;
-                }
-                if (result != nullptr) {
-                    *result = mock.unwrapSuccess;
-                }
-                return ANI_OK;
-            }
-            if (result != nullptr) {
-                *result = ANI_FALSE;
-            }
-            return ANI_OK;
-        };
+        api_.Class_CallStaticMethod_Void_V = HandleStaticVoidV;
+        api_.Class_CallStaticMethod_Void_A = HandleStaticVoidA;
+        api_.Class_CallStaticMethod_Ref_V = HandleStaticRefV;
+        api_.Class_CallStaticMethod_Ref_A = HandleStaticRefA;
+        api_.Class_CallStaticMethod_Boolean_V = HandleStaticBooleanV;
     }
 
     __ani_interaction_api api_ {};

@@ -33,11 +33,7 @@
 #include "string_wrapper.h"
 #include "want_params.h"
 
-#define private public
-#define protected public
 #include "ets_insight_intent_func.h"
-#undef private
-#undef protected
 
 extern "C" OHOS::AbilityRuntime::InsightIntentExecutor *OHOS_ETS_Insight_Intent_Func_Create(
     OHOS::AbilityRuntime::Runtime &runtime);
@@ -45,6 +41,112 @@ extern "C" OHOS::AbilityRuntime::InsightIntentExecutor *OHOS_ETS_Insight_Intent_
 using namespace testing::ext;
 
 namespace OHOS::AbilityRuntime {
+class EtsInsightIntentFuncTestAccess {
+private:
+    std::unique_ptr<EtsInsightIntentFunc> owned_;
+    EtsInsightIntentFunc *entry_;
+
+public:
+    explicit EtsInsightIntentFuncTestAccess(ETSRuntime &runtime)
+        : owned_(std::make_unique<EtsInsightIntentFunc>(runtime)), entry_(owned_.get()),
+          state_(entry_->state_), etsObj_(entry_->etsObj_), promiseHelperObj_(entry_->promiseHelperObj_),
+          callback_(entry_->callback_), isAsync_(entry_->isAsync_)
+    {
+    }
+
+    explicit EtsInsightIntentFuncTestAccess(EtsInsightIntentFunc &entry)
+        : owned_(nullptr), entry_(&entry), state_(entry_->state_), etsObj_(entry_->etsObj_),
+          promiseHelperObj_(entry_->promiseHelperObj_), callback_(entry_->callback_),
+          isAsync_(entry_->isAsync_)
+    {
+    }
+
+    EtsInsightIntentFunc *GetRaw() { return entry_; }
+    EtsInsightIntentFunc &operator*() { return *entry_; }
+
+    bool Init(const InsightIntentExecutorInfo &info) { return entry_->Init(info); }
+    bool HandleExecuteIntent(std::shared_ptr<InsightIntentExecuteParam> executeParam,
+        const std::shared_ptr<NativeReference> &pageLoader,
+        std::unique_ptr<InsightIntentExecutorAsyncCallback> callback, bool &isAsync)
+    {
+        return entry_->HandleExecuteIntent(executeParam, pageLoader, std::move(callback), isAsync);
+    }
+    bool HandleExecuteIntent(std::shared_ptr<InsightIntentExecuteParam> executeParam, void *pageLoader,
+        std::unique_ptr<InsightIntentExecutorAsyncCallback> callback, bool &isAsync)
+    {
+        return entry_->HandleExecuteIntent(executeParam, pageLoader, std::move(callback), isAsync);
+    }
+    bool CreatePromiseHelper() { return entry_->CreatePromiseHelper(); }
+    bool BindPromiseHelperMethods(ani_env *env, ani_class helperCls)
+    {
+        return entry_->BindPromiseHelperMethods(env, helperCls);
+    }
+    bool InitPromiseHelperReference(ani_env *env, ani_class helperCls)
+    {
+        return entry_->InitPromiseHelperReference(env, helperCls);
+    }
+    bool GetDecodedMethodParam(const std::string &encodedMethodParam,
+        AppExecFwk::InsightIntentParam &methodParamInfo) const
+    {
+        return entry_->GetDecodedMethodParam(encodedMethodParam, methodParamInfo);
+    }
+    bool GetMethodArg(ani_env *env, ani_object wantParams, ani_method recordGetMethod,
+        const std::string &encodedMethodParam, ani_ref &valueRef)
+    {
+        return entry_->GetMethodArg(env, wantParams, recordGetMethod, encodedMethodParam, valueRef);
+    }
+    bool BuildMethodArgs(ani_env *env, const std::shared_ptr<InsightIntentExecuteParam> &executeParam,
+        std::vector<ani_value> &args)
+    {
+        return entry_->BuildMethodArgs(env, executeParam, args);
+    }
+    bool IsVoidReturnType(const std::shared_ptr<InsightIntentExecuteParam> &executeParam) const
+    {
+        return entry_->IsVoidReturnType(executeParam);
+    }
+    bool ExecuteInsightIntent(ani_env *env, const std::shared_ptr<InsightIntentExecuteParam> &executeParam,
+        bool &isAsync)
+    {
+        return entry_->ExecuteInsightIntent(env, executeParam, isAsync);
+    }
+    bool HandleExecuteResult(ani_env *env, ani_ref result, bool &isAsync)
+    {
+        return entry_->HandleExecuteResult(env, result, isAsync);
+    }
+    bool HandleVoidExecuteResult() { return entry_->HandleVoidExecuteResult(); }
+    bool HandleResultReturnedFromEtsFunc(ani_env *env, ani_ref result, bool isAsync)
+    {
+        return entry_->HandleResultReturnedFromEtsFunc(env, result, isAsync);
+    }
+    void ReplyFailedInner(InsightIntentInnerErr innerErr = InsightIntentInnerErr::INSIGHT_INTENT_EXECUTE_REPLY_FAILED)
+    {
+        entry_->ReplyFailedInner(innerErr);
+    }
+    void ReplySucceededInner(std::shared_ptr<AppExecFwk::InsightIntentExecuteResult> resultCpp)
+    {
+        entry_->ReplySucceededInner(resultCpp);
+    }
+    bool ExecuteIntentCheckError() { return entry_->ExecuteIntentCheckError(); }
+    static std::unique_ptr<AppExecFwk::ETSNativeReference> LoadEtsCode(
+        const InsightIntentExecutorInfo &info, ETSRuntime &runtime)
+    {
+        return EtsInsightIntentFunc::LoadEtsCode(info, runtime);
+    }
+    static void ResolvePromiseCbCpp(ani_env *env, ani_object aniObj, ani_ref result)
+    {
+        EtsInsightIntentFunc::ResolvePromiseCbCpp(env, aniObj, result);
+    }
+    static void RejectPromiseCbCpp(ani_env *env, ani_object aniObj, ani_ref error)
+    {
+        EtsInsightIntentFunc::RejectPromiseCbCpp(env, aniObj, error);
+    }
+
+    EtsInsightIntentUtils::State &state_;
+    std::unique_ptr<AppExecFwk::ETSNativeReference> &etsObj_;
+    std::unique_ptr<AppExecFwk::ETSNativeReference> &promiseHelperObj_;
+    std::unique_ptr<InsightIntentExecutorAsyncCallback> &callback_;
+    bool &isAsync_;
+};
 namespace {
 constexpr const char *BUNDLE_NAME = "com.example.func";
 constexpr const char *MODULE_NAME = "entry";
@@ -105,9 +207,9 @@ protected:
         return AppExecFwk::EncodeMethodParam(param);
     }
 
-    std::unique_ptr<EtsInsightIntentFunc> InitEntry(const InsightIntentExecutorInfo &info)
+    std::unique_ptr<EtsInsightIntentFuncTestAccess> InitEntry(const InsightIntentExecutorInfo &info)
     {
-        auto entry = std::make_unique<EtsInsightIntentFunc>(runtime_);
+        auto entry = std::make_unique<EtsInsightIntentFuncTestAccess>(runtime_);
         EXPECT_TRUE(entry->Init(info));
         return entry;
     }
@@ -126,13 +228,13 @@ protected:
         return callback;
     }
 
-    void PrepareDelivery(EtsInsightIntentFunc &entry, const std::shared_ptr<CallbackCapture> &capture)
+    void PrepareDelivery(EtsInsightIntentFuncTestAccess &entry, const std::shared_ptr<CallbackCapture> &capture)
     {
         entry.state_ = EtsInsightIntentUtils::State::EXECUTING;
         entry.callback_ = MakeCallback(capture);
     }
 
-    std::unique_ptr<EtsInsightIntentFunc> MakeEntryWithDelivery(const InsightIntentExecutorInfo &info,
+    std::unique_ptr<EtsInsightIntentFuncTestAccess> MakeEntryWithDelivery(const InsightIntentExecutorInfo &info,
         const std::shared_ptr<CallbackCapture> &capture)
     {
         auto entry = InitEntry(info);
@@ -160,17 +262,19 @@ HWTEST_F(EtsInsightIntentFuncTest, CreateAndExport_0100, TestSize.Level1)
 {
     std::unique_ptr<InsightIntentExecutor> first(EtsInsightIntentFunc::Create(runtime_));
     ASSERT_NE(first, nullptr);
-    auto *entry = static_cast<EtsInsightIntentFunc *>(first.get());
-    EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::CREATED);
+    auto *raw = static_cast<EtsInsightIntentFunc *>(first.get());
+    EtsInsightIntentFuncTestAccess entry(*raw);
+    EXPECT_EQ(entry.state_, EtsInsightIntentUtils::State::CREATED);
 
     std::unique_ptr<InsightIntentExecutor> second(OHOS_ETS_Insight_Intent_Func_Create(runtime_));
     ASSERT_NE(second, nullptr);
-    auto *exported = static_cast<EtsInsightIntentFunc *>(second.get());
-    EXPECT_EQ(exported->state_, EtsInsightIntentUtils::State::CREATED);
+    auto *exportedRaw = static_cast<EtsInsightIntentFunc *>(second.get());
+    EtsInsightIntentFuncTestAccess exported(*exportedRaw);
+    EXPECT_EQ(exported.state_, EtsInsightIntentUtils::State::CREATED);
 
     auto executeParam = std::make_shared<AppExecFwk::InsightIntentExecuteParam>();
     bool isAsync = false;
-    EXPECT_FALSE(entry->HandleExecuteIntent(executeParam, std::shared_ptr<NativeReference>(), nullptr, isAsync));
+    EXPECT_FALSE(entry.HandleExecuteIntent(executeParam, std::shared_ptr<NativeReference>(), nullptr, isAsync));
 }
 
 /**
@@ -199,7 +303,7 @@ HWTEST_F(EtsInsightIntentFuncTest, LoadEtsCodeNullParam_0100, TestSize.Level1)
 {
     auto info = MakeInfo();
     info.executeParam = nullptr;
-    EXPECT_EQ(EtsInsightIntentFunc::LoadEtsCode(info, runtime_), nullptr);
+    EXPECT_EQ(EtsInsightIntentFuncTestAccess::LoadEtsCode(info, runtime_), nullptr);
     EXPECT_EQ(g_mockFuncEtsRuntimeState.loadModuleCalls, 0);
 }
 
@@ -214,7 +318,7 @@ HWTEST_F(EtsInsightIntentFuncTest, LoadEtsCodeBuildsSrcEntrance_0200, TestSize.L
     info.executeParam->moduleName_ = "com.example.module";
     info.executeParam->srcEntrance_ = "ets/func/Func";
     info.executeParam->className_ = "@Class";
-    auto reference = EtsInsightIntentFunc::LoadEtsCode(info, runtime_);
+    auto reference = EtsInsightIntentFuncTestAccess::LoadEtsCode(info, runtime_);
     ASSERT_NE(reference, nullptr);
     EXPECT_EQ(g_mockFuncEtsRuntimeState.loadModuleCalls, 1);
     EXPECT_EQ(g_mockFuncEtsRuntimeState.moduleName, "com.example.module");
@@ -246,7 +350,7 @@ HWTEST_F(EtsInsightIntentFuncTest, InitSuccess_0100, TestSize.Level1)
     ASSERT_NE(entry->promiseHelperObj_->aniRef, nullptr);
     EXPECT_EQ(env_.setFieldLongStatus.size(), 0);
     EXPECT_EQ(MockInsightIntentAniEnv::Get(entry->promiseHelperObj_->aniObj).numbers.at("nativeExecutor"),
-        reinterpret_cast<ani_long>(entry.get()));
+        reinterpret_cast<ani_long>(entry->GetRaw()));
     std::vector<std::string> expected = {"nativeOnExecuteResult", "nativeOnExecuteError"};
     EXPECT_TRUE(env_.boundMethodNames == expected);
     EXPECT_EQ(env_.globalRefCreateCalls, 1);
@@ -261,13 +365,13 @@ HWTEST_F(EtsInsightIntentFuncTest, InitSuccess_0100, TestSize.Level1)
 HWTEST_F(EtsInsightIntentFuncTest, InitRejectedNotCreated_0100, TestSize.Level1)
 {
     auto info = MakeInfo();
-    auto entry = std::make_unique<EtsInsightIntentFunc>(runtime_);
+    auto entry = std::make_unique<EtsInsightIntentFuncTestAccess>(runtime_);
     entry->state_ = EtsInsightIntentUtils::State::INITIALIZED;
     EXPECT_FALSE(entry->Init(info));
     EXPECT_EQ(g_mockFuncEtsRuntimeState.loadModuleCalls, 0);
     EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::INITIALIZED);
 
-    auto first = std::make_unique<EtsInsightIntentFunc>(runtime_);
+    auto first = std::make_unique<EtsInsightIntentFuncTestAccess>(runtime_);
     ASSERT_TRUE(first->Init(info));
     EXPECT_EQ(g_mockFuncEtsRuntimeState.loadModuleCalls, 1);
     EXPECT_FALSE(first->Init(info));
@@ -283,7 +387,7 @@ HWTEST_F(EtsInsightIntentFuncTest, InitNullExecuteParam_0200, TestSize.Level1)
 {
     auto info = MakeInfo();
     info.executeParam = nullptr;
-    auto entry = std::make_unique<EtsInsightIntentFunc>(runtime_);
+    auto entry = std::make_unique<EtsInsightIntentFuncTestAccess>(runtime_);
     EXPECT_FALSE(entry->Init(info));
     EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::INVALID);
     EXPECT_EQ(g_mockFuncEtsRuntimeState.loadModuleCalls, 0);
@@ -297,7 +401,7 @@ HWTEST_F(EtsInsightIntentFuncTest, InitNullExecuteParam_0200, TestSize.Level1)
 HWTEST_F(EtsInsightIntentFuncTest, InitNullEnv_0300, TestSize.Level1)
 {
     auto info = MakeInfo();
-    auto entry = std::make_unique<EtsInsightIntentFunc>(runtime_);
+    auto entry = std::make_unique<EtsInsightIntentFuncTestAccess>(runtime_);
     g_mockFuncEtsRuntimeState.env = nullptr;
     EXPECT_FALSE(entry->Init(info));
     EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::INVALID);
@@ -312,7 +416,7 @@ HWTEST_F(EtsInsightIntentFuncTest, InitNullEnv_0300, TestSize.Level1)
 HWTEST_F(EtsInsightIntentFuncTest, InitLoadModuleFail_0400, TestSize.Level1)
 {
     auto info = MakeInfo();
-    auto entry = std::make_unique<EtsInsightIntentFunc>(runtime_);
+    auto entry = std::make_unique<EtsInsightIntentFuncTestAccess>(runtime_);
     g_mockFuncEtsRuntimeState.loadModuleFail = true;
     EXPECT_FALSE(entry->Init(info));
     EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::INVALID);
@@ -328,7 +432,7 @@ HWTEST_F(EtsInsightIntentFuncTest, InitLoadModuleFail_0400, TestSize.Level1)
 HWTEST_F(EtsInsightIntentFuncTest, InitHelperFindClassFail_0500, TestSize.Level1)
 {
     auto info = MakeInfo();
-    auto entry = std::make_unique<EtsInsightIntentFunc>(runtime_);
+    auto entry = std::make_unique<EtsInsightIntentFuncTestAccess>(runtime_);
     env_.findClassStatus[FUNCTION_UTILS_CLASS_NAME] = ANI_NOT_FOUND;
     EXPECT_FALSE(entry->Init(info));
     EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::INVALID);
@@ -344,7 +448,7 @@ HWTEST_F(EtsInsightIntentFuncTest, InitHelperFindClassFail_0500, TestSize.Level1
 HWTEST_F(EtsInsightIntentFuncTest, InitHelperBindFail_0600, TestSize.Level1)
 {
     auto info = MakeInfo();
-    auto entry = std::make_unique<EtsInsightIntentFunc>(runtime_);
+    auto entry = std::make_unique<EtsInsightIntentFuncTestAccess>(runtime_);
     env_.bindNativeMethodsStatus = ANI_ERROR;
     EXPECT_FALSE(entry->Init(info));
     EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::INVALID);
@@ -360,7 +464,7 @@ HWTEST_F(EtsInsightIntentFuncTest, InitHelperBindFail_0600, TestSize.Level1)
 HWTEST_F(EtsInsightIntentFuncTest, InitHelperBindAlreadyBinded_0610, TestSize.Level1)
 {
     auto info = MakeInfo();
-    auto entry = std::make_unique<EtsInsightIntentFunc>(runtime_);
+    auto entry = std::make_unique<EtsInsightIntentFuncTestAccess>(runtime_);
     env_.bindNativeMethodsStatus = ANI_ALREADY_BINDED;
     ASSERT_TRUE(entry->Init(info));
     EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::INITIALIZED);
@@ -375,7 +479,7 @@ HWTEST_F(EtsInsightIntentFuncTest, InitHelperBindAlreadyBinded_0610, TestSize.Le
 HWTEST_F(EtsInsightIntentFuncTest, InitHelperCtorFail_0700, TestSize.Level1)
 {
     auto info = MakeInfo();
-    auto entry = std::make_unique<EtsInsightIntentFunc>(runtime_);
+    auto entry = std::make_unique<EtsInsightIntentFuncTestAccess>(runtime_);
     env_.findMethodStatus["<ctor>"] = ANI_NOT_FOUND;
     EXPECT_FALSE(entry->Init(info));
     EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::INVALID);
@@ -390,7 +494,7 @@ HWTEST_F(EtsInsightIntentFuncTest, InitHelperCtorFail_0700, TestSize.Level1)
 HWTEST_F(EtsInsightIntentFuncTest, InitHelperNewFail_0800, TestSize.Level1)
 {
     auto info = MakeInfo();
-    auto entry = std::make_unique<EtsInsightIntentFunc>(runtime_);
+    auto entry = std::make_unique<EtsInsightIntentFuncTestAccess>(runtime_);
     env_.objectNewStatus = ANI_ERROR;
     EXPECT_FALSE(entry->Init(info));
     EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::INVALID);
@@ -405,7 +509,7 @@ HWTEST_F(EtsInsightIntentFuncTest, InitHelperNewFail_0800, TestSize.Level1)
 HWTEST_F(EtsInsightIntentFuncTest, InitHelperGlobalRefFail_0900, TestSize.Level1)
 {
     auto info = MakeInfo();
-    auto entry = std::make_unique<EtsInsightIntentFunc>(runtime_);
+    auto entry = std::make_unique<EtsInsightIntentFuncTestAccess>(runtime_);
     env_.globalRefCreateStatus = ANI_ERROR;
     EXPECT_FALSE(entry->Init(info));
     EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::INVALID);
@@ -420,7 +524,7 @@ HWTEST_F(EtsInsightIntentFuncTest, InitHelperGlobalRefFail_0900, TestSize.Level1
 HWTEST_F(EtsInsightIntentFuncTest, InitHelperSetExecutorFail_1000, TestSize.Level1)
 {
     auto info = MakeInfo();
-    auto entry = std::make_unique<EtsInsightIntentFunc>(runtime_);
+    auto entry = std::make_unique<EtsInsightIntentFuncTestAccess>(runtime_);
     env_.setFieldLongStatus["nativeExecutor"] = ANI_ERROR;
     EXPECT_FALSE(entry->Init(info));
     EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::INVALID);
@@ -436,7 +540,7 @@ HWTEST_F(EtsInsightIntentFuncTest, InitHelperSetExecutorFail_1000, TestSize.Leve
  */
 HWTEST_F(EtsInsightIntentFuncTest, CreatePromiseHelperNullEnv_0300, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     g_mockFuncEtsRuntimeState.env = nullptr;
     EXPECT_FALSE(entry.CreatePromiseHelper());
 }
@@ -448,7 +552,7 @@ HWTEST_F(EtsInsightIntentFuncTest, CreatePromiseHelperNullEnv_0300, TestSize.Lev
  */
 HWTEST_F(EtsInsightIntentFuncTest, CreatePromiseHelperFindClassFail_0400, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     env_.findClassStatus[FUNCTION_UTILS_CLASS_NAME] = ANI_ERROR;
     EXPECT_FALSE(entry.CreatePromiseHelper());
 }
@@ -460,7 +564,7 @@ HWTEST_F(EtsInsightIntentFuncTest, CreatePromiseHelperFindClassFail_0400, TestSi
  */
 HWTEST_F(EtsInsightIntentFuncTest, BindPromiseHelperMethodsInvalidArgs_0100, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     EXPECT_FALSE(entry.BindPromiseHelperMethods(nullptr, nullptr));
     EXPECT_FALSE(entry.BindPromiseHelperMethods(&env_, nullptr));
     EXPECT_FALSE(entry.BindPromiseHelperMethods(nullptr, reinterpret_cast<ani_class>(1)));
@@ -473,7 +577,7 @@ HWTEST_F(EtsInsightIntentFuncTest, BindPromiseHelperMethodsInvalidArgs_0100, Tes
  */
 HWTEST_F(EtsInsightIntentFuncTest, InitPromiseHelperReferenceInvalidArgs_0200, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     EXPECT_FALSE(entry.InitPromiseHelperReference(nullptr, nullptr));
     EXPECT_FALSE(entry.InitPromiseHelperReference(&env_, nullptr));
     EXPECT_FALSE(entry.InitPromiseHelperReference(nullptr, reinterpret_cast<ani_class>(1)));
@@ -487,7 +591,7 @@ HWTEST_F(EtsInsightIntentFuncTest, InitPromiseHelperReferenceInvalidArgs_0200, T
 HWTEST_F(EtsInsightIntentFuncTest, HandleExecuteIntentRejectedState_0100, TestSize.Level1)
 {
     auto info = MakeInfo();
-    auto entry = std::make_unique<EtsInsightIntentFunc>(runtime_);
+    auto entry = std::make_unique<EtsInsightIntentFuncTestAccess>(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     bool isAsync = false;
     EXPECT_FALSE(entry->HandleExecuteIntent(info.executeParam, nullptr, MakeCallback(capture), isAsync));
@@ -671,7 +775,7 @@ HWTEST_F(EtsInsightIntentFuncTest, HandleExecuteIntentVoidSuccess_0810, TestSize
  */
 HWTEST_F(EtsInsightIntentFuncTest, GetDecodedMethodParamValid_0100, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     AppExecFwk::InsightIntentParam param;
     const std::string encoded = EncodeParam("city", AppExecFwk::ParamType::STRING, true);
     ASSERT_TRUE(entry.GetDecodedMethodParam(encoded, param));
@@ -687,7 +791,7 @@ HWTEST_F(EtsInsightIntentFuncTest, GetDecodedMethodParamValid_0100, TestSize.Lev
  */
 HWTEST_F(EtsInsightIntentFuncTest, GetDecodedMethodParamInvalid_0110, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     AppExecFwk::InsightIntentParam param;
     EXPECT_FALSE(entry.GetDecodedMethodParam(std::string("name") + METHOD_PARAM_SEPARATOR + "1", param));
     EXPECT_FALSE(entry.GetDecodedMethodParam("", param));
@@ -700,7 +804,7 @@ HWTEST_F(EtsInsightIntentFuncTest, GetDecodedMethodParamInvalid_0110, TestSize.L
  */
 HWTEST_F(EtsInsightIntentFuncTest, GetMethodArgDecodeFail_0100, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     ani_object record = env_.NewObject();
     ani_ref valueRef = nullptr;
     const std::string encoded = std::string("name") + METHOD_PARAM_SEPARATOR + "bad";
@@ -714,7 +818,7 @@ HWTEST_F(EtsInsightIntentFuncTest, GetMethodArgDecodeFail_0100, TestSize.Level1)
  */
 HWTEST_F(EtsInsightIntentFuncTest, GetMethodArgKeyStringFail_0110, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     ani_object record = env_.NewObject();
     ani_ref valueRef = nullptr;
     env_.stringNewStatus = ANI_ERROR;
@@ -729,7 +833,7 @@ HWTEST_F(EtsInsightIntentFuncTest, GetMethodArgKeyStringFail_0110, TestSize.Leve
  */
 HWTEST_F(EtsInsightIntentFuncTest, GetMethodArgRecordGetFail_0120, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     ani_object record = env_.NewObject();
     ani_ref valueRef = nullptr;
     env_.recordGetStatus = ANI_ERROR;
@@ -744,7 +848,7 @@ HWTEST_F(EtsInsightIntentFuncTest, GetMethodArgRecordGetFail_0120, TestSize.Leve
  */
 HWTEST_F(EtsInsightIntentFuncTest, GetMethodArgRequiredMissing_0130, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     ani_object record = env_.NewObject();
     ani_ref valueRef = nullptr;
     EXPECT_FALSE(entry.GetMethodArg(&env_, record, env_.RecordGetMethod(),
@@ -759,7 +863,7 @@ HWTEST_F(EtsInsightIntentFuncTest, GetMethodArgRequiredMissing_0130, TestSize.Le
  */
 HWTEST_F(EtsInsightIntentFuncTest, GetMethodArgOptionalMissing_0140, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     ani_object record = env_.NewObject();
     ani_ref valueRef = nullptr;
     EXPECT_TRUE(entry.GetMethodArg(&env_, record, env_.RecordGetMethod(),
@@ -774,7 +878,7 @@ HWTEST_F(EtsInsightIntentFuncTest, GetMethodArgOptionalMissing_0140, TestSize.Le
  */
 HWTEST_F(EtsInsightIntentFuncTest, GetMethodArgUndefinedValue_0150, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     ani_object record = env_.NewObject();
     MockInsightIntentAniEnv::Get(record).properties["undef"] = env_.Undefined();
     ani_ref requiredRef = nullptr;
@@ -793,7 +897,7 @@ HWTEST_F(EtsInsightIntentFuncTest, GetMethodArgUndefinedValue_0150, TestSize.Lev
  */
 HWTEST_F(EtsInsightIntentFuncTest, GetMethodArgUndefinedCheckFail_0160, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     ani_object record = env_.NewObject();
     MockInsightIntentAniEnv::Get(record).properties["name"] = env_.NewString("abc");
     ani_ref valueRef = nullptr;
@@ -809,7 +913,7 @@ HWTEST_F(EtsInsightIntentFuncTest, GetMethodArgUndefinedCheckFail_0160, TestSize
  */
 HWTEST_F(EtsInsightIntentFuncTest, GetMethodArgTypeMismatch_0170, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     ani_object record = env_.NewObject();
     MockInsightIntentAniEnv::Get(record).properties["name"] = env_.NewString("abc");
     ani_ref valueRef = nullptr;
@@ -824,7 +928,7 @@ HWTEST_F(EtsInsightIntentFuncTest, GetMethodArgTypeMismatch_0170, TestSize.Level
  */
 HWTEST_F(EtsInsightIntentFuncTest, GetMethodArgTypeValidationSuccess_0180, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     ani_object record = env_.NewObject();
     const std::vector<std::pair<AppExecFwk::ParamType, std::string>> cases = {
         {AppExecFwk::ParamType::STRING, "std.core.String"},
@@ -858,7 +962,7 @@ HWTEST_F(EtsInsightIntentFuncTest, GetMethodArgTypeValidationSuccess_0180, TestS
  */
 HWTEST_F(EtsInsightIntentFuncTest, GetMethodArgUnknownTypeSkipsValidation_0190, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     ani_object record = env_.NewObject();
     ani_object value = env_.NewObject();
     MockInsightIntentAniEnv::Get(record).properties["any"] = value;
@@ -875,7 +979,7 @@ HWTEST_F(EtsInsightIntentFuncTest, GetMethodArgUnknownTypeSkipsValidation_0190, 
  */
 HWTEST_F(EtsInsightIntentFuncTest, GetMethodArgFindClassFail_0200, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     ani_object record = env_.NewObject();
     MockInsightIntentAniEnv::Get(record).properties["name"] = env_.NewString("abc");
     env_.findClassStatus["std.core.String"] = ANI_ERROR;
@@ -891,7 +995,7 @@ HWTEST_F(EtsInsightIntentFuncTest, GetMethodArgFindClassFail_0200, TestSize.Leve
  */
 HWTEST_F(EtsInsightIntentFuncTest, GetMethodArgInstanceOfFail_0210, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     ani_object record = env_.NewObject();
     MockInsightIntentAniEnv::Get(record).properties["name"] = env_.NewString("abc");
     env_.instanceOfStatus = ANI_ERROR;
@@ -907,7 +1011,7 @@ HWTEST_F(EtsInsightIntentFuncTest, GetMethodArgInstanceOfFail_0210, TestSize.Lev
  */
 HWTEST_F(EtsInsightIntentFuncTest, GetMethodArgStringValueAsNumber_0220, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     ani_object record = env_.NewObject();
     MockInsightIntentAniEnv::Get(record).properties["num"] = env_.NewString("abc");
     ani_ref valueRef = nullptr;
@@ -924,7 +1028,7 @@ HWTEST_F(EtsInsightIntentFuncTest, GetMethodArgStringValueAsNumber_0220, TestSiz
  */
 HWTEST_F(EtsInsightIntentFuncTest, BuildMethodArgsInvalidArgs_0100, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto param = std::make_shared<AppExecFwk::InsightIntentExecuteParam>();
     param->insightIntentParam_ = std::make_shared<AAFwk::WantParams>();
     std::vector<ani_value> args;
@@ -941,7 +1045,7 @@ HWTEST_F(EtsInsightIntentFuncTest, BuildMethodArgsInvalidArgs_0100, TestSize.Lev
  */
 HWTEST_F(EtsInsightIntentFuncTest, BuildMethodArgsWrapFail_0110, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto param = std::make_shared<AppExecFwk::InsightIntentExecuteParam>();
     param->insightIntentParam_ = std::make_shared<AAFwk::WantParams>();
     param->insightIntentParam_->SetParam("name", AAFwk::String::Box("v"));
@@ -957,7 +1061,7 @@ HWTEST_F(EtsInsightIntentFuncTest, BuildMethodArgsWrapFail_0110, TestSize.Level1
  */
 HWTEST_F(EtsInsightIntentFuncTest, BuildMethodArgsFindRecordClassFail_0120, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto param = std::make_shared<AppExecFwk::InsightIntentExecuteParam>();
     param->insightIntentParam_ = std::make_shared<AAFwk::WantParams>();
     env_.findClassStatus[RECORD_CLASS_NAME] = ANI_ERROR;
@@ -972,7 +1076,7 @@ HWTEST_F(EtsInsightIntentFuncTest, BuildMethodArgsFindRecordClassFail_0120, Test
  */
 HWTEST_F(EtsInsightIntentFuncTest, BuildMethodArgsFindRecordMethodFail_0130, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto param = std::make_shared<AppExecFwk::InsightIntentExecuteParam>();
     param->insightIntentParam_ = std::make_shared<AAFwk::WantParams>();
     env_.findMethodStatus["$_get"] = ANI_NOT_FOUND;
@@ -987,7 +1091,7 @@ HWTEST_F(EtsInsightIntentFuncTest, BuildMethodArgsFindRecordMethodFail_0130, Tes
  */
 HWTEST_F(EtsInsightIntentFuncTest, BuildMethodArgsEmptyParams_0140, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto param = std::make_shared<AppExecFwk::InsightIntentExecuteParam>();
     param->insightIntentParam_ = std::make_shared<AAFwk::WantParams>();
     std::vector<ani_value> args;
@@ -1002,7 +1106,7 @@ HWTEST_F(EtsInsightIntentFuncTest, BuildMethodArgsEmptyParams_0140, TestSize.Lev
  */
 HWTEST_F(EtsInsightIntentFuncTest, BuildMethodArgsRequiredAndOptional_0150, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto param = std::make_shared<AppExecFwk::InsightIntentExecuteParam>();
     param->insightIntentParam_ = std::make_shared<AAFwk::WantParams>();
     param->insightIntentParam_->SetParam("name", AAFwk::String::Box("value"));
@@ -1025,7 +1129,7 @@ HWTEST_F(EtsInsightIntentFuncTest, BuildMethodArgsRequiredAndOptional_0150, Test
  */
 HWTEST_F(EtsInsightIntentFuncTest, BuildMethodArgsRequiredMissing_0160, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto param = std::make_shared<AppExecFwk::InsightIntentExecuteParam>();
     param->insightIntentParam_ = std::make_shared<AAFwk::WantParams>();
     param->methodParams_.push_back(EncodeParam("missing", AppExecFwk::ParamType::STRING, true));
@@ -1040,7 +1144,7 @@ HWTEST_F(EtsInsightIntentFuncTest, BuildMethodArgsRequiredMissing_0160, TestSize
  */
 HWTEST_F(EtsInsightIntentFuncTest, BuildMethodArgsInvalidEncodedParam_0170, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto param = std::make_shared<AppExecFwk::InsightIntentExecuteParam>();
     param->insightIntentParam_ = std::make_shared<AAFwk::WantParams>();
     param->methodParams_.push_back(std::string("bad") + METHOD_PARAM_SEPARATOR + "1");
@@ -1055,7 +1159,7 @@ HWTEST_F(EtsInsightIntentFuncTest, BuildMethodArgsInvalidEncodedParam_0170, Test
  */
 HWTEST_F(EtsInsightIntentFuncTest, IsVoidReturnTypeCases_0100, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     EXPECT_FALSE(entry.IsVoidReturnType(nullptr));
     auto param = std::make_shared<AppExecFwk::InsightIntentExecuteParam>();
     EXPECT_FALSE(entry.IsVoidReturnType(param));
@@ -1383,7 +1487,7 @@ HWTEST_F(EtsInsightIntentFuncTest, ExecuteInsightIntentArgTypeMismatch_0510, Tes
  */
 HWTEST_F(EtsInsightIntentFuncTest, HandleExecuteResultNullInputs_0100, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto first = std::make_shared<CallbackCapture>();
     PrepareDelivery(entry, first);
     bool isAsync = false;
@@ -1405,7 +1509,7 @@ HWTEST_F(EtsInsightIntentFuncTest, HandleExecuteResultNullInputs_0100, TestSize.
  */
 HWTEST_F(EtsInsightIntentFuncTest, HandleExecuteResultFindAbilityUtilsFail_0200, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     PrepareDelivery(entry, capture);
     env_.findClassStatus[ABILITY_UTILS_CLASS_NAME] = ANI_ERROR;
@@ -1422,7 +1526,7 @@ HWTEST_F(EtsInsightIntentFuncTest, HandleExecuteResultFindAbilityUtilsFail_0200,
  */
 HWTEST_F(EtsInsightIntentFuncTest, HandleExecuteResultFindIsPromiseFail_0210, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     PrepareDelivery(entry, capture);
     env_.findStaticMethodStatus["isPromise"] = ANI_ERROR;
@@ -1439,7 +1543,7 @@ HWTEST_F(EtsInsightIntentFuncTest, HandleExecuteResultFindIsPromiseFail_0210, Te
  */
 HWTEST_F(EtsInsightIntentFuncTest, HandleExecuteResultIsPromiseCallFail_0220, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     PrepareDelivery(entry, capture);
     env_.isPromiseCallStatus = ANI_ERROR;
@@ -1457,7 +1561,7 @@ HWTEST_F(EtsInsightIntentFuncTest, HandleExecuteResultIsPromiseCallFail_0220, Te
  */
 HWTEST_F(EtsInsightIntentFuncTest, HandleExecuteResultSyncSuccess_0300, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     PrepareDelivery(entry, capture);
     env_.isPromiseValue = ANI_FALSE;
@@ -1480,7 +1584,7 @@ HWTEST_F(EtsInsightIntentFuncTest, HandleExecuteResultSyncSuccess_0300, TestSize
  */
 HWTEST_F(EtsInsightIntentFuncTest, HandleExecuteResultPromiseHelperNull_0400, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     PrepareDelivery(entry, capture);
     env_.isPromiseValue = ANI_TRUE;
@@ -1497,7 +1601,7 @@ HWTEST_F(EtsInsightIntentFuncTest, HandleExecuteResultPromiseHelperNull_0400, Te
  */
 HWTEST_F(EtsInsightIntentFuncTest, HandleExecuteResultPromiseHelperClsNull_0410, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     PrepareDelivery(entry, capture);
     entry.promiseHelperObj_ = std::make_unique<AppExecFwk::ETSNativeReference>();
@@ -1517,7 +1621,7 @@ HWTEST_F(EtsInsightIntentFuncTest, HandleExecuteResultPromiseHelperClsNull_0410,
  */
 HWTEST_F(EtsInsightIntentFuncTest, HandleExecuteResultPromiseHelperObjNull_0420, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     PrepareDelivery(entry, capture);
     entry.promiseHelperObj_ = std::make_unique<AppExecFwk::ETSNativeReference>();
@@ -1597,7 +1701,7 @@ HWTEST_F(EtsInsightIntentFuncTest, HandleExecuteResultPromiseSuccess_0600, TestS
  */
 HWTEST_F(EtsInsightIntentFuncTest, HandleVoidExecuteResultSuccess_0100, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     PrepareDelivery(entry, capture);
     EXPECT_TRUE(entry.HandleVoidExecuteResult());
@@ -1616,7 +1720,7 @@ HWTEST_F(EtsInsightIntentFuncTest, HandleVoidExecuteResultSuccess_0100, TestSize
  */
 HWTEST_F(EtsInsightIntentFuncTest, HandleResultReturnedNullArgs_0100, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     PrepareDelivery(entry, capture);
     EXPECT_FALSE(entry.HandleResultReturnedFromEtsFunc(nullptr, env_.NewObject(), false));
@@ -1636,7 +1740,7 @@ HWTEST_F(EtsInsightIntentFuncTest, HandleResultReturnedNullArgs_0100, TestSize.L
  */
 HWTEST_F(EtsInsightIntentFuncTest, HandleResultReturnedRecordClassFail_0200, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     PrepareDelivery(entry, capture);
     env_.findClassStatus[RECORD_CLASS_NAME] = ANI_NOT_FOUND;
@@ -1652,7 +1756,7 @@ HWTEST_F(EtsInsightIntentFuncTest, HandleResultReturnedRecordClassFail_0200, Tes
  */
 HWTEST_F(EtsInsightIntentFuncTest, HandleResultReturnedRecordCtorFail_0210, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     PrepareDelivery(entry, capture);
     env_.findMethodStatus["<ctor>"] = ANI_NOT_FOUND;
@@ -1668,7 +1772,7 @@ HWTEST_F(EtsInsightIntentFuncTest, HandleResultReturnedRecordCtorFail_0210, Test
  */
 HWTEST_F(EtsInsightIntentFuncTest, HandleResultReturnedRecordSetMethodFail_0220, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     PrepareDelivery(entry, capture);
     env_.findMethodStatus["$_set"] = ANI_NOT_FOUND;
@@ -1684,7 +1788,7 @@ HWTEST_F(EtsInsightIntentFuncTest, HandleResultReturnedRecordSetMethodFail_0220,
  */
 HWTEST_F(EtsInsightIntentFuncTest, HandleResultReturnedRecordNewFail_0230, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     PrepareDelivery(entry, capture);
     env_.objectNewStatus = ANI_ERROR;
@@ -1700,7 +1804,7 @@ HWTEST_F(EtsInsightIntentFuncTest, HandleResultReturnedRecordNewFail_0230, TestS
  */
 HWTEST_F(EtsInsightIntentFuncTest, HandleResultReturnedRecordKeyStringFail_0240, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     PrepareDelivery(entry, capture);
     env_.stringNewStatus = ANI_ERROR;
@@ -1716,7 +1820,7 @@ HWTEST_F(EtsInsightIntentFuncTest, HandleResultReturnedRecordKeyStringFail_0240,
  */
 HWTEST_F(EtsInsightIntentFuncTest, HandleResultReturnedRecordSetCallFail_0250, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     PrepareDelivery(entry, capture);
     env_.recordSetStatus = ANI_ERROR;
@@ -1732,7 +1836,7 @@ HWTEST_F(EtsInsightIntentFuncTest, HandleResultReturnedRecordSetCallFail_0250, T
  */
 HWTEST_F(EtsInsightIntentFuncTest, HandleResultReturnedUnwrapFail_0300, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     PrepareDelivery(entry, capture);
     env_.unwrapSuccess = ANI_FALSE;
@@ -1748,7 +1852,7 @@ HWTEST_F(EtsInsightIntentFuncTest, HandleResultReturnedUnwrapFail_0300, TestSize
  */
 HWTEST_F(EtsInsightIntentFuncTest, HandleResultReturnedInteractionFail_0310, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     PrepareDelivery(entry, capture);
     ani_object result = env_.NewObject();
@@ -1769,7 +1873,7 @@ HWTEST_F(EtsInsightIntentFuncTest, HandleResultReturnedInteractionFail_0310, Tes
  */
 HWTEST_F(EtsInsightIntentFuncTest, HandleResultReturnedInteractionSuccess_0320, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     PrepareDelivery(entry, capture);
     ani_object result = env_.NewObject();
@@ -1792,7 +1896,7 @@ HWTEST_F(EtsInsightIntentFuncTest, HandleResultReturnedInteractionSuccess_0320, 
  */
 HWTEST_F(EtsInsightIntentFuncTest, HandleResultReturnedSyncSuccess_0400, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     PrepareDelivery(entry, capture);
     env_.objectNewWantParams.SetParam("value", AAFwk::String::Box("ok"));
@@ -1813,7 +1917,7 @@ HWTEST_F(EtsInsightIntentFuncTest, HandleResultReturnedSyncSuccess_0400, TestSiz
  */
 HWTEST_F(EtsInsightIntentFuncTest, HandleResultReturnedAsyncSuccess_0410, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     PrepareDelivery(entry, capture);
     ani_ref result = env_.NewObject();
@@ -1834,7 +1938,7 @@ HWTEST_F(EtsInsightIntentFuncTest, HandleResultReturnedAsyncSuccess_0410, TestSi
  */
 HWTEST_F(EtsInsightIntentFuncTest, HandleResultReturnedAsyncUnwrapFail_0420, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     PrepareDelivery(entry, capture);
     env_.unwrapSuccess = ANI_FALSE;
@@ -1853,9 +1957,9 @@ HWTEST_F(EtsInsightIntentFuncTest, ResolvePromiseInvalidInputs_0100, TestSize.Le
 {
     ani_object obj = env_.NewObject();
     ani_object result = env_.NewObject();
-    EtsInsightIntentFunc::ResolvePromiseCbCpp(nullptr, obj, result);
-    EtsInsightIntentFunc::ResolvePromiseCbCpp(&env_, nullptr, result);
-    EtsInsightIntentFunc::ResolvePromiseCbCpp(&env_, obj, nullptr);
+    EtsInsightIntentFuncTestAccess::ResolvePromiseCbCpp(nullptr, obj, result);
+    EtsInsightIntentFuncTestAccess::ResolvePromiseCbCpp(&env_, nullptr, result);
+    EtsInsightIntentFuncTestAccess::ResolvePromiseCbCpp(&env_, obj, nullptr);
     EXPECT_EQ(env_.getFieldLongStatus.size(), 0);
 }
 
@@ -1868,9 +1972,9 @@ HWTEST_F(EtsInsightIntentFuncTest, ResolvePromiseGetExecutorFail_0110, TestSize.
 {
     ani_object obj = env_.NewObject();
     ani_object result = env_.NewObject();
-    EtsInsightIntentFunc::ResolvePromiseCbCpp(&env_, obj, result);
+    EtsInsightIntentFuncTestAccess::ResolvePromiseCbCpp(&env_, obj, result);
     env_.getFieldLongStatus["nativeExecutor"] = ANI_ERROR;
-    EtsInsightIntentFunc::ResolvePromiseCbCpp(&env_, obj, result);
+    EtsInsightIntentFuncTestAccess::ResolvePromiseCbCpp(&env_, obj, result);
 }
 
 /**
@@ -1882,7 +1986,7 @@ HWTEST_F(EtsInsightIntentFuncTest, ResolvePromiseNullExecutor_0120, TestSize.Lev
 {
     ani_object obj = env_.NewObject();
     MockInsightIntentAniEnv::Get(obj).numbers["nativeExecutor"] = 0;
-    EtsInsightIntentFunc::ResolvePromiseCbCpp(&env_, obj, env_.NewObject());
+    EtsInsightIntentFuncTestAccess::ResolvePromiseCbCpp(&env_, obj, env_.NewObject());
 }
 
 /**
@@ -1892,14 +1996,14 @@ HWTEST_F(EtsInsightIntentFuncTest, ResolvePromiseNullExecutor_0120, TestSize.Lev
  */
 HWTEST_F(EtsInsightIntentFuncTest, ResolvePromiseSuccess_0130, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     PrepareDelivery(entry, capture);
     ani_object obj = env_.NewObject();
-    MockInsightIntentAniEnv::Get(obj).numbers["nativeExecutor"] = reinterpret_cast<ani_long>(&entry);
+    MockInsightIntentAniEnv::Get(obj).numbers["nativeExecutor"] = reinterpret_cast<ani_long>(entry.GetRaw());
     ani_ref result = env_.NewObject();
     MockInsightIntentAniEnv::Get(result).wantParams.SetParam("asyncValue", AAFwk::String::Box("ok"));
-    EtsInsightIntentFunc::ResolvePromiseCbCpp(&env_, obj, result);
+    EtsInsightIntentFuncTestAccess::ResolvePromiseCbCpp(&env_, obj, result);
     EXPECT_EQ(capture->callCount, 1);
     EXPECT_EQ(capture->lastResult.innerErr, InsightIntentInnerErr::INSIGHT_INTENT_ERR_OK);
     ASSERT_NE(capture->lastResult.result, nullptr);
@@ -1915,8 +2019,8 @@ HWTEST_F(EtsInsightIntentFuncTest, ResolvePromiseSuccess_0130, TestSize.Level1)
 HWTEST_F(EtsInsightIntentFuncTest, RejectPromiseInvalidInputs_0100, TestSize.Level1)
 {
     ani_object obj = env_.NewObject();
-    EtsInsightIntentFunc::RejectPromiseCbCpp(nullptr, obj, nullptr);
-    EtsInsightIntentFunc::RejectPromiseCbCpp(&env_, nullptr, nullptr);
+    EtsInsightIntentFuncTestAccess::RejectPromiseCbCpp(nullptr, obj, nullptr);
+    EtsInsightIntentFuncTestAccess::RejectPromiseCbCpp(&env_, nullptr, nullptr);
 }
 
 /**
@@ -1927,9 +2031,9 @@ HWTEST_F(EtsInsightIntentFuncTest, RejectPromiseInvalidInputs_0100, TestSize.Lev
 HWTEST_F(EtsInsightIntentFuncTest, RejectPromiseGetExecutorFail_0110, TestSize.Level1)
 {
     ani_object obj = env_.NewObject();
-    EtsInsightIntentFunc::RejectPromiseCbCpp(&env_, obj, nullptr);
+    EtsInsightIntentFuncTestAccess::RejectPromiseCbCpp(&env_, obj, nullptr);
     env_.getFieldLongStatus["nativeExecutor"] = ANI_ERROR;
-    EtsInsightIntentFunc::RejectPromiseCbCpp(&env_, obj, nullptr);
+    EtsInsightIntentFuncTestAccess::RejectPromiseCbCpp(&env_, obj, nullptr);
 }
 
 /**
@@ -1941,7 +2045,7 @@ HWTEST_F(EtsInsightIntentFuncTest, RejectPromiseNullExecutor_0120, TestSize.Leve
 {
     ani_object obj = env_.NewObject();
     MockInsightIntentAniEnv::Get(obj).numbers["nativeExecutor"] = 0;
-    EtsInsightIntentFunc::RejectPromiseCbCpp(&env_, obj, nullptr);
+    EtsInsightIntentFuncTestAccess::RejectPromiseCbCpp(&env_, obj, nullptr);
 }
 
 /**
@@ -1951,12 +2055,12 @@ HWTEST_F(EtsInsightIntentFuncTest, RejectPromiseNullExecutor_0120, TestSize.Leve
  */
 HWTEST_F(EtsInsightIntentFuncTest, RejectPromiseSuccess_0130, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     PrepareDelivery(entry, capture);
     ani_object obj = env_.NewObject();
-    MockInsightIntentAniEnv::Get(obj).numbers["nativeExecutor"] = reinterpret_cast<ani_long>(&entry);
-    EtsInsightIntentFunc::RejectPromiseCbCpp(&env_, obj, nullptr);
+    MockInsightIntentAniEnv::Get(obj).numbers["nativeExecutor"] = reinterpret_cast<ani_long>(entry.GetRaw());
+    EtsInsightIntentFuncTestAccess::RejectPromiseCbCpp(&env_, obj, nullptr);
     EXPECT_EQ(entry.state_, EtsInsightIntentUtils::State::INVALID);
     EXPECT_EQ(entry.callback_.get(), nullptr);
     ExpectReplyFailed(capture);
@@ -1969,7 +2073,7 @@ HWTEST_F(EtsInsightIntentFuncTest, RejectPromiseSuccess_0130, TestSize.Level1)
  */
 HWTEST_F(EtsInsightIntentFuncTest, ReplyFailedInner_0100, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     PrepareDelivery(entry, capture);
     entry.ReplyFailedInner(InsightIntentInnerErr::INSIGHT_INTENT_INTERNAL_ERROR);
@@ -1986,7 +2090,7 @@ HWTEST_F(EtsInsightIntentFuncTest, ReplyFailedInner_0100, TestSize.Level1)
  */
 HWTEST_F(EtsInsightIntentFuncTest, ReplySucceededInner_0200, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     PrepareDelivery(entry, capture);
     auto result = std::make_shared<AppExecFwk::InsightIntentExecuteResult>();
@@ -2006,7 +2110,7 @@ HWTEST_F(EtsInsightIntentFuncTest, ReplySucceededInner_0200, TestSize.Level1)
  */
 HWTEST_F(EtsInsightIntentFuncTest, ExecuteIntentCheckError_0300, TestSize.Level1)
 {
-    EtsInsightIntentFunc entry(runtime_);
+    EtsInsightIntentFuncTestAccess entry(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     PrepareDelivery(entry, capture);
     EXPECT_FALSE(entry.ExecuteIntentCheckError());

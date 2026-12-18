@@ -21,6 +21,7 @@
 
 #include "ability_transaction_callback_info.h"
 #include "ani.h"
+#include "ets_insight_intent_context.h"
 #include "ets_insight_intent_utils.h"
 #include "ets_runtime.h"
 #include "insight_intent_delay_result_callback_mgr.h"
@@ -32,11 +33,7 @@
 #include "string_wrapper.h"
 #include "want_params.h"
 
-#define private public
-#define protected public
 #include "ets_insight_intent_entry.h"
-#undef private
-#undef protected
 
 extern "C" OHOS::AbilityRuntime::InsightIntentExecutor *OHOS_ETS_Insight_Intent_Entry_Create(
     OHOS::AbilityRuntime::Runtime &runtime);
@@ -44,8 +41,91 @@ extern "C" OHOS::AbilityRuntime::InsightIntentExecutor *OHOS_ETS_Insight_Intent_
 using namespace testing::ext;
 
 namespace OHOS::AbilityRuntime {
+class EtsInsightIntentEntryTestAccess {
+private:
+    std::unique_ptr<EtsInsightIntentEntry> owned_;
+    EtsInsightIntentEntry *entry_;
+
+public:
+    explicit EtsInsightIntentEntryTestAccess(ETSRuntime &runtime)
+        : owned_(std::make_unique<EtsInsightIntentEntry>(runtime)), entry_(owned_.get()),
+          state_(entry_->state_), etsObj_(entry_->etsObj_), contextObj_(entry_->contextObj_),
+          contextCpp_(entry_->contextCpp_), callback_(entry_->callback_), isAsync_(entry_->isAsync_)
+    {
+    }
+
+    explicit EtsInsightIntentEntryTestAccess(EtsInsightIntentEntry &entry)
+        : owned_(nullptr), entry_(&entry), state_(entry_->state_), etsObj_(entry_->etsObj_),
+          contextObj_(entry_->contextObj_), contextCpp_(entry_->contextCpp_),
+          callback_(entry_->callback_), isAsync_(entry_->isAsync_)
+    {
+    }
+
+    EtsInsightIntentEntry *GetRaw() { return entry_; }
+    EtsInsightIntentEntry &operator*() { return *entry_; }
+
+    bool Init(const InsightIntentExecutorInfo &info) { return entry_->Init(info); }
+    bool HandleExecuteIntent(std::shared_ptr<InsightIntentExecuteParam> executeParam,
+        const std::shared_ptr<NativeReference> &pageLoader,
+        std::unique_ptr<InsightIntentExecutorAsyncCallback> callback, bool &isAsync)
+    {
+        return entry_->HandleExecuteIntent(executeParam, pageLoader, std::move(callback), isAsync);
+    }
+    bool HandleExecuteIntent(std::shared_ptr<InsightIntentExecuteParam> executeParam, void *pageLoader,
+        std::unique_ptr<InsightIntentExecutorAsyncCallback> callback, bool &isAsync)
+    {
+        return entry_->HandleExecuteIntent(executeParam, pageLoader, std::move(callback), isAsync);
+    }
+    std::shared_ptr<InsightIntentContext> GetContext() { return entry_->GetContext(); }
+    bool AssignObject(ani_env *env, const AAFwk::WantParams &wantParams)
+    {
+        return entry_->AssignObject(env, wantParams);
+    }
+    bool HasDeclaredProperty(ani_env *env, const std::string &name)
+    {
+        return entry_->HasDeclaredProperty(env, name);
+    }
+    bool PrepareExecuteEnvironment(ani_env *env, InsightIntentExecuteMode mode, void *pageLoader)
+    {
+        return entry_->PrepareExecuteEnvironment(env, mode, pageLoader);
+    }
+    bool ExecuteInsightIntent(ani_env *env, bool &isAsync) { return entry_->ExecuteInsightIntent(env, isAsync); }
+    void ReplyFailedInner(InsightIntentInnerErr innerErr = InsightIntentInnerErr::INSIGHT_INTENT_EXECUTE_REPLY_FAILED)
+    {
+        entry_->ReplyFailedInner(innerErr);
+    }
+    void ReplySucceededInner(std::shared_ptr<AppExecFwk::InsightIntentExecuteResult> resultCpp)
+    {
+        entry_->ReplySucceededInner(resultCpp);
+    }
+    bool ExecuteIntentCheckError() { return entry_->ExecuteIntentCheckError(); }
+    bool HandleResultReturnedFromEtsFunc(ani_env *env, ani_ref result, bool isAsync)
+    {
+        return entry_->HandleResultReturnedFromEtsFunc(env, result, isAsync);
+    }
+    static std::unique_ptr<AppExecFwk::ETSNativeReference> LoadEtsCode(
+        const InsightIntentExecutorInfo &info, ETSRuntime &runtime)
+    {
+        return EtsInsightIntentEntry::LoadEtsCode(info, runtime);
+    }
+    static void OnExecuteResult(ani_env *env, ani_object aniObj, ani_object result)
+    {
+        EtsInsightIntentEntry::OnExecuteResult(env, aniObj, result);
+    }
+    static void OnExecuteError(ani_env *env, ani_object aniObj, ani_object error)
+    {
+        EtsInsightIntentEntry::OnExecuteError(env, aniObj, error);
+    }
+
+    EtsInsightIntentUtils::State &state_;
+    std::unique_ptr<AppExecFwk::ETSNativeReference> &etsObj_;
+    std::unique_ptr<AppExecFwk::ETSNativeReference> &contextObj_;
+    std::shared_ptr<EtsInsightIntentContext> &contextCpp_;
+    std::unique_ptr<InsightIntentExecutorAsyncCallback> &callback_;
+    bool &isAsync_;
+};
 namespace {
-constexpr const char *BUNDLE_NAME = "com.example.intent";
+constexpr const char *BUNDLE_NAME = "com.example.insight";
 constexpr const char *MODULE_NAME = "entry";
 constexpr const char *HAP_PATH = "/data/storage/el1/bundle/entry.hap";
 constexpr const char *SRC_ENTRANCE = "ets/entry/Entry";
@@ -97,9 +177,9 @@ protected:
         return info;
     }
 
-    std::unique_ptr<EtsInsightIntentEntry> InitEntry(const InsightIntentExecutorInfo &info)
+    std::unique_ptr<EtsInsightIntentEntryTestAccess> InitEntry(const InsightIntentExecutorInfo &info)
     {
-        auto entry = std::make_unique<EtsInsightIntentEntry>(runtime_);
+        auto entry = std::make_unique<EtsInsightIntentEntryTestAccess>(runtime_);
         EXPECT_TRUE(entry->Init(info));
         return entry;
     }
@@ -118,7 +198,7 @@ protected:
         return callback;
     }
 
-    void PrepareEntryObject(EtsInsightIntentEntry &entry, ani_object object = nullptr)
+    void PrepareEntryObject(EtsInsightIntentEntryTestAccess &entry, ani_object object = nullptr)
     {
         entry.etsObj_ = std::make_unique<AppExecFwk::ETSNativeReference>();
         entry.etsObj_->aniCls = reinterpret_cast<ani_class>(1);
@@ -126,7 +206,7 @@ protected:
         entry.etsObj_->aniRef = entry.etsObj_->aniObj;
     }
 
-    void PrepareResultDelivery(EtsInsightIntentEntry &entry, const std::shared_ptr<CallbackCapture> &capture,
+    void PrepareResultDelivery(EtsInsightIntentEntryTestAccess &entry, const std::shared_ptr<CallbackCapture> &capture,
         InsightIntentReturnMode returnMode)
     {
         entry.GetContext()->SetDelayReturnMode(returnMode);
@@ -148,12 +228,13 @@ HWTEST_F(EtsInsightIntentEntryTest, CreateEntry_0100, TestSize.Level1)
 {
     std::unique_ptr<InsightIntentExecutor> executor(EtsInsightIntentEntry::Create(runtime_));
     ASSERT_NE(executor, nullptr);
-    auto *entry = static_cast<EtsInsightIntentEntry *>(executor.get());
-    EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::CREATED);
+    auto *raw = static_cast<EtsInsightIntentEntry *>(executor.get());
+    EtsInsightIntentEntryTestAccess entry(*raw);
+    EXPECT_EQ(entry.state_, EtsInsightIntentUtils::State::CREATED);
 
     auto executeParam = std::make_shared<AppExecFwk::InsightIntentExecuteParam>();
     bool isAsync = false;
-    EXPECT_FALSE(entry->HandleExecuteIntent(executeParam, std::shared_ptr<NativeReference>(), nullptr, isAsync));
+    EXPECT_FALSE(entry.HandleExecuteIntent(executeParam, std::shared_ptr<NativeReference>(), nullptr, isAsync));
 }
 
 /**
@@ -165,8 +246,9 @@ HWTEST_F(EtsInsightIntentEntryTest, ExportCreateEntry_0200, TestSize.Level1)
 {
     std::unique_ptr<InsightIntentExecutor> executor(OHOS_ETS_Insight_Intent_Entry_Create(runtime_));
     ASSERT_NE(executor, nullptr);
-    auto *entry = static_cast<EtsInsightIntentEntry *>(executor.get());
-    EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::CREATED);
+    auto *raw = static_cast<EtsInsightIntentEntry *>(executor.get());
+    EtsInsightIntentEntryTestAccess entry(*raw);
+    EXPECT_EQ(entry.state_, EtsInsightIntentUtils::State::CREATED);
 }
 
 /**
@@ -178,7 +260,7 @@ HWTEST_F(EtsInsightIntentEntryTest, LoadEtsCodeNullParam_0100, TestSize.Level1)
 {
     auto info = MakeInfo();
     info.executeParam = nullptr;
-    EXPECT_EQ(EtsInsightIntentEntry::LoadEtsCode(info, runtime_), nullptr);
+    EXPECT_EQ(EtsInsightIntentEntryTestAccess::LoadEtsCode(info, runtime_), nullptr);
     EXPECT_EQ(g_mockEtsRuntimeState.loadModuleCalls, 0);
 }
 
@@ -193,7 +275,7 @@ HWTEST_F(EtsInsightIntentEntryTest, LoadEtsCodeBuildsSrcEntrance_0200, TestSize.
     info.decoratorClass = "@Decorator";
     info.executeParam->moduleName_ = "com.example.module";
     info.executeParam->srcEntrance_ = "ets/entry/Entry";
-    auto reference = EtsInsightIntentEntry::LoadEtsCode(info, runtime_);
+    auto reference = EtsInsightIntentEntryTestAccess::LoadEtsCode(info, runtime_);
     ASSERT_NE(reference, nullptr);
     EXPECT_EQ(g_mockEtsRuntimeState.loadModuleCalls, 1);
     EXPECT_EQ(g_mockEtsRuntimeState.moduleName, "com.example.module");
@@ -212,7 +294,7 @@ HWTEST_F(EtsInsightIntentEntryTest, LoadEtsCodeBuildsSrcEntrance_0200, TestSize.
 HWTEST_F(EtsInsightIntentEntryTest, InitSuccess_0100, TestSize.Level1)
 {
     auto info = MakeInfo(InsightIntentExecuteMode::UIABILITY_BACKGROUND);
-    auto entry = std::make_unique<EtsInsightIntentEntry>(runtime_);
+    auto entry = std::make_unique<EtsInsightIntentEntryTestAccess>(runtime_);
     ASSERT_TRUE(entry->Init(info));
     EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::INITIALIZED);
     EXPECT_EQ(g_mockEtsRuntimeState.loadModuleCalls, 1);
@@ -229,7 +311,7 @@ HWTEST_F(EtsInsightIntentEntryTest, InitSuccess_0100, TestSize.Level1)
     EXPECT_EQ(MockInsightIntentAniEnv::Get(entry->etsObj_->aniObj).properties.at("context"),
         entry->contextObj_->aniRef);
     EXPECT_EQ(MockInsightIntentAniEnv::Get(entry->etsObj_->aniObj).numbers.at("nativeExecutor"),
-        reinterpret_cast<ani_long>(entry.get()));
+        reinterpret_cast<ani_long>(entry->GetRaw()));
     std::vector<std::string> expected = {
         "nativeStartAbilitySync", "nativeStartAbilitySyncCheck", "setReturnModeForUIAbilityForeground",
         "setReturnModeForUIExtensionAbility", "nativeGetInsightIntentExecutionInfo",
@@ -247,13 +329,13 @@ HWTEST_F(EtsInsightIntentEntryTest, InitSuccess_0100, TestSize.Level1)
 HWTEST_F(EtsInsightIntentEntryTest, InitRejectedWhenNotCreated_0100, TestSize.Level1)
 {
     auto info = MakeInfo();
-    auto entry = std::make_unique<EtsInsightIntentEntry>(runtime_);
+    auto entry = std::make_unique<EtsInsightIntentEntryTestAccess>(runtime_);
     entry->state_ = EtsInsightIntentUtils::State::INITIALIZED;
     EXPECT_FALSE(entry->Init(info));
     EXPECT_EQ(g_mockEtsRuntimeState.loadModuleCalls, 0);
     EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::INITIALIZED);
 
-    auto first = std::make_unique<EtsInsightIntentEntry>(runtime_);
+    auto first = std::make_unique<EtsInsightIntentEntryTestAccess>(runtime_);
     ASSERT_TRUE(first->Init(info));
     EXPECT_EQ(g_mockEtsRuntimeState.loadModuleCalls, 1);
     EXPECT_FALSE(first->Init(info));
@@ -269,7 +351,7 @@ HWTEST_F(EtsInsightIntentEntryTest, InitNullExecuteParam_0200, TestSize.Level1)
 {
     auto info = MakeInfo();
     info.executeParam = nullptr;
-    auto entry = std::make_unique<EtsInsightIntentEntry>(runtime_);
+    auto entry = std::make_unique<EtsInsightIntentEntryTestAccess>(runtime_);
     EXPECT_FALSE(entry->Init(info));
     EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::INVALID);
     EXPECT_EQ(g_mockEtsRuntimeState.loadModuleCalls, 0);
@@ -283,7 +365,7 @@ HWTEST_F(EtsInsightIntentEntryTest, InitNullExecuteParam_0200, TestSize.Level1)
 HWTEST_F(EtsInsightIntentEntryTest, InitNullEnv_0300, TestSize.Level1)
 {
     auto info = MakeInfo();
-    auto entry = std::make_unique<EtsInsightIntentEntry>(runtime_);
+    auto entry = std::make_unique<EtsInsightIntentEntryTestAccess>(runtime_);
     g_mockEtsRuntimeState.env = nullptr;
     EXPECT_FALSE(entry->Init(info));
     EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::INVALID);
@@ -298,7 +380,7 @@ HWTEST_F(EtsInsightIntentEntryTest, InitNullEnv_0300, TestSize.Level1)
 HWTEST_F(EtsInsightIntentEntryTest, InitLoadModuleFail_0400, TestSize.Level1)
 {
     auto info = MakeInfo();
-    auto entry = std::make_unique<EtsInsightIntentEntry>(runtime_);
+    auto entry = std::make_unique<EtsInsightIntentEntryTestAccess>(runtime_);
     g_mockEtsRuntimeState.loadModuleFail = true;
     EXPECT_FALSE(entry->Init(info));
     EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::INVALID);
@@ -314,7 +396,7 @@ HWTEST_F(EtsInsightIntentEntryTest, InitLoadModuleFail_0400, TestSize.Level1)
 HWTEST_F(EtsInsightIntentEntryTest, InitContextCreateFail_0500, TestSize.Level1)
 {
     auto info = MakeInfo();
-    auto entry = std::make_unique<EtsInsightIntentEntry>(runtime_);
+    auto entry = std::make_unique<EtsInsightIntentEntryTestAccess>(runtime_);
     env_.globalRefCreateStatus = ANI_ERROR;
     EXPECT_FALSE(entry->Init(info));
     EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::INVALID);
@@ -330,7 +412,7 @@ HWTEST_F(EtsInsightIntentEntryTest, InitContextCreateFail_0500, TestSize.Level1)
 HWTEST_F(EtsInsightIntentEntryTest, InitSetContextFieldFail_0600, TestSize.Level1)
 {
     auto info = MakeInfo();
-    auto entry = std::make_unique<EtsInsightIntentEntry>(runtime_);
+    auto entry = std::make_unique<EtsInsightIntentEntryTestAccess>(runtime_);
     env_.setFieldRefStatus["context"] = ANI_ERROR;
     EXPECT_FALSE(entry->Init(info));
     EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::INVALID);
@@ -345,7 +427,7 @@ HWTEST_F(EtsInsightIntentEntryTest, InitSetContextFieldFail_0600, TestSize.Level
 HWTEST_F(EtsInsightIntentEntryTest, InitFindExecutorClassFail_0700, TestSize.Level1)
 {
     auto info = MakeInfo();
-    auto entry = std::make_unique<EtsInsightIntentEntry>(runtime_);
+    auto entry = std::make_unique<EtsInsightIntentEntryTestAccess>(runtime_);
     env_.findClassStatus[ENTRY_EXECUTOR_CLASS_NAME] = ANI_NOT_FOUND;
     EXPECT_FALSE(entry->Init(info));
     EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::INVALID);
@@ -360,7 +442,7 @@ HWTEST_F(EtsInsightIntentEntryTest, InitFindExecutorClassFail_0700, TestSize.Lev
 HWTEST_F(EtsInsightIntentEntryTest, InitBindNativeMethodsFail_0800, TestSize.Level1)
 {
     auto info = MakeInfo();
-    auto entry = std::make_unique<EtsInsightIntentEntry>(runtime_);
+    auto entry = std::make_unique<EtsInsightIntentEntryTestAccess>(runtime_);
     env_.bindNativeMethodsStatusQueue = {ANI_OK, ANI_ERROR};
     EXPECT_FALSE(entry->Init(info));
     EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::INVALID);
@@ -376,7 +458,7 @@ HWTEST_F(EtsInsightIntentEntryTest, InitBindNativeMethodsFail_0800, TestSize.Lev
 HWTEST_F(EtsInsightIntentEntryTest, InitBindNativeMethodsAlreadyBinded_0900, TestSize.Level1)
 {
     auto info = MakeInfo();
-    auto entry = std::make_unique<EtsInsightIntentEntry>(runtime_);
+    auto entry = std::make_unique<EtsInsightIntentEntryTestAccess>(runtime_);
     env_.bindNativeMethodsStatusQueue = {ANI_OK, ANI_ALREADY_BINDED};
     ASSERT_TRUE(entry->Init(info));
     EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::INITIALIZED);
@@ -391,7 +473,7 @@ HWTEST_F(EtsInsightIntentEntryTest, InitBindNativeMethodsAlreadyBinded_0900, Tes
 HWTEST_F(EtsInsightIntentEntryTest, InitSetNativeExecutorFail_1000, TestSize.Level1)
 {
     auto info = MakeInfo();
-    auto entry = std::make_unique<EtsInsightIntentEntry>(runtime_);
+    auto entry = std::make_unique<EtsInsightIntentEntryTestAccess>(runtime_);
     env_.setFieldLongStatus["nativeExecutor"] = ANI_ERROR;
     EXPECT_FALSE(entry->Init(info));
     EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::INVALID);
@@ -406,7 +488,7 @@ HWTEST_F(EtsInsightIntentEntryTest, InitSetNativeExecutorFail_1000, TestSize.Lev
 HWTEST_F(EtsInsightIntentEntryTest, InitWithExistingEtsObject_1100, TestSize.Level1)
 {
     auto info = MakeInfo();
-    auto entry = std::make_unique<EtsInsightIntentEntry>(runtime_);
+    auto entry = std::make_unique<EtsInsightIntentEntryTestAccess>(runtime_);
     PrepareEntryObject(*entry);
     auto *existing = entry->etsObj_.get();
     ASSERT_TRUE(entry->Init(info));
@@ -440,7 +522,7 @@ HWTEST_F(EtsInsightIntentEntryTest, DestructorDeletesReferences_0100, TestSize.L
 HWTEST_F(EtsInsightIntentEntryTest, HandleExecuteIntentRejectedState_0100, TestSize.Level1)
 {
     auto info = MakeInfo();
-    auto entry = std::make_unique<EtsInsightIntentEntry>(runtime_);
+    auto entry = std::make_unique<EtsInsightIntentEntryTestAccess>(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     bool isAsync = false;
     EXPECT_FALSE(entry->HandleExecuteIntent(info.executeParam, nullptr, MakeCallback(capture), isAsync));
@@ -960,7 +1042,7 @@ HWTEST_F(EtsInsightIntentEntryTest, HandleExecuteIntentPrepareNullAniObj_1170, T
  */
 HWTEST_F(EtsInsightIntentEntryTest, AssignObjectNullArgs_0100, TestSize.Level1)
 {
-    EtsInsightIntentEntry entry(runtime_);
+    EtsInsightIntentEntryTestAccess entry(runtime_);
     AAFwk::WantParams wantParams;
     wantParams.SetParam("city", AAFwk::String::Box("Shanghai"));
     EXPECT_FALSE(entry.AssignObject(nullptr, wantParams));
@@ -979,7 +1061,7 @@ HWTEST_F(EtsInsightIntentEntryTest, AssignObjectNullArgs_0100, TestSize.Level1)
  */
 HWTEST_F(EtsInsightIntentEntryTest, AssignObjectWrapFail_0110, TestSize.Level1)
 {
-    EtsInsightIntentEntry entry(runtime_);
+    EtsInsightIntentEntryTestAccess entry(runtime_);
     PrepareEntryObject(entry);
     AAFwk::WantParams wantParams;
     wantParams.SetParam("city", AAFwk::String::Box("Shanghai"));
@@ -994,7 +1076,7 @@ HWTEST_F(EtsInsightIntentEntryTest, AssignObjectWrapFail_0110, TestSize.Level1)
  */
 HWTEST_F(EtsInsightIntentEntryTest, AssignObjectFindRecordMethodFail_0120, TestSize.Level1)
 {
-    EtsInsightIntentEntry entry(runtime_);
+    EtsInsightIntentEntryTestAccess entry(runtime_);
     ani_object obj = env_.NewObject();
     MockInsightIntentAniEnv::Get(obj).properties["city"] = env_.NewString("");
     PrepareEntryObject(entry, obj);
@@ -1011,7 +1093,7 @@ HWTEST_F(EtsInsightIntentEntryTest, AssignObjectFindRecordMethodFail_0120, TestS
  */
 HWTEST_F(EtsInsightIntentEntryTest, AssignObjectDeclaredFiltering_0130, TestSize.Level1)
 {
-    EtsInsightIntentEntry entry(runtime_);
+    EtsInsightIntentEntryTestAccess entry(runtime_);
     ani_object obj = env_.NewObject();
     auto &properties = MockInsightIntentAniEnv::Get(obj).properties;
     properties["declared"] = env_.NewString("");
@@ -1038,7 +1120,7 @@ HWTEST_F(EtsInsightIntentEntryTest, AssignObjectDeclaredFiltering_0130, TestSize
  */
 HWTEST_F(EtsInsightIntentEntryTest, HasDeclaredPropertyInvalidArgs_0140, TestSize.Level1)
 {
-    EtsInsightIntentEntry entry(runtime_);
+    EtsInsightIntentEntryTestAccess entry(runtime_);
     EXPECT_FALSE(entry.HasDeclaredProperty(nullptr, "city"));
     EXPECT_FALSE(entry.HasDeclaredProperty(&env_, "city"));
     PrepareEntryObject(entry);
@@ -1055,7 +1137,7 @@ HWTEST_F(EtsInsightIntentEntryTest, HasDeclaredPropertyInvalidArgs_0140, TestSiz
  */
 HWTEST_F(EtsInsightIntentEntryTest, HasDeclaredPropertyGetPropertyFail_0150, TestSize.Level1)
 {
-    EtsInsightIntentEntry entry(runtime_);
+    EtsInsightIntentEntryTestAccess entry(runtime_);
     PrepareEntryObject(entry);
     env_.getPropertyStatus["city"] = ANI_ERROR;
     EXPECT_FALSE(entry.HasDeclaredProperty(&env_, "city"));
@@ -1068,7 +1150,7 @@ HWTEST_F(EtsInsightIntentEntryTest, HasDeclaredPropertyGetPropertyFail_0150, Tes
  */
 HWTEST_F(EtsInsightIntentEntryTest, HasDeclaredPropertyUndefinedCheckFail_0160, TestSize.Level1)
 {
-    EtsInsightIntentEntry entry(runtime_);
+    EtsInsightIntentEntryTestAccess entry(runtime_);
     ani_object obj = env_.NewObject();
     MockInsightIntentAniEnv::Get(obj).properties["city"] = env_.NewString("");
     PrepareEntryObject(entry, obj);
@@ -1083,7 +1165,7 @@ HWTEST_F(EtsInsightIntentEntryTest, HasDeclaredPropertyUndefinedCheckFail_0160, 
  */
 HWTEST_F(EtsInsightIntentEntryTest, HasDeclaredPropertyStates_0170, TestSize.Level1)
 {
-    EtsInsightIntentEntry entry(runtime_);
+    EtsInsightIntentEntryTestAccess entry(runtime_);
     ani_object obj = env_.NewObject();
     MockInsightIntentAniEnv::Get(obj).properties["declared"] = env_.NewString("value");
     MockInsightIntentAniEnv::Get(obj).properties["undefinedProp"] = env_.Undefined();
@@ -1100,7 +1182,7 @@ HWTEST_F(EtsInsightIntentEntryTest, HasDeclaredPropertyStates_0170, TestSize.Lev
  */
 HWTEST_F(EtsInsightIntentEntryTest, PrepareExecuteEnvironmentInvalidArgs_0100, TestSize.Level1)
 {
-    EtsInsightIntentEntry entry(runtime_);
+    EtsInsightIntentEntryTestAccess entry(runtime_);
     EXPECT_FALSE(entry.PrepareExecuteEnvironment(nullptr, InsightIntentExecuteMode::UIABILITY_BACKGROUND, nullptr));
     EXPECT_FALSE(entry.PrepareExecuteEnvironment(&env_, InsightIntentExecuteMode::UIABILITY_BACKGROUND, nullptr));
     PrepareEntryObject(entry);
@@ -1117,7 +1199,7 @@ HWTEST_F(EtsInsightIntentEntryTest, PrepareExecuteEnvironmentInvalidArgs_0100, T
  */
 HWTEST_F(EtsInsightIntentEntryTest, PrepareExecuteEnvironmentEnumFail_0110, TestSize.Level1)
 {
-    EtsInsightIntentEntry entry(runtime_);
+    EtsInsightIntentEntryTestAccess entry(runtime_);
     PrepareEntryObject(entry);
     env_.findEnumStatus[EXECUTE_MODE_ENUM_NAME] = ANI_NOT_FOUND;
     EXPECT_FALSE(entry.PrepareExecuteEnvironment(&env_, InsightIntentExecuteMode::UIABILITY_BACKGROUND, nullptr));
@@ -1130,7 +1212,7 @@ HWTEST_F(EtsInsightIntentEntryTest, PrepareExecuteEnvironmentEnumFail_0110, Test
  */
 HWTEST_F(EtsInsightIntentEntryTest, PrepareExecuteEnvironmentSetModeFail_0120, TestSize.Level1)
 {
-    EtsInsightIntentEntry entry(runtime_);
+    EtsInsightIntentEntryTestAccess entry(runtime_);
     PrepareEntryObject(entry);
     env_.setPropertyStatus["executeMode"] = ANI_ERROR;
     EXPECT_FALSE(entry.PrepareExecuteEnvironment(&env_, InsightIntentExecuteMode::UIABILITY_BACKGROUND, nullptr));
@@ -1145,7 +1227,7 @@ HWTEST_F(EtsInsightIntentEntryTest, PrepareExecuteEnvironmentBackgroundModes_013
 {
     for (auto mode : {InsightIntentExecuteMode::UIABILITY_BACKGROUND,
         InsightIntentExecuteMode::SERVICE_EXTENSION_ABILITY}) {
-        EtsInsightIntentEntry entry(runtime_);
+        EtsInsightIntentEntryTestAccess entry(runtime_);
         PrepareEntryObject(entry);
         ASSERT_TRUE(entry.PrepareExecuteEnvironment(&env_, mode, nullptr));
         auto &properties = MockInsightIntentAniEnv::Get(entry.etsObj_->aniObj).properties;
@@ -1162,7 +1244,7 @@ HWTEST_F(EtsInsightIntentEntryTest, PrepareExecuteEnvironmentBackgroundModes_013
  */
 HWTEST_F(EtsInsightIntentEntryTest, PrepareExecuteEnvironmentForegroundModes_0140, TestSize.Level1)
 {
-    EtsInsightIntentEntry entry(runtime_);
+    EtsInsightIntentEntryTestAccess entry(runtime_);
     PrepareEntryObject(entry);
     void *pageLoader = reinterpret_cast<void *>(env_.NewObject());
     EXPECT_FALSE(entry.PrepareExecuteEnvironment(&env_, InsightIntentExecuteMode::UIABILITY_FOREGROUND, nullptr));
@@ -1179,7 +1261,7 @@ HWTEST_F(EtsInsightIntentEntryTest, PrepareExecuteEnvironmentForegroundModes_014
  */
 HWTEST_F(EtsInsightIntentEntryTest, PrepareExecuteEnvironmentUiExtension_0150, TestSize.Level1)
 {
-    EtsInsightIntentEntry entry(runtime_);
+    EtsInsightIntentEntryTestAccess entry(runtime_);
     PrepareEntryObject(entry);
     void *pageLoader = reinterpret_cast<void *>(env_.NewObject());
     EXPECT_FALSE(entry.PrepareExecuteEnvironment(&env_, InsightIntentExecuteMode::UIEXTENSION_ABILITY, nullptr));
@@ -1198,7 +1280,7 @@ HWTEST_F(EtsInsightIntentEntryTest, PrepareExecuteEnvironmentSetPageLoaderFail_0
 {
     void *pageLoader = reinterpret_cast<void *>(env_.NewObject());
     {
-        EtsInsightIntentEntry entry(runtime_);
+        EtsInsightIntentEntryTestAccess entry(runtime_);
         PrepareEntryObject(entry);
         env_.setPropertyStatus["windowStage"] = ANI_ERROR;
         EXPECT_FALSE(entry.PrepareExecuteEnvironment(&env_, InsightIntentExecuteMode::UIABILITY_FOREGROUND,
@@ -1206,7 +1288,7 @@ HWTEST_F(EtsInsightIntentEntryTest, PrepareExecuteEnvironmentSetPageLoaderFail_0
     }
     env_.setPropertyStatus.clear();
     {
-        EtsInsightIntentEntry entry(runtime_);
+        EtsInsightIntentEntryTestAccess entry(runtime_);
         PrepareEntryObject(entry);
         env_.setPropertyStatus["uiExtensionSession"] = ANI_ERROR;
         EXPECT_FALSE(entry.PrepareExecuteEnvironment(&env_, InsightIntentExecuteMode::UIEXTENSION_ABILITY,
@@ -1382,7 +1464,7 @@ HWTEST_F(EtsInsightIntentEntryTest, ExecuteInsightIntentSuccess_0170, TestSize.L
  */
 HWTEST_F(EtsInsightIntentEntryTest, ReplyFailedInner_0100, TestSize.Level1)
 {
-    EtsInsightIntentEntry entry(runtime_);
+    EtsInsightIntentEntryTestAccess entry(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     entry.state_ = EtsInsightIntentUtils::State::EXECUTING;
     entry.callback_ = MakeCallback(capture);
@@ -1400,7 +1482,7 @@ HWTEST_F(EtsInsightIntentEntryTest, ReplyFailedInner_0100, TestSize.Level1)
  */
 HWTEST_F(EtsInsightIntentEntryTest, ReplySucceededInner_0200, TestSize.Level1)
 {
-    EtsInsightIntentEntry entry(runtime_);
+    EtsInsightIntentEntryTestAccess entry(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     entry.state_ = EtsInsightIntentUtils::State::EXECUTING;
     entry.callback_ = MakeCallback(capture);
@@ -1421,7 +1503,7 @@ HWTEST_F(EtsInsightIntentEntryTest, ReplySucceededInner_0200, TestSize.Level1)
  */
 HWTEST_F(EtsInsightIntentEntryTest, ExecuteIntentCheckError_0300, TestSize.Level1)
 {
-    EtsInsightIntentEntry entry(runtime_);
+    EtsInsightIntentEntryTestAccess entry(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     entry.state_ = EtsInsightIntentUtils::State::EXECUTING;
     entry.callback_ = MakeCallback(capture);
@@ -1439,7 +1521,7 @@ HWTEST_F(EtsInsightIntentEntryTest, ExecuteIntentCheckError_0300, TestSize.Level
  */
 HWTEST_F(EtsInsightIntentEntryTest, HandleResultReturnedNullArgs_0100, TestSize.Level1)
 {
-    EtsInsightIntentEntry entry(runtime_);
+    EtsInsightIntentEntryTestAccess entry(runtime_);
     entry.state_ = EtsInsightIntentUtils::State::EXECUTING;
     ani_object result = env_.NewObject();
     EXPECT_FALSE(entry.HandleResultReturnedFromEtsFunc(nullptr, result, true));
@@ -1474,7 +1556,7 @@ HWTEST_F(EtsInsightIntentEntryTest, HandleResultReturnedUnwrapFail_0110, TestSiz
  */
 HWTEST_F(EtsInsightIntentEntryTest, HandleResultReturnedNullContext_0120, TestSize.Level1)
 {
-    EtsInsightIntentEntry entry(runtime_);
+    EtsInsightIntentEntryTestAccess entry(runtime_);
     entry.state_ = EtsInsightIntentUtils::State::EXECUTING;
     auto capture = std::make_shared<CallbackCapture>();
     entry.callback_ = MakeCallback(capture);
@@ -1591,11 +1673,11 @@ HWTEST_F(EtsInsightIntentEntryTest, OnExecuteResultInvalidInputs_0100, TestSize.
 {
     ani_object obj = env_.NewObject();
     ani_object result = env_.NewObject();
-    EtsInsightIntentEntry::OnExecuteResult(nullptr, obj, result);
-    EtsInsightIntentEntry::OnExecuteResult(&env_, nullptr, result);
-    EtsInsightIntentEntry::OnExecuteResult(&env_, obj, nullptr);
-    EtsInsightIntentEntry::OnExecuteError(nullptr, obj, nullptr);
-    EtsInsightIntentEntry::OnExecuteError(&env_, nullptr, nullptr);
+    EtsInsightIntentEntryTestAccess::OnExecuteResult(nullptr, obj, result);
+    EtsInsightIntentEntryTestAccess::OnExecuteResult(&env_, nullptr, result);
+    EtsInsightIntentEntryTestAccess::OnExecuteResult(&env_, obj, nullptr);
+    EtsInsightIntentEntryTestAccess::OnExecuteError(nullptr, obj, nullptr);
+    EtsInsightIntentEntryTestAccess::OnExecuteError(&env_, nullptr, nullptr);
     EXPECT_EQ(env_.getFieldLongStatus.size(), 0);
 }
 
@@ -1608,10 +1690,10 @@ HWTEST_F(EtsInsightIntentEntryTest, OnExecuteResultNativeExecutorFail_0110, Test
 {
     ani_object obj = env_.NewObject();
     ani_object result = env_.NewObject();
-    EtsInsightIntentEntry::OnExecuteResult(&env_, obj, result);
+    EtsInsightIntentEntryTestAccess::OnExecuteResult(&env_, obj, result);
     env_.getFieldLongStatus["nativeExecutor"] = ANI_ERROR;
-    EtsInsightIntentEntry::OnExecuteResult(&env_, obj, result);
-    EtsInsightIntentEntry::OnExecuteError(&env_, obj, nullptr);
+    EtsInsightIntentEntryTestAccess::OnExecuteResult(&env_, obj, result);
+    EtsInsightIntentEntryTestAccess::OnExecuteError(&env_, obj, nullptr);
 }
 
 /**
@@ -1624,8 +1706,8 @@ HWTEST_F(EtsInsightIntentEntryTest, OnExecuteResultNullExecutor_0120, TestSize.L
     ani_object obj = env_.NewObject();
     MockInsightIntentAniEnv::Get(obj).numbers["nativeExecutor"] = 0;
     ani_object result = env_.NewObject();
-    EtsInsightIntentEntry::OnExecuteResult(&env_, obj, result);
-    EtsInsightIntentEntry::OnExecuteError(&env_, obj, nullptr);
+    EtsInsightIntentEntryTestAccess::OnExecuteResult(&env_, obj, result);
+    EtsInsightIntentEntryTestAccess::OnExecuteError(&env_, obj, nullptr);
 }
 
 /**
@@ -1640,9 +1722,9 @@ HWTEST_F(EtsInsightIntentEntryTest, OnExecuteResultSuccess_0130, TestSize.Level1
     auto capture = std::make_shared<CallbackCapture>();
     PrepareResultDelivery(*entry, capture, InsightIntentReturnMode::CALLBACK);
     ani_object obj = env_.NewObject();
-    MockInsightIntentAniEnv::Get(obj).numbers["nativeExecutor"] = reinterpret_cast<ani_long>(entry.get());
+    MockInsightIntentAniEnv::Get(obj).numbers["nativeExecutor"] = reinterpret_cast<ani_long>(entry->GetRaw());
     ani_object result = env_.NewObject();
-    EtsInsightIntentEntry::OnExecuteResult(&env_, obj, result);
+    EtsInsightIntentEntryTestAccess::OnExecuteResult(&env_, obj, result);
     EXPECT_EQ(capture->callCount, 1);
     EXPECT_EQ(capture->lastResult.innerErr, InsightIntentInnerErr::INSIGHT_INTENT_ERR_OK);
     EXPECT_EQ(entry->callback_.get(), nullptr);
@@ -1660,8 +1742,8 @@ HWTEST_F(EtsInsightIntentEntryTest, OnExecuteErrorSuccess_0140, TestSize.Level1)
     auto capture = std::make_shared<CallbackCapture>();
     PrepareResultDelivery(*entry, capture, InsightIntentReturnMode::CALLBACK);
     ani_object obj = env_.NewObject();
-    MockInsightIntentAniEnv::Get(obj).numbers["nativeExecutor"] = reinterpret_cast<ani_long>(entry.get());
-    EtsInsightIntentEntry::OnExecuteError(&env_, obj, nullptr);
+    MockInsightIntentAniEnv::Get(obj).numbers["nativeExecutor"] = reinterpret_cast<ani_long>(entry->GetRaw());
+    EtsInsightIntentEntryTestAccess::OnExecuteError(&env_, obj, nullptr);
     EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::INVALID);
     EXPECT_EQ(entry->callback_.get(), nullptr);
     EXPECT_EQ(capture->callCount, 1);
@@ -1677,9 +1759,9 @@ HWTEST_F(EtsInsightIntentEntryTest, OnExecuteErrorGetNativeExecutorFail_0150, Te
 {
     ani_object obj = env_.NewObject();
     env_.getFieldLongStatus["nativeExecutor"] = ANI_ERROR;
-    EtsInsightIntentEntry::OnExecuteError(&env_, obj, nullptr);
+    EtsInsightIntentEntryTestAccess::OnExecuteError(&env_, obj, nullptr);
     env_.getFieldLongStatus.clear();
     MockInsightIntentAniEnv::Get(obj).numbers["nativeExecutor"] = 0;
-    EtsInsightIntentEntry::OnExecuteError(&env_, obj, nullptr);
+    EtsInsightIntentEntryTestAccess::OnExecuteError(&env_, obj, nullptr);
 }
 } // namespace OHOS::AbilityRuntime

@@ -47,6 +47,8 @@ public:
         std::unique_ptr<InsightIntentExecutorAsyncCallback> callback, bool &isAsync) override;
 
 private:
+    friend class EtsInsightIntentEntryTestAccess;
+
     using State = EtsInsightIntentUtils::State;
 
     static std::unique_ptr<AppExecFwk::ETSNativeReference> LoadEtsCode(
