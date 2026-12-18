@@ -35,6 +35,10 @@ struct ChildProcessArgs : public Parcelable {
     static bool CheckFdKeyLength(const std::string &key);
     bool CheckFdsSize() const;
     bool CheckFdsKeyLength() const;
+    // Close all fds in 'fds' and clear the map. Only the holder of the fd ownership should call this,
+    // i.e. the server side which obtains fds from ReadFromParcel. The fds are shared by value copies
+    // of this struct, so the ownership holder must release them explicitly.
+    void CloseFds();
 };
 }  // namespace AppExecFwk
 }  // namespace OHOS
