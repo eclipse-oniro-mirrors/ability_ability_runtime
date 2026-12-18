@@ -905,9 +905,7 @@ void UIAbilityLifecycleManager::CacheAbilitySessionInfo(sptr<SessionInfo> &sessi
     AbilitySessionInfo info;
     info.specifyTokenId = abilityRequest.specifyTokenId;
     UpdateCallerInfoUtil::GetInstance().CacheCallerInfoFromWant(abilityRequest.want, info);
-    // Stash for the SCB callback: StartUIAbilityBySCBDefault restores the caller
-    // info and the task key from this cache (window-returned values are not consumed);
-    // a callback with no stash does not consume the task key either.
+    info.isCallByScb = abilityRequest.want.GetBoolParam(ServerConstant::IS_CALL_BY_SCB, true);
     if (abilityRequest.isWebSandBoxClone) {
         sessionInfo->want.SetParam(AbilityRuntime::ServerConstant::DLP_INDEX,
             abilityRequest.abilityInfo.applicationInfo.appIndex);
@@ -926,9 +924,10 @@ void UIAbilityLifecycleManager::CacheAbilitySessionInfo(sptr<SessionInfo> &sessi
     TAG_LOGD(AAFwkTag::ABILITYMGR, "AbilitySessionInfo cached: bundle = %{public}s, tokenId = %{public}u, "
         "isWebSandBoxClone = %{public}d, sandBoxCloneIndex = %{public}d, creatorBundleName = %{public}s, "
         "specifyTokenId = %{public}u, callerUid = %{public}d, callerPid = %{public}d, "
-        "callerNativeName = %{public}s, requestId = %{public}d", info.callerBundleName.c_str(), info.callerTokenId,
+        "callerNativeName = %{public}s, isCallByScb = %{public}d, requestId = %{public}d",
+        info.callerBundleName.c_str(), info.callerTokenId,
         info.isWebSandBoxClone, info.sandBoxCloneIndex, info.creatorBundleName.c_str(), info.specifyTokenId,
-        info.callerUid, info.callerPid, info.callerNativeName.c_str(), sessionInfo->requestId);
+        info.callerUid, info.callerPid, info.callerNativeName.c_str(), info.isCallByScb, sessionInfo->requestId);
 }
 
 void UIAbilityLifecycleManager::SetSandboxCloneParamsForSession(sptr<SessionInfo> &sessionInfo,

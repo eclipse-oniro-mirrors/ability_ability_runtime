@@ -34,6 +34,7 @@
 #include "session/host/include/session.h"
 #include "session_info.h"
 #include "global_constant.h"
+#include "server_constant.h"
 #include "startup_util.h"
 #define private public
 #define protected public
@@ -1346,6 +1347,62 @@ HWTEST_F(UIAbilityLifecycleManagerSecondTest, CacheAbilitySessionInfo_004, TestS
     EXPECT_EQ(info.callerPid, callerPid);
     EXPECT_EQ(info.callerBundleName, callerBundleName);
     mgr->RemoveAbilitySessionInfo(sessionInfo->requestId);
+}
+
+/**
+ * @tc.name: UIAbilityLifecycleManager_CacheAbilitySessionInfo_0500
+ * @tc.desc: CacheAbilitySessionInfo caches the isCallBySCB flag (false) from the want.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerSecondTest, CacheAbilitySessionInfo_005, TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    sptr<SessionInfo> sessionInfo(new SessionInfo());
+    ASSERT_NE(sessionInfo, nullptr);
+    AbilityRequest abilityRequest;
+    abilityRequest.isWebSandBoxClone = false;
+    abilityRequest.want.SetParam(AbilityRuntime::ServerConstant::IS_CALL_BY_SCB, false);
+
+    mgr->CacheAbilitySessionInfo(sessionInfo, abilityRequest);
+
+    AbilitySessionInfo info;
+    EXPECT_TRUE(mgr->GetAbilitySessionInfo(sessionInfo->requestId, info));
+    EXPECT_FALSE(info.isCallByScb);
+    mgr->RemoveAbilitySessionInfo(sessionInfo->requestId);
+}
+
+/**
+ * @tc.name: UIAbilityLifecycleManager_CacheAbilitySessionInfo_0600
+ * @tc.desc: CacheAbilitySessionInfo caches the isCallBySCB flag (true) from the want,
+ *           and defaults to true when the want has no flag.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerSecondTest, CacheAbilitySessionInfo_006, TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    sptr<SessionInfo> flaggedSession(new SessionInfo());
+    ASSERT_NE(flaggedSession, nullptr);
+    AbilityRequest flaggedRequest;
+    flaggedRequest.isWebSandBoxClone = false;
+    flaggedRequest.want.SetParam(AbilityRuntime::ServerConstant::IS_CALL_BY_SCB, true);
+
+    mgr->CacheAbilitySessionInfo(flaggedSession, flaggedRequest);
+
+    AbilitySessionInfo info;
+    EXPECT_TRUE(mgr->GetAbilitySessionInfo(flaggedSession->requestId, info));
+    EXPECT_TRUE(info.isCallByScb);
+    mgr->RemoveAbilitySessionInfo(flaggedSession->requestId);
+
+    sptr<SessionInfo> unflaggedSession(new SessionInfo());
+    ASSERT_NE(unflaggedSession, nullptr);
+    AbilityRequest unflaggedRequest;
+    unflaggedRequest.isWebSandBoxClone = false;
+
+    mgr->CacheAbilitySessionInfo(unflaggedSession, unflaggedRequest);
+
+    EXPECT_TRUE(mgr->GetAbilitySessionInfo(unflaggedSession->requestId, info));
+    EXPECT_TRUE(info.isCallByScb);
+    mgr->RemoveAbilitySessionInfo(unflaggedSession->requestId);
 }
 
 /**

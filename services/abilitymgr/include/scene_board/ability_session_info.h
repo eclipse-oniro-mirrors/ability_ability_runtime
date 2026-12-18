@@ -36,6 +36,7 @@ struct AbilitySessionInfo {
     std::string callerAppId;
     std::string callerAppIdentifier;
     int32_t callerAppCloneIndex = 0;
+    bool isCallByScb = true;
     // Task attribution key (ohos.aafwk.param.agent.taskId) cached from the original caller want.
     std::string taskId;
     // System-stamped intent and skill params snapshotted before the SCB round-trip and
