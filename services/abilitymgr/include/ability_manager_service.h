@@ -109,6 +109,7 @@ class WindowFocusChangedListener;
 class WindowVisibilityChangedListener;
 class PreloadManagerService;
 class StartOptionsUtils;
+class DisposedRuleInterceptor;
 
 /**
  * @class AbilityManagerService
@@ -4087,6 +4088,7 @@ private:
     sptr<IWindowManagerServiceHandler> wmsHandler_;
 #endif
     std::shared_ptr<AbilityInterceptorExecuter> interceptorExecuter_;
+    std::shared_ptr<DisposedRuleInterceptor> disposedRuleInterceptor_;
 
     AbilityRuntime::InsightIntentParamParser paramParser_;
 
