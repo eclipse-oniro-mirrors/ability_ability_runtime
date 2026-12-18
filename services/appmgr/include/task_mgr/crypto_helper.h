@@ -71,8 +71,9 @@ public:
      * @return Returns ERR_OK on success (including the policy-disabled best-effort
      *         success); the el5 filekey manager error code when the request was
      *         rejected or the asynchronous result reported failure; INNER_ERR when
-     *         the result was lost (a best-effort release is sent then, so an
-     *         actually acquired lock cannot leak).
+     *         the result was lost (a best-effort safety-net release is sent then;
+     *         if that release is itself rejected, the possible residual hold is
+     *         reported by an error log and left to the el5 service lifecycle).
      */
     [[nodiscard]] int32_t AcquireUserAccess(int32_t userId);
 

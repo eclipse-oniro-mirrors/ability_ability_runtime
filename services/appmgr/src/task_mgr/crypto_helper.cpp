@@ -159,14 +159,23 @@ int32_t CryptoHelper::AcquireUserAccess(int32_t userId)
     int32_t resultCode = AAFwk::INNER_ERR;
     if (!waiter->WaitForResult(resultCode)) {
         // The request was accepted but the result was lost, so the lock state is unknown:
-        // fail closed and send a best-effort release as the safety net, so an actually
-        // acquired lock cannot leak (unlike the EFM_ERR_REMOTE_CONNECTION path, the el5
-        // service is still alive here, so an executed acquire has persisted). The el5
-        // service processes its requests in arrival order, so the release pairs with this
-        // acquire and can never overtake it; the residual risk is that a lost result hides
+        // fail closed and send the safety-net release. An accepted release pairs with this
+        // acquire (the el5 service processes its requests in arrival order), but the
+        // safety net is only as good as its own acceptance: a rejected release never
+        // reached the service, so a hold that actually acquired persists until the el5
+        // service reclaims its state. That residual is deliberately not retried here — a
+        // retry inside the kit re-attempts LoadSystemAbility and may stall this binder
+        // thread of the critical process — it is surfaced by the error log below and left
+        // to the el5 lifecycle. The mirror residual also stands: a lost result may hide
         // a business failure of the acquire, in which case the release is spurious.
         TAG_LOGE(AAFwkTag::APPMGR, "wait el5 user access result timeout, userId: %{public}d", userId);
-        ReleaseUserAccess(userId);
+        int32_t releaseRet = ReleaseUserAccess(userId);
+        if (releaseRet != ERR_OK) {
+            TAG_LOGE(AAFwkTag::APPMGR, "safety net release rejected, el5 user access may leak, "
+                "userId: %{public}d, ret: %{public}d", userId, releaseRet);
+        } else {
+            TAG_LOGI(AAFwkTag::APPMGR, "safety net release requested, userId: %{public}d", userId);
+        }
         return AAFwk::INNER_ERR;
     }
     if (resultCode != OHOS::Security::AccessToken::EFM_SUCCESS) {
