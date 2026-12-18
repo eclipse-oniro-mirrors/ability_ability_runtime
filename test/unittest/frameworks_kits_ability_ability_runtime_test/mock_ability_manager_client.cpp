@@ -130,6 +130,18 @@ ErrCode AbilityManagerClient::StartAbilityAsCaller(const Want &want, const Start
     return MyFlag::GetInstance()->GetStartAbilityAsCaller();
 }
 
+ErrCode AbilityManagerClient::StartAbilityForResult(const Want &want, sptr<IRemoteObject> callerToken,
+    int requestCode)
+{
+    return MyFlag::GetInstance()->GetStartAbility();
+}
+
+ErrCode AbilityManagerClient::StartAbilityForResult(const Want &want, const StartOptions &startOptions,
+    sptr<IRemoteObject> callerToken, int requestCode)
+{
+    return MyFlag::GetInstance()->GetStartAbility();
+}
+
 ErrCode AbilityManagerClient::StartAbilityForResultAsCaller(
     const Want &want, sptr<IRemoteObject> callerToken, int requestCode, int32_t userId)
 {

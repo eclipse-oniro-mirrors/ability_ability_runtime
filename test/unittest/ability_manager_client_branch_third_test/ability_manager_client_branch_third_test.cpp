@@ -229,6 +229,41 @@ HWTEST_F(AbilityManagerClientBranchThirdTest, StartAbility_0200, TestSize.Level1
 }
 
 /**
+ * @tc.name: AbilityManagerClient_StartAbilityForResult_0100
+ * @tc.desc: StartAbilityForResult with null proxy
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerClientBranchThirdTest, StartAbilityForResult_0100, TestSize.Level1)
+{
+    client_->proxy_ = nullptr;
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(testing::Return(false));
+    EXPECT_CALL(*mockSystemAbility_, GetSystemAbility(testing::_)).WillRepeatedly(Return(nullptr));
+    Want want;
+    sptr<IRemoteObject> callerToken = nullptr;
+    auto result = client_->StartAbilityForResult(want, callerToken, 1);
+    EXPECT_EQ(result, ABILITY_SERVICE_NOT_CONNECTED);
+}
+
+/**
+ * @tc.name: AbilityManagerClient_StartAbilityForResult_0200
+ * @tc.desc: StartAbilityForResult with StartOptions and null proxy
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerClientBranchThirdTest, StartAbilityForResult_0200, TestSize.Level1)
+{
+    client_->proxy_ = nullptr;
+    EXPECT_CALL(Rosen::SceneBoardJudgement::GetInstance(), MockIsSceneBoardEnabled())
+        .WillRepeatedly(testing::Return(false));
+    EXPECT_CALL(*mockSystemAbility_, GetSystemAbility(testing::_)).WillRepeatedly(Return(nullptr));
+    Want want;
+    StartOptions startOptions;
+    sptr<IRemoteObject> callerToken = nullptr;
+    auto result = client_->StartAbilityForResult(want, startOptions, callerToken, 1);
+    EXPECT_EQ(result, ABILITY_SERVICE_NOT_CONNECTED);
+}
+
+/**
  * @tc.name: AbilityManagerClient_CloseAbility_0100
  * @tc.desc: CloseAbility_0100
  * @tc.type: FUNC

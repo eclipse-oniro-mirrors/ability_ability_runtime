@@ -30,8 +30,7 @@ namespace OHOS {
 namespace AAFwk {
 namespace {
 constexpr const char* PENDING_WANT_PARAM_KEY = "ohos.anco.param.pendingWant";
-constexpr int32_t FOR_RESULT_REQUEST_CODE = 1;
-constexpr int32_t NON_FOR_RESULT_REQUEST_CODE = -1;
+constexpr int32_t TEST_USER_ID = 100;
 
 sptr<IRemoteObject> MakeRemoteObject()
 {
@@ -96,9 +95,8 @@ HWTEST_F(BrokerUpdateWantUtilsTest, ProcessBrokerPendingWant_0001, TestSize.Leve
     MyFlag::judgeCallerAllowedSystemApiRet = true;
     Want want;
     AddPendingWantParam(want);
-    want.SetParam(Want::PARAM_RESV_FOR_RESULT, true);
 
-    BrokerUpdateWantUtils::ProcessBrokerPendingWant(want, FOR_RESULT_REQUEST_CODE);
+    BrokerUpdateWantUtils::ProcessBrokerPendingWant(want, true, TEST_USER_ID);
     EXPECT_TRUE(want.HasParameter(PENDING_WANT_PARAM_KEY));
 }
 
@@ -113,24 +111,25 @@ HWTEST_F(BrokerUpdateWantUtilsTest, ProcessBrokerPendingWant_0002, TestSize.Leve
     want.SetParam(Want::PARAM_RESV_FOR_RESULT, true);
     want.SetParam("normalParam", std::string("value"));
 
-    BrokerUpdateWantUtils::ProcessBrokerPendingWant(want, FOR_RESULT_REQUEST_CODE);
+    BrokerUpdateWantUtils::ProcessBrokerPendingWant(want, true, TEST_USER_ID);
     EXPECT_TRUE(want.HasParameter("normalParam"));
 }
 
 /**
  * @tc.name: BrokerUpdateWantUtilsTest_ProcessBrokerPendingWant_0003
- * @tc.desc: Third-party non-for-result request (requestCode not positive): untouched
- *           (the keep/remove handling applies ONLY to startAbilityForResult requests;
- *           the client-stampable PARAM_RESV_FOR_RESULT want param is not the gate).
+ * @tc.desc: Non-for-result entry (whitelist flag not set) with a RemoteObject param and the
+ *           client-stampable PARAM_RESV_FOR_RESULT want param present: untouched - the flag
+ *           is an IPC-entry identity and cannot be forged by any want param.
  * @tc.type: FUNC
  */
 HWTEST_F(BrokerUpdateWantUtilsTest, ProcessBrokerPendingWant_0003, TestSize.Level1)
 {
     Want want;
     AddPendingWantParam(want);
+    want.SetParam(Want::PARAM_RESV_FOR_RESULT, true);
     want.SetParam("normalParam", std::string("value"));
 
-    BrokerUpdateWantUtils::ProcessBrokerPendingWant(want, NON_FOR_RESULT_REQUEST_CODE);
+    BrokerUpdateWantUtils::ProcessBrokerPendingWant(want, false, TEST_USER_ID);
     EXPECT_TRUE(want.HasParameter(PENDING_WANT_PARAM_KEY));
     EXPECT_TRUE(want.HasParameter("normalParam"));
 }
@@ -144,60 +143,41 @@ HWTEST_F(BrokerUpdateWantUtilsTest, ProcessBrokerPendingWant_0003, TestSize.Leve
 HWTEST_F(BrokerUpdateWantUtilsTest, ProcessBrokerPendingWant_0004, TestSize.Level1)
 {
     Want want;
-    want.SetParam(Want::PARAM_RESV_FOR_RESULT, true);
     AddPendingWantParam(want);
     want.SetParam("normalParam", std::string("value"));
 
-    BrokerUpdateWantUtils::ProcessBrokerPendingWant(want, FOR_RESULT_REQUEST_CODE);
+    BrokerUpdateWantUtils::ProcessBrokerPendingWant(want, true, TEST_USER_ID);
     EXPECT_FALSE(want.HasParameter(PENDING_WANT_PARAM_KEY));
     EXPECT_TRUE(want.HasParameter("normalParam"));
 }
 
 /**
  * @tc.name: BrokerUpdateWantUtilsTest_ProcessBrokerPendingWant_0005
- * @tc.desc: Third-party request with a positive requestCode but without the
- *           framework-stamped PARAM_RESV_FOR_RESULT flag: untouched (dual gate:
- *           only the for-result API path reaches the broker so consult).
+ * @tc.desc: openLink-originated start (callback registered so the want carries the stamped
+ *           PARAM_RESV_FOR_RESULT and a RemoteObject param, but the request enters via the
+ *           openLink IPC entry - whitelist flag not set): untouched.
  * @tc.type: FUNC
  */
 HWTEST_F(BrokerUpdateWantUtilsTest, ProcessBrokerPendingWant_0005, TestSize.Level1)
-{
-    Want want;
-    AddPendingWantParam(want);
-    want.SetParam("normalParam", std::string("value"));
-
-    BrokerUpdateWantUtils::ProcessBrokerPendingWant(want, FOR_RESULT_REQUEST_CODE);
-    EXPECT_TRUE(want.HasParameter(PENDING_WANT_PARAM_KEY));
-    EXPECT_TRUE(want.HasParameter("normalParam"));
-}
-
-/**
- * @tc.name: BrokerUpdateWantUtilsTest_ProcessBrokerPendingWant_0006
- * @tc.desc: openLink-originated start (isFromOpenLink, callback registered so a positive
- *           requestCode and PARAM_RESV_FOR_RESULT are both present): untouched - the
- *           consult applies ONLY to startAbilityForResult requests.
- * @tc.type: FUNC
- */
-HWTEST_F(BrokerUpdateWantUtilsTest, ProcessBrokerPendingWant_0006, TestSize.Level1)
 {
     Want want;
     want.SetParam(Want::PARAM_RESV_FOR_RESULT, true);
     AddPendingWantParam(want);
     want.SetParam("normalParam", std::string("value"));
 
-    BrokerUpdateWantUtils::ProcessBrokerPendingWant(want, FOR_RESULT_REQUEST_CODE, true);
+    BrokerUpdateWantUtils::ProcessBrokerPendingWant(want, false, TEST_USER_ID);
     EXPECT_TRUE(want.HasParameter(PENDING_WANT_PARAM_KEY));
     EXPECT_TRUE(want.HasParameter("normalParam"));
 }
 
 /**
- * @tc.name: BrokerUpdateWantUtilsTest_ProcessBrokerPendingWant_0007
- * @tc.desc: OpenAtomicService-with-result (JUMP screen mode, the only writer, plus a
- *           positive requestCode and PARAM_RESV_FOR_RESULT): untouched - the consult
- *           applies ONLY to startAbilityForResult requests.
+ * @tc.name: BrokerUpdateWantUtilsTest_ProcessBrokerPendingWant_0006
+ * @tc.desc: OpenAtomicService-with-result (JUMP screen mode plus the stamped
+ *           PARAM_RESV_FOR_RESULT and a RemoteObject param, entering via the
+ *           OpenAtomicService IPC entry - whitelist flag not set): untouched.
  * @tc.type: FUNC
  */
-HWTEST_F(BrokerUpdateWantUtilsTest, ProcessBrokerPendingWant_0007, TestSize.Level1)
+HWTEST_F(BrokerUpdateWantUtilsTest, ProcessBrokerPendingWant_0006, TestSize.Level1)
 {
     Want want;
     want.SetParam(Want::PARAM_RESV_FOR_RESULT, true);
@@ -205,7 +185,7 @@ HWTEST_F(BrokerUpdateWantUtilsTest, ProcessBrokerPendingWant_0007, TestSize.Leve
     AddPendingWantParam(want);
     want.SetParam("normalParam", std::string("value"));
 
-    BrokerUpdateWantUtils::ProcessBrokerPendingWant(want, FOR_RESULT_REQUEST_CODE);
+    BrokerUpdateWantUtils::ProcessBrokerPendingWant(want, false, TEST_USER_ID);
     EXPECT_TRUE(want.HasParameter(PENDING_WANT_PARAM_KEY));
     EXPECT_TRUE(want.HasParameter("normalParam"));
 }

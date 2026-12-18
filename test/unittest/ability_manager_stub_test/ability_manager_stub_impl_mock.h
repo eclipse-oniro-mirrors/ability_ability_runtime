@@ -512,6 +512,10 @@ public:
     MOCK_METHOD2(GetUIExtensionRootHostInfoById, int32_t(int32_t abilityRecordId, UIExtensionHostInfo &hostInfo));
     MOCK_METHOD1(GetAutoStartupStatusForSelf, int32_t(bool &isAutoStartEnabled));
     MOCK_METHOD4(StartAbilityByOEExt, int32_t(const Want&, sptr<IRemoteObject>, int32_t, const std::string&));
+    MOCK_METHOD3(StartAbilityForResult, int(const Want& want, const sptr<IRemoteObject>& callerToken,
+        int requestCode));
+    MOCK_METHOD4(StartAbilityForResult, int(const Want& want, const StartOptions& startOptions,
+        const sptr<IRemoteObject>& callerToken, int requestCode));
     MOCK_METHOD1(StartSelf, int(sptr<IRemoteObject> token));
     MOCK_METHOD3(StartSelfUIAbilityInChildProcess, ErrCode(const Want&, const std::string&, sptr<IRemoteObject>));
     MOCK_METHOD4(StartAbilityForPrelaunch, int(const Want&, const int32_t, int32_t,

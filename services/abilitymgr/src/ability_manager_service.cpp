@@ -1604,9 +1604,9 @@ int AbilityManagerService::StartAbilityInner(StartAbilityWrapParam &param)
         param.want.RemoveParam(WINDOW_PARAMS_SOURCE_BUNDLENAME);
         param.want.RemoveParam(WINDOW_PARAMS_SOURCE_ABILITYNAME);
     }
-    // PendingWant consult for every caller (trusted callers never have the RemoteObject params removed).
-    BrokerUpdateWantUtils::ProcessBrokerPendingWant(param.want, param.requestCode, param.isFromOpenLink);
     int32_t oriValidUserId = GetValidUserId(param.userId);
+    // BrokerPendingWant consult only for startAbilityForResult requests
+    BrokerUpdateWantUtils::ProcessBrokerPendingWant(param.want, param.isStartAbilityForResult, oriValidUserId);
 #ifdef ENABLE_CLONE_FOR_ACCOUNT
     if ((param.callerToken == nullptr || !CheckIfOperateRemote(param.want)) &&
         !AbilityUtil::IsStartFreeInstall(param.want) && !AbilityRuntime::StartupUtil::IsStartPlugin(param.want)) {
@@ -1861,7 +1861,6 @@ int AbilityManagerService::StartAbilityInner(StartAbilityWrapParam &param)
             auto freeInstallParam = std::make_shared<FreeInstallParams>();
             freeInstallParam->isAsync = true;
             freeInstallParam->specifyTokenId = param.specifyTokenId;
-            freeInstallParam->isFromOpenLink = param.isFromOpenLink;
             result = freeInstallManager_->StartFreeInstall(localWant, validUserId, param.requestCode,
                 param.callerToken, freeInstallParam);
             AbilityEventUtil::SendStartAbilityErrorEvent(*eventInfo, result, "StartFreeInstall failed");
@@ -2667,7 +2666,7 @@ int AbilityManagerService::ImplicitStartAbility(const Want &want, const StartOpt
 int AbilityManagerService::StartUIAbilityForOptionWrap(const Want &want, const StartOptions &options,
     sptr<IRemoteObject> callerToken, bool isPendingWantCaller, int32_t userId,
     int requestCode, uint32_t callerTokenId, bool isImplicit,
-    bool isCallByShortcut, bool isCallByDelayed, bool passthroughDisplayId)
+    bool isCallByShortcut, bool isCallByDelayed, bool passthroughDisplayId, bool isStartAbilityForResult)
 {
     if (AppUtils::GetInstance().IsForbidStart()) {
         TAG_LOGW(AAFwkTag::ABILITYMGR, "forbid start: %{public}s", want.GetBundleNameRef().c_str());
@@ -2680,7 +2679,7 @@ int AbilityManagerService::StartUIAbilityForOptionWrap(const Want &want, const S
         return ret;
     }
     return StartAbilityForOptionInner(want, options, callerToken, isPendingWantCaller, userId, requestCode, false,
-        callerTokenId, isImplicit, isCallByShortcut, isCallByDelayed, passthroughDisplayId);
+        callerTokenId, isImplicit, isCallByShortcut, isCallByDelayed, passthroughDisplayId, isStartAbilityForResult);
 }
 
 int AbilityManagerService::StartAbilityAsCaller(const Want &want, const StartOptions &startOptions,
@@ -2758,15 +2757,45 @@ int AbilityManagerService::StartAbilityForResultAsCaller(const Want &want, const
     return StartAbilityForOptionInner(newWant, startOptions, callerToken, false, userId, requestCode, true);
 }
 
+int AbilityManagerService::StartAbilityForResult(
+    const Want &want, const sptr<IRemoteObject> &callerToken, int requestCode)
+{
+    TAG_LOGD(AAFwkTag::ABILITYMGR, "StartAbilityForResult called");
+    StartAbilityWrapParam param = {
+        .want = want,
+        .callerToken = callerToken,
+        .requestCode = requestCode,
+        .isStartAbilityForResult = true,
+    };
+    param.removeInsightIntentFlag = true;
+    return StartAbilityWithRemoveIntentFlag(param);
+}
+
+int AbilityManagerService::StartAbilityForResult(const Want &want, const StartOptions &startOptions,
+    const sptr<IRemoteObject> &callerToken, int requestCode)
+{
+    TAG_LOGD(AAFwkTag::ABILITYMGR, "StartAbilityForResult with startOptions called");
+    if (AppUtils::GetInstance().IsForbidStart()) {
+        TAG_LOGW(AAFwkTag::ABILITYMGR, "forbid start: %{public}s", want.GetBundleNameRef().c_str());
+        return INNER_ERR;
+    }
+    XCOLLIE_TIMER_LESS_IGNORE(__PRETTY_FUNCTION__, !want.GetDeviceIdRef().empty());
+    HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    AbilityUtil::RemoveShowModeKey(const_cast<Want &>(want));
+#ifdef SUPPORT_SCREEN
+    DmsUtil::GetInstance().UpdateFlagForCollaboration(want);
+#endif
+    return StartUIAbilityForOptionWrap(want, startOptions, callerToken, false, DEFAULT_INVAL_VALUE, requestCode, 0,
+        false, false, false, false, true);
+}
+
 int AbilityManagerService::StartAbilityForOptionInner(const Want &want, const StartOptions &startOptions,
     const sptr<IRemoteObject> &callerToken, bool isPendingWantCaller, int32_t userId, int requestCode,
     bool isStartAsCaller, uint32_t specifyTokenId, bool isImplicit, bool isCallByShortcut, bool isCallByDelayed,
-    bool passthroughDisplayId)
+    bool passthroughDisplayId, bool isStartAbilityForResult)
 {
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
     StartAbilityContext ctx;
-    // PendingWant consult for every caller (trusted callers never have the RemoteObject params removed)
-    BrokerUpdateWantUtils::ProcessBrokerPendingWant(const_cast<Want &>(want), requestCode);
     auto eventInfo = BuildEventInfo(want, userId);
     if (startOptions.windowCreateParams_ != nullptr) {
         sptr<Rosen::WindowCreateParams> windowCreateParams =
@@ -2781,6 +2810,8 @@ int AbilityManagerService::StartAbilityForOptionInner(const Want &want, const St
         }
     }
     int32_t oriValidUserId = GetValidUserId(userId);
+    // BrokerPendingWant consult only for startAbilityForResult requests.
+    BrokerUpdateWantUtils::ProcessBrokerPendingWant(const_cast<Want &>(want), isStartAbilityForResult, oriValidUserId);
     // prevent the app from dominating the screen
     if (callerToken == nullptr && !IsCallerSceneBoard() && !isCallByShortcut &&
         AbilityPermissionUtil::GetInstance().IsDominateScreen(want, isPendingWantCaller) && !isCallByDelayed) {
@@ -19531,7 +19562,6 @@ int32_t AbilityManagerService::OpenLinkFreeInstallAtomicService(StartAbilityWrap
     auto freeInstallParam = std::make_shared<FreeInstallParams>();
     freeInstallParam->isAsync = true;
     freeInstallParam->isOpenAtomicServiceShortUrl = true;
-    freeInstallParam->isFromOpenLink = param.isFromOpenLink;
     freeInstallParam->originalWant = std::make_shared<Want>(originalWant);
     ErrCode retCode = freeInstallManager_->StartFreeInstall(param.want, GetValidUserId(param.userId),
         param.requestCode, param.callerToken, freeInstallParam);

@@ -425,6 +425,44 @@ public:
     }
 
     /**
+     * Starts a new ability for result (startAbilityForResult family). Dedicated entry so the
+     * service side can positively identify for-result requests via the IPC method itself.
+     * The target user is resolved on the service side from the calling identity.
+     *
+     * @param want the want of the ability to start.
+     * @param callerToken caller ability token.
+     * @param requestCode the request code under which the result is reported.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    virtual int StartAbilityForResult(
+        const Want &want,
+        const sptr<IRemoteObject> &callerToken,
+        int requestCode)
+    {
+        return 0;
+    }
+
+    /**
+     * Starts a new ability for result with specific start options (startAbilityForResult family).
+     * Dedicated entry so the service side can positively identify for-result requests via the IPC method itself.
+     * The target user is resolved on the service side from the calling identity.
+     *
+     * @param want the want of the ability to start.
+     * @param startOptions Indicates the options used to start.
+     * @param callerToken caller ability token.
+     * @param requestCode the request code under which the result is reported.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    virtual int StartAbilityForResult(
+        const Want &want,
+        const StartOptions &startOptions,
+        const sptr<IRemoteObject> &callerToken,
+        int requestCode)
+    {
+        return 0;
+    }
+
+    /**
      * Start ui session ability with windowId and want.
      *
      * @param primaryWindowId the id of window.
