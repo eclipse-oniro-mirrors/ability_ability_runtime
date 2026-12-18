@@ -709,6 +709,8 @@ private:
     static void ForceFullGC();
     static void HandleSignal(int signal, siginfo_t *siginfo, void *context);
 
+    static HapModuleInfo GetFullHapModuleInfo(const HapModuleInfo &pushedInfo);
+
     void NotifyAppFault(const FaultData &faultData);
     void NotifyPreTemplateProcessDeepFrozen();
 

@@ -39,6 +39,7 @@
 #include "appfreeze_state.h"
 #include "application_data_manager.h"
 #include "application_env_impl.h"
+#include "bundle_mgr_helper.h"
 #include "bundle_mgr_proxy.h"
 #include "hitrace_meter.h"
 #include "procinfo.h"
@@ -1480,6 +1481,36 @@ bool GetBundleForLaunchApplication(std::shared_ptr<BundleMgrHelper> bundleMgrHel
     }
     return queryResult;
 }
+
+// Query the full hapModuleInfo from BMS on app side, keeping the same data source as the
+// normal ability-load path (ContextImpl::InitHapModuleInfo). The module info pushed by
+// the service (ModuleRunningRecord::GetHapModuleInfo) is assembled from a flag-based
+// BundleInfo query and may be trimmed by BMS (e.g. metadata cleared without
+// GET_BUNDLE_INFO_WITH_METADATA). Fall back to the pushed info once the query fails,
+// so the original startup behavior is preserved.
+HapModuleInfo MainThread::GetFullHapModuleInfo(const HapModuleInfo &pushedInfo)
+{
+    HapModuleInfo hapModuleInfo = pushedInfo;
+    if (pushedInfo.bundleName.empty() || pushedInfo.package.empty()) {
+        TAG_LOGW(AAFwkTag::APPKIT, "bundleName or package is empty, use pushed hapModuleInfo");
+        return hapModuleInfo;
+    }
+    auto bundleMgrHelper = DelayedSingleton<BundleMgrHelper>::GetInstance();
+    if (bundleMgrHelper == nullptr) {
+        TAG_LOGW(AAFwkTag::APPKIT, "null bundleMgrHelper, use pushed hapModuleInfo");
+        return hapModuleInfo;
+    }
+    AbilityInfo abilityInfo;
+    abilityInfo.bundleName = pushedInfo.bundleName;
+    abilityInfo.package = pushedInfo.package;
+    ErrCode errCode = bundleMgrHelper->GetHapModuleInfo(abilityInfo, hapModuleInfo);
+    if (errCode != ERR_OK) {
+        TAG_LOGW(AAFwkTag::APPKIT, "GetHapModuleInfo failed, err = %{public}d, msg = %{public}s, "
+            "use pushed hapModuleInfo", errCode, bundleMgrHelper->GetHapModuleInfoErrMsg(errCode).c_str());
+        hapModuleInfo = pushedInfo;
+    }
+    return hapModuleInfo;
+}
 #ifdef CJ_FRONTEND
 CJUncaughtExceptionInfo MainThread::CreateCjExceptionInfo(const std::string &bundleName,
     uint32_t versionCode, const std::string &hapPath, const std::string &appRunningId)
@@ -2730,7 +2761,7 @@ void MainThread::HandleAbilityStage(const HapModuleInfo &abilityStage)
         appThread->appMgr_->AddAbilityStageDone(appThread->applicationImpl_->GetRecordId());
     };
     bool isAsyncCallback = false;
-    application_->AddAbilityStage(abilityStage, callback, isAsyncCallback);
+    application_->AddAbilityStage(GetFullHapModuleInfo(abilityStage), callback, isAsyncCallback);
     if (isAsyncCallback) {
         return;
     }

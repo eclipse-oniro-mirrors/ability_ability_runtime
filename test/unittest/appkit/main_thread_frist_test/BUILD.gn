@@ -27,6 +27,7 @@ ohos_unittest("main_thread_frist_test") {
   ]
 
   include_dirs = [
+    "${ability_runtime_test_path}/mock/common/include",
     "${ability_runtime_test_path}/mock/services_appmgr_test/include",
     "${ability_runtime_services_path}/abilitymgr/include",
   ]
