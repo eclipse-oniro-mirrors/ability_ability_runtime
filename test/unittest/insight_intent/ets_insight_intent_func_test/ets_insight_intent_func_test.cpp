@@ -686,7 +686,7 @@ HWTEST_F(EtsInsightIntentFuncTest, GetDecodedMethodParamInvalid_0110, TestSize.L
 {
     EtsInsightIntentFunc entry(runtime_);
     AppExecFwk::InsightIntentParam param;
-    EXPECT_FALSE(entry.GetDecodedMethodParam(std::string("name") + METHOD_PARAM_SEPARATOR + "1", param));
+    EXPECT_FALSE(entry.GetDecodedMethodParam(std::string("name") + AppExecFwk::METHOD_PARAM_SEPARATOR + "1", param));
     EXPECT_FALSE(entry.GetDecodedMethodParam("", param));
 }
 
@@ -700,7 +700,7 @@ HWTEST_F(EtsInsightIntentFuncTest, GetMethodArgDecodeFail_0100, TestSize.Level1)
     EtsInsightIntentFunc entry(runtime_);
     ani_object record = env_.NewObject();
     ani_ref valueRef = nullptr;
-    const std::string encoded = std::string("name") + METHOD_PARAM_SEPARATOR + "bad";
+    const std::string encoded = std::string("name") + AppExecFwk::METHOD_PARAM_SEPARATOR + "bad";
     EXPECT_FALSE(entry.GetMethodArg(&env_, record, env_.RecordGetMethod(), encoded, valueRef));
 }
 
@@ -1040,7 +1040,7 @@ HWTEST_F(EtsInsightIntentFuncTest, BuildMethodArgsInvalidEncodedParam_0170, Test
     EtsInsightIntentFunc entry(runtime_);
     auto param = std::make_shared<AppExecFwk::InsightIntentExecuteParam>();
     param->insightIntentParam_ = std::make_shared<AAFwk::WantParams>();
-    param->methodParams_.push_back(std::string("bad") + METHOD_PARAM_SEPARATOR + "1");
+    param->methodParams_.push_back(std::string("bad") + AppExecFwk::METHOD_PARAM_SEPARATOR + "1");
     std::vector<ani_value> args;
     EXPECT_FALSE(entry.BuildMethodArgs(&env_, param, args));
 }
