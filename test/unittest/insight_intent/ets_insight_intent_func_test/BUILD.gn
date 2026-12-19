@@ -35,7 +35,10 @@ ohos_unittest("ets_insight_intent_func_test") {
 
   configs = [ "${ability_runtime_services_path}/abilitymgr:abilityms_config" ]
 
-  cflags = []
+  cflags = [
+    "-Dprivate=public",
+    "-Dprotected=public",
+  ]
   cflags_cc = [ "-Wno-unused-parameter" ]
   if (target_cpu == "arm") {
     cflags += [ "-DBINDER_IPC_32BIT" ]
