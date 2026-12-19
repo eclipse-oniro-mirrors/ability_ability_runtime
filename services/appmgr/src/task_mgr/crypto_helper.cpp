@@ -45,7 +45,7 @@ namespace {
 // headroom for the el5 work and the IPC latency. Exceeding it is safe: the task start
 // fails closed and the safety-net release is ordered behind the still-unknown acquire,
 // because the el5 service runs its requests in arrival order.
-constexpr int32_t EL5_USER_ACCESS_RESULT_WAIT_MS = 1000;
+constexpr int32_t EL5_USER_ACCESS_RESULT_WAIT_MS = 500;
 
 // Collects the asynchronous acquire result for the bounded in-call wait of AcquireUserAccess.
 // The receiver form carries only the result code, so the user id is bound in for logging.
