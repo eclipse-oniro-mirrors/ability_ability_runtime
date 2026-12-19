@@ -15,6 +15,8 @@
 
 #include "js_startup_config.h"
 
+#include <algorithm>
+
 #include "hilog_tag_wrapper.h"
 #include "hap_module_info.h"
 #include "js_runtime_utils.h"
@@ -23,6 +25,49 @@
 
 namespace OHOS {
 namespace AbilityRuntime {
+namespace {
+// Manual path: detect only — keep the pending exception so the original error
+// (e.g. a throwing getter on the config) propagates to js; returns true if an exception is pending.
+inline bool HasPendingNapiException(napi_env env)
+{
+    bool hasPendingException = false;
+    napi_is_exception_pending(env, &hasPendingException);
+    return hasPendingException;
+}
+
+// Auto path: clear the pending exception (thread pending + engine lastException_) swallowed by
+// the lenient Init* helpers, otherwise the poison crashes app launch; returns true if an
+// exception was found.
+constexpr size_t MAX_EXCEPTION_MSG_LEN = 512;
+bool ClearPendingNapiException(napi_env env)
+{
+    bool hasPendingException = false;
+    napi_is_exception_pending(env, &hasPendingException);
+    if (!hasPendingException) {
+        return false;
+    }
+    napi_value exception = nullptr;
+    napi_get_and_clear_last_exception(env, &exception);
+    std::string message;
+    if (exception != nullptr) {
+        napi_value msg = nullptr;
+        napi_get_named_property(env, exception, "message", &msg);
+        ConvertFromJsValue(env, msg, message);
+        if (message.size() > MAX_EXCEPTION_MSG_LEN) {
+            message.resize(MAX_EXCEPTION_MSG_LEN);
+        }
+        // keep the log single-line: replace CR/LF with spaces
+        std::replace(message.begin(), message.end(), '\r', ' ');
+        std::replace(message.begin(), message.end(), '\n', ' ');
+    }
+    // the 'message' getter may throw again
+    napi_value ignored = nullptr;
+    napi_get_and_clear_last_exception(env, &ignored);
+    TAG_LOGE(AAFwkTag::STARTUP, "ClearPendingNapiException: exception cleared during config parsing, "
+        "msg:%{public}s", message.c_str());
+    return true;
+}
+} // namespace
 
 JsStartupConfig::JsStartupConfig(napi_env env) : StartupConfig(), env_(env)
 {}
@@ -49,24 +94,28 @@ int32_t JsStartupConfig::Init(Runtime &runtime, std::shared_ptr<Context> context
     napi_get_named_property(env_, configEntry, "onConfig", &onConfig);
     if (onConfig == nullptr) {
         TAG_LOGE(AAFwkTag::STARTUP, "null onConfig");
+        ClearPendingNapiException(env_);
         return ERR_STARTUP_INTERNAL_ERROR;
     }
     bool isCallable = false;
     napi_is_callable(env_, onConfig, &isCallable);
     if (!isCallable) {
         TAG_LOGE(AAFwkTag::STARTUP, "onConfig not callable");
+        ClearPendingNapiException(env_);
         return ERR_STARTUP_INTERNAL_ERROR;
     }
     napi_value config = nullptr;
     napi_call_function(env_, configEntry, onConfig, 0, nullptr, &config);
     if (config == nullptr) {
         TAG_LOGE(AAFwkTag::STARTUP, "null config");
+        ClearPendingNapiException(env_);
         return ERR_STARTUP_INTERNAL_ERROR;
     }
 
     InitAwaitTimeout(env_, config);
     InitListener(env_, config);
     InitCustomization(env_, configEntry, want);
+    ClearPendingNapiException(env_);
     return ERR_OK;
 }
 
@@ -79,6 +128,13 @@ int32_t JsStartupConfig::Init(napi_value config)
 
     InitAwaitTimeout(env_, config);
     InitListener(env_, config);
+    if (HasPendingNapiException(env_)) {
+        // config property access threw: fail fast before tasks are dispatched; keep the
+        // pending exception so developers catch the original error from js
+        TAG_LOGE(AAFwkTag::STARTUP, "Init: config read failed, err:%{public}d",
+            static_cast<int32_t>(ERR_STARTUP_INVALID_VALUE));
+        return ERR_STARTUP_INVALID_VALUE;
+    }
     return ERR_OK;
 }
 

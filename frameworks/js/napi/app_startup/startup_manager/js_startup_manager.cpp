@@ -77,12 +77,31 @@ napi_value JsStartupManager::OnRun(napi_env env, NapiCallbackInfo &info)
     std::shared_ptr<StartupTaskManager> startupTaskManager = nullptr;
     int32_t result = RunStartupTask(env, info, startupTaskManager);
     if (result != ERR_OK) {
-        AbilityRuntimeErrorUtil::Throw(env, result, StartupUtils::GetErrorMessage(result));
+        bool hasPendingException = false;
+        napi_is_exception_pending(env, &hasPendingException);
+        if (!hasPendingException) {
+            // keep any pending original exception (it propagates to js); only throw
+            // when nothing else will surface the failure
+            AbilityRuntimeErrorUtil::Throw(env, result, StartupUtils::GetErrorMessage(result));
+        }
         return CreateJsUndefined(env);
     }
     napi_value promise = nullptr;
     napi_deferred nativeDeferred = nullptr;
-    napi_create_promise(env, &nativeDeferred, &promise);
+    napi_status promiseStatus = napi_create_promise(env, &nativeDeferred, &promise);
+    if (promiseStatus != napi_ok || promise == nullptr || nativeDeferred == nullptr) {
+        bool hasPendingException = false;
+        napi_is_exception_pending(env, &hasPendingException);
+        if (!hasPendingException) {
+            // engine-level failure without a pending original exception: the only signal
+            // is this throw; otherwise the original error propagates to js as is
+            TAG_LOGE(AAFwkTag::STARTUP, "OnRun: create promise failed, status:%{public}d, err:%{public}d",
+                static_cast<int32_t>(promiseStatus), static_cast<int32_t>(ERR_STARTUP_INTERNAL_ERROR));
+            AbilityRuntimeErrorUtil::Throw(env, ERR_STARTUP_INTERNAL_ERROR,
+                StartupUtils::GetErrorMessage(ERR_STARTUP_INTERNAL_ERROR));
+        }
+        return CreateJsUndefined(env);
+    }
     auto callback = std::make_shared<OnCompletedCallback>(
         [env, nativeDeferred](const std::shared_ptr<StartupTaskResult> &result) {
             HandleScope handleScope(env);
@@ -284,7 +303,13 @@ int32_t JsStartupManager::GetConfig(napi_env env, napi_value value, std::shared_
     }
     if (startupConfig->Init(value) != ERR_OK) {
         TAG_LOGE(AAFwkTag::STARTUP, "init config failed");
-        ThrowInvalidParamError(env, "Parameter error: Failed to init config, must be a StartupConfig.");
+        bool hasPendingException = false;
+        napi_is_exception_pending(env, &hasPendingException);
+        if (!hasPendingException) {
+            // no original exception pending: report the parameter error; otherwise the
+            // original error (e.g. from a throwing getter) propagates to js as is
+            ThrowInvalidParamError(env, "Parameter error: Failed to init config, must be a StartupConfig.");
+        }
         return ERR_STARTUP_INVALID_VALUE;
     }
     config = startupConfig;
