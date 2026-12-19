@@ -11880,9 +11880,6 @@ int AbilityManagerService::StopUser(int userId, const sptr<IUserCallback> &callb
     IN_PROCESS_CALL(RecordAppWithReasonByUserId(userId, exitReasonCompability));
 
     DelayedSingleton<AppScheduler>::GetInstance()->SetEnableStartProcessFlagByUserId(userId, false);
-    DelayedSingleton<AppScheduler>::GetInstance()->KillProcessesByUserId(userId,
-        system::GetBoolParameter(DEVELOPER_MODE_STATE, false), callback);
-
     if (!Rosen::SceneBoardJudgement::IsSceneBoardEnabled()) {
         auto missionListWrap = GetMissionListWrap();
         if (!missionListWrap) {
@@ -11892,10 +11889,11 @@ int AbilityManagerService::StopUser(int userId, const sptr<IUserCallback> &callb
         }
         missionListWrap->RemoveUserDir(userId);
     }
+    DelayedSingleton<AppScheduler>::GetInstance()->KillProcessesByUserId(userId,
+        system::GetBoolParameter(DEVELOPER_MODE_STATE, false), callback);
     ClearUserData(userId);
     AbilityRuntime::UserController::GetInstance().DeleteUserLockStatus(userId);
     AbilityRuntime::UserController::GetInstance().ClearUserId(userId);
-    callback->OnUserCmdDone(userId, ERR_OK);
     UpdateApplicationKeepAlive(userId);
     return ERR_OK;
 }
