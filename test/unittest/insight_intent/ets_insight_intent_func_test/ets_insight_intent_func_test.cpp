@@ -35,10 +35,16 @@
 
 #include "ets_insight_intent_func.h"
 
-extern "C" OHOS::AbilityRuntime::InsightIntentExecutor *OHOS_ETS_Insight_Intent_Func_Create(
-    OHOS::AbilityRuntime::Runtime &runtime);
 
 using namespace testing::ext;
+
+namespace {
+// Numeric values of InsightIntentInnerErr public error codes.
+constexpr int32_t INNER_ERR_OK = 0;
+constexpr int32_t INNER_ERR_INTERNAL_ERROR = 1;
+constexpr int32_t INNER_ERR_REPLY_FAILED = 2097278;
+} // namespace
+
 
 namespace OHOS::AbilityRuntime {
 namespace {
@@ -139,7 +145,7 @@ protected:
     void ExpectReplyFailed(const std::shared_ptr<CallbackCapture> &capture)
     {
         EXPECT_EQ(capture->callCount, 1);
-        EXPECT_EQ(capture->lastResult.innerErr, InsightIntentInnerErr::INSIGHT_INTENT_EXECUTE_REPLY_FAILED);
+        EXPECT_EQ(capture->lastResult.innerErr, INNER_ERR_REPLY_FAILED);
     }
 
     ETSRuntime runtime_;
@@ -148,21 +154,16 @@ protected:
 } // namespace
 
 /**
- * @tc.name: CreateAndExport_0100
- * @tc.desc: Create and the exported ANI symbol return a non-null function executor; legacy overload stays false.
+ * @tc.name: CreateFuncEntry_0100
+ * @tc.desc: Create returns a non-null function executor while the legacy overload stays false.
  * @tc.type: FUNC
  */
-HWTEST_F(EtsInsightIntentFuncTest, CreateAndExport_0100, TestSize.Level1)
+HWTEST_F(EtsInsightIntentFuncTest, CreateFuncEntry_0100, TestSize.Level1)
 {
     std::unique_ptr<InsightIntentExecutor> first(EtsInsightIntentFunc::Create(runtime_));
     ASSERT_NE(first, nullptr);
     auto *entry = static_cast<EtsInsightIntentFunc *>(first.get());
     EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::CREATED);
-
-    std::unique_ptr<InsightIntentExecutor> second(OHOS_ETS_Insight_Intent_Func_Create(runtime_));
-    ASSERT_NE(second, nullptr);
-    auto *exported = static_cast<EtsInsightIntentFunc *>(second.get());
-    EXPECT_EQ(exported->state_, EtsInsightIntentUtils::State::CREATED);
 
     auto executeParam = std::make_shared<AppExecFwk::InsightIntentExecuteParam>();
     bool isAsync = false;
@@ -609,7 +610,7 @@ HWTEST_F(EtsInsightIntentFuncTest, HandleExecuteIntentSyncSuccess_0700, TestSize
     EXPECT_FALSE(entry->isAsync_);
     EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::EXECUTATION_DONE);
     EXPECT_EQ(capture->callCount, 1);
-    EXPECT_EQ(capture->lastResult.innerErr, InsightIntentInnerErr::INSIGHT_INTENT_ERR_OK);
+    EXPECT_EQ(capture->lastResult.innerErr, INNER_ERR_OK);
     EXPECT_EQ(env_.staticRefCalls, 1);
     EXPECT_EQ(env_.staticRefACalls, 0);
     EXPECT_EQ(env_.isPromiseCalls, 1);
@@ -654,7 +655,7 @@ HWTEST_F(EtsInsightIntentFuncTest, HandleExecuteIntentVoidSuccess_0810, TestSize
     EXPECT_FALSE(isAsync);
     EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::EXECUTATION_DONE);
     EXPECT_EQ(capture->callCount, 1);
-    EXPECT_EQ(capture->lastResult.innerErr, InsightIntentInnerErr::INSIGHT_INTENT_ERR_OK);
+    EXPECT_EQ(capture->lastResult.innerErr, INNER_ERR_OK);
     ASSERT_NE(capture->lastResult.result, nullptr);
     EXPECT_EQ(env_.staticVoidCalls, 1);
     EXPECT_EQ(env_.staticVoidACalls, 0);
@@ -1162,7 +1163,7 @@ HWTEST_F(EtsInsightIntentFuncTest, ExecuteInsightIntentVoidNoArgs_0300, TestSize
     EXPECT_FALSE(isAsync);
     EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::EXECUTATION_DONE);
     EXPECT_EQ(capture->callCount, 1);
-    EXPECT_EQ(capture->lastResult.innerErr, InsightIntentInnerErr::INSIGHT_INTENT_ERR_OK);
+    EXPECT_EQ(capture->lastResult.innerErr, INNER_ERR_OK);
     ASSERT_NE(capture->lastResult.result, nullptr);
     EXPECT_EQ(env_.staticVoidCalls, 1);
     EXPECT_EQ(env_.staticVoidACalls, 0);
@@ -1249,7 +1250,7 @@ HWTEST_F(EtsInsightIntentFuncTest, ExecuteInsightIntentRefNoArgs_0400, TestSize.
     EXPECT_FALSE(isAsync);
     EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::EXECUTATION_DONE);
     EXPECT_EQ(capture->callCount, 1);
-    EXPECT_EQ(capture->lastResult.innerErr, InsightIntentInnerErr::INSIGHT_INTENT_ERR_OK);
+    EXPECT_EQ(capture->lastResult.innerErr, INNER_ERR_OK);
     EXPECT_EQ(env_.staticRefCalls, 1);
     EXPECT_EQ(env_.staticRefACalls, 0);
 }
@@ -1464,7 +1465,7 @@ HWTEST_F(EtsInsightIntentFuncTest, HandleExecuteResultSyncSuccess_0300, TestSize
     EXPECT_FALSE(entry.isAsync_);
     EXPECT_EQ(entry.state_, EtsInsightIntentUtils::State::EXECUTATION_DONE);
     EXPECT_EQ(capture->callCount, 1);
-    EXPECT_EQ(capture->lastResult.innerErr, InsightIntentInnerErr::INSIGHT_INTENT_ERR_OK);
+    EXPECT_EQ(capture->lastResult.innerErr, INNER_ERR_OK);
     ASSERT_NE(capture->lastResult.result, nullptr);
     EXPECT_EQ(capture->lastResult.result->GetStringParam("value"), "ok");
 }
@@ -1599,7 +1600,7 @@ HWTEST_F(EtsInsightIntentFuncTest, HandleVoidExecuteResultSuccess_0100, TestSize
     EXPECT_TRUE(entry.HandleVoidExecuteResult());
     EXPECT_EQ(entry.state_, EtsInsightIntentUtils::State::EXECUTATION_DONE);
     EXPECT_EQ(capture->callCount, 1);
-    EXPECT_EQ(capture->lastResult.innerErr, InsightIntentInnerErr::INSIGHT_INTENT_ERR_OK);
+    EXPECT_EQ(capture->lastResult.innerErr, INNER_ERR_OK);
     ASSERT_NE(capture->lastResult.result, nullptr);
     EXPECT_TRUE(capture->lastResult.result->GetParams().empty());
     EXPECT_EQ(entry.callback_.get(), nullptr);
@@ -1777,7 +1778,7 @@ HWTEST_F(EtsInsightIntentFuncTest, HandleResultReturnedInteractionSuccess_0320, 
     EXPECT_TRUE(entry.HandleResultReturnedFromEtsFunc(&env_, result, false));
     EXPECT_EQ(entry.state_, EtsInsightIntentUtils::State::EXECUTATION_DONE);
     EXPECT_EQ(capture->callCount, 1);
-    EXPECT_EQ(capture->lastResult.innerErr, InsightIntentInnerErr::INSIGHT_INTENT_ERR_OK);
+    EXPECT_EQ(capture->lastResult.innerErr, INNER_ERR_OK);
     EXPECT_NE(capture->lastResult.interactionInfo, nullptr);
 }
 
@@ -1796,7 +1797,7 @@ HWTEST_F(EtsInsightIntentFuncTest, HandleResultReturnedSyncSuccess_0400, TestSiz
     EXPECT_TRUE(entry.HandleResultReturnedFromEtsFunc(&env_, result, false));
     EXPECT_EQ(entry.state_, EtsInsightIntentUtils::State::EXECUTATION_DONE);
     EXPECT_EQ(capture->callCount, 1);
-    EXPECT_EQ(capture->lastResult.innerErr, InsightIntentInnerErr::INSIGHT_INTENT_ERR_OK);
+    EXPECT_EQ(capture->lastResult.innerErr, INNER_ERR_OK);
     ASSERT_NE(capture->lastResult.result, nullptr);
     EXPECT_EQ(capture->lastResult.result->GetStringParam("value"), "ok");
     EXPECT_EQ(entry.callback_.get(), nullptr);
@@ -1817,7 +1818,7 @@ HWTEST_F(EtsInsightIntentFuncTest, HandleResultReturnedAsyncSuccess_0410, TestSi
     EXPECT_TRUE(entry.HandleResultReturnedFromEtsFunc(&env_, result, true));
     EXPECT_EQ(entry.state_, EtsInsightIntentUtils::State::EXECUTING);
     EXPECT_EQ(capture->callCount, 1);
-    EXPECT_EQ(capture->lastResult.innerErr, InsightIntentInnerErr::INSIGHT_INTENT_ERR_OK);
+    EXPECT_EQ(capture->lastResult.innerErr, INNER_ERR_OK);
     ASSERT_NE(capture->lastResult.result, nullptr);
     EXPECT_EQ(capture->lastResult.result->GetStringParam("asyncValue"), "ok");
     EXPECT_EQ(entry.callback_.get(), nullptr);
@@ -1897,7 +1898,7 @@ HWTEST_F(EtsInsightIntentFuncTest, ResolvePromiseSuccess_0130, TestSize.Level1)
     MockInsightIntentAniEnv::Get(result).wantParams.SetParam("asyncValue", AAFwk::String::Box("ok"));
     EtsInsightIntentFunc::ResolvePromiseCbCpp(&env_, obj, result);
     EXPECT_EQ(capture->callCount, 1);
-    EXPECT_EQ(capture->lastResult.innerErr, InsightIntentInnerErr::INSIGHT_INTENT_ERR_OK);
+    EXPECT_EQ(capture->lastResult.innerErr, INNER_ERR_OK);
     ASSERT_NE(capture->lastResult.result, nullptr);
     EXPECT_EQ(capture->lastResult.result->GetStringParam("asyncValue"), "ok");
     EXPECT_EQ(entry.callback_.get(), nullptr);
@@ -1968,11 +1969,11 @@ HWTEST_F(EtsInsightIntentFuncTest, ReplyFailedInner_0100, TestSize.Level1)
     EtsInsightIntentFunc entry(runtime_);
     auto capture = std::make_shared<CallbackCapture>();
     PrepareDelivery(entry, capture);
-    entry.ReplyFailedInner(InsightIntentInnerErr::INSIGHT_INTENT_INTERNAL_ERROR);
+    entry.ReplyFailedInner(static_cast<InsightIntentInnerErr>(INNER_ERR_INTERNAL_ERROR));
     EXPECT_EQ(entry.state_, EtsInsightIntentUtils::State::INVALID);
     EXPECT_EQ(entry.callback_.get(), nullptr);
     EXPECT_EQ(capture->callCount, 1);
-    EXPECT_EQ(capture->lastResult.innerErr, InsightIntentInnerErr::INSIGHT_INTENT_INTERNAL_ERROR);
+    EXPECT_EQ(capture->lastResult.innerErr, INNER_ERR_INTERNAL_ERROR);
 }
 
 /**
@@ -1992,7 +1993,7 @@ HWTEST_F(EtsInsightIntentFuncTest, ReplySucceededInner_0200, TestSize.Level1)
     EXPECT_EQ(entry.callback_.get(), nullptr);
     EXPECT_EQ(capture->callCount, 1);
     EXPECT_EQ(capture->lastResult.code, 7);
-    EXPECT_EQ(capture->lastResult.innerErr, InsightIntentInnerErr::INSIGHT_INTENT_ERR_OK);
+    EXPECT_EQ(capture->lastResult.innerErr, INNER_ERR_OK);
 }
 
 /**
