@@ -130,8 +130,8 @@ constexpr const char *MODULE_NAME = "entry";
 constexpr const char *HAP_PATH = "/data/storage/el1/bundle/entry.hap";
 constexpr const char *SRC_ENTRANCE = "ets/entry/Entry";
 constexpr const char *DECORATOR_CLASS = "@EntryDecorator";
-constexpr const char *INTENT_NAME = "EntryIntent";
-constexpr uint64_t INTENT_ID = 42;
+constexpr const char *EXECUTOR_NAME = "EntryExecutor";
+constexpr uint64_t EXECUTION_ID = 42;
 constexpr const char *ENTRY_EXECUTOR_CLASS_NAME =
     "@ohos.app.ability.InsightIntentEntryExecutor.InsightIntentEntryExecutor";
 constexpr const char *EXECUTE_MODE_ENUM_NAME =
@@ -160,7 +160,7 @@ protected:
 
     InsightIntentExecutorInfo MakeInfo(
         InsightIntentExecuteMode mode = InsightIntentExecuteMode::UIABILITY_BACKGROUND,
-        uint64_t intentId = INTENT_ID)
+        uint64_t executionId = EXECUTION_ID)
     {
         InsightIntentExecutorInfo info;
         info.hapPath = HAP_PATH;
@@ -172,8 +172,8 @@ protected:
         info.executeParam->executeMode_ = static_cast<int32_t>(mode);
         info.executeParam->insightIntentParam_ = std::make_shared<AAFwk::WantParams>();
         info.executeParam->bundleName_ = BUNDLE_NAME;
-        info.executeParam->insightIntentId_ = intentId;
-        info.executeParam->insightIntentName_ = INTENT_NAME;
+        info.executeParam->insightIntentId_ = executionId;
+        info.executeParam->insightIntentName_ = EXECUTOR_NAME;
         return info;
     }
 
@@ -1573,8 +1573,8 @@ HWTEST_F(EtsInsightIntentEntryTest, HandleResultReturnedNullContext_0120, TestSi
  */
 HWTEST_F(EtsInsightIntentEntryTest, HandleResultReturnedDelayFunctionMode_0130, TestSize.Level1)
 {
-    constexpr uint64_t intentId = 4242;
-    auto info = MakeInfo(InsightIntentExecuteMode::UIABILITY_BACKGROUND, intentId);
+    constexpr uint64_t executionId = 4242;
+    auto info = MakeInfo(InsightIntentExecuteMode::UIABILITY_BACKGROUND, executionId);
     auto entry = InitEntry(info);
     auto capture = std::make_shared<CallbackCapture>();
     PrepareResultDelivery(*entry, capture, InsightIntentReturnMode::FUNCTION);
@@ -1587,7 +1587,7 @@ HWTEST_F(EtsInsightIntentEntryTest, HandleResultReturnedDelayFunctionMode_0130, 
     };
     wrapper.isDecorator = false;
     auto &mgr = InsightIntentDelayResultCallbackMgr::GetInstance();
-    mgr.AddDelayResultCallback(intentId, wrapper);
+    mgr.AddDelayResultCallback(executionId, wrapper);
 
     ani_object result = env_.NewObject();
     ASSERT_TRUE(entry->HandleResultReturnedFromEtsFunc(&env_, result, true));
@@ -1595,7 +1595,7 @@ HWTEST_F(EtsInsightIntentEntryTest, HandleResultReturnedDelayFunctionMode_0130, 
     EXPECT_TRUE(capture->lastResult.isNeedDelayResult);
     EXPECT_EQ(capture->lastResult.innerErr, InsightIntentInnerErr::INSIGHT_INTENT_ERR_OK);
     AppExecFwk::InsightIntentExecuteResult delayResult;
-    EXPECT_EQ(mgr.HandleExecuteDone(intentId, delayResult), 0);
+    EXPECT_EQ(mgr.HandleExecuteDone(executionId, delayResult), 0);
     EXPECT_EQ(delayCalled, 1);
 }
 
@@ -1606,8 +1606,8 @@ HWTEST_F(EtsInsightIntentEntryTest, HandleResultReturnedDelayFunctionMode_0130, 
  */
 HWTEST_F(EtsInsightIntentEntryTest, HandleResultReturnedCallbackModeAsync_0140, TestSize.Level1)
 {
-    constexpr uint64_t intentId = 4343;
-    auto info = MakeInfo(InsightIntentExecuteMode::UIABILITY_BACKGROUND, intentId);
+    constexpr uint64_t executionId = 4343;
+    auto info = MakeInfo(InsightIntentExecuteMode::UIABILITY_BACKGROUND, executionId);
     auto entry = InitEntry(info);
     auto capture = std::make_shared<CallbackCapture>();
     PrepareResultDelivery(*entry, capture, InsightIntentReturnMode::CALLBACK);
@@ -1616,7 +1616,7 @@ HWTEST_F(EtsInsightIntentEntryTest, HandleResultReturnedCallbackModeAsync_0140, 
     wrapper.callback = [](const AppExecFwk::InsightIntentExecuteResult &) -> int32_t { return 0; };
     wrapper.isDecorator = false;
     auto &mgr = InsightIntentDelayResultCallbackMgr::GetInstance();
-    mgr.AddDelayResultCallback(intentId, wrapper);
+    mgr.AddDelayResultCallback(executionId, wrapper);
 
     ani_object result = env_.NewObject();
     ASSERT_TRUE(entry->HandleResultReturnedFromEtsFunc(&env_, result, true));
@@ -1624,8 +1624,8 @@ HWTEST_F(EtsInsightIntentEntryTest, HandleResultReturnedCallbackModeAsync_0140, 
     EXPECT_FALSE(capture->lastResult.isNeedDelayResult);
     EXPECT_EQ(capture->lastResult.innerErr, InsightIntentInnerErr::INSIGHT_INTENT_ERR_OK);
     AppExecFwk::InsightIntentExecuteResult delayResult;
-    EXPECT_NE(mgr.HandleExecuteDone(intentId, delayResult), 0);
-    mgr.RemoveDelayResultCallback(intentId);
+    EXPECT_NE(mgr.HandleExecuteDone(executionId, delayResult), 0);
+    mgr.RemoveDelayResultCallback(executionId);
 }
 
 /**

@@ -153,9 +153,9 @@ constexpr const char *MODULE_NAME = "entry";
 constexpr const char *HAP_PATH = "/data/storage/el1/bundle/func.hap";
 constexpr const char *SRC_ENTRANCE = "ets/func/Func";
 constexpr const char *FUNC_CLASS_NAME = "@FuncClass";
-constexpr const char *INTENT_NAME = "FuncIntent";
+constexpr const char *EXECUTOR_NAME = "FuncExecutor";
 constexpr const char *METHOD_NAME = "doWork";
-constexpr uint64_t INTENT_ID = 42;
+constexpr uint64_t EXECUTION_ID = 42;
 constexpr const char *FUNCTION_UTILS_CLASS_NAME = "utils.AbilityUtils.InsightIntentFunctionUtils";
 constexpr const char *ABILITY_UTILS_CLASS_NAME = "utils.AbilityUtils.AbilityUtils";
 constexpr const char *RECORD_CLASS_NAME = "std.core.Record";
@@ -180,7 +180,7 @@ protected:
         }
     }
 
-    InsightIntentExecutorInfo MakeInfo(uint64_t intentId = INTENT_ID)
+    InsightIntentExecutorInfo MakeInfo(uint64_t executionId = EXECUTION_ID)
     {
         InsightIntentExecutorInfo info;
         info.hapPath = HAP_PATH;
@@ -193,8 +193,8 @@ protected:
         info.executeParam->methodReturnType_ = "String";
         info.executeParam->insightIntentParam_ = std::make_shared<AAFwk::WantParams>();
         info.executeParam->bundleName_ = BUNDLE_NAME;
-        info.executeParam->insightIntentId_ = intentId;
-        info.executeParam->insightIntentName_ = INTENT_NAME;
+        info.executeParam->insightIntentId_ = executionId;
+        info.executeParam->insightIntentName_ = EXECUTOR_NAME;
         return info;
     }
 

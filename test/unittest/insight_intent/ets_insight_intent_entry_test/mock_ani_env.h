@@ -13,8 +13,8 @@
  * limitations under the License.
  */
 
-#ifndef OHOS_ABILITY_RUNTIME_ETS_INSIGHT_INTENT_ENTRY_MOCK_ANI_ENV_H
-#define OHOS_ABILITY_RUNTIME_ETS_INSIGHT_INTENT_ENTRY_MOCK_ANI_ENV_H
+#ifndef OHOS_ABILITY_RUNTIME_ETS_ENTRY_EXECUTOR_MOCK_ANI_ENV_H
+#define OHOS_ABILITY_RUNTIME_ETS_ENTRY_EXECUTOR_MOCK_ANI_ENV_H
 
 #include <algorithm>
 #include <cstdint>
@@ -29,8 +29,8 @@
 
 namespace OHOS::AbilityRuntime {
 // Emulates only the ANI runtime boundary required by EtsInsightIntentEntry.
-// All production logic under test (entry executor, ets_insight_intent_utils,
-// ets_insight_intent_context and ani_common) is linked against this mock.
+// Production logic under test (entry executor, utils, context bridge and ani_common)
+// is linked against this mock.
 class MockInsightIntentAniEnv : public ani_env {
 public:
     struct Value {
@@ -595,4 +595,4 @@ private:
     ani_ref null_ = nullptr;
 };
 } // namespace OHOS::AbilityRuntime
-#endif // OHOS_ABILITY_RUNTIME_ETS_INSIGHT_INTENT_ENTRY_MOCK_ANI_ENV_H
+#endif // OHOS_ABILITY_RUNTIME_ETS_ENTRY_EXECUTOR_MOCK_ANI_ENV_H
