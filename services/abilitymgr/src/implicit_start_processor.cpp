@@ -539,6 +539,20 @@ int ImplicitStartProcessor::GenerateAbilityRequestByAction(int32_t userId, Abili
         request.want, abilityInfoFlag, userId, withDefault, abilityInfos, extensionInfos,
         genReqParam.findDefaultApp));
 
+    std::string reservedBundleName;
+    if (DeepLinkReserveConfig::GetInstance().IsLinkReserved(request.want.GetUriString(), reservedBundleName)) {
+        for (const auto &abilityInfo : abilityInfos) {
+            if (abilityInfo.bundleName != reservedBundleName) {
+                TAG_LOGI(AAFwkTag::ABILITYMGR,
+                    "reserved uri matched by third party app, bundleName:%{public}s, abilityName:%{public}s",
+                    abilityInfo.bundleName.c_str(), abilityInfo.name.c_str());
+                EventInfo eventInfo = { .bundleName = abilityInfo.bundleName,
+                    .callerBundleName = abilityInfo.name, .uri = request.want.GetUriString() };
+                SendAbilityEvent(EventName::START_ABILITY_BY_APP_LINKING, HISYSEVENT_BEHAVIOR, eventInfo);
+            }
+        }
+    }
+
     OnlyKeepReserveApp(abilityInfos, extensionInfos, request);
     if (isOpenLink && extensionInfos.size() > 0) {
         TAG_LOGI(AAFwkTag::ABILITYMGR, "clear extensionInfos");
