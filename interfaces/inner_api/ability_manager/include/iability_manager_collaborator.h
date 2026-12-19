@@ -47,6 +47,7 @@ constexpr int32_t ANCO_BIND_TIMEOUT_SECONDS = 15;
 struct AncoCallerInfo : public Parcelable {
     int32_t callerPid = 0;
     int32_t callerUid = 0;
+    int32_t targetUid = 0; // Uid of the target application.
     int32_t timeout = 0; // Timeout in seconds.
     bool isSysApp = false;
     std::string callerPackageName;
@@ -61,14 +62,16 @@ struct AncoCallerInfo : public Parcelable {
             return false;
         }
         callerPackageName = Str16ToStr8(packageName);
-        return true;
+        readRet = parcel.ReadInt32(targetUid);
+        return readRet;
     }
 
     virtual bool Marshalling(Parcel &parcel) const override
     {
         return parcel.WriteInt32(callerPid) && parcel.WriteInt32(callerUid) &&
             parcel.WriteInt32(timeout) && parcel.WriteBool(isSysApp) &&
-            parcel.WriteString16(Str8ToStr16(callerPackageName));
+            parcel.WriteString16(Str8ToStr16(callerPackageName)) &&
+            parcel.WriteInt32(targetUid);
     }
 
     static AncoCallerInfo *Unmarshalling(Parcel &parcel)

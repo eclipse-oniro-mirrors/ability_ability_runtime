@@ -18,6 +18,7 @@
 #include "ability_manager_collaborator_proxy.h"
 #include "ability_manager_collaborator_stub_mock.h"
 #include "configuration.h"
+#include "message_parcel.h"
 #include "uri.h"
 
 using namespace testing;
@@ -458,6 +459,59 @@ HWTEST_F(AbilityManagerCollaboratorProxyTest, UnBindAncoService_0100, TestSize.L
     int32_t res = proxy_->UnBindAncoService(connect);
     EXPECT_EQ(res, NO_ERROR);
     EXPECT_EQ(static_cast<uint32_t>(IAbilityManagerCollaborator::UNBIND_ANCO_SERVICE), mock_->GetCode());
+}
+
+/**
+ * @tc.number: BindAncoService_0200
+ * @tc.desc: BindAncoService marshals AncoCallerInfo with targetUid to the broker via IPC.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerCollaboratorProxyTest, BindAncoService_0200, TestSize.Level1)
+{
+    EXPECT_CALL(*mock_, SendRequest(_, _, _, _))
+        .Times(1)
+        .WillOnce(Invoke(mock_.GetRefPtr(), &AbilityManagerCollaboratorStubMock::InvokeSendRequest));
+    Want want;
+    sptr<IRemoteObject> connect = nullptr;
+    AncoCallerInfo callerInfo;
+    callerInfo.callerPid = 100;
+    callerInfo.callerUid = 200;
+    callerInfo.targetUid = 300;
+    callerInfo.timeout = 15;
+    callerInfo.isSysApp = true;
+    callerInfo.callerPackageName = "com.example.test";
+    int32_t res = proxy_->BindAncoService(want, connect, callerInfo);
+    EXPECT_EQ(res, NO_ERROR);
+    EXPECT_EQ(static_cast<uint32_t>(IAbilityManagerCollaborator::BIND_ANCO_SERVICE), mock_->GetCode());
+}
+
+/**
+ * @tc.number: AncoCallerInfoParcel_0100
+ * @tc.desc: AncoCallerInfo marshalling and unmarshalling round trip keeps targetUid.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerCollaboratorProxyTest, AncoCallerInfoParcel_0100, TestSize.Level1)
+{
+    AncoCallerInfo callerInfo;
+    callerInfo.callerPid = 100;
+    callerInfo.callerUid = 200;
+    callerInfo.targetUid = 1240000;
+    callerInfo.timeout = 15;
+    callerInfo.isSysApp = true;
+    callerInfo.callerPackageName = "com.example.test";
+
+    MessageParcel parcel;
+    ASSERT_TRUE(callerInfo.Marshalling(parcel));
+
+    AncoCallerInfo *readInfo = AncoCallerInfo::Unmarshalling(parcel);
+    ASSERT_NE(readInfo, nullptr);
+    EXPECT_EQ(readInfo->callerPid, callerInfo.callerPid);
+    EXPECT_EQ(readInfo->callerUid, callerInfo.callerUid);
+    EXPECT_EQ(readInfo->targetUid, callerInfo.targetUid);
+    EXPECT_EQ(readInfo->timeout, callerInfo.timeout);
+    EXPECT_EQ(readInfo->isSysApp, callerInfo.isSysApp);
+    EXPECT_EQ(readInfo->callerPackageName, callerInfo.callerPackageName);
+    delete readInfo;
 }
 } // namespace AbilityRuntime
 } // namespace OHOS
