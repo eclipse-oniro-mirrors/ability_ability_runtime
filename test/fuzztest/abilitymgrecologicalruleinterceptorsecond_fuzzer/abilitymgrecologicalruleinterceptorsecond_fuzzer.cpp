@@ -99,7 +99,7 @@ std::shared_ptr<AppExecFwk::AbilityInfo> GetFuzzAbilityInfo()
 
 bool DoSomethingInterestingWithMyAPI(const char* data, size_t size)
 {
-    if (data == nullptr || size < U32_AT_SIZE) {
+    if (data == nullptr || size < 3 * U32_AT_SIZE) {
         return false;
     }
     

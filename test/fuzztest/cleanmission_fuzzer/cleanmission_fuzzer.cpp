@@ -19,6 +19,10 @@
 #include <cstdint>
 
 #include "ability_manager_client.h"
+#ifdef SUPPORT_SCREEN
+#include "scene_board_judgement.h"
+#include "session_manager_lite.h"
+#endif
 #include "securec.h"
 
 using namespace OHOS::AAFwk;
@@ -41,11 +45,13 @@ bool DoSomethingInterestingWithMyAPI(const char* data, size_t size)
     }
 
     int32_t missionId = static_cast<int32_t>(GetU32Data(data));
-    if (abilitymgr->CleanMission(missionId) != 0) {
-        return false;
+    int32_t err = abilitymgr->CleanMission(missionId);
+#ifdef SUPPORT_SCREEN
+    if(Rosen::SceneBoardJudgement::IsSceneBoardEnabled()) {
+        Rosen::SessionManagerLite::GetInstance().UnregisterWMSConnectionChangedListener();
     }
-
-    return true;
+#endif
+    return err == 0;
 }
 }
 

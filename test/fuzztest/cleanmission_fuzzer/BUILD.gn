@@ -55,6 +55,7 @@ ohos_fuzztest("CleanMissionFuzzTest") {
 
   if (ability_runtime_graphics) {
     deps += []
+    defines = [ "SUPPORT_SCREEN" ]
     external_deps += [
       "i18n:intl_util",
       "window_manager:libwm",
