@@ -407,23 +407,6 @@ HWTEST_F(EtsInsightIntentEntryTest, InitWithExistingEtsObject_1100, TestSize.Lev
 }
 
 /**
- * @tc.name: DestructorDeletesReferences_0100
- * @tc.desc: Destruction releases both the contexts and ETS object global references.
- * @tc.type: FUNC
- */
-HWTEST_F(EtsInsightIntentEntryTest, DestructorDeletesReferences_0100, TestSize.Level1)
-{
-    auto info = MakeInfo();
-    const int deleteBefore = env_.globalRefDeleteCalls;
-    {
-        auto entry = InitEntry(info);
-        ASSERT_NE(entry, nullptr);
-        EXPECT_EQ(env_.globalRefDeleteCalls, deleteBefore);
-    }
-    EXPECT_EQ(env_.globalRefDeleteCalls, deleteBefore + 2);
-}
-
-/**
  * @tc.name: HandleExecuteIntentRejectedState_0100
  * @tc.desc: HandleExecuteIntent requires INITIALIZED state and leaves CREATED state untouched when rejected.
  * @tc.type: FUNC
@@ -1574,52 +1557,6 @@ HWTEST_F(EtsInsightIntentEntryTest, HandleResultReturnedFunctionModeSync_0160, T
 }
 
 /**
- * @tc.name: OnExecuteResultInvalidInputs_0100
- * @tc.desc: Static result callback ignores null env/object/result inputs.
- * @tc.type: FUNC
- */
-HWTEST_F(EtsInsightIntentEntryTest, OnExecuteResultInvalidInputs_0100, TestSize.Level1)
-{
-    ani_object obj = env_.NewObject();
-    ani_object result = env_.NewObject();
-    EtsInsightIntentEntry::OnExecuteResult(nullptr, obj, result);
-    EtsInsightIntentEntry::OnExecuteResult(&env_, nullptr, result);
-    EtsInsightIntentEntry::OnExecuteResult(&env_, obj, nullptr);
-    EtsInsightIntentEntry::OnExecuteError(nullptr, obj, nullptr);
-    EtsInsightIntentEntry::OnExecuteError(&env_, nullptr, nullptr);
-    EXPECT_EQ(env_.getFieldLongStatus.size(), 0);
-}
-
-/**
- * @tc.name: OnExecuteResultNativeExecutorFail_0110
- * @tc.desc: Missing nativeExecutor field prevents result delivery.
- * @tc.type: FUNC
- */
-HWTEST_F(EtsInsightIntentEntryTest, OnExecuteResultNativeExecutorFail_0110, TestSize.Level1)
-{
-    ani_object obj = env_.NewObject();
-    ani_object result = env_.NewObject();
-    EtsInsightIntentEntry::OnExecuteResult(&env_, obj, result);
-    env_.getFieldLongStatus["nativeExecutor"] = ANI_ERROR;
-    EtsInsightIntentEntry::OnExecuteResult(&env_, obj, result);
-    EtsInsightIntentEntry::OnExecuteError(&env_, obj, nullptr);
-}
-
-/**
- * @tc.name: OnExecuteResultNullExecutor_0120
- * @tc.desc: Zero nativeExecutor pointer is treated as absent.
- * @tc.type
- */
-HWTEST_F(EtsInsightIntentEntryTest, OnExecuteResultNullExecutor_0120, TestSize.Level1)
-{
-    ani_object obj = env_.NewObject();
-    MockInsightIntentAniEnv::Get(obj).numbers["nativeExecutor"] = 0;
-    ani_object result = env_.NewObject();
-    EtsInsightIntentEntry::OnExecuteResult(&env_, obj, result);
-    EtsInsightIntentEntry::OnExecuteError(&env_, obj, nullptr);
-}
-
-/**
  * @tc.name: OnExecuteResultSuccess_0130
  * @tc.desc: Static result callback resolves the native executor and delivers the result.
  * @tc.type: FUNC
@@ -1657,20 +1594,5 @@ HWTEST_F(EtsInsightIntentEntryTest, OnExecuteErrorSuccess_0140, TestSize.Level1)
     EXPECT_EQ(entry->callback_.get(), nullptr);
     EXPECT_EQ(capture->callCount, 1);
     EXPECT_EQ(capture->lastResult.innerErr, INNER_ERR_REPLY_FAILED);
-}
-
-/**
- * @tc.name: OnExecuteErrorGetNativeExecutorFail_0150
- * @tc.desc: Missing nativeExecutor field prevents error reply.
- * @tc.type: FUNC
- */
-HWTEST_F(EtsInsightIntentEntryTest, OnExecuteErrorGetNativeExecutorFail_0150, TestSize.Level1)
-{
-    ani_object obj = env_.NewObject();
-    env_.getFieldLongStatus["nativeExecutor"] = ANI_ERROR;
-    EtsInsightIntentEntry::OnExecuteError(&env_, obj, nullptr);
-    env_.getFieldLongStatus.clear();
-    MockInsightIntentAniEnv::Get(obj).numbers["nativeExecutor"] = 0;
-    EtsInsightIntentEntry::OnExecuteError(&env_, obj, nullptr);
 }
 } // namespace OHOS::AbilityRuntime

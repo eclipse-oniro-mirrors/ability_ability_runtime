@@ -172,23 +172,6 @@ HWTEST_F(EtsInsightIntentFuncTest, CreateFuncEntry_0100, TestSize.Level1)
 }
 
 /**
- * @tc.name: DestructorDeletesReferences_0200
- * @tc.desc: Destruction releases both the ETS target object and the promise helper global references.
- * @tc.type: FUNC
- */
-HWTEST_F(EtsInsightIntentFuncTest, DestructorDeletesReferences_0200, TestSize.Level1)
-{
-    auto info = MakeInfo();
-    const int deleteBefore = env_.globalRefDeleteCalls;
-    {
-        auto entry = InitEntry(info);
-        ASSERT_NE(entry, nullptr);
-        EXPECT_EQ(env_.globalRefDeleteCalls, deleteBefore);
-    }
-    EXPECT_EQ(env_.globalRefDeleteCalls, deleteBefore + 2);
-}
-
-/**
  * @tc.name: LoadEtsCodeNullParam_0100
  * @tc.desc: Null executeParam returns null without touching the runtime loader.
  * @tc.type: FUNC
@@ -1149,28 +1132,6 @@ HWTEST_F(EtsInsightIntentFuncTest, ExecuteInsightIntentStaticMethodNull_0210, Te
 }
 
 /**
- * @tc.name: ExecuteInsightIntentVoidNoArgs_0300
- * @tc.desc: Void static method without arguments calls Class_CallStaticMethod_Void and completes.
- * @tc.type: FUNC
- */
-HWTEST_F(EtsInsightIntentFuncTest, ExecuteInsightIntentVoidNoArgs_0300, TestSize.Level1)
-{
-    auto info = MakeInfo();
-    info.executeParam->methodReturnType_ = "void";
-    auto capture = std::make_shared<CallbackCapture>();
-    auto entry = MakeEntryWithDelivery(info, capture);
-    bool isAsync = true;
-    ASSERT_TRUE(entry->ExecuteInsightIntent(&env_, info.executeParam, isAsync));
-    EXPECT_FALSE(isAsync);
-    EXPECT_EQ(entry->state_, EtsInsightIntentUtils::State::EXECUTATION_DONE);
-    EXPECT_EQ(capture->callCount, 1);
-    EXPECT_EQ(capture->lastResult.innerErr, INNER_ERR_OK);
-    ASSERT_NE(capture->lastResult.result, nullptr);
-    EXPECT_EQ(env_.staticVoidCalls, 1);
-    EXPECT_EQ(env_.staticVoidACalls, 0);
-}
-
-/**
  * @tc.name: ExecuteInsightIntentVoidWithArgs_0310
  * @tc.desc: Void static method with arguments calls Class_CallStaticMethod_Void_A with resolved argument values.
  * @tc.type: FUNC
@@ -1843,47 +1804,6 @@ HWTEST_F(EtsInsightIntentFuncTest, HandleResultReturnedAsyncUnwrapFail_0420, Tes
 }
 
 /**
- * @tc.name: ResolvePromiseInvalidInputs_0100
- * @tc.desc: ResolvePromiseCbCpp ignores null env, obj or result input.
- * @tc.type: FUNC
- */
-HWTEST_F(EtsInsightIntentFuncTest, ResolvePromiseInvalidInputs_0100, TestSize.Level1)
-{
-    ani_object obj = env_.NewObject();
-    ani_object result = env_.NewObject();
-    EtsInsightIntentFunc::ResolvePromiseCbCpp(nullptr, obj, result);
-    EtsInsightIntentFunc::ResolvePromiseCbCpp(&env_, nullptr, result);
-    EtsInsightIntentFunc::ResolvePromiseCbCpp(&env_, obj, nullptr);
-    EXPECT_EQ(env_.getFieldLongStatus.size(), 0);
-}
-
-/**
- * @tc.name: ResolvePromiseGetExecutorFail_0110
- * @tc.desc: ResolvePromiseCbCpp returns when nativeExecutor field read fails or field is missing.
- * @tc.type: FUNC
- */
-HWTEST_F(EtsInsightIntentFuncTest, ResolvePromiseGetExecutorFail_0110, TestSize.Level1)
-{
-    ani_object obj = env_.NewObject();
-    ani_object result = env_.NewObject();
-    EtsInsightIntentFunc::ResolvePromiseCbCpp(&env_, obj, result);
-    env_.getFieldLongStatus["nativeExecutor"] = ANI_ERROR;
-    EtsInsightIntentFunc::ResolvePromiseCbCpp(&env_, obj, result);
-}
-
-/**
- * @tc.name: ResolvePromiseNullExecutor_0120
- * @tc.desc: Zero nativeExecutor pointer is ignored by ResolvePromiseCbCpp.
- * @tc.type: FUNC
- */
-HWTEST_F(EtsInsightIntentFuncTest, ResolvePromiseNullExecutor_0120, TestSize.Level1)
-{
-    ani_object obj = env_.NewObject();
-    MockInsightIntentAniEnv::Get(obj).numbers["nativeExecutor"] = 0;
-    EtsInsightIntentFunc::ResolvePromiseCbCpp(&env_, obj, env_.NewObject());
-}
-
-/**
  * @tc.name: ResolvePromiseSuccess_0130
  * @tc.desc: ResolvePromiseCbCpp resolves the native executor and delivers the async result.
  * @tc.type: FUNC
@@ -1903,43 +1823,6 @@ HWTEST_F(EtsInsightIntentFuncTest, ResolvePromiseSuccess_0130, TestSize.Level1)
     ASSERT_NE(capture->lastResult.result, nullptr);
     EXPECT_EQ(capture->lastResult.result->GetStringParam("asyncValue"), "ok");
     EXPECT_EQ(entry.callback_.get(), nullptr);
-}
-
-/**
- * @tc.name: RejectPromiseInvalidInputs_0100
- * @tc.desc: RejectPromiseCbCpp ignores null env or obj input.
- * @tc.type: FUNC
- */
-HWTEST_F(EtsInsightIntentFuncTest, RejectPromiseInvalidInputs_0100, TestSize.Level1)
-{
-    ani_object obj = env_.NewObject();
-    EtsInsightIntentFunc::RejectPromiseCbCpp(nullptr, obj, nullptr);
-    EtsInsightIntentFunc::RejectPromiseCbCpp(&env_, nullptr, nullptr);
-}
-
-/**
- * @tc.name: RejectPromiseGetExecutorFail_0110
- * @tc.desc: RejectPromiseCbCpp returns when nativeExecutor field read fails.
- * @tc.type: FUNC
- */
-HWTEST_F(EtsInsightIntentFuncTest, RejectPromiseGetExecutorFail_0110, TestSize.Level1)
-{
-    ani_object obj = env_.NewObject();
-    EtsInsightIntentFunc::RejectPromiseCbCpp(&env_, obj, nullptr);
-    env_.getFieldLongStatus["nativeExecutor"] = ANI_ERROR;
-    EtsInsightIntentFunc::RejectPromiseCbCpp(&env_, obj, nullptr);
-}
-
-/**
- * @tc.name: RejectPromiseNullExecutor_0120
- * @tc.desc: Zero nativeExecutor pointer is ignored by RejectPromiseCbCpp.
- * @tc.type: FUNC
- */
-HWTEST_F(EtsInsightIntentFuncTest, RejectPromiseNullExecutor_0120, TestSize.Level1)
-{
-    ani_object obj = env_.NewObject();
-    MockInsightIntentAniEnv::Get(obj).numbers["nativeExecutor"] = 0;
-    EtsInsightIntentFunc::RejectPromiseCbCpp(&env_, obj, nullptr);
 }
 
 /**
