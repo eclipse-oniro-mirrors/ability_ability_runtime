@@ -58,7 +58,7 @@ constexpr const char *SKILL_TOOL_NAME = "ohos-arkTSScript";
 bool IsReservedSkillKey(const std::string &key)
 {
     static const std::set<std::string> RESERVED = {
-        "bundleName", "moduleName", "skillName", "scriptPath", "functionName"
+        "bundleName", "moduleName", "skillName", "scriptPath", "functionName", "userId"
     };
     return RESERVED.count(key) > 0;
 }

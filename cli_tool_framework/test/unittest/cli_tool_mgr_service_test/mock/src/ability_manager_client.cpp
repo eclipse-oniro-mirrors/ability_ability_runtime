@@ -27,10 +27,11 @@ std::shared_ptr<AbilityManagerClient> AbilityManagerClient::GetInstance()
 }
 
 ErrCode AbilityManagerClient::QuerySkillType(const std::string &bundleName, const std::string &moduleName,
-    const std::string &skillName, int32_t &skillType)
+    const std::string &skillName, int32_t userId, uint32_t callerTokenId, int32_t &skillType)
 {
-    TAG_LOGI(AAFwkTag::TEST, "mock QuerySkillType: bundle:%{public}s skill:%{public}s",
-        bundleName.c_str(), skillName.c_str());
+    TAG_LOGI(AAFwkTag::TEST,
+        "mock QuerySkillType: bundle:%{public}s skill:%{public}s userId:%{public}d callerTokenId:%{public}u",
+        bundleName.c_str(), skillName.c_str(), userId, callerTokenId);
     skillType = mockSkillTypeValue_;
     return mockQueryRet_;
 }

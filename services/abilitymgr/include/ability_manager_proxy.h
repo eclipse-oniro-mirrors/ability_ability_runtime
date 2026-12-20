@@ -1923,7 +1923,7 @@ public:
         const sptr<ISkillExecuteCallback> &callback) override;
 
     virtual int32_t QuerySkillType(const std::string &bundleName, const std::string &moduleName,
-        const std::string &skillName, int32_t &skillType) override;
+        const std::string &skillName, int32_t userId, uint32_t callerTokenId, int32_t &skillType) override;
 
     virtual int32_t ExecuteSkillDone(const sptr<IRemoteObject> &token, const std::string &requestCode,
         int32_t resultCode, const AppExecFwk::SkillExecuteResult &result) override;

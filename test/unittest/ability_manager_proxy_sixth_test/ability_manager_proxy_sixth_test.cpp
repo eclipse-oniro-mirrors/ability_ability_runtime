@@ -1193,7 +1193,7 @@ HWTEST_F(AbilityManagerProxySixthTest, AbilityManagerProxy_QuerySkillType_001, T
         .Times(1)
         .WillOnce(Invoke(mock_.GetRefPtr(), &AbilityManagerStubMock::InvokeSendRequest));
     int32_t skillType = 0;
-    auto res = proxy_->QuerySkillType("bundle", "module", "skill", skillType);
+    auto res = proxy_->QuerySkillType("bundle", "module", "skill", 101, 1234, skillType);
     EXPECT_EQ(res, 0);
 }
 
@@ -1208,7 +1208,7 @@ HWTEST_F(AbilityManagerProxySixthTest, AbilityManagerProxy_QuerySkillType_002, T
         .Times(1)
         .WillOnce(Return(-1));
     int32_t skillType = 0;
-    auto res = proxy_->QuerySkillType("bundle", "module", "skill", skillType);
+    auto res = proxy_->QuerySkillType("bundle", "module", "skill", 101, 1234, skillType);
     EXPECT_EQ(res, -1);
 }
 

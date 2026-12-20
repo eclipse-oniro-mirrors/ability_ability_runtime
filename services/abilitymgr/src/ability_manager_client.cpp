@@ -3018,12 +3018,12 @@ ErrCode AbilityManagerClient::AttributeTaskForA2AReusedConnectionRecord(const Wa
 }
 
 ErrCode AbilityManagerClient::QuerySkillType(const std::string &bundleName, const std::string &moduleName,
-    const std::string &skillName, int32_t &skillType)
+    const std::string &skillName, int32_t userId, uint32_t callerTokenId, int32_t &skillType)
 {
     TAG_LOGD(AAFwkTag::ABILITYMGR, "called");
     auto abms = GetAbilityManager();
     CHECK_POINTER_RETURN_NOT_CONNECTED(abms);
-    return abms->QuerySkillType(bundleName, moduleName, skillName, skillType);
+    return abms->QuerySkillType(bundleName, moduleName, skillName, userId, callerTokenId, skillType);
 }
 
 ErrCode AbilityManagerClient::StartSelfUIAbilityByAppContext(const Want &want)

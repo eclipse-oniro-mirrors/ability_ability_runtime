@@ -74,6 +74,7 @@
 #include "hisysevent_mock.h"
 #include "hisysevent_report.h"
 #include "array_wrapper.h"
+#include "int_wrapper.h"
 #include "test_pid_max_helper.h"
 #include "tool_info.h"
 #include "tool_util.h"
@@ -1556,6 +1557,134 @@ HWTEST_F(CliToolManagerServiceTest, TryDispatchSkillSession_0100, TestSize.Level
     EXPECT_NE(queryResult, ERR_INVALID_VALUE);
 
     TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_TryDispatchSkillSession_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_ValidateSkillTypeFromParam_0100
+ * @tc.desc: Both cross-user and same-user requests return the queried skill type from QuerySkillType
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, ValidateSkillTypeFromParam_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ValidateSkillTypeFromParam_0100 start");
+
+    constexpr int32_t testBaseUserRange = 200000;
+    IPCSkeleton::SetCallingUid(100 * testBaseUserRange + 1234);
+
+    ExecToolParam crossUser;
+    crossUser.args.SetParam("bundleName", AAFwk::String::Box("com.example.not.exist"));
+    crossUser.args.SetParam("skillName", AAFwk::String::Box("testSkill"));
+    crossUser.args.SetParam("userId", AAFwk::Integer::Box(101));
+    int32_t skillType = -1;
+    EXPECT_EQ(service_->ValidateSkillTypeFromParam(crossUser, skillType), ERR_OK);
+    EXPECT_EQ(skillType, 0);
+
+    ExecToolParam sameUser;
+    sameUser.args.SetParam("bundleName", AAFwk::String::Box("com.example.not.exist"));
+    sameUser.args.SetParam("skillName", AAFwk::String::Box("testSkill"));
+    sameUser.args.SetParam("userId", AAFwk::Integer::Box(100));
+    skillType = -1;
+    EXPECT_EQ(service_->ValidateSkillTypeFromParam(sameUser, skillType), ERR_OK);
+    EXPECT_EQ(skillType, 0);
+
+    IPCSkeleton::Reset();
+
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ValidateSkillTypeFromParam_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_TryDispatchSkillSession_UserScope_0100
+ * @tc.desc: Cross-user and same-user targets dispatch the skill path with the requested userId forwarded
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, TryDispatchSkillSession_UserScope_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_TryDispatchSkillSession_UserScope_0100 start");
+
+    constexpr int32_t testBaseUserRange = 200000;
+    IPCSkeleton::SetCallingUid(100 * testBaseUserRange + 1234);
+    auto abilityMgrClient = AAFwk::AbilityManagerClient::GetInstance();
+
+    ToolInfo toolInfo;
+    ExecToolParam crossUserParam;
+    crossUserParam.toolName = "ohos-arkTSScript";
+    crossUserParam.args.SetParam("bundleName", AAFwk::String::Box("com.example.skill.host"));
+    crossUserParam.args.SetParam("skillName", AAFwk::String::Box("testSkill"));
+    crossUserParam.args.SetParam("userId", AAFwk::Integer::Box(101));
+    bool dispatched = false;
+    auto ret = service_->TryDispatchSkillSession(crossUserParam, "skill_cross_event", toolInfo, dispatched);
+    EXPECT_TRUE(dispatched);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(abilityMgrClient->lastRequest_.userId, 101);
+
+    ExecToolParam sameUserParam;
+    sameUserParam.toolName = "ohos-arkTSScript";
+    sameUserParam.args.SetParam("bundleName", AAFwk::String::Box("com.example.not.exist"));
+    sameUserParam.args.SetParam("skillName", AAFwk::String::Box("testSkill"));
+    sameUserParam.args.SetParam("userId", AAFwk::Integer::Box(100));
+    dispatched = false;
+    ret = service_->TryDispatchSkillSession(sameUserParam, "skill_same_event", toolInfo, dispatched);
+    EXPECT_TRUE(dispatched);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(abilityMgrClient->lastRequest_.userId, 100);
+
+    IPCSkeleton::Reset();
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_TryDispatchSkillSession_UserScope_0100 end");
+}
+
+/**
+ * @tc.name: CliToolManagerService_ValidateSkillTypeFromParam_UserIdSource_0100
+ * @tc.desc: Only a top-level integer userId is forwarded to QuerySkillType: nested args userId is
+ *           filtered as a reserved key, dashed keys are normalized, non-integer values fall back,
+ *           and boundary values are forwarded to AbilityManagerService without climgr-side range filtering
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliToolManagerServiceTest, ValidateSkillTypeFromParam_UserIdSource_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ValidateSkillTypeFromParam_UserIdSource_0100 start");
+
+    constexpr int32_t testBaseUserRange = 200000;
+    IPCSkeleton::SetCallingUid(100 * testBaseUserRange + 1234);
+    int32_t skillType = -1;
+
+    // Nested args userId is a reserved key and never becomes the control target user.
+    ExecToolParam nestedParam;
+    nestedParam.args.SetParam("bundleName", AAFwk::String::Box("com.example.not.exist"));
+    nestedParam.args.SetParam("skillName", AAFwk::String::Box("testSkill"));
+    nestedParam.args.SetParam("args", AAFwk::String::Box(R"({"userId":101})"));
+    ToolUtil::ExpandArgsJsonString(nestedParam.args);
+    EXPECT_EQ(nestedParam.args.GetIntParam("userId", -1), -1);
+    EXPECT_EQ(service_->ValidateSkillTypeFromParam(nestedParam, skillType), ERR_OK);
+
+    // A dashed userId is normalized to the control key before the check.
+    ExecToolParam dashedParam;
+    dashedParam.args.SetParam("skillName", AAFwk::String::Box("testSkill"));
+    dashedParam.args.SetParam("--userId", AAFwk::Integer::Box(101));
+    skillType = -1;
+    EXPECT_EQ(service_->ValidateSkillTypeFromParam(dashedParam, skillType), ERR_OK);
+    EXPECT_EQ(dashedParam.args.GetIntParam("userId", -1), 101);
+
+    // A non-integer userId falls back to -1 and stays on the same-user path.
+    ExecToolParam stringUserIdParam;
+    stringUserIdParam.args.SetParam("bundleName", AAFwk::String::Box("com.example.not.exist"));
+    stringUserIdParam.args.SetParam("skillName", AAFwk::String::Box("testSkill"));
+    stringUserIdParam.args.SetParam("userId", AAFwk::String::Box("101"));
+    EXPECT_EQ(service_->ValidateSkillTypeFromParam(stringUserIdParam, skillType), ERR_OK);
+
+    // Boundary values are forwarded to AbilityManagerService without climgr-side range filtering.
+    ExecToolParam zeroUserParam;
+    zeroUserParam.args.SetParam("skillName", AAFwk::String::Box("testSkill"));
+    zeroUserParam.args.SetParam("userId", AAFwk::Integer::Box(0));
+    skillType = -1;
+    EXPECT_EQ(service_->ValidateSkillTypeFromParam(zeroUserParam, skillType), ERR_OK);
+    ExecToolParam upperBoundParam;
+    upperBoundParam.args.SetParam("skillName", AAFwk::String::Box("testSkill"));
+    upperBoundParam.args.SetParam("userId", AAFwk::Integer::Box(testBaseUserRange));
+    skillType = -1;
+    EXPECT_EQ(service_->ValidateSkillTypeFromParam(upperBoundParam, skillType), ERR_OK);
+
+    IPCSkeleton::Reset();
+    TAG_LOGI(AAFwkTag::TEST, "CliToolManagerService_ValidateSkillTypeFromParam_UserIdSource_0100 end");
 }
 
 /**
