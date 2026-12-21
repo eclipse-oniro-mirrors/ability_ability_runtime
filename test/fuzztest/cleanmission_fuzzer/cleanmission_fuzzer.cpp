@@ -33,9 +33,10 @@ namespace OHOS {
 namespace {
 constexpr size_t U32_AT_SIZE = 4;
 #ifdef SUPPORT_SCREEN
-    void UnregisterWmsRecoverListenerAtExit() {
-        Rosen::SessionManagerLite::GetInstance().UnregisterWMSConnectionChangedListener();
-    }
+void UnregisterWmsRecoverListenerAtExit()
+{
+    Rosen::SessionManagerLite::GetInstance().UnregisterWMSConnectionChangedListener();
+}
 #endif
 }
 uint32_t GetU32Data(const char* ptr)
