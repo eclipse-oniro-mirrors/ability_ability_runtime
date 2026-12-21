@@ -49,7 +49,7 @@ void DispatchSnapshot(const std::vector<std::shared_ptr<CjAbilityLifecycleCallba
 } // namespace
 
 std::vector<std::shared_ptr<CjAbilityLifecycleCallback>> CJApplicationContext::callbacks_;
-CJApplicationContext* CJApplicationContext::cjApplicationContext_ = nullptr;
+sptr<CJApplicationContext> CJApplicationContext::cjApplicationContext_;
 std::mutex CJApplicationContext::contexMutex_;
 
 CJApplicationContext* CJApplicationContext::GetInstance()
@@ -64,7 +64,7 @@ CJApplicationContext* CJApplicationContext::GetCJApplicationContext(
     if (cjApplicationContext_ == nullptr) {
         cjApplicationContext_ = FFIData::Create<CJApplicationContext>(applicationContext);
     }
-    return cjApplicationContext_;
+    return cjApplicationContext_.GetRefPtr();
 }
 
 int CJApplicationContext::GetArea()
