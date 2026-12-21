@@ -576,8 +576,8 @@ HWTEST_F(AbilityRecordTest, AaFwk_AbilityMS_CreateAbilityRecord_003, TestSize.Le
 {
     AbilityRequest abilityRequest;
     std::shared_ptr<AbilityStartSetting> abilityStartSetting = std::make_shared<AbilityStartSetting>();
-    abilityRequest.processOptions = std::make_shared<ProcessOptions>();
-    abilityRequest.processOptions->isPreloadStart = true;
+    abilityRequest.startOptions.processOptions = std::make_shared<ProcessOptions>();
+    abilityRequest.startOptions.processOptions->isPreloadStart = true;
     auto res = abilityRecord_->CreateAbilityRecord(abilityRequest);
     EXPECT_NE(res, nullptr);
     EXPECT_TRUE(res->IsPreloadStart());

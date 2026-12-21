@@ -193,12 +193,9 @@ std::shared_ptr<AbilityRecord> AbilityRecord::CreateAbilityRecord(const AbilityR
 void AbilityRecord::Init(const AbilityRequest &abilityRequest)
 {
     SetUid(abilityRequest.uid);
-    int32_t appIndex = 0;
-    if (abilityRequest.want.HasParameter(ServerConstant::DLP_INDEX)) {
-        appIndex = abilityRequest.want.GetIntParam(ServerConstant::DLP_INDEX, 0);
-    } else {
-        appIndex = abilityRequest.abilityInfo.applicationInfo.appIndex;
-    }
+    int32_t appIndex = abilityRequest.want.HasParameter(ServerConstant::DLP_INDEX) ?
+        abilityRequest.want.GetIntParam(ServerConstant::DLP_INDEX, 0) :
+        abilityRequest.abilityInfo.applicationInfo.appIndex;
     if (abilityRequest.isWebSandBoxClone) {
         InitSandboxCloneParams(abilityRequest);
     }
@@ -206,9 +203,10 @@ void AbilityRecord::Init(const AbilityRequest &abilityRequest)
     SetSecurityFlag(abilityRequest.want.GetBoolParam(DLP_PARAMS_SECURITY_FLAG, false));
     SetDlpCustomFlag(abilityRequest.want.GetIntParam(DLP_PARAMS_CUSTOM_FLAG, 0));
     SetCallerAccessTokenId(abilityRequest.callerAccessTokenId);
-    if (abilityRequest.processOptions != nullptr) {
-        TAG_LOGD(AAFwkTag::ABILITYMGR, "isPreloadStart:%{public}d", abilityRequest.processOptions->isPreloadStart);
-        SetPreloadStart(abilityRequest.processOptions->isPreloadStart);
+    if (abilityRequest.startOptions.processOptions != nullptr) {
+        TAG_LOGD(AAFwkTag::ABILITYMGR, "isPreloadStart:%{public}d",
+            abilityRequest.startOptions.processOptions->isPreloadStart);
+        SetPreloadStart(abilityRequest.startOptions.processOptions->isPreloadStart);
     }
     sessionInfo_ = abilityRequest.sessionInfo;
     if (AppUtils::GetInstance().IsMultiProcessModel() && abilityRequest.abilityInfo.isStageBasedModel &&
@@ -221,10 +219,7 @@ void AbilityRecord::Init(const AbilityRequest &abilityRequest)
 
     lifecycleDeal_ = std::make_unique<LifecycleDeal>();
     token_ = sptr<Token>::MakeSptr(weak_from_this());
-
-    if (abilityInfo_.applicationInfo.isLauncherApp) {
-        isLauncherAbility_ = true;
-    }
+    isLauncherAbility_ = abilityInfo_.applicationInfo.isLauncherApp;
 
     if (abilityRequest.startSetting != nullptr) {
         TAG_LOGD(AAFwkTag::ABILITYMGR, "abilityRequest.startSetting...");

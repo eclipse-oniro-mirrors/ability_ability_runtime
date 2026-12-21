@@ -24,7 +24,6 @@
 #include "ability_start_setting.h"
 #include "irequest_start_ability_callback.h"
 #include "launch_param.h"
-#include "process_options.h"
 #include "sandbox_clone_params.h"
 #include "session_info.h"
 #include "start_options.h"
@@ -58,7 +57,6 @@ struct AbilityRequest {
     AppExecFwk::AbilityInfo abilityInfo;
     AppExecFwk::ApplicationInfo appInfo;
     StartOptions startOptions;
-    std::vector<AppExecFwk::SupportWindowMode> supportWindowModes;
     std::string specifiedFlag;
     std::string customProcess;
     std::string moduleProcess;
@@ -74,8 +72,6 @@ struct AbilityRequest {
     sptr<IRequestStartAbilityCallback> requestCallback = nullptr;
     sptr<SessionInfo> sessionInfo;
     std::shared_ptr<AbilityStartSetting> startSetting = nullptr;
-    std::shared_ptr<ProcessOptions> processOptions = nullptr;
-    std::shared_ptr<StartWindowOption> startWindowOption = nullptr;
     std::shared_ptr<StartSpecifiedAbilityParams> startSpecifiedParams = nullptr;
     std::shared_ptr<SandboxCloneParams> sandboxCloneParams = nullptr;
     sptr<UIExtensionAbilityConnectInfo> uiExtensionAbilityConnectInfo = nullptr;
@@ -112,7 +108,6 @@ struct AbilityRequest {
     bool isQueryERMS = false;
     bool isEmbeddedAllowed = false;
     bool callSpecifiedFlagTimeout = false;
-    bool hideStartWindow = false;
     bool hideFailureTipDialog = false;
     bool promotePriority = false;
     bool isFromOpenLink = false;

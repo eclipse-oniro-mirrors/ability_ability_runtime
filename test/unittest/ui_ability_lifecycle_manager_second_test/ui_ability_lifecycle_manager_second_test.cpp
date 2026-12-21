@@ -327,8 +327,8 @@ HWTEST_F(UIAbilityLifecycleManagerSecondTest, ProcessColdStartBranch_003, TestSi
 {
     auto uiAbilityLifecycleManager = std::make_unique<UIAbilityLifecycleManager>();
     AbilityRequest abilityRequest;
-    abilityRequest.processOptions = std::make_shared<ProcessOptions>();
-    abilityRequest.processOptions->isPreloadStart = true;
+    abilityRequest.startOptions.processOptions = std::make_shared<ProcessOptions>();
+    abilityRequest.startOptions.processOptions->isPreloadStart = true;
     bool isColdStart = false;
     auto abilityRecord = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
     auto sessionInfo = sptr<SessionInfo>(new SessionInfo());
@@ -630,9 +630,9 @@ HWTEST_F(UIAbilityLifecycleManagerSecondTest, NotifySCBToRecoveryAfterIntercepti
 {
     auto mgr = std::make_unique<UIAbilityLifecycleManager>();
     AbilityRequest abilityRequest ={};
-    bool isNewProcessMode = abilityRequest.processOptions &&
-    ProcessOptions::IsNewProcessMode(abilityRequest.processOptions->processMode);
-    abilityRequest.processOptions = nullptr;
+    bool isNewProcessMode = abilityRequest.startOptions.processOptions &&
+    ProcessOptions::IsNewProcessMode(abilityRequest.startOptions.processOptions->processMode);
+    abilityRequest.startOptions.processOptions = nullptr;
     abilityRequest.abilityInfo.isolationProcess = true;
     abilityRequest.abilityInfo.type = AppExecFwk::AbilityType::PAGE;
     abilityRequest.abilityInfo.isStageBasedModel = true;
@@ -2438,7 +2438,7 @@ HWTEST_F(UIAbilityLifecycleManagerSecondTest, BuildStartSpecifiedParam_001, Test
 {
     AbilityRequest request;
     request.customProcess = "com.test.custom";
-    request.processOptions = nullptr;
+    request.startOptions.processOptions = nullptr;
 
     AbilityRuntime::StartSpecifiedParam param;
     UIAbilityLifecycleManager::BuildStartSpecifiedParam(request, 1001, param);
@@ -2458,9 +2458,9 @@ HWTEST_F(UIAbilityLifecycleManagerSecondTest, BuildStartSpecifiedParam_002, Test
 {
     AbilityRequest request;
     request.customProcess = "";
-    request.processOptions = std::make_shared<ProcessOptions>();
-    request.processOptions->processMode = ProcessMode::NEW_PROCESS_ATTACH_TO_PARENT;
-    request.processOptions->isPreloadStart = true;
+    request.startOptions.processOptions = std::make_shared<ProcessOptions>();
+    request.startOptions.processOptions->processMode = ProcessMode::NEW_PROCESS_ATTACH_TO_PARENT;
+    request.startOptions.processOptions->isPreloadStart = true;
 
     AbilityRuntime::StartSpecifiedParam param;
     UIAbilityLifecycleManager::BuildStartSpecifiedParam(request, 2002, param);
@@ -2479,9 +2479,9 @@ HWTEST_F(UIAbilityLifecycleManagerSecondTest, BuildStartSpecifiedParam_003, Test
 {
     AbilityRequest request;
     request.customProcess = "com.example.proc";
-    request.processOptions = std::make_shared<ProcessOptions>();
-    request.processOptions->processMode = ProcessMode::UNSPECIFIED;
-    request.processOptions->isPreloadStart = false;
+    request.startOptions.processOptions = std::make_shared<ProcessOptions>();
+    request.startOptions.processOptions->processMode = ProcessMode::UNSPECIFIED;
+    request.startOptions.processOptions->isPreloadStart = false;
 
     AbilityRuntime::StartSpecifiedParam param;
     UIAbilityLifecycleManager::BuildStartSpecifiedParam(request, 0, param);

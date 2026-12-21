@@ -751,7 +751,7 @@ private:
 
     /**
      * @brief Build StartSpecifiedParam from an ability request.
-     * @param request The ability request carrying customProcess / processOptions
+     * @param request The ability request carrying customProcess / startOptions.processOptions
      * @param requestId The specified-ability request id (caller-supplied)
      * @param param Output parameter populated with the result
      */
