@@ -152,6 +152,7 @@ ohos_unittest("cache_process_manager_second_test") {
     "ability_base:configuration",
     "ability_base:want",
     "ability_base:zuri",
+    "access_token:el5_filekey_manager_sdk",
     "access_token:libaccesstoken_sdk",
     "appspawn:appspawn_client",
     "asset:saf_agent_fence",

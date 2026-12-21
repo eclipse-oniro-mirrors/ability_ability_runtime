@@ -259,16 +259,9 @@ int32_t TaskManagerService::StartTask(const std::string &taskId, const AppExecFw
         TAG_LOGW(AAFwkTag::APPMGR, "task rejected by security fence, ret: %{public}d", safRet);
         return INVALID_PARAMETERS_ERR;
     }
-    if (caller.userId > 0 && !authToken.empty()) {
-        int32_t el5Ret = CryptoHelper::GetInstance().DecryptUserKey(
-            static_cast<uint32_t>(caller.userId), authToken);
-        WipeTokenBytes(authToken.data(), authToken.size() * sizeof(uint8_t));
-        if (el5Ret != ERR_OK) {
-            TAG_LOGE(AAFwkTag::APPMGR, "unlock el5 failed, userId: %{public}d, ret: %{public}d",
-                caller.userId, el5Ret);
-            return INNER_ERR;
-        }
-        TAG_LOGI(AAFwkTag::APPMGR, "el5 user key unlocked, userId: %{public}d", caller.userId);
+    bool el5LockHeld = false;
+    if (PrepareEl5UserAccess(caller, authToken, el5LockHeld) != ERR_OK) {
+        return INNER_ERR;
     }
     RegisterScheduleListeners();
     auto &judge = TaskPriorityJudge::GetInstance();
@@ -276,7 +269,48 @@ int32_t TaskManagerService::StartTask(const std::string &taskId, const AppExecFw
     int32_t priority = judge.JudgeLevel(caller.pid);
     TAG_LOGI(AAFwkTag::APPMGR, "judged priority: %{public}d for caller uid: %{public}d",
         priority, caller.uid);
-    return StartTaskInner(caller, taskId, priority, options.timeout);
+    int32_t ret = StartTaskInner(caller, taskId, priority, options.timeout, el5LockHeld);
+    if (ret != ERR_OK && el5LockHeld) {
+        ReleaseEl5UserAccess(caller.userId);
+    }
+    return ret;
+}
+
+int32_t TaskManagerService::PrepareEl5UserAccess(const TaskCallerInfo &caller,
+    std::vector<uint8_t> &authToken, bool &el5LockHeld)
+{
+    if (caller.userId <= 0 || authToken.empty()) {
+        return ERR_OK;
+    }
+    int32_t el5Ret = CryptoHelper::GetInstance().DecryptUserKey(
+        static_cast<uint32_t>(caller.userId), authToken);
+    WipeTokenBytes(authToken.data(), authToken.size() * sizeof(uint8_t));
+    if (el5Ret != ERR_OK) {
+        TAG_LOGE(AAFwkTag::APPMGR, "unlock el5 failed, userId: %{public}d, ret: %{public}d",
+            caller.userId, el5Ret);
+        return INNER_ERR;
+    }
+    TAG_LOGI(AAFwkTag::APPMGR, "el5 user key unlocked, userId: %{public}d", caller.userId);
+    int32_t acquireRet = CryptoHelper::GetInstance().AcquireUserAccess(caller.userId);
+    if (acquireRet != ERR_OK) {
+        TAG_LOGE(AAFwkTag::APPMGR, "acquire el5 user access failed, userId: %{public}d, ret: %{public}d",
+            caller.userId, acquireRet);
+        return INNER_ERR;
+    }
+    TAG_LOGI(AAFwkTag::APPMGR, "el5 user access acquired, userId: %{public}d", caller.userId);
+    el5LockHeld = true;
+    return ERR_OK;
+}
+
+void TaskManagerService::ReleaseEl5UserAccess(int32_t userId)
+{
+    int32_t releaseRet = CryptoHelper::GetInstance().ReleaseUserAccess(userId);
+    if (releaseRet != ERR_OK) {
+        TAG_LOGE(AAFwkTag::APPMGR, "release el5 user access failed, userId: %{public}d, ret: %{public}d",
+            userId, releaseRet);
+        return;
+    }
+    TAG_LOGI(AAFwkTag::APPMGR, "el5 user access release requested, userId: %{public}d", userId);
 }
 
 int32_t TaskManagerService::FinishTask(const std::string &taskId)
@@ -292,7 +326,7 @@ int32_t TaskManagerService::FinishTask(const std::string &taskId)
 }
 
 int32_t TaskManagerService::StartTaskInner(const TaskCallerInfo &caller, const std::string &taskId,
-    int32_t priority, int32_t timeout)
+    int32_t priority, int32_t timeout, bool el5LockHeld)
 {
     std::lock_guard<ffrt::mutex> lock(tasksMutex_);
     if (tasks_.size() >= TASK_MAX_ACTIVE_TASKS) {
@@ -310,6 +344,7 @@ int32_t TaskManagerService::StartTaskInner(const TaskCallerInfo &caller, const s
     record.creatorPid = caller.pid;
     record.creatorTokenId = caller.tokenId;
     record.userId = caller.userId;
+    record.el5LockHeld = el5LockHeld;
     record.creatorBundleName = caller.bundleName;
     record.timeoutSeconds = timeout != 0 ? timeout : GetTimeoutSeconds();
     record.createTimeMillis = NowMillis();
@@ -332,6 +367,7 @@ int32_t TaskManagerService::FinishTaskInner(const std::string &taskId, TaskFinis
     int32_t callerUid, pid_t callerPid, int64_t expectedDeadline)
 {
     int32_t taskUserId = -1;
+    bool el5LockHeld = false;
     std::unique_ptr<TimeoutContext> timerCtx;
     std::vector<AttributionId> attributionIds;
     sptr<ITaskStateCallback> callback;
@@ -355,6 +391,7 @@ int32_t TaskManagerService::FinishTaskInner(const std::string &taskId, TaskFinis
         }
         int64_t aliveMillis = NowMillis() - it->second.createTimeMillis;
         taskUserId = it->second.userId;
+        el5LockHeld = it->second.el5LockHeld;
         for (const auto &attr : it->second.attributions) {
             attributionIds.push_back(attr.first);
         }
@@ -388,6 +425,13 @@ int32_t TaskManagerService::FinishTaskInner(const std::string &taskId, TaskFinis
         timerCtx.reset();
     } else {
         ReleaseTimeoutContext(std::move(timerCtx));
+    }
+    // Per-task hold: release the EL5 key access lock this task actually acquired at
+    // start (only a task whose user key was decrypted first ever holds one) on every
+    // successful finish path (caller finish / timeout / creator death all reach here);
+    // lock semantics are owned by the el5 filekey manager.
+    if (el5LockHeld) {
+        ReleaseEl5UserAccess(taskUserId);
     }
     if (callback) {
         callback->OnTaskFinished(taskId, taskUserId);

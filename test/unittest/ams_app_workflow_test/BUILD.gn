@@ -85,6 +85,7 @@ ohos_unittest("AmsWorkFlowTest") {
     "ability_base:configuration",
     "ability_base:want",
     "ability_runtime:ability_deps_wrapper",
+    "access_token:el5_filekey_manager_sdk",
     "access_token:libaccesstoken_sdk",
     "appspawn:appspawn_client",
     "asset:saf_agent_fence",
