@@ -14,10 +14,13 @@
  */
 
 #include <gtest/gtest.h>
+#include "ability_business_error.h"
 #include "ui_extension_servicehost_stub_impl.h"
 #define private public
 #include "js_uiservice_uiext_connection.h"
 #undef private
+#include "js_runtime_lite.h"
+#include "js_runtime_utils.h"
 
 using namespace testing;
 using namespace testing::ext;
@@ -153,6 +156,93 @@ HWTEST_F(JsUiserviceUiextConnectionTest, OnSendData_0100, TestSize.Level1)
 
     OHOS::AAFwk::WantParams data;
     EXPECT_EQ(connection->OnSendData(data), ERR_OK);
+}
+
+/**
+ * @tc.number: OnSendData_0200
+ * @tc.desc: OnSendData decrements count back when scheduling task failed
+ * @tc.type: FUNC
+ */
+HWTEST_F(JsUiserviceUiextConnectionTest, OnSendData_0200, TestSize.Level1)
+{
+    napi_env env = nullptr;
+    sptr<JSUIServiceUIExtConnection> connection = sptr<JSUIServiceUIExtConnection>::MakeSptr(env);
+    EXPECT_NE(connection, nullptr);
+
+    OHOS::AAFwk::WantParams data;
+    EXPECT_EQ(connection->OnSendData(data), ERR_OK);
+    EXPECT_EQ(connection->OnSendData(data), ERR_OK);
+    EXPECT_EQ(connection->pendingTaskCount_.load(), 0);
+}
+
+/**
+ * @tc.number: OnSendData_0300
+ * @tc.desc: OnSendData drops data when pending task count reaches limit
+ * @tc.type: FUNC
+ */
+HWTEST_F(JsUiserviceUiextConnectionTest, OnSendData_0300, TestSize.Level1)
+{
+    constexpr int32_t maxPendingTaskCount = 200;
+    napi_env env = nullptr;
+    sptr<JSUIServiceUIExtConnection> connection = sptr<JSUIServiceUIExtConnection>::MakeSptr(env);
+    EXPECT_NE(connection, nullptr);
+    connection->pendingTaskCount_.store(maxPendingTaskCount);
+
+    OHOS::AAFwk::WantParams data;
+    EXPECT_EQ(connection->OnSendData(data), static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_SERVICE_BUSY));
+    EXPECT_EQ(connection->OnSendData(data), static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_SERVICE_BUSY));
+    EXPECT_EQ(connection->pendingTaskCount_.load(), maxPendingTaskCount);
+}
+
+/**
+ * @tc.number: OnSendData_0400
+ * @tc.desc: OnSendData increments count when task is scheduled successfully
+ * @tc.type: FUNC
+ */
+HWTEST_F(JsUiserviceUiextConnectionTest, OnSendData_0400, TestSize.Level1)
+{
+    Options options;
+    std::shared_ptr<OHOS::JsEnv::JsEnvironment> jsEnv = nullptr;
+    ASSERT_EQ(JsRuntimeLite::GetInstance().CreateJsEnv(options, jsEnv), napi_status::napi_ok);
+    napi_env env = reinterpret_cast<napi_env>(jsEnv->GetNativeEngine());
+    ASSERT_NE(env, nullptr);
+
+    sptr<JSUIServiceUIExtConnection> connection = sptr<JSUIServiceUIExtConnection>::MakeSptr(env);
+    EXPECT_NE(connection, nullptr);
+
+    OHOS::AAFwk::WantParams data;
+    EXPECT_EQ(connection->OnSendData(data), ERR_OK);
+    EXPECT_EQ(connection->pendingTaskCount_.load(), 1);
+
+    connection = nullptr;
+    JsRuntimeLite::GetInstance().RemoveJsEnv(env);
+}
+
+/**
+ * @tc.number: ScheduleWithResult_0100
+ * @tc.desc: ScheduleWithResult returns false when env is null and true when task is scheduled
+ * @tc.type: FUNC
+ */
+HWTEST_F(JsUiserviceUiextConnectionTest, ScheduleWithResult_0100, TestSize.Level1)
+{
+    napi_ref callback = nullptr;
+    std::unique_ptr<NapiAsyncTask::ExecuteCallback> execute = nullptr;
+    std::unique_ptr<NapiAsyncTask::CompleteCallback> complete = nullptr;
+    EXPECT_FALSE(NapiAsyncTask::ScheduleWithResult("ScheduleWithResultTest", nullptr,
+        std::make_unique<NapiAsyncTask>(callback, std::move(execute), std::move(complete))));
+
+    Options options;
+    std::shared_ptr<OHOS::JsEnv::JsEnvironment> jsEnv = nullptr;
+    ASSERT_EQ(JsRuntimeLite::GetInstance().CreateJsEnv(options, jsEnv), napi_status::napi_ok);
+    napi_env env = reinterpret_cast<napi_env>(jsEnv->GetNativeEngine());
+    ASSERT_NE(env, nullptr);
+    napi_ref validCallback = nullptr;
+    std::unique_ptr<NapiAsyncTask::ExecuteCallback> validExecute = nullptr;
+    std::unique_ptr<NapiAsyncTask::CompleteCallback> validComplete = nullptr;
+    EXPECT_TRUE(NapiAsyncTask::ScheduleWithResult("ScheduleWithResultTest", env,
+        std::make_unique<NapiAsyncTask>(validCallback, std::move(validExecute), std::move(validComplete))));
+
+    JsRuntimeLite::GetInstance().RemoveJsEnv(env);
 }
 
 /**

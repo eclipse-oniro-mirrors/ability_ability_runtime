@@ -18,6 +18,7 @@
 #include "ability_business_error.h"
 #include "hilog_tag_wrapper.h"
 #include "js_error_utils.h"
+#include "js_runtime_utils.h"
 #include "js_ui_service_proxy.h"
 #include "napi_common_want.h"
 #include "ui_ability_servicehost_stub_impl.h"
@@ -25,6 +26,8 @@
 namespace OHOS {
 namespace AbilityRuntime {
 constexpr size_t ARGC_ONE = 1;
+// Max count of send-data tasks scheduled but not completed yet, excess data is dropped.
+constexpr int32_t MAX_PENDING_TASK_COUNT = 200;
 
 namespace UIServiceConnection {
 static std::map<ConnectionKey, sptr<JSUIServiceExtAbilityConnection>, KeyCompare> g_uiServiceExtensionConnects;
@@ -214,6 +217,13 @@ napi_value JSUIServiceExtAbilityConnection::GetProxyObject()
 
 int32_t JSUIServiceExtAbilityConnection::OnSendData(OHOS::AAFwk::WantParams &data)
 {
+    if (pendingTaskCount_.fetch_add(1, std::memory_order_relaxed) >= MAX_PENDING_TASK_COUNT) {
+        pendingTaskCount_.fetch_sub(1, std::memory_order_relaxed);
+        TAG_LOGW(AAFwkTag::UISERVC_EXT, "pending task count exceeds %{public}d, drop send data",
+            MAX_PENDING_TASK_COUNT);
+        return static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_SERVICE_BUSY);
+    }
+
     wptr<JSUIServiceExtAbilityConnection> connection = this;
     std::unique_ptr<NapiAsyncTask::CompleteCallback> complete = std::make_unique<NapiAsyncTask::CompleteCallback>
         ([connection, wantParams = data](napi_env env, NapiAsyncTask &task, int32_t status) {
@@ -223,12 +233,16 @@ int32_t JSUIServiceExtAbilityConnection::OnSendData(OHOS::AAFwk::WantParams &dat
                 return;
             }
             connectionSptr->HandleOnSendData(wantParams);
+            connectionSptr->pendingTaskCount_.fetch_sub(1, std::memory_order_relaxed);
         });
 
     napi_ref callback = nullptr;
     std::unique_ptr<NapiAsyncTask::ExecuteCallback> execute = nullptr;
-    NapiAsyncTask::Schedule("JSUIServiceExtAbilityConnection::SendData",
-        env_, std::make_unique<NapiAsyncTask>(callback, std::move(execute), std::move(complete)));
+    if (!NapiAsyncTask::ScheduleWithResult("JSUIServiceExtAbilityConnection::SendData",
+        env_, std::make_unique<NapiAsyncTask>(callback, std::move(execute), std::move(complete)))) {
+        pendingTaskCount_.fetch_sub(1, std::memory_order_relaxed);
+        TAG_LOGW(AAFwkTag::UISERVC_EXT, "schedule send data task failed");
+    }
 
     return static_cast<int32_t>(AbilityErrorCode::ERROR_OK);
 }

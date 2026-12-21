@@ -209,6 +209,15 @@ void NapiAsyncTask::Schedule(const std::string &name, napi_env env, std::unique_
     }
 }
 
+bool NapiAsyncTask::ScheduleWithResult(const std::string &name, napi_env env, std::unique_ptr<NapiAsyncTask>&& task)
+{
+    if (task && task->Start(name, env)) {
+        task.release();
+        return true;
+    }
+    return false;
+}
+
 void NapiAsyncTask::ScheduleHighQos(const std::string &name, napi_env env, std::unique_ptr<NapiAsyncTask>&& task)
 {
     if (task && task->StartHighQos(name, env)) {
