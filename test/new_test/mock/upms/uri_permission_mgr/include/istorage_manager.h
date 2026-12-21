@@ -65,16 +65,6 @@ public:
         return 0;
     }
 
-    virtual int32_t GetFreeSizeOfVolume(const std::string &volumeUuid, int64_t &freeSize)
-    {
-        return 0;
-    }
-
-    virtual int32_t GetTotalSizeOfVolume(const std::string &volumeUuid, int64_t &totalSize)
-    {
-        return 0;
-    }
-
     virtual int32_t SetDirEncryptionPolicy(uint32_t userId,
         const std::string &dirPath, uint32_t level)
     {

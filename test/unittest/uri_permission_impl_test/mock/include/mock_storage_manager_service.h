@@ -61,16 +61,6 @@ public:
         return E_OK;
     }
 
-    virtual int32_t GetFreeSizeOfVolume(const std::string &volumeUuid, int64_t &freeSize) override
-    {
-        return E_OK;
-    }
-
-    virtual int32_t GetTotalSizeOfVolume(const std::string &volumeUuid, int64_t &totalSize) override
-    {
-        return E_OK;
-    }
-
     virtual int32_t SetDirEncryptionPolicy(uint32_t userId,
         const std::string &dirPath, uint32_t level) override
     {
