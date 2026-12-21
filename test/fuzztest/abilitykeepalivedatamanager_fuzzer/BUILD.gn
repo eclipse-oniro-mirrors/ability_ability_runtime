@@ -51,6 +51,7 @@ ohos_fuzztest("AbilityKeepAliveDataManagerFuzzTest") {
     "${ability_runtime_services_path}/common/src/app_utils.cpp",
     "${ability_runtime_services_path}/common/src/json_utils.cpp",
     "${ability_runtime_services_path}/common/src/permission_verification.cpp",
+    "${ability_runtime_services_path}/common/src/support_system_ability_permission.cpp",
     "${ability_runtime_services_path}/common/src/record_cost_time_util.cpp",
     "abilitykeepalivedatamanager_fuzzer.cpp",
   ]

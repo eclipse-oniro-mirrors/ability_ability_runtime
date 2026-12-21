@@ -151,7 +151,10 @@ ohos_shared_library("perm_verification") {
 
   public_configs = [ ":common_config" ]
 
-  sources = [ "src/permission_verification.cpp" ]
+  sources = [
+    "src/permission_verification.cpp",
+    "src/support_system_ability_permission.cpp",
+  ]
 
   deps = [
     ":app_util",
@@ -168,6 +171,7 @@ ohos_shared_library("perm_verification") {
     "hitrace:hitrace_meter",
     "init:libbegetutil",
     "ipc:ipc_core",
+    "json:nlohmann_json_static",
   ]
 
   cflags_cc = []
@@ -193,7 +197,10 @@ ohos_static_library("perm_verification_static") {
   public_configs = [ ":common_config" ]
   include_dirs = [ "${ability_runtime_utils_path}/server/constant" ]
 
-  sources = [ "src/permission_verification.cpp" ]
+  sources = [
+    "src/permission_verification.cpp",
+    "src/support_system_ability_permission.cpp",
+  ]
 
   deps = [
     ":app_util_static",
@@ -210,6 +217,7 @@ ohos_static_library("perm_verification_static") {
     "hitrace:hitrace_meter",
     "init:libbegetutil",
     "ipc:ipc_core",
+    "json:nlohmann_json_static",
   ]
 
   cflags_cc = []

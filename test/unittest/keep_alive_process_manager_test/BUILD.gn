@@ -50,6 +50,7 @@ ohos_unittest("keep_alive_process_manager_test") {
   }
   deps = [
     "${ability_runtime_services_path}/abilitymgr:abilityms",
+    "${ability_runtime_services_path}/common:perm_verification",
     "${ability_runtime_services_path}/common:user_controller",
   ]
 
