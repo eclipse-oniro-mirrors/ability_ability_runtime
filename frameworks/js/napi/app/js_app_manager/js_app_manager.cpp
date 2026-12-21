@@ -318,7 +318,8 @@ public:
         GET_CB_INFO_AND_CALL(env, info, JsAppManager, HandleOnFocusedApplicationChanged);
 #else
         TAG_LOGE(AAFwkTag::APPMGR, "not support");
-        ThrowError(env, static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER), "Screen is not supported.");
+        ThrowError(env, static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER),
+            "Connect to system server failed. The current device does not support screen capability.");
         return CreateJsUndefined(env);
 #endif
     }
@@ -329,7 +330,8 @@ public:
         GET_CB_INFO_AND_CALL(env, info, JsAppManager, HandleOffFocusedApplicationChanged);
 #else
         TAG_LOGE(AAFwkTag::APPMGR, "not support");
-        ThrowError(env, static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER), "Screen is not supported.");
+        ThrowError(env, static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER),
+            "Connect to system server failed. The current device does not support screen capability.");
         return CreateJsUndefined(env);
 #endif
     }
@@ -519,9 +521,10 @@ private:
             observerFocusedApp_ = new (std::nothrow) JSFocusedApplicationObserver(env);
         }
         if (appManager_ == nullptr || observerFocusedApp_ == nullptr) {
-            TAG_LOGE(AAFwkTag::APPMGR, "null appMgr or observer");
+            TAG_LOGE(AAFwkTag::APPMGR, "null appMgr or observer, error code: %{public}d",
+                static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER));
             ThrowError(env, static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER),
-                GetInnerErrorMsg(AbilityInnerErrorMsg::SERVICE_UNAVAILABLE));
+                "Connect to system server failed. The app manager service is unavailable. Try again later.");
             return CreateJsUndefined(env);
         }
         if (observerFocusedApp_->IsEmpty()) {
@@ -553,16 +556,17 @@ private:
             return CreateJsUndefined(env);
         }
         if (appManager_ == nullptr) {
-            TAG_LOGE(AAFwkTag::APPMGR, "null appMgr");
+            TAG_LOGE(AAFwkTag::APPMGR, "null appMgr, error code: %{public}d",
+                static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER));
             ThrowError(env, static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER),
-                GetInnerErrorMsg(AbilityInnerErrorMsg::OPERATION_FAILED));
+                "Connect to system server failed. The app manager service is unavailable. Try again later.");
             return CreateJsUndefined(env);
         }
         if (observerFocusedApp_ == nullptr) {
-            TAG_LOGE(AAFwkTag::APPMGR, "observer does not exist, no observer registered");
-            napi_throw(env, CreateJsErrorByNativeErr(env,
-                static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_OBSERVER_NOT_FOUND), "",
-                GetInnerErrorMsg(AbilityInnerErrorMsg::UNREGISTER_OBSERVER_FAILED)));
+            TAG_LOGE(AAFwkTag::APPMGR, "observer does not exist, no observer registered, error code: %{public}d",
+                static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_OBSERVER_NOT_FOUND));
+            ThrowError(env, static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_OBSERVER_NOT_FOUND),
+                "The observer does not exist. No observer has been registered for the current application.");
             return CreateJsUndefined(env);
         }
         int32_t observerId = 0;
@@ -582,7 +586,8 @@ private:
         if (observerFocusedApp_->IsEmpty()) {
             int32_t ret = appManager_->UnregisterFocusedApplicationObserver(observerFocusedApp_);
             if (ret != NO_ERROR) {
-                TAG_LOGE(AAFwkTag::APPMGR, "err: %{public}d.", ret);
+                TAG_LOGE(AAFwkTag::APPMGR, "err: %{public}d, error code: %{public}d.", ret,
+                    static_cast<int32_t>(GetJsErrorCodeByNativeError(ret)));
                 napi_throw(env, CreateJsErrorByNativeErr(env, ret, "",
                     GetInnerErrorMsg(AbilityInnerErrorMsg::UNREGISTER_OBSERVER_FAILED)));
                 return CreateJsUndefined(env);

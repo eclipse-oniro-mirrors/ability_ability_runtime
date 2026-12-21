@@ -2116,8 +2116,11 @@ napi_value JsApplicationContextUtils::OnOnAppProcessStateChange(napi_env env, Na
     if (processLifecycleObserver_ == nullptr) {
         processLifecycleObserver_ = new (std::nothrow) JsProcessLifecycleObserver(env);
         if (processLifecycleObserver_ == nullptr) {
-            TAG_LOGE(AAFwkTag::APPKIT, "null processLifecycleObserver_");
-            AbilityRuntimeErrorUtil::Throw(env, ERR_ABILITY_RUNTIME_EXTERNAL_INTERNAL_ERROR);
+            TAG_LOGE(AAFwkTag::APPKIT, "null processLifecycleObserver_, error code: %{public}d",
+                ERR_ABILITY_RUNTIME_EXTERNAL_INTERNAL_ERROR);
+            AbilityRuntimeErrorUtil::Throw(env, ERR_ABILITY_RUNTIME_EXTERNAL_INTERNAL_ERROR,
+                "Connect to system server failed. Failed to create the process lifecycle observer "
+                "because memory allocation failed.");
             return CreateJsUndefined(env);
         }
         auto appMgrClient = DelayedSingleton<AppExecFwk::AppMgrClient>::GetInstance();
@@ -2131,7 +2134,9 @@ napi_value JsApplicationContextUtils::OnOnAppProcessStateChange(napi_env env, Na
             TAG_LOGE(AAFwkTag::APPKIT, "RegisterProcessLifecycleObserver failed: %{public}d", ret);
             processLifecycleObserver_ = nullptr;
             if (ret == ERR_ABILITY_RUNTIME_EXTERNAL_PROCESS_LIFECYCLE_OBSERVER_EXCEED_LIMIT) {
-                AbilityRuntimeErrorUtil::Throw(env, ret);
+                AbilityRuntimeErrorUtil::Throw(env, ret,
+                    "The number of registered observers for the current application has reached the upper limit. "
+                    "The application manager service rejected the registration of the process lifecycle observer.");
             } else {
                 AbilityRuntimeErrorUtil::Throw(env, ERR_ABILITY_RUNTIME_EXTERNAL_INTERNAL_ERROR);
             }
@@ -2171,8 +2176,10 @@ napi_value JsApplicationContextUtils::OnOffAppProcessStateChange(napi_env env, N
         ThrowInvalidParamError(env, "Parse param type failed, observer must be object.");
         return CreateJsUndefined(env);
     } else if (!(processLifecycleObserver_ && processLifecycleObserver_->UnRegister(info.argv[INDEX_ZERO]))) {
-        TAG_LOGE(AAFwkTag::APPKIT, "call UnRegister failed, observer does not exist");
-        ThrowError(env, AbilityErrorCode::ERROR_CODE_OBSERVER_NOT_FOUND);
+        TAG_LOGE(AAFwkTag::APPKIT, "call UnRegister failed, observer does not exist, error code: %{public}d",
+            static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_OBSERVER_NOT_FOUND));
+        ThrowError(env, static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_OBSERVER_NOT_FOUND),
+            "The observer does not exist. The observer has not been registered or has been unregistered.");
         return CreateJsUndefined(env);
     }
 
