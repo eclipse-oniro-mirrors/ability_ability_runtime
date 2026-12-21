@@ -65,6 +65,18 @@ public:
         diedCount_++;
     }
 
+    // IPCObjectStub::AddDeathRecipient is hardcoded false; a local in-process mock
+    // must accept it locally to pass registration (ERR_INVALID_OPERATION otherwise).
+    bool AddDeathRecipient(const sptr<DeathRecipient> &recipient) override
+    {
+        return true;
+    }
+
+    bool RemoveDeathRecipient(const sptr<DeathRecipient> &recipient) override
+    {
+        return true;
+    }
+
     int GetCreatedCount() const { return createdCount_; }
     int GetDiedCount() const { return diedCount_; }
     const SubSpawnStateData &GetLastData() const { return lastData_; }
@@ -379,6 +391,17 @@ public:
     {
         std::lock_guard<std::mutex> lock(mutex_);
         events_.push_back("died");
+    }
+
+    // Same as MockSubSpawnObserver: accept death recipient locally so registration succeeds.
+    bool AddDeathRecipient(const sptr<DeathRecipient> &recipient) override
+    {
+        return true;
+    }
+
+    bool RemoveDeathRecipient(const sptr<DeathRecipient> &recipient) override
+    {
+        return true;
     }
 
     bool WaitForEventCount(int32_t count, std::chrono::milliseconds timeout)

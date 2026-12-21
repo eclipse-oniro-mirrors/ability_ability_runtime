@@ -21,7 +21,7 @@ config("test_exception_config") {
 }
 
 ohos_unittest("sub_spawn_state_observer_manager_test") {
-  module_output_path = module_output_path
+  module_out_path = module_output_path
 
   include_dirs = [
     "${ability_runtime_services_path}/appmgr/include",
@@ -46,6 +46,7 @@ ohos_unittest("sub_spawn_state_observer_manager_test") {
   ]
 
   external_deps = [
+    "bundle_framework:appexecfwk_base",
     "c_utils:utils",
     "googletest:gmock_main",
     "googletest:gtest_main",
@@ -55,4 +56,10 @@ ohos_unittest("sub_spawn_state_observer_manager_test") {
 
   subsystem_name = "ability"
   part_name = "ability_runtime"
+}
+
+group("unittest") {
+  testonly = true
+
+  deps = [ ":sub_spawn_state_observer_manager_test" ]
 }

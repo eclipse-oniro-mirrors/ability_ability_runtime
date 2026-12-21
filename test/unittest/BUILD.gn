@@ -552,6 +552,7 @@ group("unittest") {
       "stop_user_callback_proxy_test:unittest",
       "stop_user_callback_stub_test:unittest",
       "sub_spawn_manager_test:unittest",
+      "sub_spawn_state_observer_manager_test:unittest",
       "sys_mgr_client_test:unittest",
       "system_ability_token_callback_stub_test:unittest",
       "task_data_persistence_mgr_test:unittest",
