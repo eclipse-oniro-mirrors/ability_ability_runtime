@@ -13,17 +13,24 @@
  * limitations under the License.
  */
 
+#include <atomic>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 #define private public
 #include "main_thread.h"
+#include "if_system_ability_manager.h"
+#include "iservice_registry.h"
+#include "system_ability_definition.h"
 #undef private
 #include "hilog_tag_wrapper.h"
 #include "ability_local_record.h"
 #include "app_launch_data.h"
 #include "application_info.h"
 #include "mock_ability_token.h"
+#include "mock_bundle_manager.h"
+#include "mock_system_ability_manager.h"
+#include "ohos_application.h"
 #include "overlay_module_info.h"
 #include "plugin/plugin_bundle_info.h"
 #include "process_info.h"
@@ -34,6 +41,29 @@ using namespace testing::ext;
 
 namespace OHOS {
 namespace AppExecFwk {
+// Stateful BMS mock served through the MockSystemAbilityManager seam. The mock object is
+// cached by BundleMgrHelper::Connect (the singleton lives inside libappkit_manager_helper.z.so
+// and is not reachable from the test binary), so query success/failure is controlled by
+// flipping failQuery_ on the same cached object instead of re-injecting a proxy.
+class StatefulMockBundleMgrService : public BundleMgrService {
+public:
+    StatefulMockBundleMgrService() = default;
+    virtual ~StatefulMockBundleMgrService() = default;
+
+    static std::atomic<bool> failQuery_;
+
+    ErrCode GetHapModuleInfo(const AbilityInfo& abilityInfo, HapModuleInfo& hapModuleInfo) override
+    {
+        if (failQuery_.load()) {
+            return ERR_BUNDLE_MANAGER_MODULE_NOT_EXIST;
+        }
+        hapModuleInfo.name = "Captain";
+        return ERR_OK;
+    }
+};
+
+std::atomic<bool> StatefulMockBundleMgrService::failQuery_{false};
+
 class MainThreadFristTest : public testing::Test {
 public:
     static void SetUpTestCase();
@@ -691,6 +721,131 @@ HWTEST_F(MainThreadFristTest, IsFormRenderService_NoMatch_ReturnsFalse_0100, Tes
 HWTEST_F(MainThreadFristTest, IsFormRenderService_EmptyName_ReturnsFalse_0100, TestSize.Level1)
 {
     EXPECT_FALSE(IsFormRenderService(""));
+}
+
+/**
+ * @tc.name: GetFullHapModuleInfo_QuerySuccess_0100
+ * @tc.desc: BMS query success, the full hapModuleInfo from BMS is used instead of the pushed one.
+ * @tc.type: FUNC
+ */
+HWTEST_F(MainThreadFristTest, GetFullHapModuleInfo_QuerySuccess_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
+    auto& saClient = SystemAbilityManagerClient::GetInstance();
+    auto saClientBackup = saClient.systemAbilityManager_;
+    sptr<StatefulMockBundleMgrService> mockBundleMgr = new (std::nothrow) StatefulMockBundleMgrService();
+    ASSERT_NE(mockBundleMgr, nullptr);
+    sptr<MockSystemAbilityManager> mockSaMgr = new (std::nothrow) MockSystemAbilityManager();
+    ASSERT_NE(mockSaMgr, nullptr);
+    EXPECT_CALL(*mockSaMgr, GetSystemAbility(testing::_)).WillRepeatedly(testing::Invoke(
+        [bms = mockBundleMgr](int32_t systemAbilityId) {
+            if (systemAbilityId == BUNDLE_MGR_SERVICE_SYS_ABILITY_ID) {
+                return bms->AsObject();
+            }
+            return sptr<IRemoteObject>(nullptr);
+        }));
+    saClient.systemAbilityManager_ = mockSaMgr;
+    StatefulMockBundleMgrService::failQuery_ = false;
+
+    HapModuleInfo pushedInfo;
+    pushedInfo.bundleName = "com.ohos.test.helloworld";
+    pushedInfo.package = "entry";
+    pushedInfo.name = "pushed";
+    HapModuleInfo result = MainThread::GetFullHapModuleInfo(pushedInfo);
+    EXPECT_EQ(result.name, "Captain");
+
+    saClient.systemAbilityManager_ = saClientBackup;
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
+}
+
+/**
+ * @tc.name: GetFullHapModuleInfo_QueryFailed_Fallback_0100
+ * @tc.desc: BMS query failure, fall back to the pushed hapModuleInfo.
+ * @tc.type: FUNC
+ */
+HWTEST_F(MainThreadFristTest, GetFullHapModuleInfo_QueryFailed_Fallback_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
+    auto& saClient = SystemAbilityManagerClient::GetInstance();
+    auto saClientBackup = saClient.systemAbilityManager_;
+    sptr<StatefulMockBundleMgrService> mockBundleMgr = new (std::nothrow) StatefulMockBundleMgrService();
+    ASSERT_NE(mockBundleMgr, nullptr);
+    sptr<MockSystemAbilityManager> mockSaMgr = new (std::nothrow) MockSystemAbilityManager();
+    ASSERT_NE(mockSaMgr, nullptr);
+    EXPECT_CALL(*mockSaMgr, GetSystemAbility(testing::_)).WillRepeatedly(testing::Invoke(
+        [bms = mockBundleMgr](int32_t systemAbilityId) {
+            if (systemAbilityId == BUNDLE_MGR_SERVICE_SYS_ABILITY_ID) {
+                return bms->AsObject();
+            }
+            return sptr<IRemoteObject>(nullptr);
+        }));
+    saClient.systemAbilityManager_ = mockSaMgr;
+    // The mock object may already be cached by BundleMgrHelper from the previous case; the
+    // failure is produced by flipping the flag on the served (possibly cached) mock.
+    StatefulMockBundleMgrService::failQuery_ = true;
+
+    HapModuleInfo pushedInfo;
+    pushedInfo.bundleName = "com.ohos.test.helloworld";
+    pushedInfo.package = "entry";
+    pushedInfo.name = "pushed";
+    HapModuleInfo result = MainThread::GetFullHapModuleInfo(pushedInfo);
+    EXPECT_EQ(result.name, "pushed");
+    EXPECT_EQ(result.bundleName, "com.ohos.test.helloworld");
+    EXPECT_EQ(result.package, "entry");
+
+    StatefulMockBundleMgrService::failQuery_ = false;
+    saClient.systemAbilityManager_ = saClientBackup;
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
+}
+
+/**
+ * @tc.name: GetFullHapModuleInfo_EmptyParam_UsePushed_0100
+ * @tc.desc: empty bundleName or package, use pushed hapModuleInfo without query.
+ * @tc.type: FUNC
+ */
+HWTEST_F(MainThreadFristTest, GetFullHapModuleInfo_EmptyParam_UsePushed_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
+    HapModuleInfo pushedInfo;
+    pushedInfo.bundleName = "";
+    pushedInfo.package = "entry";
+    pushedInfo.name = "pushed";
+    HapModuleInfo result = MainThread::GetFullHapModuleInfo(pushedInfo);
+    EXPECT_EQ(result.name, "pushed");
+
+    HapModuleInfo pushedInfoSecond;
+    pushedInfoSecond.bundleName = "com.ohos.test.helloworld";
+    pushedInfoSecond.package = "";
+    pushedInfoSecond.name = "pushedSecond";
+    result = MainThread::GetFullHapModuleInfo(pushedInfoSecond);
+    EXPECT_EQ(result.name, "pushedSecond");
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
+}
+
+/**
+ * @tc.name: HandleAbilityStage_NonEmptyInfo_NoCrash_0100
+ * @tc.desc: HandleAbilityStage with non-empty hapModuleInfo and a plain application, without crash.
+ * @tc.type: FUNC
+ */
+HWTEST_F(MainThreadFristTest, HandleAbilityStage_NonEmptyInfo_NoCrash_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
+    ASSERT_NE(sharedThread_, nullptr);
+    // sharedThread_ is a raw-newed object that the fixture intentionally never deletes
+    // (MainThread destruction corrupts the heap in this suite). HandleAbilityStage creates
+    // a wptr of itself; without any strong holder the last weak release would delete the
+    // object. Keep a strong reference that is heap-allocated and intentionally leaked:
+    // it must never be released, otherwise ~MainThread runs and corrupts the heap.
+    auto* keeper = new sptr<MainThread>(sharedThread_);
+    (void)keeper;
+    sharedThread_->application_ = std::make_shared<OHOSApplication>();
+    HapModuleInfo info;
+    info.bundleName = "com.ohos.test.helloworld";
+    info.package = "entry";
+    info.name = "pushed";
+    sharedThread_->HandleAbilityStage(info);
+    sharedThread_->application_ = nullptr;
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
 }
 } // namespace AppExecFwk
 } // namespace OHOS
