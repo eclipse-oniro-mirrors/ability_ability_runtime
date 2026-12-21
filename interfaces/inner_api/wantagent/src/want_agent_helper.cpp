@@ -248,6 +248,9 @@ ErrCode WantAgentHelper::TriggerWantAgent(std::shared_ptr<WantAgent> agent,
                 dispatcher = new (std::nothrow) CompletedDispatcher(localPendingWant, callback, nullptr);
             }
         }
+        if (dispatcher != nullptr) {
+            dispatcher->KeepAliveUntilCallback();
+        }
         int32_t res = Send(localPendingWant, dispatcher, paramsInfo, callerToken);
         data = std::move(dispatcher);
         return res;
@@ -261,6 +264,9 @@ ErrCode WantAgentHelper::TriggerWantAgent(std::shared_ptr<WantAgent> agent,
         } else {
             dispatcher = new (std::nothrow) CompletedDispatcher(pendingWant, callback, nullptr);
         }
+    }
+    if (dispatcher != nullptr) {
+        dispatcher->KeepAliveUntilCallback();
     }
     int32_t res = Send(pendingWant, type, dispatcher, paramsInfo, callerToken);
     data = std::move(dispatcher);

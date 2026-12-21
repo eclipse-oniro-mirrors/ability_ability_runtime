@@ -15,6 +15,8 @@
 
 #include "completed_dispatcher.h"
 
+#include <chrono>
+
 namespace OHOS::AbilityRuntime::WantAgent {
 CompletedDispatcher::CompletedDispatcher()
 {}
@@ -28,6 +30,18 @@ CompletedDispatcher::CompletedDispatcher(const std::shared_ptr<LocalPendingWant>
     const std::shared_ptr<CompletedCallback> &callback, const std::shared_ptr<AppExecFwk::EventHandler> &handler)
     : localPendingWant_(localPendingWant), callback_(callback), handler_(handler)
 {}
+
+void CompletedDispatcher::KeepAliveUntilCallback()
+{
+    selfRef_ = this;
+}
+
+bool CompletedDispatcher::WaitForResultFilled(int64_t timeoutMs)
+{
+    std::unique_lock<std::mutex> lock(resultMutex_);
+    resultCv_.wait_for(lock, std::chrono::milliseconds(timeoutMs), [this]() { return resultFilled_; });
+    return resultFilled_;
+}
 
 void CompletedDispatcher::Send(const int32_t resultCode)
 {}
@@ -47,13 +61,23 @@ CompletedDispatcher &CompletedDispatcher::operator=(const CompletedDispatcher &o
 void CompletedDispatcher::PerformReceive(const AAFwk::Want &want, int resultCode, const std::string &data,
     const AAFwk::WantParams &extras, bool serialized, bool sticky, int sendingUser)
 {
-    want_ = want;
-    resultCode_ = resultCode;
-    resultData_ = data;
-    resultExtras_ = extras;
+    {
+        std::lock_guard<std::mutex> lock(resultMutex_);
+        want_ = want;
+        resultCode_ = resultCode;
+        resultData_ = data;
+        resultExtras_ = extras;
+        resultFilled_ = true;
+    }
+    resultCv_.notify_all();
     if (handler_ == nullptr) {
         Run();
     }
+    // selfRef_ may be the last strong reference; sptr::operator=(T*) deletes the object
+    // synchronously on count zero and then writes back to the freed member field. Take the
+    // anchor onto the stack so the self-destruction happens through the stack sptr instead.
+    sptr<CompletedDispatcher> anchor = selfRef_;
+    selfRef_ = nullptr;
 }
 
 void CompletedDispatcher::Run()

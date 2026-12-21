@@ -228,4 +228,90 @@ HWTEST_F(CompletedDispatcherTest, CompletedDispatcher_0700, Function | MediumTes
     completedDispatcher = std::move(completedDispatcher2);
     EXPECT_EQ(completedDispatcher.GetPendingWant(), nullptr);
 }
+
+/*
+ * @tc.number    : CompletedDispatcher_0800
+ * @tc.name      : CompletedDispatcher KeepAliveUntilCallback
+ * @tc.desc      : 1.anchor at send handoff keeps object alive after external reference dropped
+ *                 2.PerformReceive releases the anchor and delivers the callback
+ */
+HWTEST_F(CompletedDispatcherTest, CompletedDispatcher_0800, Function | MediumTest | Level1)
+{
+    std::shared_ptr<CompletedDispatcherTest::CompletedCallbackSon> callBack =
+        std::make_shared<CompletedDispatcherTest::CompletedCallbackSon>();
+    std::shared_ptr<PendingWant> pendingWant = nullptr;
+    sptr<CompletedDispatcher> dispatcher = new (std::nothrow) CompletedDispatcher(pendingWant, callBack, nullptr);
+    ASSERT_NE(dispatcher, nullptr);
+    EXPECT_EQ(dispatcher->selfRef_.GetRefPtr(), nullptr);
+    dispatcher->KeepAliveUntilCallback();
+    EXPECT_EQ(dispatcher->selfRef_.GetRefPtr(), dispatcher.GetRefPtr());
+
+    CompletedDispatcher *raw = dispatcher.GetRefPtr();
+    dispatcher = nullptr;
+    EXPECT_EQ(raw->resultCode_, 0);
+
+    Want want = MakeWant("device", "ability", "bundleName");
+    WantParams wParams;
+    raw->PerformReceive(want, 10, "test", wParams, false, false, 0);
+    EXPECT_EQ(CompletedCallbackSon::code, 100);
+    CompletedCallbackSon::code = 0;
+}
+
+/*
+ * @tc.number    : CompletedDispatcher_0900
+ * @tc.name      : CompletedDispatcher KeepAliveUntilCallback
+ * @tc.desc      : 1.constructors must not self-anchor: shared_ptr snapshot and stack object
+ *                 destruct cleanly without PerformReceive (CC-001 regression)
+ */
+HWTEST_F(CompletedDispatcherTest, CompletedDispatcher_0900, Function | MediumTest | Level1)
+{
+    std::shared_ptr<CompletedDispatcher> snapshot = std::make_shared<CompletedDispatcher>();
+    ASSERT_NE(snapshot, nullptr);
+    EXPECT_EQ(snapshot->selfRef_.GetRefPtr(), nullptr);
+    snapshot.reset();
+
+    std::shared_ptr<PendingWant> pendingWant = nullptr;
+    {
+        CompletedDispatcher stackDispatcher(pendingWant, nullptr, nullptr);
+        EXPECT_EQ(stackDispatcher.selfRef_.GetRefPtr(), nullptr);
+    }
+    EXPECT_EQ(CompletedCallbackSon::code, 0);
+}
+
+/*
+ * @tc.number    : CompletedDispatcher_1000
+ * @tc.name      : CompletedDispatcher WaitForResultFilled
+ * @tc.desc      : 1.PerformReceive sets the filled flag and the wait returns immediately
+ */
+HWTEST_F(CompletedDispatcherTest, CompletedDispatcher_1000, Function | MediumTest | Level1)
+{
+    std::shared_ptr<CompletedDispatcherTest::CompletedCallbackSon> callBack =
+        std::make_shared<CompletedDispatcherTest::CompletedCallbackSon>();
+    std::shared_ptr<PendingWant> pendingWant = nullptr;
+    sptr<CompletedDispatcher> dispatcher = new (std::nothrow) CompletedDispatcher(pendingWant, callBack, nullptr);
+    ASSERT_NE(dispatcher, nullptr);
+    EXPECT_EQ(dispatcher->WaitForResultFilled(0), false);
+    Want want = MakeWant("device", "ability", "bundleName");
+    WantParams wParams;
+    dispatcher->PerformReceive(want, 10, "test", wParams, false, false, 0);
+    EXPECT_EQ(dispatcher->WaitForResultFilled(CompletedDispatcher::RESULT_FILL_WAIT_TIMEOUT_MS), true);
+    EXPECT_EQ(dispatcher->GetResultCode(), 10);
+    CompletedCallbackSon::code = 0;
+}
+
+/*
+ * @tc.number    : CompletedDispatcher_1100
+ * @tc.name      : CompletedDispatcher WaitForResultFilled timeout
+ * @tc.desc      : 1.Without PerformReceive the wait returns false after a short timeout
+ */
+HWTEST_F(CompletedDispatcherTest, CompletedDispatcher_1100, Function | MediumTest | Level1)
+{
+    std::shared_ptr<CompletedDispatcherTest::CompletedCallbackSon> callBack =
+        std::make_shared<CompletedDispatcherTest::CompletedCallbackSon>();
+    std::shared_ptr<PendingWant> pendingWant = nullptr;
+    sptr<CompletedDispatcher> dispatcher = new (std::nothrow) CompletedDispatcher(pendingWant, callBack, nullptr);
+    ASSERT_NE(dispatcher, nullptr);
+    EXPECT_EQ(dispatcher->WaitForResultFilled(10), false);
+    EXPECT_EQ(dispatcher->GetResultCode(), 0);
+}
 }  // namespace OHOS::AbilityRuntime::WantAgent
