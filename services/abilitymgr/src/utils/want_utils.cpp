@@ -16,6 +16,7 @@
 #include "utils/want_utils.h"
 
 #include "ability_util.h"
+#include "global_constant.h"
 #include "in_process_call_wrapper.h"
 #include "utils/app_mgr_util.h"
 
@@ -48,6 +49,12 @@ constexpr const char* WINDOW_PARAMS_SOURCE_ABILITYNAME = "ohos.multiwindow.sourc
 constexpr const char* COLD_START = "coldStart";
 constexpr const char* KEY_IS_APP_RUNNING = "com.ohos.param.isAppRunning";
 constexpr const char* PARAM_IS_SKIP_ERMS_FORM_SCB = "ohos.ability.params.isSkipErmsFromSCB";
+constexpr const char* PARAM_AGENT_EXTENSION_HOST_PROXY = "ohos.agentruntime.params.AgentExtensionHostProxy";
+constexpr const char* PARAM_AGENT_ID = "ohos.agentruntime.params.AgentId";
+constexpr const char* DLP_PARAMS_INDEX = "ohos.dlp.params.index";
+constexpr const char* DLP_PARAMS_SECURITY_FLAG = "ohos.dlp.params.securityFlag";
+constexpr const char* PARAM_FREEINSTALL_CALLING_APPID = "ohos.freeinstall.params.callingAppId";
+constexpr const char* PARAM_FREEINSTALL_CALLING_BUNDLENAMES = "ohos.freeinstall.params.callingBundleNames";
 }
 
 int32_t WantUtils::GetCallerBundleName(std::string &callerBundleName)
@@ -164,6 +171,13 @@ void WantUtils::Remove3rdInvalidParam(Want &want)
     want.RemoveParam(COLD_START);
     want.RemoveParam(KEY_IS_APP_RUNNING);
     want.RemoveParam(PARAM_IS_SKIP_ERMS_FORM_SCB);
+    want.RemoveParam(PARAM_AGENT_EXTENSION_HOST_PROXY);
+    want.RemoveParam(PARAM_AGENT_ID);
+    want.RemoveParam(DLP_PARAMS_INDEX);
+    want.RemoveParam(DLP_PARAMS_SECURITY_FLAG);
+    want.RemoveParam(PARAM_FREEINSTALL_CALLING_APPID);
+    want.RemoveParam(PARAM_FREEINSTALL_CALLING_BUNDLENAMES);
+    want.RemoveParam(AbilityRuntime::GlobalConstant::GAME_PRELAUNCH);
 }
 }  // namespace AAFwk
 }  // namespace OHOS

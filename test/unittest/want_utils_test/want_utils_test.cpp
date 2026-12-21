@@ -338,6 +338,13 @@ HWTEST_F(WantUtilsTest, Remove3rdInvalidParam_001, TestSize.Level1)
     want.SetParam("coldStart", true);
     want.SetParam("com.ohos.param.isAppRunning", true);
     want.SetParam("ohos.ability.params.isSkipErmsFromSCB", true);
+    want.SetParam("ohos.agentruntime.params.AgentExtensionHostProxy", true);
+    want.SetParam("ohos.agentruntime.params.AgentId", true);
+    want.SetParam("ohos.dlp.params.index", true);
+    want.SetParam("ohos.dlp.params.securityFlag", true);
+    want.SetParam("ohos.freeinstall.params.callingAppId", true);
+    want.SetParam("ohos.freeinstall.params.callingBundleNames", true);
+    want.SetParam("ohos.params.gamePrelaunch", true);
     want.SetParam("ohos.aafwk.param.windowMode", true);
     WantUtils::Remove3rdInvalidParam(want);
     EXPECT_FALSE(want.HasParameter("ancoPendingRequest"));
@@ -357,6 +364,13 @@ HWTEST_F(WantUtilsTest, Remove3rdInvalidParam_001, TestSize.Level1)
     EXPECT_FALSE(want.HasParameter("coldStart"));
     EXPECT_FALSE(want.HasParameter("com.ohos.param.isAppRunning"));
     EXPECT_FALSE(want.HasParameter("ohos.ability.params.isSkipErmsFromSCB"));
+    EXPECT_FALSE(want.HasParameter("ohos.agentruntime.params.AgentExtensionHostProxy"));
+    EXPECT_FALSE(want.HasParameter("ohos.agentruntime.params.AgentId"));
+    EXPECT_FALSE(want.HasParameter("ohos.dlp.params.index"));
+    EXPECT_FALSE(want.HasParameter("ohos.dlp.params.securityFlag"));
+    EXPECT_FALSE(want.HasParameter("ohos.freeinstall.params.callingAppId"));
+    EXPECT_FALSE(want.HasParameter("ohos.freeinstall.params.callingBundleNames"));
+    EXPECT_FALSE(want.HasParameter("ohos.params.gamePrelaunch"));
     EXPECT_TRUE(want.HasParameter("ohos.aafwk.param.windowMode"));
     TAG_LOGI(AAFwkTag::TEST, "WantUtilsTest Remove3rdInvalidParam_001 end");
 }
