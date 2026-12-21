@@ -10863,8 +10863,8 @@ void AbilityManagerService::KillDirectBootApps(int32_t userId)
     }
     std::set<std::pair<std::string, int32_t>> handledApps;
     for (const auto &info : infoList) {
-        if (!info.isDirectBoot || info.bundleName.empty() || info.appCloneIndex < 0 ||
-            info.appCloneIndex > AbilityRuntime::GlobalConstant::MAX_APP_CLONE_INDEX) {
+        // Note the appindex processing here
+        if (!info.isDirectBoot || info.bundleName.empty() || !GlobalConstant::IsValidAppIndex(info.appCloneIndex)) {
             continue;
         }
         if (!handledApps.emplace(info.bundleName, info.appCloneIndex).second) {
@@ -10940,7 +10940,8 @@ void AbilityManagerService::StartAutoStartupApps(std::queue<AutoStartupInfo> inf
     Want want;
     want.SetElement(element);
     want.SetParam(Want::PARAM_APP_AUTO_STARTUP_LAUNCH_REASON, true);
-    if (info.appCloneIndex >= 0 && info.appCloneIndex <= AbilityRuntime::GlobalConstant::MAX_APP_CLONE_INDEX) {
+    // Note the appindex processing here
+    if (GlobalConstant::IsValidAppIndex(info.appCloneIndex)) {
         want.SetParam(Want::PARAM_APP_CLONE_INDEX_KEY, info.appCloneIndex);
     }
     int32_t result = ERR_OK;
@@ -20972,6 +20973,10 @@ bool AbilityManagerService::IsAppCloneOrMultiInstance(const Want &want, const st
     int32_t callerIndex = callerRecord->GetAppIndex();
     if (targetAppIndex == -1) {
         targetAppIndex = callerIndex;
+    }
+    // Note the appindex processing here
+    if (GlobalConstant::IsPcTabletIndex(callerIndex) && callerIndex != targetAppIndex) {
+        targetAppIndex += GlobalConstant::PC_TABLET_INDEX;
     }
     if (callerIndex != targetAppIndex) {
         TAG_LOGD(AAFwkTag::ABILITYMGR, "app clone scene");

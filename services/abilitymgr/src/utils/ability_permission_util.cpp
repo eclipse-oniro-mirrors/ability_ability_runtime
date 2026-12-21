@@ -142,7 +142,8 @@ int32_t AbilityPermissionUtil::CheckMultiInstanceAndAppClone(Want &want, int32_t
             }
         }
         if (appInfo.multiAppMode.multiAppModeType == AppExecFwk::MultiAppModeType::MULTI_INSTANCE) {
-            if (appIndex != 0) {
+            // Note the appindex processing here
+            if (appIndex != 0 && appIndex != AbilityRuntime::GlobalConstant::PC_TABLET_INDEX) {
                 TAG_LOGE(AAFwkTag::ABILITYMGR, "Not support appClone");
                 return ERR_NOT_SUPPORT_APP_CLONE;
             }

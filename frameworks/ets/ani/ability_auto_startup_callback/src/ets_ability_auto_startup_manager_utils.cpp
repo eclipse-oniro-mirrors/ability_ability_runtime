@@ -83,7 +83,8 @@ static bool SetAutoStartupInfo(ani_env *env, ani_object object, const AutoStartu
         TAG_LOGE(AAFwkTag::AUTO_STARTUP, "Failed to set abilityTypeName");
         return false;
     }
-    if (info.appCloneIndex >= 0 && info.appCloneIndex < GlobalConstant::MAX_APP_CLONE_INDEX) {
+    // Note the appindex processing here
+    if (GlobalConstant::IsValidAppIndex(info.appCloneIndex)) {
         if (!AppExecFwk::SetIntPropertyObject(env, object, "appCloneIndex", info.appCloneIndex)) {
             TAG_LOGE(AAFwkTag::AUTO_STARTUP, "Failed to set appCloneIndex");
             return false;
