@@ -224,5 +224,197 @@ HWTEST_F(WantUtilsTest, IsNormalApp_002, TestSize.Level1)
     EXPECT_EQ(result, false);
     TAG_LOGI(AAFwkTag::TEST, "WantUtilsTest IsNormalApp_002 end");
 }
+
+/*
+ * Feature: WantUtilsTest
+ * Function: RemoveInvalidParam
+ * SubFunction: NA
+ * FunctionPoints: WantUtils RemoveInvalidParam strips all server-side-only params
+ */
+HWTEST_F(WantUtilsTest, RemoveInvalidParam_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "WantUtilsTest RemoveInvalidParam_001 start");
+    Want want;
+    want.SetParam("ability.params.picker.erms.policy", true);
+    want.SetParam("component.startup.newRules", true);
+    want.SetParam("ohos.ability.params.request.token", true);
+    want.SetParam("ohos.ability.params.request.callback", true);
+    want.SetParam("ohos.ability_runtime.reusing_window", true);
+    want.SetParam("specifyTokenId", true);
+    want.SetParam("ohos.aafwk.param.windowMode", true);
+    WantUtils::RemoveInvalidParam(want);
+    EXPECT_FALSE(want.HasParameter("ability.params.picker.erms.policy"));
+    EXPECT_FALSE(want.HasParameter("component.startup.newRules"));
+    EXPECT_FALSE(want.HasParameter("ohos.ability.params.request.token"));
+    EXPECT_FALSE(want.HasParameter("ohos.ability.params.request.callback"));
+    EXPECT_FALSE(want.HasParameter("ohos.ability_runtime.reusing_window"));
+    EXPECT_FALSE(want.HasParameter("specifyTokenId"));
+    EXPECT_TRUE(want.HasParameter("ohos.aafwk.param.windowMode"));
+    TAG_LOGI(AAFwkTag::TEST, "WantUtilsTest RemoveInvalidParam_001 end");
+}
+
+/*
+ * Feature: WantUtilsTest
+ * Function: RemoveInvalidParam
+ * SubFunction: NA
+ * FunctionPoints: WantUtils RemoveInvalidParam on empty want does not crash
+ */
+HWTEST_F(WantUtilsTest, RemoveInvalidParam_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "WantUtilsTest RemoveInvalidParam_002 start");
+    Want want;
+    WantUtils::RemoveInvalidParam(want);
+    EXPECT_FALSE(want.HasParameter("specifyTokenId"));
+    TAG_LOGI(AAFwkTag::TEST, "WantUtilsTest RemoveInvalidParam_002 end");
+}
+
+/*
+ * Feature: WantUtilsTest
+ * Function: RemoveInvalidParam
+ * SubFunction: NA
+ * FunctionPoints: WantUtils RemoveInvalidParam strips single target param
+ */
+HWTEST_F(WantUtilsTest, RemoveInvalidParam_003, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "WantUtilsTest RemoveInvalidParam_003 start");
+    Want want;
+    want.SetParam("specifyTokenId", true);
+    EXPECT_TRUE(want.HasParameter("specifyTokenId"));
+    WantUtils::RemoveInvalidParam(want);
+    EXPECT_FALSE(want.HasParameter("specifyTokenId"));
+    TAG_LOGI(AAFwkTag::TEST, "WantUtilsTest RemoveInvalidParam_003 end");
+}
+
+/*
+ * Feature: WantUtilsTest
+ * Function: RemoveInvalidParam
+ * SubFunction: NA
+ * FunctionPoints: WantUtils RemoveInvalidParam does not strip third-party-only params
+ */
+HWTEST_F(WantUtilsTest, RemoveInvalidParam_004, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "WantUtilsTest RemoveInvalidParam_004 start");
+    Want want;
+    want.SetParam("ancoPendingRequest", true);
+    want.SetParam("isCallBySCB", true);
+    want.SetParam("isShellCall", true);
+    want.SetParam("coldStart", true);
+    want.SetParam("ohos.multiwindow.suggestionSource", true);
+    want.SetParam("ohos.ability.params.isSkipErmsFromSCB", true);
+    WantUtils::RemoveInvalidParam(want);
+    EXPECT_TRUE(want.HasParameter("ancoPendingRequest"));
+    EXPECT_TRUE(want.HasParameter("isCallBySCB"));
+    EXPECT_TRUE(want.HasParameter("isShellCall"));
+    EXPECT_TRUE(want.HasParameter("coldStart"));
+    EXPECT_TRUE(want.HasParameter("ohos.multiwindow.suggestionSource"));
+    EXPECT_TRUE(want.HasParameter("ohos.ability.params.isSkipErmsFromSCB"));
+    TAG_LOGI(AAFwkTag::TEST, "WantUtilsTest RemoveInvalidParam_004 end");
+}
+
+/*
+ * Feature: WantUtilsTest
+ * Function: Remove3rdInvalidParam
+ * SubFunction: NA
+ * FunctionPoints: WantUtils Remove3rdInvalidParam strips all third-party-only params
+ */
+HWTEST_F(WantUtilsTest, Remove3rdInvalidParam_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "WantUtilsTest Remove3rdInvalidParam_001 start");
+    Want want;
+    want.SetParam("ancoPendingRequest", true);
+    want.SetParam("com.ohos.param.sessionId", true);
+    want.SetParam("dialogSessionId", true);
+    want.SetParam("freeInstallFromRemote", true);
+    want.SetParam("hiddenStartAutoStartup", true);
+    want.SetParam("isCallBySCB", true);
+    want.SetParam("isSelector", true);
+    want.SetParam("isShellCall", true);
+    want.SetParam("ohos.aafwk.param.callerToken", true);
+    want.SetParam("ohos.abilityRuntime.pageConfig", true);
+    want.SetParam("ohos.multiwindow.suggestionSource", true);
+    want.SetParam("ohos.multiwindow.appLabel", true);
+    want.SetParam("ohos.multiwindow.sourceBundleName", true);
+    want.SetParam("ohos.multiwindow.sourceAbilityName", true);
+    want.SetParam("coldStart", true);
+    want.SetParam("com.ohos.param.isAppRunning", true);
+    want.SetParam("ohos.ability.params.isSkipErmsFromSCB", true);
+    want.SetParam("ohos.aafwk.param.windowMode", true);
+    WantUtils::Remove3rdInvalidParam(want);
+    EXPECT_FALSE(want.HasParameter("ancoPendingRequest"));
+    EXPECT_FALSE(want.HasParameter("com.ohos.param.sessionId"));
+    EXPECT_FALSE(want.HasParameter("dialogSessionId"));
+    EXPECT_FALSE(want.HasParameter("freeInstallFromRemote"));
+    EXPECT_FALSE(want.HasParameter("hiddenStartAutoStartup"));
+    EXPECT_FALSE(want.HasParameter("isCallBySCB"));
+    EXPECT_FALSE(want.HasParameter("isSelector"));
+    EXPECT_FALSE(want.HasParameter("isShellCall"));
+    EXPECT_FALSE(want.HasParameter("ohos.aafwk.param.callerToken"));
+    EXPECT_FALSE(want.HasParameter("ohos.abilityRuntime.pageConfig"));
+    EXPECT_FALSE(want.HasParameter("ohos.multiwindow.suggestionSource"));
+    EXPECT_FALSE(want.HasParameter("ohos.multiwindow.appLabel"));
+    EXPECT_FALSE(want.HasParameter("ohos.multiwindow.sourceBundleName"));
+    EXPECT_FALSE(want.HasParameter("ohos.multiwindow.sourceAbilityName"));
+    EXPECT_FALSE(want.HasParameter("coldStart"));
+    EXPECT_FALSE(want.HasParameter("com.ohos.param.isAppRunning"));
+    EXPECT_FALSE(want.HasParameter("ohos.ability.params.isSkipErmsFromSCB"));
+    EXPECT_TRUE(want.HasParameter("ohos.aafwk.param.windowMode"));
+    TAG_LOGI(AAFwkTag::TEST, "WantUtilsTest Remove3rdInvalidParam_001 end");
+}
+
+/*
+ * Feature: WantUtilsTest
+ * Function: Remove3rdInvalidParam
+ * SubFunction: NA
+ * FunctionPoints: WantUtils Remove3rdInvalidParam on empty want does not crash
+ */
+HWTEST_F(WantUtilsTest, Remove3rdInvalidParam_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "WantUtilsTest Remove3rdInvalidParam_002 start");
+    Want want;
+    WantUtils::Remove3rdInvalidParam(want);
+    EXPECT_FALSE(want.HasParameter("isCallBySCB"));
+    TAG_LOGI(AAFwkTag::TEST, "WantUtilsTest Remove3rdInvalidParam_002 end");
+}
+
+/*
+ * Feature: WantUtilsTest
+ * Function: Remove3rdInvalidParam
+ * SubFunction: NA
+ * FunctionPoints: WantUtils Remove3rdInvalidParam strips single target param
+ */
+HWTEST_F(WantUtilsTest, Remove3rdInvalidParam_003, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "WantUtilsTest Remove3rdInvalidParam_003 start");
+    Want want;
+    want.SetParam("isShellCall", true);
+    EXPECT_TRUE(want.HasParameter("isShellCall"));
+    WantUtils::Remove3rdInvalidParam(want);
+    EXPECT_FALSE(want.HasParameter("isShellCall"));
+    TAG_LOGI(AAFwkTag::TEST, "WantUtilsTest Remove3rdInvalidParam_003 end");
+}
+
+/*
+ * Feature: WantUtilsTest
+ * Function: Remove3rdInvalidParam
+ * SubFunction: NA
+ * FunctionPoints: WantUtils Remove3rdInvalidParam does not strip unconditional params
+ */
+HWTEST_F(WantUtilsTest, Remove3rdInvalidParam_004, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "WantUtilsTest Remove3rdInvalidParam_004 start");
+    Want want;
+    want.SetParam("ability.params.picker.erms.policy", true);
+    want.SetParam("component.startup.newRules", true);
+    want.SetParam("ohos.ability.params.request.token", true);
+    want.SetParam("ohos.ability_runtime.reusing_window", true);
+    want.SetParam("specifyTokenId", true);
+    WantUtils::Remove3rdInvalidParam(want);
+    EXPECT_TRUE(want.HasParameter("ability.params.picker.erms.policy"));
+    EXPECT_TRUE(want.HasParameter("component.startup.newRules"));
+    EXPECT_TRUE(want.HasParameter("ohos.ability.params.request.token"));
+    EXPECT_TRUE(want.HasParameter("ohos.ability_runtime.reusing_window"));
+    EXPECT_TRUE(want.HasParameter("specifyTokenId"));
+    TAG_LOGI(AAFwkTag::TEST, "WantUtilsTest Remove3rdInvalidParam_004 end");
+}
 } // namespace AAFwk
 } // namespace OHOS

@@ -71,6 +71,22 @@ public:
      * @return Flag if the targetType is App.
      */
     static bool IsNormalApp(uint32_t targetType);
+
+    /**
+     * RemoveInvalidParam, strip server-side-only parameters from the want that
+     * must be removed for all callers at the IPC stub boundary.
+     *
+     * @param want The want to clean in place.
+     */
+    static void RemoveInvalidParam(Want &want);
+
+    /**
+     * Remove3rdInvalidParam, strip system-only parameters from the want that
+     * must be removed for third-party (non-SystemAPI) callers.
+     *
+     * @param want The want to clean in place.
+     */
+    static void Remove3rdInvalidParam(Want &want);
 };
 }  // namespace AAFwk
 }  // namespace OHOS
