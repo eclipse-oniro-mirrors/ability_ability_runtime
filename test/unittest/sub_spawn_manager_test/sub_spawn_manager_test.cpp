@@ -23,6 +23,7 @@
 
 #include "appexecfwk_errors.h"
 #include "child_process_info.h"
+#include "hilog_tag_wrapper.h"
 #include "sub_spawn_manager.h"
 #include "sub_spawn_record.h"
 #include "sub_spawn_state_observer_manager.h"
@@ -1012,11 +1013,13 @@ public:
     // must accept it locally to pass registration (ERR_INVALID_OPERATION otherwise).
     bool AddDeathRecipient(const sptr<DeathRecipient> &recipient) override
     {
+        TAG_LOGI(AAFwkTag::APPMGR, "[[SubSpawnMockProbe]] mock AddDeathRecipient dispatched, line:%{public}d", __LINE__);
         return true;
     }
 
     bool RemoveDeathRecipient(const sptr<DeathRecipient> &recipient) override
     {
+        TAG_LOGI(AAFwkTag::APPMGR, "[[SubSpawnMockProbe]] mock RemoveDeathRecipient dispatched, line:%{public}d", __LINE__);
         return true;
     }
 
