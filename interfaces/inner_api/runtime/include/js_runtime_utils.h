@@ -269,6 +269,8 @@ public:
     using CompleteCallback = std::function<void(napi_env, NapiAsyncTask&, int32_t)>;
 
     static void Schedule(const std::string& name, napi_env env, std::unique_ptr<NapiAsyncTask>&& task);
+    static bool ScheduleWithResult(const std::string& name, napi_env env,
+        std::unique_ptr<NapiAsyncTask>&& task);
     static void ScheduleWithDefaultQos(const std::string &name, napi_env env,
         std::unique_ptr<NapiAsyncTask>&& task);
     static void ScheduleHighQos(const std::string& name, napi_env env, std::unique_ptr<NapiAsyncTask>&& task);

@@ -43,6 +43,7 @@ ohos_unittest("js_uiservice_uiext_connection_test") {
     "${ability_runtime_innerkits_path}/runtime:runtime",
     "${ability_runtime_native_path}/ability/native:ui_extension",
     "${ability_runtime_native_path}/ability/native:ui_service_extension_connection",
+    "${ability_runtime_path}/js_environment/frameworks/js_environment:js_environment",
   ]
 
   external_deps = [

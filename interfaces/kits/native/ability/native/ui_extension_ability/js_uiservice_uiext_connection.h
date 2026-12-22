@@ -15,6 +15,8 @@
 #ifndef OHOS_ABILITY_RUNTIME_UISERVICE_UIEXT_CONNECTION_H
 #define OHOS_ABILITY_RUNTIME_UISERVICE_UIEXT_CONNECTION_H
 
+#include <atomic>
+
 #include "js_ui_extension_context.h"
 
 #include "ui_service_host_stub.h"
@@ -55,6 +57,7 @@ private:
     std::unique_ptr<NativeReference> serviceProxyObject_;
     std::shared_ptr<NapiAsyncTask> napiAsyncTask_;
     std::vector<std::unique_ptr<NapiAsyncTask>> duplicatedPendingTaskList_;
+    std::atomic<int32_t> pendingTaskCount_ {0};
 };
 
 }
