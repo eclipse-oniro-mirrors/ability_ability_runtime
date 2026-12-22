@@ -3199,16 +3199,17 @@ int AbilityManagerService::StartAbilityForOptionInner(const Want &want, const St
     if (Rosen::SceneBoardJudgement::IsSceneBoardEnabled()) {
         abilityRequest.userId = oriValidUserId;
         abilityRequest.want.SetParam(ServerConstant::IS_CALL_BY_SCB, false);
-        abilityRequest.processOptions = startOptions.processOptions;
-        if (IPCSkeleton::GetCallingTokenID() == abilityRequest.appInfo.accessTokenId ||
-            AbilityPermissionUtil::GetInstance().IsStartSelfUIAbility()) {
-            abilityRequest.startWindowOption = startOptions.startWindowOption;
+        // processOptions / supportWindowModes are carried by abilityRequest.startOptions directly.
+        if (IPCSkeleton::GetCallingTokenID() != abilityRequest.appInfo.accessTokenId &&
+            !AbilityPermissionUtil::GetInstance().IsStartSelfUIAbility()) {
+            // Only the target app itself may customize its start window.
+            abilityRequest.startOptions.startWindowOption = nullptr;
         }
-        abilityRequest.supportWindowModes = startOptions.supportWindowModes_;
         auto abilityRecord = Token::GetAbilityRecordByToken(callerToken);
         std::string callerBundleName = abilityRecord ? abilityRecord->GetAbilityInfo().bundleName : "";
-        if (abilityRequest.want.GetBundleNameRef() == callerBundleName) {
-            abilityRequest.hideStartWindow = startOptions.GetHideStartWindow();
+        if (abilityRequest.want.GetBundleNameRef() != callerBundleName) {
+            // Only a same-bundle caller may hide the start window.
+            abilityRequest.startOptions.SetHideStartWindow(false);
         }
         auto uiAbilityManager = GetUIAbilityManagerByUserId(oriValidUserId);
         CHECK_POINTER_AND_RETURN(uiAbilityManager, ERR_NULL_UI_ABILITY_MANAGER);
@@ -3216,6 +3217,11 @@ int AbilityManagerService::StartAbilityForOptionInner(const Want &want, const St
         AbilityEventUtil::SendStartAbilityErrorEvent(*eventInfo, result, "NotifySCBToStartUIAbility failed");
         return AbilityErrorUtil::ConvertToOriginErrorCode(result);
     }
+    // The StartOptions-derived fields were never populated outside scene board mode; keep that behavior.
+    abilityRequest.startOptions.processOptions = nullptr;
+    abilityRequest.startOptions.startWindowOption = nullptr;
+    abilityRequest.startOptions.supportWindowModes_.clear();
+    abilityRequest.startOptions.SetHideStartWindow(false);
     auto missionListManager = GetMissionListManagerByUserId(oriValidUserId);
     if (missionListManager == nullptr) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "missionListManager null userId=%{public}d, errror:%{public}d",
@@ -3947,7 +3953,7 @@ int AbilityManagerService::StartUIAbilityBySCBDefault(sptr<SessionInfo> sessionI
         sessionInfo->callerToken);
     AbilityRequest abilityRequest;
     abilityRequest.sandboxCloneParams = sandboxCloneParams;
-    abilityRequest.processOptions = sessionInfo->processOptions;
+    abilityRequest.startOptions.processOptions = sessionInfo->processOptions;
     auto result = GenerateAbilityRequest(sessionInfo->want, requestCode, abilityRequest,
         sessionInfo->callerToken, currentUserId, ctx);
     if (result != ERR_OK) {
@@ -19129,16 +19135,17 @@ void AbilityManagerService::ProcessPreStartOptions(AbilityRequest &abilityReques
 
     const auto &startOptions = *taskInfo.startOptions;
     abilityRequest.startOptions = startOptions;
-    abilityRequest.processOptions = startOptions.processOptions;
-    if (IPCSkeleton::GetCallingTokenID() == taskInfo.accessTokenId ||
-        AbilityPermissionUtil::GetInstance().IsStartSelfUIAbility()) {
-        abilityRequest.startWindowOption = startOptions.startWindowOption;
+    // processOptions / supportWindowModes are carried by abilityRequest.startOptions directly.
+    if (IPCSkeleton::GetCallingTokenID() != taskInfo.accessTokenId &&
+        !AbilityPermissionUtil::GetInstance().IsStartSelfUIAbility()) {
+        // Only the target app itself may customize its start window.
+        abilityRequest.startOptions.startWindowOption = nullptr;
     }
-    abilityRequest.supportWindowModes = startOptions.supportWindowModes_;
     auto abilityRecord = Token::GetAbilityRecordByToken(taskInfo.callerToken);
     std::string callerBundleName = abilityRecord ? abilityRecord->GetAbilityInfo().bundleName : "";
-    if (abilityRequest.want.GetBundleNameRef() == callerBundleName) {
-        abilityRequest.hideStartWindow = startOptions.GetHideStartWindow();
+    if (abilityRequest.want.GetBundleNameRef() != callerBundleName) {
+        // Only a same-bundle caller may hide the start window.
+        abilityRequest.startOptions.SetHideStartWindow(false);
     }
     if (startOptions.GetDisplayID() == 0) {
         abilityRequest.want.SetParam(Want::PARAM_RESV_DISPLAY_ID, DisplayUtil::GetDefaultDisplayId());

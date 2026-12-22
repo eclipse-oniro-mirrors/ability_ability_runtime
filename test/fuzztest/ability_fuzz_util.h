@@ -534,7 +534,7 @@ void GetRandomAbilityRequestInfo(FuzzedDataProvider& fdp, AbilityRequest& info)
     info.isQueryERMS = fdp.ConsumeBool();
     info.isEmbeddedAllowed = fdp.ConsumeBool();
     info.callSpecifiedFlagTimeout = fdp.ConsumeBool();
-    info.hideStartWindow = fdp.ConsumeBool();
+    info.startOptions.SetHideStartWindow(fdp.ConsumeBool());
     info.restartCount = fdp.ConsumeIntegral<uint32_t>();
     info.uid = fdp.ConsumeIntegral<uint32_t>();
     info.collaboratorType = static_cast<CollaboratorType>(fdp.ConsumeIntegralInRange<int32_t>(0, CODE_TWO));
@@ -827,7 +827,6 @@ void GenerateAbilityRequestInfo(FuzzedDataProvider& fdp, AbilityRequest& info)
     info.isQueryERMS = fdp.ConsumeBool();
     info.isEmbeddedAllowed = fdp.ConsumeBool();
     info.callSpecifiedFlagTimeout = fdp.ConsumeBool();
-    info.hideStartWindow = fdp.ConsumeBool();
     info.primaryWindowId = fdp.ConsumeIntegral<int32_t>();
     info.restartCount = fdp.ConsumeIntegral<int32_t>();
     info.uid = fdp.ConsumeIntegral<int32_t>();
@@ -840,9 +839,9 @@ void GenerateAbilityRequestInfo(FuzzedDataProvider& fdp, AbilityRequest& info)
     info.requestCode = fdp.ConsumeIntegral<int>();
     info.callType = static_cast<AbilityCallType>(fdp.ConsumeIntegralInRange<uint8_t>(0, CODE_FOUR));
     info.restartTime = fdp.ConsumeIntegral<int64_t>();
-    info.supportWindowModes.reserve(STRING_MAX_LENGTH);
+    info.startOptions.supportWindowModes_.reserve(STRING_MAX_LENGTH);
     for (size_t i = 0; i < STRING_MAX_LENGTH; ++i) {
-        info.supportWindowModes.emplace_back(
+        info.startOptions.supportWindowModes_.emplace_back(
             static_cast<SupportWindowMode>(fdp.ConsumeIntegralInRange<uint8_t>(0, CODE_TWO)));
     }
     info.extensionProcessMode =

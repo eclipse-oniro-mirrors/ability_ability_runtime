@@ -863,7 +863,7 @@ HWTEST_F(UIAbilityLifecycleManagerThirdTest, MoveAbilityToFront_001, TestSize.Le
     EXPECT_NE(uiAbilityLifecycleManager, nullptr);
 
     AbilityRequest abilityRequest;
-    abilityRequest.processOptions = std::make_shared<ProcessOptions>();
+    abilityRequest.startOptions.processOptions = std::make_shared<ProcessOptions>();
     auto abilityRecord = std::make_shared<UIAbilityRecord>(
         abilityRequest.want, abilityRequest.abilityInfo, abilityRequest.appInfo, abilityRequest.requestCode);
     abilityRecord->sessionInfo_ = sptr<AAFwk::SessionInfo>::MakeSptr();
@@ -888,7 +888,7 @@ HWTEST_F(UIAbilityLifecycleManagerThirdTest, MoveAbilityToFront_002, TestSize.Le
     EXPECT_NE(uiAbilityLifecycleManager, nullptr);
 
     AbilityRequest abilityRequest;
-    abilityRequest.processOptions = std::make_shared<ProcessOptions>();
+    abilityRequest.startOptions.processOptions = std::make_shared<ProcessOptions>();
     auto abilityRecord = std::make_shared<UIAbilityRecord>(
         abilityRequest.want, abilityRequest.abilityInfo, abilityRequest.appInfo, abilityRequest.requestCode);
     abilityRecord->sessionInfo_ = sptr<AAFwk::SessionInfo>::MakeSptr();
@@ -913,7 +913,7 @@ HWTEST_F(UIAbilityLifecycleManagerThirdTest, MoveAbilityToFront_003, TestSize.Le
     EXPECT_NE(uiAbilityLifecycleManager, nullptr);
 
     AbilityRequest abilityRequest;
-    abilityRequest.processOptions = std::make_shared<ProcessOptions>();
+    abilityRequest.startOptions.processOptions = std::make_shared<ProcessOptions>();
     abilityRequest.abilityInfo.launchMode = AppExecFwk::LaunchMode::SPECIFIED;
     auto abilityRecord = std::make_shared<UIAbilityRecord>(
         abilityRequest.want, abilityRequest.abilityInfo, abilityRequest.appInfo, abilityRequest.requestCode);
@@ -942,7 +942,7 @@ HWTEST_F(UIAbilityLifecycleManagerThirdTest, MoveAbilityToFront_004, TestSize.Le
     EXPECT_NE(uiAbilityLifecycleManager, nullptr);
 
     AbilityRequest abilityRequest;
-    abilityRequest.processOptions = std::make_shared<ProcessOptions>();
+    abilityRequest.startOptions.processOptions = std::make_shared<ProcessOptions>();
     abilityRequest.abilityInfo.launchMode = AppExecFwk::LaunchMode::SPECIFIED;
     auto abilityRecord = std::make_shared<UIAbilityRecord>(
         abilityRequest.want, abilityRequest.abilityInfo, abilityRequest.appInfo, abilityRequest.requestCode);

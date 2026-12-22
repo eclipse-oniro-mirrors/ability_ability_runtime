@@ -178,9 +178,9 @@ void UIAbilityLifecycleManager::BuildStartSpecifiedParam(
 {
     param.requestId = requestId;
     param.customProcess = request.customProcess;
-    if (request.processOptions != nullptr) {
-        param.processMode = static_cast<int32_t>(request.processOptions->processMode);
-        param.isPreloadStart = request.processOptions->isPreloadStart;
+    if (request.startOptions.processOptions != nullptr) {
+        param.processMode = static_cast<int32_t>(request.startOptions.processOptions->processMode);
+        param.isPreloadStart = request.startOptions.processOptions->isPreloadStart;
     }
 }
 
@@ -300,7 +300,7 @@ int UIAbilityLifecycleManager::StartUIAbility(AbilityRequest &abilityRequest, sp
     if (preloadStartCheck || shouldReturnPid) {
         TAG_LOGI(AAFwkTag::ABILITYMGR, "scb call, preloadStartCheck=%{public}d,shouldReturnPid=%{public}d",
             preloadStartCheck, shouldReturnPid);
-        abilityRequest.processOptions = sessionInfo->processOptions;
+        abilityRequest.startOptions.processOptions = sessionInfo->processOptions;
     }
     auto isCallBySCB = sessionInfo->want.GetBoolParam(ServerConstant::IS_CALL_BY_SCB, true);
     sessionInfo->want.RemoveParam(ServerConstant::IS_CALL_BY_SCB);
@@ -353,8 +353,8 @@ int UIAbilityLifecycleManager::StartUIAbility(AbilityRequest &abilityRequest, sp
     }
     if (!isColdStart && shouldReturnPid && uiAbilityRecord->GetPid() > 0) {
         DelayedSingleton<AppScheduler>::GetInstance()->NotifyLoadAbilityFinished(
-            abilityRequest.processOptions->callingPid, uiAbilityRecord->GetPid(),
-            abilityRequest.processOptions->loadAbilityCallbackId);
+            abilityRequest.startOptions.processOptions->callingPid, uiAbilityRecord->GetPid(),
+            abilityRequest.startOptions.processOptions->loadAbilityCallbackId);
     }
     SetLastExitReasonAsync(uiAbilityRecord);
     MarkStartingFlag(abilityRequest);
@@ -406,8 +406,9 @@ int UIAbilityLifecycleManager::StartUIAbility(AbilityRequest &abilityRequest, sp
     uint32_t callerTokenId = static_cast<uint32_t>(abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_TOKEN, 0));
 
     bool isStartupHide = false;
-    if (abilityRequest.processOptions) {
-        isStartupHide = abilityRequest.processOptions->startupVisibility == StartupVisibility::STARTUP_HIDE;
+    if (abilityRequest.startOptions.processOptions) {
+        isStartupHide =
+            abilityRequest.startOptions.processOptions->startupVisibility == StartupVisibility::STARTUP_HIDE;
     }
     ForegroundOptions options = { params.sceneFlag, isShellCall, isStartupHide, sessionInfo->targetGrantBundleName };
     options.callerTypeForAnco = sessionInfo->callerTypeForAnco;
@@ -417,8 +418,8 @@ int UIAbilityLifecycleManager::StartUIAbility(AbilityRequest &abilityRequest, sp
         options.realCallerTokenId = realCallerTokenId;
     }
     if (shouldReturnPid) {
-        options.callingPid = abilityRequest.processOptions->callingPid;
-        options.loadAbilityCallbackId = abilityRequest.processOptions->loadAbilityCallbackId;
+        options.callingPid = abilityRequest.startOptions.processOptions->callingPid;
+        options.loadAbilityCallbackId = abilityRequest.startOptions.processOptions->loadAbilityCallbackId;
     }
     options.requestCode = abilityRequest.requestCode;
     if (sessionInfo->processOptions != nullptr) {
@@ -1868,7 +1869,8 @@ void UIAbilityLifecycleManager::UpdateAbilityRecordLaunchReason(
         return;
     }
 
-    if (abilityRequest.processOptions != nullptr && abilityRequest.processOptions->isPreloadStart) {
+    if (abilityRequest.startOptions.processOptions != nullptr &&
+        abilityRequest.startOptions.processOptions->isPreloadStart) {
         abilityRecord->SetLaunchReason(LaunchReason::LAUNCHREASON_PRELOAD);
         return;
     }
@@ -2337,9 +2339,9 @@ sptr<SessionInfo> UIAbilityLifecycleManager::CreateSessionInfo(const AbilityRequ
     sessionInfo->requestId = requestId;
     sessionInfo->callerToken = abilityRequest.callerToken;
     sessionInfo->want = abilityRequest.want;
-    sessionInfo->processOptions = abilityRequest.processOptions;
-    sessionInfo->startWindowOption = abilityRequest.startWindowOption;
-    sessionInfo->supportWindowModes = abilityRequest.supportWindowModes;
+    sessionInfo->processOptions = abilityRequest.startOptions.processOptions;
+    sessionInfo->startWindowOption = abilityRequest.startOptions.startWindowOption;
+    sessionInfo->supportWindowModes = abilityRequest.startOptions.supportWindowModes_;
     sessionInfo->splitRatioPreference = abilityRequest.startOptions.GetSplitRatioPreference();
     sessionInfo->windowCreateParams = abilityRequest.startOptions.windowCreateParams_;
     if (abilityRequest.startSetting != nullptr) {
@@ -2369,7 +2371,7 @@ int UIAbilityLifecycleManager::NotifySCBPendingActivationInSplitMode(sptr<Sessio
     bool hasStartWindow = hasStartWindowOption ? sessionInfo->startWindowOption->hasStartWindow : false;
     std::string backgroundColor =
         hasStartWindowOption ? sessionInfo->startWindowOption->startWindowBackgroundColor : "";
-    sessionInfo->hideStartWindow = abilityRequest.hideStartWindow;
+    sessionInfo->hideStartWindow = abilityRequest.startOptions.GetHideStartWindow();
     sessionInfo->windowCreateParams = abilityRequest.startOptions.windowCreateParams_;
 
     auto tmpSceneSession = iface_cast<Rosen::ISession>(GetRootSceneSession());
@@ -2407,7 +2409,7 @@ int UIAbilityLifecycleManager::NotifySCBPendingActivation(sptr<SessionInfo> &ses
     bool hasStartWindow = hasStartWindowOption ? sessionInfo->startWindowOption->hasStartWindow : false;
     std::string backgroundColor =
         hasStartWindowOption ? sessionInfo->startWindowOption->startWindowBackgroundColor : "";
-    sessionInfo->hideStartWindow = abilityRequest.hideStartWindow;
+    sessionInfo->hideStartWindow = abilityRequest.startOptions.GetHideStartWindow();
     sessionInfo->windowCreateParams = abilityRequest.startOptions.windowCreateParams_;
     TAG_LOGI(AAFwkTag::ABILITYMGR, "appCloneIndex:%{public}d, instanceKey:%{public}s, hasStartWindow:%{public}d, "
         "backgroundColor:%{public}s, hideStartWindow: %{public}d, splitRatio:%{public}d, windowMode:%{public}d",
@@ -3581,8 +3583,8 @@ bool UIAbilityLifecycleManager::IsStartSpecifiedProcessRequest(const AbilityRequ
         return false;
     }
     // When 'processMode' is set to new process mode, the priority is higher than 'isolationProcess'.
-    bool isNewProcessMode = abilityRequest.processOptions &&
-        ProcessOptions::IsNewProcessMode(abilityRequest.processOptions->processMode);
+    bool isNewProcessMode = abilityRequest.startOptions.processOptions &&
+        ProcessOptions::IsNewProcessMode(abilityRequest.startOptions.processOptions->processMode);
     if (isNewProcessMode) {
         return false;
     }
@@ -3644,7 +3646,7 @@ int32_t UIAbilityLifecycleManager::MoveAbilityToFront(const SpecifiedRequest &sp
     sessionInfo->processOptions = nullptr;
     if (AppUtils::GetInstance().IsStartOptionsWithProcessOptions() &&
         abilityRequest.abilityInfo.launchMode == AppExecFwk::LaunchMode::SPECIFIED) {
-        sessionInfo->processOptions = abilityRequest.processOptions;
+        sessionInfo->processOptions = abilityRequest.startOptions.processOptions;
     }
     sessionInfo->startWindowOption = nullptr;
     sessionInfo->specifiedFlag = abilityRequest.specifiedFlag;

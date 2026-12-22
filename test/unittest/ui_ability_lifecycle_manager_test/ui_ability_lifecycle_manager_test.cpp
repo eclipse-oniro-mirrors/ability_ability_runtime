@@ -391,8 +391,8 @@ HWTEST_F(UIAbilityLifecycleManagerTest, StartUIAbility_1100, TestSize.Level1)
     AbilityRuntime::StartParamsBySCB params;
     bool isColdStart = false;
     EXPECT_EQ(mgr->StartUIAbility(abilityRequest, sessionInfo, params, isColdStart), ERR_OK);
-    EXPECT_NE(abilityRequest.processOptions, nullptr);
-    EXPECT_TRUE(abilityRequest.processOptions->isPreloadStart);
+    EXPECT_NE(abilityRequest.startOptions.processOptions, nullptr);
+    EXPECT_TRUE(abilityRequest.startOptions.processOptions->isPreloadStart);
 }
 
 /**
@@ -422,7 +422,7 @@ HWTEST_F(UIAbilityLifecycleManagerTest, StartUIAbility_1200, TestSize.Level1)
     bool isColdStart = false;
     EXPECT_EQ(mgr->StartUIAbility(abilityRequest, sessionInfo, params, isColdStart), ERR_OK);
     EXPECT_FALSE(isColdStart);
-    EXPECT_NE(abilityRequest.processOptions, nullptr);
+    EXPECT_NE(abilityRequest.startOptions.processOptions, nullptr);
 }
 
 /**
@@ -758,8 +758,8 @@ HWTEST_F(UIAbilityLifecycleManagerTest, UpdateAbilityRecordLaunchReason_0500, Te
     auto mgr = std::make_unique<UIAbilityLifecycleManager>();
     EXPECT_NE(mgr, nullptr);
     AbilityRequest abilityRequest;
-    abilityRequest.processOptions = std::make_shared<ProcessOptions>();
-    abilityRequest.processOptions->isPreloadStart = true;
+    abilityRequest.startOptions.processOptions = std::make_shared<ProcessOptions>();
+    abilityRequest.startOptions.processOptions->isPreloadStart = true;
     auto abilityRecord = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
     mgr->UpdateAbilityRecordLaunchReason(abilityRequest, abilityRecord);
     EXPECT_EQ(abilityRecord->lifeCycleStateInfo_.launchParam.launchReason, LaunchReason::LAUNCHREASON_PRELOAD);
@@ -2788,8 +2788,8 @@ HWTEST_F(UIAbilityLifecycleManagerTest, IsStartSpecifiedProcessRequest_004, Test
     abilityRequest.abilityInfo.type = AppExecFwk::AbilityType::PAGE;
     abilityRequest.abilityInfo.isStageBasedModel = true;
     // isNewProcessMode is true
-    abilityRequest.processOptions = std::make_shared<ProcessOptions>();
-    abilityRequest.processOptions->processMode = ProcessMode::NEW_PROCESS_ATTACH_TO_PARENT;
+    abilityRequest.startOptions.processOptions = std::make_shared<ProcessOptions>();
+    abilityRequest.startOptions.processOptions->processMode = ProcessMode::NEW_PROCESS_ATTACH_TO_PARENT;
     auto ret = uiAbilityLifecycleManager->IsStartSpecifiedProcessRequest(abilityRequest);
     AppUtils::GetInstance().isStartSpecifiedProcess_.isLoaded = false;
     AppUtils::GetInstance().isStartSpecifiedProcess_.value = false;
