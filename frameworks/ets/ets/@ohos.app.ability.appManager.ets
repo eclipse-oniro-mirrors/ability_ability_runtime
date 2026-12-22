@@ -48,19 +48,19 @@ export enum PreloadMode {
 }
 
 export enum ApplicationState {
-  STATE_CREATE,
-  STATE_FOREGROUND,
-  STATE_ACTIVE,
-  STATE_BACKGROUND,
-  STATE_DESTROY
+  STATE_CREATE = 0,
+  STATE_FOREGROUND = 2,
+  STATE_ACTIVE = 3,
+  STATE_BACKGROUND = 4,
+  STATE_DESTROY = 5
 }
 
 export enum ProcessState {
-    STATE_CREATE,
-    STATE_FOREGROUND,
-    STATE_ACTIVE,
-    STATE_BACKGROUND,
-    STATE_DESTROY
+    STATE_CREATE = 0,
+    STATE_FOREGROUND = 1,
+    STATE_ACTIVE = 2,
+    STATE_BACKGROUND = 3,
+    STATE_DESTROY =4
 }
 
 export enum KeepAliveAppType {
