@@ -345,6 +345,10 @@ HWTEST_F(AppMgrServiceInnerTest, PointerDeviceWatchParameter_0300, TestSize.Leve
  */
 HWTEST_F(AppMgrServiceInnerTest, PointerDeviceUpdateConfig_0100, TestSize.Level1)
 {
+#ifdef __x86_64__
+    GTEST_SKIP() << "InitGlobalConfiguration depends on device environment (i18n data and"
+        " input.pointer.device parameter), not supported on x86_64";
+#else
     TAG_LOGI(AAFwkTag::TEST, "PointerDeviceUpdateConfig_0100 start");
 
     AAFwk::IsMockSaCall::IsMockSpecificSystemAbilityAccessPermission();
@@ -384,6 +388,7 @@ HWTEST_F(AppMgrServiceInnerTest, PointerDeviceUpdateConfig_0100, TestSize.Level1
     }
 
     TAG_LOGI(AAFwkTag::TEST, "PointerDeviceUpdateConfig_0100 end");
+#endif
 }
 
 /**
@@ -7347,6 +7352,10 @@ HWTEST_F(AppMgrServiceInnerTest, NotifyGamePrelaunchForeground_002, TestSize.Lev
  */
 HWTEST_F(AppMgrServiceInnerTest, UpdateConfigurationByUserIds_0001, TestSize.Level1)
 {
+#ifdef __x86_64__
+    GTEST_SKIP() << "UpdateConfigurationByUserIds depends on OsAccountManager query,"
+        " not supported on x86_64";
+#else
     TAG_LOGI(AAFwkTag::TEST, "UpdateConfigurationByUserIds_0001 start");
     auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
     EXPECT_NE(appMgrServiceInner, nullptr);
@@ -7356,6 +7365,7 @@ HWTEST_F(AppMgrServiceInnerTest, UpdateConfigurationByUserIds_0001, TestSize.Lev
     auto res = appMgrServiceInner->UpdateConfigurationByUserIds(changeConfig, userIds);
     EXPECT_EQ(res, ERR_OK);
     TAG_LOGI(AAFwkTag::TEST, "UpdateConfigurationByUserIds_0001 end");
+#endif
 }
 
 /**
@@ -7365,6 +7375,10 @@ HWTEST_F(AppMgrServiceInnerTest, UpdateConfigurationByUserIds_0001, TestSize.Lev
  */
 HWTEST_F(AppMgrServiceInnerTest, UpdateConfigurationByUserIds_0002, TestSize.Level1)
 {
+#ifdef __x86_64__
+    GTEST_SKIP() << "UpdateConfigurationByUserIds with empty userIds depends on foreground OsAccount query,"
+        " not supported on x86_64";
+#else
     TAG_LOGI(AAFwkTag::TEST, "UpdateConfigurationByUserIds_0002 start");
     auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
     EXPECT_NE(appMgrServiceInner, nullptr);
@@ -7374,6 +7388,7 @@ HWTEST_F(AppMgrServiceInnerTest, UpdateConfigurationByUserIds_0002, TestSize.Lev
     auto res = appMgrServiceInner->UpdateConfigurationByUserIds(changeConfig, userIds);
     EXPECT_EQ(res, ERR_OK);
     TAG_LOGI(AAFwkTag::TEST, "UpdateConfigurationByUserIds_0002 end");
+#endif
 }
 
 /**
