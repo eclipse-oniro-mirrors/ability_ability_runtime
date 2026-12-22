@@ -542,6 +542,20 @@ private:
         return CreateJsValue(env, observerId);
     }
 
+    void UnregisterFocusedObserverIfEmpty(napi_env env)
+    {
+        if (!observerFocusedApp_->IsEmpty()) {
+            return;
+        }
+        int32_t ret = appManager_->UnregisterFocusedApplicationObserver(observerFocusedApp_);
+        if (ret != NO_ERROR) {
+            TAG_LOGE(AAFwkTag::APPMGR, "err: %{public}d, code: %{public}d", ret,
+                static_cast<int32_t>(GetJsErrorCodeByNativeError(ret)));
+            napi_throw(env, CreateJsErrorByNativeErr(env, ret, "",
+                GetInnerErrorMsg(AbilityInnerErrorMsg::UNREGISTER_OBSERVER_FAILED)));
+        }
+    }
+
     napi_value HandleOffFocusedApplicationChanged(napi_env env, size_t argc, napi_value *argv)
     {
         TAG_LOGD(AAFwkTag::APPMGR, "called");
@@ -583,16 +597,7 @@ private:
                 GetInnerErrorMsg(AbilityInnerErrorMsg::UNREGISTER_OBSERVER_FAILED)));
             return CreateJsUndefined(env);
         }
-        if (observerFocusedApp_->IsEmpty()) {
-            int32_t ret = appManager_->UnregisterFocusedApplicationObserver(observerFocusedApp_);
-            if (ret != NO_ERROR) {
-                TAG_LOGE(AAFwkTag::APPMGR, "err: %{public}d, code: %{public}d", ret,
-                    static_cast<int32_t>(GetJsErrorCodeByNativeError(ret)));
-                napi_throw(env, CreateJsErrorByNativeErr(env, ret, "",
-                    GetInnerErrorMsg(AbilityInnerErrorMsg::UNREGISTER_OBSERVER_FAILED)));
-                return CreateJsUndefined(env);
-            }
-        }
+        UnregisterFocusedObserverIfEmpty(env);
         return CreateJsUndefined(env);
     }
 #endif
