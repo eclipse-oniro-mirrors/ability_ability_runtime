@@ -195,16 +195,21 @@ int32_t KioskManager::NotifyWmsUpdateAppList(const std::vector<std::string> &app
 
 int32_t KioskManager::UpdateKioskApplicationList(const std::vector<std::string> &appList)
 {
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "UpdateKioskApplicationList called, appList size: %{public}zu",
+        appList.size());
     auto permRet = VerifyUpdatePermissions();
     if (permRet != ERR_OK) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "VerifyUpdatePermissions failed: %{public}d", permRet);
         return permRet;
     }
     auto exitRet = CheckAndExitIfOutOfList(appList);
     if (exitRet != ERR_OK) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "CheckAndExitIfOutOfList failed: %{public}d", exitRet);
         return exitRet;
     }
     auto wmsRet = NotifyWmsUpdateAppList(appList);
     if (wmsRet != ERR_OK) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "NotifyWmsUpdateAppList failed: %{public}d", wmsRet);
         return wmsRet;
     }
     {
@@ -219,8 +224,11 @@ int32_t KioskManager::UpdateKioskApplicationList(const std::vector<std::string> 
 
 int32_t KioskManager::AddKioskApplicationList(const std::vector<std::string> &appList)
 {
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "AddKioskApplicationList called, callerUid: %{public}d, appList size: %{public}zu",
+        IPCSkeleton::GetCallingUid(), appList.size());
     auto permRet = VerifyKioskPermissions();
     if (permRet != ERR_OK) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "VerifyKioskPermissions failed: %{public}d", permRet);
         return permRet;
     }
     if (appList.empty()) {
@@ -243,6 +251,7 @@ int32_t KioskManager::AddKioskApplicationList(const std::vector<std::string> &ap
     }
     auto wmsRet = NotifyWmsUpdateAppList(fullList);
     if (wmsRet != ERR_OK) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "NotifyWmsUpdateAppList failed: %{public}d", wmsRet);
         return wmsRet;
     }
     return ERR_OK;
@@ -250,8 +259,11 @@ int32_t KioskManager::AddKioskApplicationList(const std::vector<std::string> &ap
 
 int32_t KioskManager::DeleteKioskApplicationList(const std::vector<std::string> &appList)
 {
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "DeleteKioskApplicationList called, callerUid: %{public}d, "
+        "appList size: %{public}zu", IPCSkeleton::GetCallingUid(), appList.size());
     auto permRet = VerifyKioskPermissions();
     if (permRet != ERR_OK) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "VerifyKioskPermissions failed: %{public}d", permRet);
         return permRet;
     }
     if (appList.empty()) {
@@ -273,6 +285,7 @@ int32_t KioskManager::DeleteKioskApplicationList(const std::vector<std::string> 
     }
     auto exitRet = CheckAndExitIfOutOfActiveList(callerUid, remainList);
     if (exitRet != ERR_OK) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "CheckAndExitIfOutOfActiveList failed: %{public}d", exitRet);
         return exitRet;
     }
 
@@ -336,6 +349,8 @@ int32_t KioskManager::DoEnterKioskMode(sptr<IRemoteObject> callerToken, int32_t 
     int32_t recordUid = record->GetAbilityInfo().uid;
     int32_t callingUid = IPCSkeleton::GetCallingUid();
     bool isSelf = (callingUid == recordUid);
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "DoEnterKioskMode, bundleName: %{public}s, isSelf: %{public}d",
+        bundleName.c_str(), isSelf);
     CHECK_TRUE_RETURN_RET(isSelf && IsCallerBackgroundAndScreenLocked(callerToken),
         INNER_ERR, "caller is in background and screen locked");
     {
@@ -347,6 +362,7 @@ int32_t KioskManager::DoEnterKioskMode(sptr<IRemoteObject> callerToken, int32_t 
                 ERR_ALREADY_IN_KIOSK_MODE, "already in kiosk mode");
             kioskStatus_.isProxyEnter_ = false;
         } else {
+            TAG_LOGI(AAFwkTag::ABILITYMGR, "SA proxy app enter kiosk mode, bundleName: %{public}s", bundleName.c_str());
             auto permRet = VerifyKioskPermissions();
             CHECK_RET_RETURN_RET(permRet, "VerifyKioskPermissions failed");
             CHECK_TRUE_RETURN_RET(!IsSAProxyInKioskWhitelist(callingUid, bundleName),
@@ -375,7 +391,7 @@ int32_t KioskManager::DoEnterKioskMode(sptr<IRemoteObject> callerToken, int32_t 
     return ERR_OK;
 }
 
-int32_t KioskManager::ExitKioskMode(sptr<IRemoteObject> callerToken, bool isFoundation)
+int32_t KioskManager::ExitKioskMode(sptr<IRemoteObject> callerToken, bool isAppDeadExited)
 {
     if (!system::GetBoolParameter(KIOSK_MODE_ENABLED, false)) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "Disabled config");
@@ -386,11 +402,11 @@ int32_t KioskManager::ExitKioskMode(sptr<IRemoteObject> callerToken, bool isFoun
         TAG_LOGE(AAFwkTag::ABILITYMGR, "record null");
         return INVALID_PARAMETERS_ERR;
     }
-    return ExitKioskModeInner(record->GetAbilityInfo().bundleName, callerToken, isFoundation);
+    return ExitKioskModeInner(record->GetAbilityInfo().bundleName, callerToken, isAppDeadExited);
 }
 
 int32_t KioskManager::ExitKioskModeInner(const std::string &bundleName, sptr<IRemoteObject> callerToken,
-    bool isFoundation)
+    bool isAppDeadExited)
 {
     std::string outBundleName;
     int32_t outUid = 0;
@@ -404,12 +420,12 @@ int32_t KioskManager::ExitKioskModeInner(const std::string &bundleName, sptr<IRe
             return ERR_NOT_IN_KIOSK_MODE;
         }
         auto permRet = VerifyKioskPermissions();
-        if (!isFoundation && permRet == ERR_OK) {
+        if (!isAppDeadExited && permRet == ERR_OK) {
             if (IPCSkeleton::GetCallingUid() != kioskStatus_.kioskCallerUid_) {
                 TAG_LOGE(AAFwkTag::ABILITYMGR, "caller is not the SA that entered kiosk");
                 return CHECK_PERMISSION_FAILED;
             }
-        } else if (!isFoundation && (kioskStatus_.kioskBundleUid_ != IPCSkeleton::GetCallingUid() ||
+        } else if (!isAppDeadExited && (kioskStatus_.kioskBundleUid_ != IPCSkeleton::GetCallingUid() ||
             kioskStatus_.isProxyEnter_)) {
             TAG_LOGE(AAFwkTag::ABILITYMGR, "bundleName %{public}s is not the currently kiosk app", bundleName.c_str());
             return ERR_NOT_IN_KIOSK_MODE;
