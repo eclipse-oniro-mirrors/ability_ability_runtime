@@ -3285,6 +3285,15 @@ private:
     int32_t ResolveEdmAppServiceCaller(AppExecFwk::ExtensionAbilityType extensionType,
         const IndirectCallerInfo *indirectCaller, bool &isEdmAppServiceProxy, std::string &callerBundleName);
 
+    // Returns ERR_OK if the connect request is bridged to the anco broker;
+    // returns ANCO_BRIDGE_SKIPPED if the default connect logic should proceed;
+    // otherwise returns an error code.
+    int32_t BridgeConnectToAncoBroker(const Want &want, const sptr<IAbilityConnection> &connect,
+        const AbilityRequest &abilityRequest, int32_t userId);
+
+    // Returns true if the bridged anco connection is unbound.
+    bool UnbindFromAncoBroker(const sptr<IAbilityConnection> &connect);
+
     int32_t ConnectLocalAbility(
         const Want &want,
         const int32_t userId,

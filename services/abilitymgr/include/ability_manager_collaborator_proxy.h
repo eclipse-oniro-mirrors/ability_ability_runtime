@@ -241,8 +241,9 @@ public:
 
     /**
      * @brief Unbind the service of collaborator-managed apps (bridge disconnect request to the broker).
+     * Async: broker calls back via connect's OnAbilityDisconnectDone.
      * @param connect the connection callback used when binding.
-     * @return 0 when unbind service successfully or else failed.
+     * @return 0 when the unbind request is sent successfully or else failed.
      */
     virtual int32_t UnBindAncoService(const sptr<IRemoteObject> &connect) override;
 

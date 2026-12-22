@@ -7006,6 +7006,50 @@ int32_t AbilityManagerService::ResolveEdmAppServiceCaller(AppExecFwk::ExtensionA
     return ERR_OK;
 }
 
+int32_t AbilityManagerService::BridgeConnectToAncoBroker(const Want &want,
+    const sptr<IAbilityConnection> &connect, const AbilityRequest &abilityRequest, int32_t userId)
+{
+    if (!system::GetBoolParameter(IS_OVERSEA, false)) {
+        TAG_LOGD(AAFwkTag::SERVICE_EXT, "not oversea device, skip broker bridging");
+        return ANCO_BRIDGE_SKIPPED;
+    }
+    int32_t collaboratorType = GetCollaboratorType(abilityRequest.abilityInfo.applicationInfo.codePath);
+    if (collaboratorType == 0) {
+        return ANCO_BRIDGE_SKIPPED;
+    }
+    if (CheckIfOperateRemote(want)) {
+        TAG_LOGD(AAFwkTag::SERVICE_EXT,
+            "remote specified, skip broker bridging and fallback to dms logic, type %{public}d",
+            collaboratorType);
+        return ANCO_BRIDGE_SKIPPED;
+    }
+
+    auto collaborator = GetCollaborator(collaboratorType);
+    if (!collaborator) {
+        TAG_LOGE(AAFwkTag::SERVICE_EXT, "collaborator not registered for type %{public}d", collaboratorType);
+        return ERR_INVALID_OPERATION;
+    }
+    AncoCallerInfo callerInfo;
+    callerInfo.callerPid = abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_PID,
+        IPCSkeleton::GetCallingPid());
+    callerInfo.callerUid = abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_UID,
+        IPCSkeleton::GetCallingUid());
+    callerInfo.targetUserId = userId;
+    callerInfo.callerPackageName = abilityRequest.want.GetStringParam(Want::PARAM_RESV_CALLER_BUNDLE_NAME);
+    callerInfo.isSysApp = PermissionVerification::GetInstance()->IsSystemAppCallByTokenId(
+        static_cast<uint32_t>(abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_TOKEN,
+        static_cast<int32_t>(IPCSkeleton::GetCallingTokenID()))));
+    callerInfo.timeout = ANCO_BIND_TIMEOUT_SECONDS * AppUtils::GetInstance().GetTimeoutUnitTimeRatio();
+    int32_t bindRet = collaborator->BindAncoService(abilityRequest.want, connect->AsObject(), callerInfo);
+    if (bindRet != ERR_OK) {
+        TAG_LOGE(AAFwkTag::SERVICE_EXT, "collaborator BindAncoService failed, type %{public}d, ret %{public}d",
+            collaboratorType, bindRet);
+        return INNER_ERR;
+    }
+    TAG_LOGI(AAFwkTag::SERVICE_EXT, "connect bridged to broker, type %{public}d", collaboratorType);
+    return ERR_OK;
+}
+
 int32_t AbilityManagerService::ConnectLocalAbility(const Want &want, const int32_t userId,
     const sptr<IAbilityConnection> &connect, const sptr<IRemoteObject> &callerToken,
     AppExecFwk::ExtensionAbilityType extensionType, const sptr<SessionInfo> &sessionInfo,
@@ -7050,42 +7094,9 @@ int32_t AbilityManagerService::ConnectLocalAbility(const Want &want, const int32
         return result;
     }
     const auto &abilityInfo = abilityRequest.abilityInfo;
-    int32_t collaboratorType = GetCollaboratorType(abilityInfo.applicationInfo.codePath);
-    if (collaboratorType != 0 && !want.GetDeviceIdRef().empty()) {
-        // The caller specified a deviceId, so the target device should be reached via DMS
-        // instead of being bridged to the broker.
-        TAG_LOGD(AAFwkTag::SERVICE_EXT,
-            "deviceId specified, skip broker bridging and fallback to dms logic, type %{public}d",
-            collaboratorType);
-    } else if (collaboratorType != 0 && system::GetBoolParameter(IS_OVERSEA, false)) {
-        // Broker bridging is isolated from oversea devices, fallback to the default logic.
-        TAG_LOGD(AAFwkTag::SERVICE_EXT,
-            "oversea device, skip broker bridging, type %{public}d", collaboratorType);
-    } else if (collaboratorType != 0) {
-        auto collaborator = GetCollaborator(collaboratorType);
-        if (!collaborator) {
-            TAG_LOGE(AAFwkTag::SERVICE_EXT, "collaborator not registered for type %{public}d", collaboratorType);
-            return ERR_INVALID_OPERATION;
-        }
-        AncoCallerInfo callerInfo;
-        callerInfo.callerPid = abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_PID,
-            IPCSkeleton::GetCallingPid());
-        callerInfo.callerUid = abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_UID,
-            IPCSkeleton::GetCallingUid());
-        callerInfo.targetUid = abilityInfo.applicationInfo.uid;
-        callerInfo.callerPackageName = abilityRequest.want.GetStringParam(Want::PARAM_RESV_CALLER_BUNDLE_NAME);
-        callerInfo.isSysApp = PermissionVerification::GetInstance()->IsSystemAppCallByTokenId(
-            static_cast<uint32_t>(abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_TOKEN,
-            static_cast<int32_t>(IPCSkeleton::GetCallingTokenID()))));
-        callerInfo.timeout = ANCO_BIND_TIMEOUT_SECONDS * AppUtils::GetInstance().GetTimeoutUnitTimeRatio();
-        int32_t bindRet = collaborator->BindAncoService(abilityRequest.want, connect->AsObject(), callerInfo);
-        if (bindRet != ERR_OK) {
-            TAG_LOGE(AAFwkTag::SERVICE_EXT, "collaborator BindAncoService failed, type %{public}d, ret %{public}d",
-                collaboratorType, bindRet);
-            return INNER_ERR;
-        }
-        TAG_LOGI(AAFwkTag::SERVICE_EXT, "connect bridged to broker, type %{public}d", collaboratorType);
-        return ERR_OK;
+    int32_t bridgeRet = BridgeConnectToAncoBroker(want, connect, abilityRequest, userId);
+    if (bridgeRet != ANCO_BRIDGE_SKIPPED) {
+        return bridgeRet;
     }
     ErrCode agentResult = AgentAbilityUtil::CheckConnectAgentResolvedTarget(extensionType, abilityRequest.abilityInfo);
     if (agentResult != ERR_OK) {
@@ -7290,6 +7301,27 @@ int AbilityManagerService::ConnectRemoteAbility(Want &want, const sptr<IRemoteOb
     return dmsClient.ConnectRemoteAbility(want, connect);
 }
 
+bool AbilityManagerService::UnbindFromAncoBroker(const sptr<IAbilityConnection> &connect)
+{
+    if (!system::GetBoolParameter(IS_OVERSEA, false)) {
+        TAG_LOGD(AAFwkTag::ABILITYMGR, "not oversea device, skip UnBindAncoService");
+        return false;
+    }
+    for (int32_t collaboratorType : {CollaboratorType::RESERVE_TYPE, CollaboratorType::OTHERS_TYPE}) {
+        auto collaborator = GetCollaborator(collaboratorType);
+        if (!collaborator) {
+            continue;
+        }
+        int32_t unbindRet = collaborator->UnBindAncoService(connect->AsObject());
+        TAG_LOGI(AAFwkTag::ABILITYMGR, "collaborator(%{public}d) UnBindAncoService ret %{public}d",
+            collaboratorType, unbindRet);
+        if (unbindRet == ERR_OK) {
+            return true;
+        }
+    }
+    return false;
+}
+
 int AbilityManagerService::DisconnectLocalAbility(const sptr<IAbilityConnection> &connect)
 {
     TAG_LOGD(AAFwkTag::ABILITYMGR, "called");
@@ -7302,22 +7334,8 @@ int AbilityManagerService::DisconnectLocalAbility(const sptr<IAbilityConnection>
         return ret;
     }
 
-    if (!system::GetBoolParameter(IS_OVERSEA, false)) {
-        // Broker bridging is isolated from oversea devices, no bridged connection exists there.
-        for (int32_t collaboratorType : {CollaboratorType::RESERVE_TYPE, CollaboratorType::OTHERS_TYPE}) {
-            auto collaborator = GetCollaborator(collaboratorType);
-            if (!collaborator) {
-                continue;
-            }
-            int32_t unbindRet = collaborator->UnBindAncoService(connect->AsObject());
-            TAG_LOGI(AAFwkTag::ABILITYMGR, "collaborator(%{public}d) UnBindAncoService ret %{public}d",
-                collaboratorType, unbindRet);
-            if (unbindRet == ERR_OK) {
-                return ERR_OK;
-            }
-        }
-    } else {
-        TAG_LOGI(AAFwkTag::ABILITYMGR, "oversea device, skip UnBindAncoService");
+    if (UnbindFromAncoBroker(connect)) {
+        return ERR_OK;
     }
 
     auto commonManagers = GetCommonExtensionManagers();

@@ -438,7 +438,7 @@ HWTEST_F(AbilityManagerCollaboratorProxyTest, BindAncoService_0100, TestSize.Lev
         .Times(1)
         .WillOnce(Invoke(mock_.GetRefPtr(), &AbilityManagerCollaboratorStubMock::InvokeSendRequest));
     Want want;
-    sptr<IRemoteObject> connect = nullptr;
+    sptr<IRemoteObject> connect = mock_;
     AncoCallerInfo callerInfo;
     int32_t res = proxy_->BindAncoService(want, connect, callerInfo);
     EXPECT_EQ(res, NO_ERROR);
@@ -447,7 +447,7 @@ HWTEST_F(AbilityManagerCollaboratorProxyTest, BindAncoService_0100, TestSize.Lev
 
 /**
  * @tc.number: UnBindAncoService_0100
- * @tc.desc: UnBindAncoService bridges disconnect request to the broker via IPC.
+ * @tc.desc: UnBindAncoService asynchronously bridges disconnect request to the broker via IPC.
  * @tc.type: FUNC
  */
 HWTEST_F(AbilityManagerCollaboratorProxyTest, UnBindAncoService_0100, TestSize.Level1)
@@ -455,7 +455,7 @@ HWTEST_F(AbilityManagerCollaboratorProxyTest, UnBindAncoService_0100, TestSize.L
     EXPECT_CALL(*mock_, SendRequest(_, _, _, _))
         .Times(1)
         .WillOnce(Invoke(mock_.GetRefPtr(), &AbilityManagerCollaboratorStubMock::InvokeSendRequest));
-    sptr<IRemoteObject> connect = nullptr;
+    sptr<IRemoteObject> connect = mock_;
     int32_t res = proxy_->UnBindAncoService(connect);
     EXPECT_EQ(res, NO_ERROR);
     EXPECT_EQ(static_cast<uint32_t>(IAbilityManagerCollaborator::UNBIND_ANCO_SERVICE), mock_->GetCode());
@@ -463,7 +463,7 @@ HWTEST_F(AbilityManagerCollaboratorProxyTest, UnBindAncoService_0100, TestSize.L
 
 /**
  * @tc.number: BindAncoService_0200
- * @tc.desc: BindAncoService marshals AncoCallerInfo with targetUid to the broker via IPC.
+ * @tc.desc: BindAncoService marshals AncoCallerInfo with targetUserId to the broker via IPC.
  * @tc.type: FUNC
  */
 HWTEST_F(AbilityManagerCollaboratorProxyTest, BindAncoService_0200, TestSize.Level1)
@@ -472,11 +472,11 @@ HWTEST_F(AbilityManagerCollaboratorProxyTest, BindAncoService_0200, TestSize.Lev
         .Times(1)
         .WillOnce(Invoke(mock_.GetRefPtr(), &AbilityManagerCollaboratorStubMock::InvokeSendRequest));
     Want want;
-    sptr<IRemoteObject> connect = nullptr;
+    sptr<IRemoteObject> connect = mock_;
     AncoCallerInfo callerInfo;
     callerInfo.callerPid = 100;
     callerInfo.callerUid = 200;
-    callerInfo.targetUid = 300;
+    callerInfo.targetUserId = 300;
     callerInfo.timeout = 15;
     callerInfo.isSysApp = true;
     callerInfo.callerPackageName = "com.example.test";
@@ -487,7 +487,7 @@ HWTEST_F(AbilityManagerCollaboratorProxyTest, BindAncoService_0200, TestSize.Lev
 
 /**
  * @tc.number: AncoCallerInfoParcel_0100
- * @tc.desc: AncoCallerInfo marshalling and unmarshalling round trip keeps targetUid.
+ * @tc.desc: AncoCallerInfo marshalling and unmarshalling round trip keeps targetUserId.
  * @tc.type: FUNC
  */
 HWTEST_F(AbilityManagerCollaboratorProxyTest, AncoCallerInfoParcel_0100, TestSize.Level1)
@@ -495,7 +495,7 @@ HWTEST_F(AbilityManagerCollaboratorProxyTest, AncoCallerInfoParcel_0100, TestSiz
     AncoCallerInfo callerInfo;
     callerInfo.callerPid = 100;
     callerInfo.callerUid = 200;
-    callerInfo.targetUid = 1240000;
+    callerInfo.targetUserId = 1240000;
     callerInfo.timeout = 15;
     callerInfo.isSysApp = true;
     callerInfo.callerPackageName = "com.example.test";
@@ -507,7 +507,7 @@ HWTEST_F(AbilityManagerCollaboratorProxyTest, AncoCallerInfoParcel_0100, TestSiz
     ASSERT_NE(readInfo, nullptr);
     EXPECT_EQ(readInfo->callerPid, callerInfo.callerPid);
     EXPECT_EQ(readInfo->callerUid, callerInfo.callerUid);
-    EXPECT_EQ(readInfo->targetUid, callerInfo.targetUid);
+    EXPECT_EQ(readInfo->targetUserId, callerInfo.targetUserId);
     EXPECT_EQ(readInfo->timeout, callerInfo.timeout);
     EXPECT_EQ(readInfo->isSysApp, callerInfo.isSysApp);
     EXPECT_EQ(readInfo->callerPackageName, callerInfo.callerPackageName);
