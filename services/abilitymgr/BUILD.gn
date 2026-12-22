@@ -255,6 +255,7 @@ ohos_shared_library("abilityms") {
 
   if (os_dlp_part_enabled) {
     cflags_cc += [ "-DWITH_DLP" ]
+    cflags_cc += [ "-DWITH_DLP_ASYNC" ]
     external_deps += [
       "dlp_permission_service:libdlp_permission_sdk",
       "dlp_permission_service:libdlpparse",
