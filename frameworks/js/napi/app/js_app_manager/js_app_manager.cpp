@@ -521,7 +521,8 @@ private:
             observerFocusedApp_ = new (std::nothrow) JSFocusedApplicationObserver(env);
         }
         if (appManager_ == nullptr || observerFocusedApp_ == nullptr) {
-            TAG_LOGE(AAFwkTag::APPMGR, "null appMgr or observer, error code: %{public}d", 16000050);
+            TAG_LOGE(AAFwkTag::APPMGR, "null appMgr or observer, error code: %{public}d",
+                static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER));
             ThrowError(env, static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER),
                 "Connect to system server failed. The app manager service is unavailable. Try again later.");
             return CreateJsUndefined(env);
@@ -555,13 +556,15 @@ private:
             return CreateJsUndefined(env);
         }
         if (appManager_ == nullptr) {
-            TAG_LOGE(AAFwkTag::APPMGR, "null appMgr, error code: %{public}d", 16000050);
+            TAG_LOGE(AAFwkTag::APPMGR, "null appMgr, error code: %{public}d",
+                static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER));
             ThrowError(env, static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER),
                 "Connect to system server failed. The app manager service is unavailable. Try again later.");
             return CreateJsUndefined(env);
         }
         if (observerFocusedApp_ == nullptr) {
-            TAG_LOGE(AAFwkTag::APPMGR, "observer does not exist, error code: %{public}d", 16300004);
+            TAG_LOGE(AAFwkTag::APPMGR, "observer does not exist, error code: %{public}d",
+                static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_OBSERVER_NOT_FOUND));
             ThrowError(env, static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_OBSERVER_NOT_FOUND),
                 "The observer does not exist. No observer has been registered for the current application.");
             return CreateJsUndefined(env);
@@ -583,7 +586,8 @@ private:
         if (observerFocusedApp_->IsEmpty()) {
             int32_t ret = appManager_->UnregisterFocusedApplicationObserver(observerFocusedApp_);
             if (ret != NO_ERROR) {
-                TAG_LOGE(AAFwkTag::APPMGR, "err: %{public}d, code: %{public}d", ret, GetJsErrorCodeByNativeError(ret));
+                TAG_LOGE(AAFwkTag::APPMGR, "err: %{public}d, code: %{public}d", ret,
+                    static_cast<int32_t>(GetJsErrorCodeByNativeError(ret)));
                 napi_throw(env, CreateJsErrorByNativeErr(env, ret, "",
                     GetInnerErrorMsg(AbilityInnerErrorMsg::UNREGISTER_OBSERVER_FAILED)));
                 return CreateJsUndefined(env);
@@ -1547,8 +1551,7 @@ private:
             int32_t ret = appManager->GetProcessMemoryByPid(pid, memSize);
             if (ret == 0 && memSize == -1) {
                 TAG_LOGE(AAFwkTag::APPMGR, "memory size overflow, pid:%{public}d", pid);
-                task->Reject(env, CreateJsError(env,
-                    static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER),
+                task->Reject(env, CreateJsError(env, static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER),
                     "Memory size overflow."));
             } else if (ret == 0) {
                 task->ResolveWithNoError(env, CreateJsValue(env, memSize));
@@ -1839,8 +1842,7 @@ private:
         NapiAsyncTask::CompleteCallback complete = [innerErrCode](napi_env env, NapiAsyncTask& task, int32_t status) {
             if (innerErrCode == nullptr) {
                 TAG_LOGE(AAFwkTag::APPMGR, "inner code null");
-                task.Reject(env, CreateJsErrorByNativeErr(env,
-                    static_cast<int>(AbilityErrorCode::ERROR_CODE_INNER), "",
+                task.Reject(env, CreateJsErrorByNativeErr(env, static_cast<int>(AbilityErrorCode::ERROR_CODE_INNER), "",
                     GetInnerErrorMsg(AbilityInnerErrorMsg::MEMORY_ALLOC_FAILED)));
                 return;
             }
@@ -1911,8 +1913,7 @@ private:
             napi_env env, NapiAsyncTask& task, int32_t status) {
             if (infoList == nullptr || innerErrCode == nullptr) {
                 TAG_LOGE(AAFwkTag::APPMGR, "infoList or inner code null");
-                task.Reject(env, CreateJsErrorByNativeErr(env,
-                    static_cast<int>(AbilityErrorCode::ERROR_CODE_INNER), "",
+                task.Reject(env, CreateJsErrorByNativeErr(env, static_cast<int>(AbilityErrorCode::ERROR_CODE_INNER), "",
                     GetInnerErrorMsg(AbilityInnerErrorMsg::MEMORY_ALLOC_FAILED)));
                 return;
             }
@@ -2039,8 +2040,7 @@ private:
             napi_env env, NapiAsyncTask& task, int32_t status) {
             if (infoList == nullptr || innerErrCode == nullptr) {
                 TAG_LOGE(AAFwkTag::APPMGR, "infoList or inner code null");
-                task.Reject(env, CreateJsErrorByNativeErr(env,
-                    static_cast<int>(AbilityErrorCode::ERROR_CODE_INNER), "",
+                task.Reject(env, CreateJsErrorByNativeErr(env, static_cast<int>(AbilityErrorCode::ERROR_CODE_INNER), "",
                     GetInnerErrorMsg(AbilityInnerErrorMsg::MEMORY_ALLOC_FAILED)));
                 return;
             }

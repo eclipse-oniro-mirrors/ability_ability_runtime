@@ -565,8 +565,7 @@ napi_value JsApplicationContextUtils::OnGetGroupDir(napi_env env, NapiCallbackIn
         if (*innerErrCode == ERR_OK) {
             task.ResolveWithNoError(env, CreateJsValue(env, *path));
         } else {
-            task.Reject(env, CreateJsError(env, *innerErrCode,
-                "applicationContext if already released"));
+            task.Reject(env, CreateJsError(env, *innerErrCode, "applicationContext if already released"));
         }
     };
     napi_value lastParam = (info.argc == ARGC_TWO) ? info.argv[INDEX_ONE] : nullptr;
@@ -1049,8 +1048,7 @@ napi_value JsApplicationContextUtils::OnGetRunningProcessInformation(napi_env en
     auto complete = [innerErrCode, processInfo](napi_env env, NapiAsyncTask& task, int32_t status) {
         HandleScope handleScope(env);
         if (*innerErrCode == ERR_ABILITY_RUNTIME_EXTERNAL_CONTEXT_NOT_EXIST) {
-            task.Reject(env, CreateJsError(env, *innerErrCode,
-                "applicationContext if already released."));
+            task.Reject(env, CreateJsError(env, *innerErrCode, "applicationContext if already released."));
             return;
         }
         if (*innerErrCode == ERR_OK) {
@@ -2115,7 +2113,8 @@ napi_value JsApplicationContextUtils::OnOnAppProcessStateChange(napi_env env, Na
     if (processLifecycleObserver_ == nullptr) {
         processLifecycleObserver_ = new (std::nothrow) JsProcessLifecycleObserver(env);
         if (processLifecycleObserver_ == nullptr) {
-            TAG_LOGE(AAFwkTag::APPKIT, "null processLifecycleObserver_, error code: %{public}d", 16000050);
+            TAG_LOGE(AAFwkTag::APPKIT, "null processLifecycleObserver_, error code: %{public}d",
+                ERR_ABILITY_RUNTIME_EXTERNAL_INTERNAL_ERROR);
             AbilityRuntimeErrorUtil::Throw(env, ERR_ABILITY_RUNTIME_EXTERNAL_INTERNAL_ERROR,
                 "Connect to system server failed. Failed to create the process lifecycle observer "
                 "because memory allocation failed.");
@@ -2174,7 +2173,8 @@ napi_value JsApplicationContextUtils::OnOffAppProcessStateChange(napi_env env, N
         ThrowInvalidParamError(env, "Parse param type failed, observer must be object.");
         return CreateJsUndefined(env);
     } else if (!(processLifecycleObserver_ && processLifecycleObserver_->UnRegister(info.argv[INDEX_ZERO]))) {
-        TAG_LOGE(AAFwkTag::APPKIT, "UnRegister failed, observer does not exist, error code: %{public}d", 16300004);
+        TAG_LOGE(AAFwkTag::APPKIT, "UnRegister failed, observer does not exist, error code: %{public}d",
+            static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_OBSERVER_NOT_FOUND));
         ThrowError(env, static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_OBSERVER_NOT_FOUND),
             "The observer does not exist. The observer has not been registered or has been unregistered.");
         return CreateJsUndefined(env);
