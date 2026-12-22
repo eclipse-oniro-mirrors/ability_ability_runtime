@@ -2115,7 +2115,7 @@ napi_value JsApplicationContextUtils::OnOnAppProcessStateChange(napi_env env, Na
     if (processLifecycleObserver_ == nullptr) {
         processLifecycleObserver_ = new (std::nothrow) JsProcessLifecycleObserver(env);
         if (processLifecycleObserver_ == nullptr) {
-            TAG_LOGE(AAFwkTag::APPKIT, "null processLifecycleObserver_");
+            TAG_LOGE(AAFwkTag::APPKIT, "null processLifecycleObserver_, error code: %{public}d", 16000050);
             AbilityRuntimeErrorUtil::Throw(env, ERR_ABILITY_RUNTIME_EXTERNAL_INTERNAL_ERROR,
                 "Connect to system server failed. Failed to create the process lifecycle observer "
                 "because memory allocation failed.");
@@ -2174,7 +2174,7 @@ napi_value JsApplicationContextUtils::OnOffAppProcessStateChange(napi_env env, N
         ThrowInvalidParamError(env, "Parse param type failed, observer must be object.");
         return CreateJsUndefined(env);
     } else if (!(processLifecycleObserver_ && processLifecycleObserver_->UnRegister(info.argv[INDEX_ZERO]))) {
-        TAG_LOGE(AAFwkTag::APPKIT, "call UnRegister failed, observer does not exist");
+        TAG_LOGE(AAFwkTag::APPKIT, "UnRegister failed, observer does not exist, error code: %{public}d", 16300004);
         ThrowError(env, static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_OBSERVER_NOT_FOUND),
             "The observer does not exist. The observer has not been registered or has been unregistered.");
         return CreateJsUndefined(env);
