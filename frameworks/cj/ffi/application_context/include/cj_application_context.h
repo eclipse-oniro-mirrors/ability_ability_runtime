@@ -140,9 +140,6 @@ private:
     std::mutex envCallbackLock_;
     std::recursive_mutex callbackLock_;
     static std::vector<std::shared_ptr<CjAbilityLifecycleCallback>> callbacks_;
-    // 常驻强引用：CJApplicationContext 在 FFIDataManager 中仅有一条 sptr 强引用支撑，
-    // 误调 FfiOHOSFFIFFIDataRelease(id) 会使引用归零析构。类内以 sptr 持有单例，
-    // 保证对象存活到进程退出，防止 GetInstance() 返回悬垂指针。
     static sptr<CJApplicationContext> cjApplicationContext_;
     static std::mutex contexMutex_;
 };
