@@ -55,12 +55,45 @@ constexpr int32_t MAX_WANT_LIST_SIZE = 4;
 constexpr const char* PICKER_ERMS_POLICY = "ability.params.picker.erms.policy";
 constexpr const char* REQUEST_TOKEN_KEY = "ohos.ability.params.request.token";
 constexpr const char* REQUEST_CALLBACK_KEY = "ohos.ability.params.request.callback";
+// UIExtension reserved keys: host/bind/launch metadata injected by the system.
+// Third-party callers must not be able to spoof them, so they are stripped for
+// any caller that is not a system ability / system app.
+constexpr const char* UI_EXTENSION_ROOT_HOST_TOKEN = "ohos.param.uiExtension.rootHostToken";
+constexpr const char* IS_PRELOAD_UIEXTENSION_ABILITY = "ability.want.params.is_preload_uiextension_ability";
+constexpr const char* UIEXTENSION_ABILITY_ID = "ability.want.params.uiExtensionAbilityId";
+constexpr const char* UIEXTENSION_BIND_ABILITY_ID = "ability.want.params.uiExtensionBindAbilityId";
+constexpr const char* UIEXTENSION_HOST_BUNDLE_NAME = "ability.want.params.uiExtensionHostBundleName";
+constexpr const char* UIEXTENSION_HOST_PID = "ability.want.params.uiExtensionHostPid";
+constexpr const char* UIEXTENSION_HOST_UID = "ability.want.params.uiExtensionHostUid";
+constexpr const char* UIEXTENSION_ROOT_HOST_PID = "ability.want.params.uiExtensionRootHostPid";
+constexpr const char* UI_EXTENSION_TRANSFER_ROOT_HOST_TOKEN = "ohos.ability.params.transferRootHostToken";
+constexpr const char* UI_EXTENSION_LAUNCH_TIMESTAMP_HIGH = "ohos.ability.params.uiExtensionLaunchTimestampHigh";
+constexpr const char* UI_EXTENSION_LAUNCH_TIMESTAMP_LOW = "ohos.ability.params.uiExtensionLaunchTimestampLow";
+constexpr const char* UI_EXTENSION_TARGET_USER_ID = "ohos.ability.params.uiExtensionTargetUserId";
+constexpr const char* UI_EXTENSION_NOTIFY_PROCESS_BIND = "ohos.uiextension.params.notifyProcessBind";
 } // namespace
 AbilityManagerStub::AbilityManagerStub()
 {}
 
 AbilityManagerStub::~AbilityManagerStub()
 {}
+
+void RemoveUIExtensionParams(Want &want)
+{
+    want.RemoveParam(UI_EXTENSION_ROOT_HOST_TOKEN);
+    want.RemoveParam(IS_PRELOAD_UIEXTENSION_ABILITY);
+    want.RemoveParam(UIEXTENSION_ABILITY_ID);
+    want.RemoveParam(UIEXTENSION_BIND_ABILITY_ID);
+    want.RemoveParam(UIEXTENSION_HOST_BUNDLE_NAME);
+    want.RemoveParam(UIEXTENSION_HOST_PID);
+    want.RemoveParam(UIEXTENSION_HOST_UID);
+    want.RemoveParam(UIEXTENSION_ROOT_HOST_PID);
+    want.RemoveParam(UI_EXTENSION_TRANSFER_ROOT_HOST_TOKEN);
+    want.RemoveParam(UI_EXTENSION_LAUNCH_TIMESTAMP_HIGH);
+    want.RemoveParam(UI_EXTENSION_LAUNCH_TIMESTAMP_LOW);
+    want.RemoveParam(UI_EXTENSION_TARGET_USER_ID);
+    want.RemoveParam(UI_EXTENSION_NOTIFY_PROCESS_BIND);
+}
 
 void AbilityManagerStub::SanitizeWantParams(Want &want)
 {
@@ -81,9 +114,14 @@ void AbilityManagerStub::SanitizeWantParams(Want &want)
         }
     }
 
+    // Reserved want keys are only valid for system abilities / system apps and
+    // are stripped from third-party callers to prevent spoofing. Grouped by
+    // category below so the list stays easy to maintain.
     if (!PermissionVerification::GetInstance()->JudgeCallerIsAllowedToUseSystemAPI()) {
-        TAG_LOGI(AAFwkTag::ABILITYMGR, "3rd want rm multiwindow");
+        TAG_LOGI(AAFwkTag::ABILITYMGR, "3rd want params removed");
         WantUtils::Remove3rdInvalidParam(want);
+        // UIExtension host/bind/launch params.
+        RemoveUIExtensionParams(want);
     }
 }
 

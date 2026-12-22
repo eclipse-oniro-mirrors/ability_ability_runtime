@@ -78,6 +78,8 @@ public:
 
 protected:
     // Strip InsightIntent and Skill params from Want at IPC boundary.
+    // Also strip reserved UIExtension params for third-party
+    // callers (system ability / system app callers are kept).
     // Use for ALL Want reads EXCEPT legal InsightIntent execution channels
     // (ExecuteIntentForDistributedInner, StartAbilityByInsightIntentInner).
     void SanitizeWantParams(Want &want);

@@ -481,6 +481,12 @@ bool InsightIntentExecuteParam::RemoveInsightIntent(AAFwk::Want &want)
     if (want.HasParameter(INSIGHT_INTENT_QUERY_ENTITY_CLASS_NAME)) {
         want.RemoveParam(INSIGHT_INTENT_QUERY_ENTITY_CLASS_NAME);
     }
+    if (want.HasParameter(INSIGHT_INTENT_QUERY_TYPE)) {
+        want.RemoveParam(INSIGHT_INTENT_QUERY_TYPE);
+    }
+    if (want.HasParameter(INSIGHT_INTENT_DECORATOR_CLASS)) {
+        want.RemoveParam(INSIGHT_INTENT_DECORATOR_CLASS);
+    }
     return true;
 }
 
