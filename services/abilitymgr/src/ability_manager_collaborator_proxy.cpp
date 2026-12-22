@@ -875,7 +875,7 @@ int32_t AbilityManagerCollaboratorProxy::UnBindAncoService(const sptr<IRemoteObj
 {
     MessageParcel data;
     MessageParcel reply;
-    MessageOption option(MessageOption::TF_SYNC);
+    MessageOption option(MessageOption::TF_ASYNC);
 
     if (!data.WriteInterfaceToken(AbilityManagerCollaboratorProxy::GetDescriptor())) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "write token failed");
@@ -890,7 +890,7 @@ int32_t AbilityManagerCollaboratorProxy::UnBindAncoService(const sptr<IRemoteObj
         TAG_LOGE(AAFwkTag::ABILITYMGR, "request error:%{public}d", ret);
         return ERR_INVALID_OPERATION;
     }
-    return reply.ReadInt32();
+    return ERR_OK;
 }
 
 int32_t AbilityManagerCollaboratorProxy::SendTransactCmd(uint32_t code, MessageParcel &data,

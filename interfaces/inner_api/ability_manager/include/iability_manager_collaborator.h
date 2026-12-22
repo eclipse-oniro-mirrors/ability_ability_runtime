@@ -41,13 +41,16 @@ class SessionInfo;
 // Base timeout of bridged anco service binding, in seconds.
 constexpr int32_t ANCO_BIND_TIMEOUT_SECONDS = 15;
 
+// Indicates the anco broker bridging is skipped and the default connect logic should proceed.
+constexpr int32_t ANCO_BRIDGE_SKIPPED = 1;
+
 /**
  * @brief Caller info of the bridged service binding.
  */
 struct AncoCallerInfo : public Parcelable {
     int32_t callerPid = 0;
     int32_t callerUid = 0;
-    int32_t targetUid = 0; // Uid of the target application.
+    int32_t targetUserId = 0; // User ID of the target application.
     int32_t timeout = 0; // Timeout in seconds.
     bool isSysApp = false;
     std::string callerPackageName;
@@ -62,7 +65,7 @@ struct AncoCallerInfo : public Parcelable {
             return false;
         }
         callerPackageName = Str16ToStr8(packageName);
-        readRet = parcel.ReadInt32(targetUid);
+        readRet = parcel.ReadInt32(targetUserId);
         return readRet;
     }
 
@@ -71,7 +74,7 @@ struct AncoCallerInfo : public Parcelable {
         return parcel.WriteInt32(callerPid) && parcel.WriteInt32(callerUid) &&
             parcel.WriteInt32(timeout) && parcel.WriteBool(isSysApp) &&
             parcel.WriteString16(Str8ToStr16(callerPackageName)) &&
-            parcel.WriteInt32(targetUid);
+            parcel.WriteInt32(targetUserId);
     }
 
     static AncoCallerInfo *Unmarshalling(Parcel &parcel)
@@ -355,7 +358,7 @@ public:
      * @brief Unbind the service of collaborator-managed apps (bridge disconnect request to the broker).
      * Async: broker calls back via connect's OnAbilityDisconnectDone.
      * @param connect the connection callback used when binding.
-     * @return 0 when unbind service successfully or else failed.
+     * @return 0 when the unbind request is sent successfully or else failed.
      */
     virtual int32_t UnBindAncoService(const sptr<IRemoteObject> &connect)
     {
