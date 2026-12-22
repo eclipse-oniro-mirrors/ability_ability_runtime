@@ -3682,12 +3682,16 @@ std::shared_ptr<BaseExtensionRecord> AbilityConnectManager::GetUIExtensionBySess
 {
     CHECK_POINTER_AND_RETURN(sessionInfo, nullptr);
     int32_t persistentId = sessionInfo->persistentId;
-    auto IsMatch = [persistentId](auto service) {
+    auto sessionToken = sessionInfo->sessionToken;
+    auto IsMatch = [persistentId, sessionToken](auto service) {
         if (!service.second) {
             return false;
         }
         auto sessionInfoPtr = service.second->GetSessionInfo();
         if (!sessionInfoPtr) {
+            return false;
+        }
+        if (sessionInfoPtr->sessionToken != nullptr && sessionInfoPtr->sessionToken != sessionToken) {
             return false;
         }
         int32_t srcPersistentId = sessionInfoPtr->persistentId;
