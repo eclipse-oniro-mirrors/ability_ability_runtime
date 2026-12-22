@@ -23,6 +23,7 @@
 
 #include "appexecfwk_errors.h"
 #include "child_process_info.h"
+#include "hilog_tag_wrapper.h"
 #include "sub_spawn_manager.h"
 #include "sub_spawn_record.h"
 #include "sub_spawn_state_observer_manager.h"
@@ -1008,6 +1009,20 @@ public:
         events_.push_back("died");
     }
 
+    // IPCObjectStub::AddDeathRecipient is hardcoded false; a local in-process mock
+    // must accept it locally to pass registration (ERR_INVALID_OPERATION otherwise).
+    bool AddDeathRecipient(const sptr<DeathRecipient> &recipient) override
+    {
+        TAG_LOGI(AAFwkTag::APPMGR, "[[SubSpawnMockProbe]] mock AddDeathRecipient dispatched, line:%{public}d", __LINE__);
+        return true;
+    }
+
+    bool RemoveDeathRecipient(const sptr<DeathRecipient> &recipient) override
+    {
+        TAG_LOGI(AAFwkTag::APPMGR, "[[SubSpawnMockProbe]] mock RemoveDeathRecipient dispatched, line:%{public}d", __LINE__);
+        return true;
+    }
+
     bool WaitForEventCount(int32_t count, std::chrono::milliseconds timeout)
     {
         auto deadline = std::chrono::steady_clock::now() + timeout;
@@ -1086,4 +1101,26 @@ HWTEST_F(SubSpawnManagerTest, SubSpawnDiedWithoutCreated_001, TestSize.Level1)
     ASSERT_EQ(DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->UnregisterSubSpawnStateObserver(
         observer), ERR_OK);
     CleanupMaps();
+}
+
+// ======================== mock death-recipient probe ========================
+
+/**
+ * @tc.name: SubSpawnMockDeathRecipient_001
+ * @tc.desc: Mock AddDeathRecipient override is dispatched so registration returns ERR_OK
+ */
+HWTEST_F(SubSpawnManagerTest, SubSpawnMockDeathRecipient_001, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "[[SubSpawnMockProbe]] source line beacon: " << __LINE__;
+    sptr<MockSubSpawnStateObserver> observer = sptr<MockSubSpawnStateObserver>::MakeSptr();
+    ASSERT_NE(observer, nullptr);
+    sptr<IRemoteObject::DeathRecipient> recipient =
+        new SubSpawnStateObserverRecipient([](const wptr<IRemoteObject> &) {});
+    ASSERT_NE(recipient, nullptr);
+    // The exact virtual dispatch Register relies on; the IPCObjectStub base returns false.
+    EXPECT_TRUE(observer->AsObject()->AddDeathRecipient(recipient));
+    EXPECT_EQ(DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->RegisterSubSpawnStateObserver(
+        observer), ERR_OK);
+    EXPECT_EQ(DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->UnregisterSubSpawnStateObserver(
+        observer), ERR_OK);
 }
