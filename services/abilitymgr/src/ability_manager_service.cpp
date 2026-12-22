@@ -17178,6 +17178,18 @@ int32_t AbilityManagerService::ExecuteInAppSkillWithTokenId(const AppExecFwk::Sk
         return ERR_INVALID_VALUE;
     }
     int32_t userId = hapInfo.userID;
+    int32_t targetUserId = (request.userId >= 0) ? request.userId : userId;
+    if (request.userId < INVALID_USER_ID || request.userId >= BASE_USER_RANGE) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "invalid target userId:%{public}d", request.userId);
+        return ERR_INVALID_VALUE;
+    }
+    if (request.userId >= 0) {
+        ret = DelayedSingleton<SkillExecuteManager>::GetInstance()->CheckSkillCrossUserPermission(
+            targetUserId, userId, request.callerTokenId);
+        if (ret != ERR_OK) {
+            return ret;
+        }
+    }
     std::string callerBundleName = hapInfo.bundleName;
     // Forensic creator uid, honored only when climgr (aimgr uid) is the direct IPC caller;
     // otherwise degrades to -1, which skips the ownership check. HapTokenInfo.uid is not
@@ -17202,7 +17214,7 @@ int32_t AbilityManagerService::ExecuteInAppSkillWithTokenId(const AppExecFwk::Sk
     // 1. Query skill configuration from bundle framework
     AppExecFwk::SkillInfo skillInfo;
     ret = DelayedSingleton<SkillExecuteManager>::GetInstance()->QuerySkillInfo(
-        request.bundleName, request.moduleName, request.skillName, userId, skillInfo);
+        request.bundleName, request.moduleName, request.skillName, targetUserId, skillInfo);
     if (ret != ERR_OK) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "query skill info failed");
         return ret;
@@ -17225,7 +17237,7 @@ int32_t AbilityManagerService::ExecuteInAppSkillWithTokenId(const AppExecFwk::Sk
     Want want;
     AppExecFwk::ExtensionAbilityType targetType = AppExecFwk::ExtensionAbilityType::UNSPECIFIED;
     ret = DelayedSingleton<SkillExecuteManager>::GetInstance()->GenerateSkillWant(
-        skillInfo, want, userId, requestCode, targetType,
+        skillInfo, want, targetUserId, requestCode, targetType,
         request.scriptPath, request.functionName, request.skillArgs, request.toolCallId);
     if (ret != ERR_OK) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "generate skill want failed");
@@ -17236,9 +17248,9 @@ int32_t AbilityManagerService::ExecuteInAppSkillWithTokenId(const AppExecFwk::Sk
     // 5. Launch target based on type
     int32_t launchRet = ERR_OK;
     if (targetType == AppExecFwk::ExtensionAbilityType::SERVICE) {
-        launchRet = StartExtensionAbilityWithSkill(want, userId, request.callerTokenId);
+        launchRet = StartExtensionAbilityWithSkill(want, targetUserId, request.callerTokenId);
     } else {
-        launchRet = StartAbilityByCallWithSkill(want, nullptr, userId, request.callerTokenId);
+        launchRet = StartAbilityByCallWithSkill(want, nullptr, targetUserId, request.callerTokenId);
     }
     if (launchRet != ERR_OK) {
         DelayedSingleton<SkillExecuteManager>::GetInstance()->OnLaunchFailed(requestCode, launchRet);
@@ -17444,17 +17456,40 @@ int32_t AbilityManagerService::AttributeTaskForA2AReusedConnectionRecord(const W
 }
 
 int32_t AbilityManagerService::QuerySkillType(const std::string &bundleName, const std::string &moduleName,
-    const std::string &skillName, int32_t &skillType)
+    const std::string &skillName, int32_t userId, uint32_t callerTokenId, int32_t &skillType)
 {
-    TAG_LOGD(AAFwkTag::ABILITYMGR,
-        "query skill type, bundle:%{public}s module:%{public}s skill:%{public}s",
-        bundleName.c_str(), moduleName.c_str(), skillName.c_str());
+    TAG_LOGD(AAFwkTag::ABILITYMGR, "query skill type, bundle:%{public}s module:%{public}s userId:%{public}d",
+        bundleName.c_str(), moduleName.c_str(), userId);
+    if (userId < INVALID_USER_ID || userId >= BASE_USER_RANGE) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "invalid target userId:%{public}d", userId);
+        return ERR_INVALID_VALUE;
+    }
 
-    int32_t userId = IPCSkeleton::GetCallingUid() / BASE_USER_RANGE;
-    userId = (userId == 0) ? DEFAULT_USER_ID : userId;
+    int32_t queryUserId = userId;
+    if (IPCSkeleton::GetCallingUid() != AIMGR_SERVICE_UID) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "target user only honored for climgr, calling uid:%{public}d",
+            IPCSkeleton::GetCallingUid());
+        return CHECK_PERMISSION_FAILED;
+    }
+    Security::AccessToken::HapTokenInfo hapInfo;
+    auto tokenRet = Security::AccessToken::AccessTokenKit::GetHapTokenInfo(callerTokenId, hapInfo);
+    if (tokenRet != ERR_OK) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "failed to get hap token info for callerTokenId");
+        return ERR_INVALID_VALUE;
+    }
+    if (queryUserId == INVALID_USER_ID) {
+        queryUserId = hapInfo.userID;
+    } else if (queryUserId != hapInfo.userID) {
+        auto checkRet = DelayedSingleton<SkillExecuteManager>::GetInstance()->CheckSkillCrossUserPermission(
+            queryUserId, hapInfo.userID, callerTokenId);
+        if (checkRet != ERR_OK) {
+            return checkRet;
+        }
+    }
+
     AppExecFwk::SkillInfo skillInfo;
     auto ret = DelayedSingleton<SkillExecuteManager>::GetInstance()->QuerySkillInfo(
-        bundleName, moduleName, skillName, userId, skillInfo);
+        bundleName, moduleName, skillName, queryUserId, skillInfo);
     if (ret != ERR_OK) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "query skill info failed");
         return ret;

@@ -1673,7 +1673,7 @@ HWTEST_F(AbilityManagerClientBranchThirdTest, QuerySkillType_0100, TestSize.Leve
     SystemAbilityManagerClient::GetInstance().systemAbilityManager_ = mockSystemAbility_;
 
     int32_t skillType = 0;
-    auto ret = client_->QuerySkillType("bundle", "module", "skill", skillType);
+    auto ret = client_->QuerySkillType("bundle", "module", "skill", 101, 1234, skillType);
     EXPECT_EQ(ret, ABILITY_SERVICE_NOT_CONNECTED);
 }
 
@@ -1686,10 +1686,10 @@ HWTEST_F(AbilityManagerClientBranchThirdTest, QuerySkillType_0200, TestSize.Leve
 {
     client_->proxy_ = mock_;
     int32_t skillType = 0;
-    EXPECT_CALL(*mock_, QuerySkillType(_, _, _, _))
+    EXPECT_CALL(*mock_, QuerySkillType(_, _, _, _, _, _))
         .Times(1)
         .WillOnce(Return(ERR_OK));
-    auto ret = client_->QuerySkillType("bundle", "module", "skill", skillType);
+    auto ret = client_->QuerySkillType("bundle", "module", "skill", 101, 1234, skillType);
     EXPECT_EQ(ret, ERR_OK);
 }
 

@@ -480,7 +480,8 @@ private:
         const std::string &eventId, const ToolInfo &toolInfo);
     int32_t ValidateSkillTypeFromParam(ExecToolParam &param, int32_t &skillType);
     int32_t ValidateSkillType(const std::string &bundleName,
-        const std::string &moduleName, const std::string &skillName, int32_t &skillType);
+        const std::string &moduleName, const std::string &skillName,
+        int32_t userId, uint32_t callerTokenId, int32_t &skillType);
     void HandleSkillSessionComplete(const std::string &sessionId, int32_t callerPid, int32_t callerUid,
         const std::string &eventId, int32_t resultCode, const CliSessionInfo &session);
     void HandleSkillSessionTimeout(const std::string &sessionId);

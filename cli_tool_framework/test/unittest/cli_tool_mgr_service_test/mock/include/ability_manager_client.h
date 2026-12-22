@@ -43,7 +43,7 @@ public:
      *        writes mockSkillTypeValue_ to the out-param.
      */
     ErrCode QuerySkillType(const std::string &bundleName, const std::string &moduleName,
-        const std::string &skillName, int32_t &skillType);
+        const std::string &skillName, int32_t userId, uint32_t callerTokenId, int32_t &skillType);
 
     /**
      * @brief Mock of the skill dispatch entry; captures the request and callback, then

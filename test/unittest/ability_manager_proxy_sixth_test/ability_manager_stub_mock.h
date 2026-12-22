@@ -439,8 +439,8 @@ public:
         const InsightIntentExecuteResult &result));
     MOCK_METHOD4(ExecuteSkillDone, int32_t(const sptr<IRemoteObject> &, const std::string &,
         int32_t, const AppExecFwk::SkillExecuteResult &));
-    MOCK_METHOD4(QuerySkillType, int32_t(const std::string &, const std::string &,
-        const std::string &, int32_t &));
+    MOCK_METHOD6(QuerySkillType, int32_t(const std::string &, const std::string &,
+        const std::string &, int32_t, uint32_t, int32_t &));
 };
 }  // namespace AAFwk
 }  // namespace OHOS

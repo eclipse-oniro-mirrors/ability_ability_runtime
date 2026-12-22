@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "ability_event_handler.h"
+#include "ability_manager_constants.h"
 #include "ability_manager_errors.h"
 #include "ability_manager_service.h"
 #include "accesstoken_kit.h"
@@ -32,6 +33,7 @@
 #include "permission_constants.h"
 #include "permission_verification.h"
 #include "system_ability_definition.h"
+#include "user_controller/user_controller.h"
 #ifdef SUPPORT_UPMS
 #include "uri_permission_manager_client.h"
 #endif
@@ -45,6 +47,8 @@ namespace {
 // the enum: drift is caught by the static_assert in task_attribution_manager_test.cpp
 // and by the runtime attribution test cases.
 constexpr int32_t ATTRIBUTION_TOOL_CLI = 2;
+// Aimgr user running climgr; the only caller trusted to pass a skill target user.
+constexpr int32_t AIMGR_SERVICE_UID = 3092;
 }
 
 SkillExecuteManager::SkillExecuteManager() {}
@@ -120,6 +124,39 @@ int32_t SkillExecuteManager::CheckSkillPermission(const AppExecFwk::SkillInfo &s
                 permission.c_str(), skillInfo.skillName.c_str());
             return CHECK_PERMISSION_FAILED;
         }
+    }
+    return ERR_OK;
+}
+
+int32_t SkillExecuteManager::CheckSkillCrossUserPermission(int32_t targetUserId, int32_t callerUserId,
+    uint32_t callerTokenId)
+{
+    int32_t callingUid = IPCSkeleton::GetCallingUid();
+    if (callingUid != AIMGR_SERVICE_UID) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "target userId only honored for climgr, calling uid:%{public}d",
+            callingUid);
+        return CHECK_PERMISSION_FAILED;
+    }
+    if (targetUserId == INVALID_USER_ID || targetUserId == U0_USER_ID || targetUserId == U1_USER_ID) {
+        return ERR_OK;
+    }
+    if (targetUserId == callerUserId) {
+        return ERR_OK;
+    }
+    auto &userController = AbilityRuntime::UserController::GetInstance();
+    if ((callerUserId == U0_USER_ID || callerUserId == U1_USER_ID) &&
+        userController.IsForegroundUser(targetUserId)) {
+        return ERR_OK;
+    }
+    if (!PermissionVerification::GetInstance()->VerifyCallingPermission(
+        PermissionConstants::PERMISSION_INTERACT_ACROSS_LOCAL_ACCOUNTS, callerTokenId)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "cross user skill denied, caller:%{public}d, target:%{public}d",
+            callerUserId, targetUserId);
+        return CHECK_PERMISSION_FAILED;
+    }
+    if (!userController.IsForegroundUser(targetUserId)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "multi-user non-concurrent unsatisfied, target:%{public}d", targetUserId);
+        return ERR_CROSS_USER;
     }
     return ERR_OK;
 }

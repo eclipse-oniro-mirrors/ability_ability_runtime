@@ -3160,11 +3160,13 @@ public:
      * @param bundleName The bundle name of the target application.
      * @param moduleName The module name of the target application.
      * @param skillName The skill name identifier.
+     * @param userId Target user id, INVALID_USER_ID for the caller's user.
+     * @param callerTokenId Original caller token id of the invoking app.
      * @param skillType Output the skill type.
      * @return Returns ERR_OK on success, others on failure.
      */
     virtual int32_t QuerySkillType(const std::string &bundleName, const std::string &moduleName,
-        const std::string &skillName, int32_t &skillType)
+        const std::string &skillName, int32_t userId, uint32_t callerTokenId, int32_t &skillType)
     {
         return ERR_OK;
     }

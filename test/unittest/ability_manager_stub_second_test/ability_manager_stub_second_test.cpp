@@ -1355,11 +1355,13 @@ HWTEST_F(AbilityManagerStubSecondTest, QuerySkillTypeInner_001, TestSize.Level1)
     data.WriteString16(Str8ToStr16("bundleName"));
     data.WriteString16(Str8ToStr16("moduleName"));
     data.WriteString16(Str8ToStr16("skillName"));
+    data.WriteInt32(101);
+    data.WriteUint32(1234);
 
     MessageParcel reply;
     MessageOption option;
 
-    EXPECT_CALL(*stub_, QuerySkillType(_, _, _, _))
+    EXPECT_CALL(*stub_, QuerySkillType(_, _, _, 101, 1234u, _))
         .Times(1)
         .WillOnce(Return(ERR_OK));
 
@@ -1369,6 +1371,36 @@ HWTEST_F(AbilityManagerStubSecondTest, QuerySkillTypeInner_001, TestSize.Level1)
     EXPECT_EQ(reply.ReadInt32(), ERR_OK);
 
     TAG_LOGI(AAFwkTag::TEST, "QuerySkillTypeInner_001 end");
+}
+
+/**
+ * @tc.name: QuerySkillTypeInner_002
+ * @tc.desc: Test QuerySkillTypeInner with legacy client packet without user tail fields
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerStubSecondTest, QuerySkillTypeInner_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "QuerySkillTypeInner_002 begin");
+
+    MessageParcel data;
+    WriteInterfaceToken(data);
+
+    data.WriteString16(Str8ToStr16("bundleName"));
+    data.WriteString16(Str8ToStr16("moduleName"));
+    data.WriteString16(Str8ToStr16("skillName"));
+
+    MessageParcel reply;
+    MessageOption option;
+    EXPECT_CALL(*stub_, QuerySkillType(_, _, _, INVALID_USER_ID, 0u, _))
+        .Times(1)
+        .WillOnce(Return(ERR_OK));
+
+    auto ret = stub_->OnRemoteRequest(
+        static_cast<uint32_t>(AbilityManagerInterfaceCode::QUERY_SKILL_TYPE), data, reply, option);
+    EXPECT_EQ(ret, NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), ERR_OK);
+
+    TAG_LOGI(AAFwkTag::TEST, "QuerySkillTypeInner_002 end");
 }
 
 /**

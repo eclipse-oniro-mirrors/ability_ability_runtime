@@ -55,6 +55,9 @@ namespace {
 constexpr int32_t MILLISECOND_COEFFICIENT = 1000;
 constexpr int64_t MAX_TIMEOUT = 30 * 60; // 30 m
 constexpr size_t PREFIX_DOUBLE_DASH_LEN = 2;
+const std::set<std::string> RESERVED_KEYS = {
+    "bundleName", "moduleName", "skillName", "scriptPath", "functionName", "userId"
+};
 }
 int32_t ToolUtil::ValidateProperties(const ToolInfo &toolInfo, const ExecToolParam &param,
     AccessToken::AccessTokenID tokenId, std::string& detail)
@@ -931,10 +934,6 @@ void ToolUtil::NormalizeSkillParamKeys(AAFwk::WantParams &args)
 
 bool ToolUtil::ExpandArgsFromJson(AAFwk::WantParams &args, const std::string &argsStr)
 {
-    static const std::set<std::string> RESERVED_KEYS = {
-        "bundleName", "moduleName", "skillName", "scriptPath", "functionName"
-    };
-
     auto jsonObj = nlohmann::json::parse(argsStr, nullptr, false);
     if (!jsonObj.is_object() || jsonObj.is_discarded()) {
         return false;
@@ -960,10 +959,6 @@ bool ToolUtil::ExpandArgsFromJson(AAFwk::WantParams &args, const std::string &ar
 
 void ToolUtil::ExpandArgsFromWantParams(AAFwk::WantParams &args)
 {
-    static const std::set<std::string> RESERVED_KEYS = {
-        "bundleName", "moduleName", "skillName", "scriptPath", "functionName"
-    };
-
     auto &params = args.GetParams();
     auto it = params.find("args");
     if (it == params.end()) {
@@ -997,10 +992,6 @@ void ToolUtil::ExpandArgsJsonString(AAFwk::WantParams &args)
 
 std::shared_ptr<AAFwk::WantParams> ToolUtil::FilterSkillArgs(const AAFwk::WantParams &args)
 {
-    static const std::set<std::string> RESERVED_KEYS = {
-        "bundleName", "moduleName", "skillName", "scriptPath", "functionName"
-    };
-
     auto skillArgs = std::make_shared<AAFwk::WantParams>();
     auto &params = args.GetParams();
     for (auto &[key, value] : params) {

@@ -3288,9 +3288,16 @@ public:
      * (used by broker/framework scenarios). The request.callerTokenId must
      * resolve to a valid HAP token; permission is checked with that identity.
      * @param request Skill execute request (bundle/module/skill, script path,
-     *        function name, args, callerTokenId).
+     *        function name, args, callerTokenId, target userId).
+     *        request.userId is optional and defaults to -1, which executes in the
+     *        caller's own user. Targeting another user requires the caller to hold
+     *        ohos.permission.INTERACT_ACROSS_LOCAL_ACCOUNTS and must satisfy the
+     *        multi-user concurrency policy; the field is only honored when the
+     *        request comes from climgr.
      * @param callback Result callback.
-     * @return Returns ERR_OK on success; ERR_INVALID_VALUE for bad token.
+     * @return Returns ERR_OK on success; ERR_INVALID_VALUE for a bad token or userId;
+     *         CHECK_PERMISSION_FAILED if the cross-user permission is missing;
+     *         ERR_CROSS_USER if the target user is not allowed concurrently.
      */
     ErrCode ExecuteInAppSkillWithTokenId(const AppExecFwk::SkillExecuteRequest &request,
         const sptr<ISkillExecuteCallback> &callback);
@@ -3346,16 +3353,18 @@ public:
     ErrCode AttributeTaskForA2AReusedConnectionRecord(const Want &want, sptr<IAbilityConnection> connect);
 
     /**
-     * @brief Query the type of a configured skill (e.g. UI ability vs service
-     * extension). No special permission; queried for the caller's user.
+     * @brief Query the type of a configured skill (e.g. UI ability vs service extension).
+     *        The caller's user is used when userId is INVALID_USER_ID.
      * @param bundleName Target bundle name.
      * @param moduleName Target module name.
      * @param skillName Target skill name.
+     * @param userId Target user id, INVALID_USER_ID for the caller's user.
+     * @param callerTokenId Original caller token id of the invoking app.
      * @param skillType Output, skill type (AppExecFwk::SkillType).
      * @return Returns ERR_OK on success, others on failure.
      */
     ErrCode QuerySkillType(const std::string &bundleName, const std::string &moduleName,
-        const std::string &skillName, int32_t &skillType);
+        const std::string &skillName, int32_t userId, uint32_t callerTokenId, int32_t &skillType);
 
 private:
     AbilityManagerClient();

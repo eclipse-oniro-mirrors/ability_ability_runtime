@@ -1582,6 +1582,7 @@ HWTEST_F(ToolUtilTest, ExpandArgsFromWantParams_0100, TestSize.Level1)
     AAFwk::WantParams nestedArgs;
     nestedArgs.SetParam("target", AAFwk::String::Box("device"));
     nestedArgs.SetParam("bundleName", AAFwk::String::Box("reserved.bundle"));
+    nestedArgs.SetParam("userId", AAFwk::Integer::Box(101));
     nestedArgs.SetParam("toolCallId", AAFwk::String::Box("business-value"));
 
     AAFwk::WantParams args;
@@ -1592,6 +1593,7 @@ HWTEST_F(ToolUtilTest, ExpandArgsFromWantParams_0100, TestSize.Level1)
     EXPECT_TRUE(args.GetStringParam("args").empty());
     EXPECT_EQ(args.GetStringParam("target"), "device");
     EXPECT_TRUE(args.GetStringParam("bundleName").empty());
+    EXPECT_EQ(args.GetIntParam("userId", -1), -1);
     EXPECT_EQ(args.GetStringParam("toolCallId"), "business-value");
 
     GTEST_LOG_(INFO) << "ToolUtil_ExpandArgsFromWantParams_0100 end";
@@ -1715,6 +1717,7 @@ HWTEST_F(ToolUtilTest, FilterSkillArgs_0100, TestSize.Level1)
     args.SetParam("bundleName", AAFwk::String::Box("reserved.bundle"));
     args.SetParam("target", AAFwk::String::Box("device"));
     args.SetParam("moduleName", AAFwk::String::Box("module"));
+    args.SetParam("userId", AAFwk::Integer::Box(101));
     args.SetParam("toolCallId", AAFwk::String::Box("business-value"));
 
     auto filteredArgs = ToolUtil::FilterSkillArgs(args);
@@ -1723,6 +1726,7 @@ HWTEST_F(ToolUtilTest, FilterSkillArgs_0100, TestSize.Level1)
     EXPECT_EQ(filteredArgs->GetStringParam("target"), "device");
     EXPECT_TRUE(filteredArgs->GetStringParam("bundleName").empty());
     EXPECT_TRUE(filteredArgs->GetStringParam("moduleName").empty());
+    EXPECT_EQ(filteredArgs->GetIntParam("userId", -1), -1);
     EXPECT_EQ(filteredArgs->GetStringParam("toolCallId"), "business-value");
 
     GTEST_LOG_(INFO) << "ToolUtil_FilterSkillArgs_0100 end";
@@ -1830,8 +1834,9 @@ HWTEST_F(ToolUtilTest, ExpandArgsFromJson_0400, TestSize.Level1)
 
     AAFwk::WantParams reservedArgs;
     EXPECT_TRUE(ToolUtil::ExpandArgsFromJson(reservedArgs,
-        R"({"bundleName":"x","moduleName":"y","myArg":"val"})"));
+        R"({"bundleName":"x","moduleName":"y","userId":101,"myArg":"val"})"));
     EXPECT_EQ(reservedArgs.GetStringParam("bundleName"), "");
+    EXPECT_EQ(reservedArgs.GetIntParam("userId", -1), -1);
     EXPECT_EQ(reservedArgs.GetStringParam("myArg"), "val");
 
     GTEST_LOG_(INFO) << "ToolUtil_ExpandArgsFromJson_0400 end";

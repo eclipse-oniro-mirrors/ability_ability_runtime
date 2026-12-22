@@ -32,6 +32,7 @@
 #include "call_record.h"
 #include "utils/start_ability_utils.h"
 #include "keep_alive_process_manager.h"
+#include "skill/skill_execute_manager.h"
 #include "user_controller/user_controller.h"
 
 using namespace testing;
@@ -2933,5 +2934,112 @@ HWTEST_F(AbilityManagerServiceFourteenthTest, CheckCallAppServiceExtensionPermis
     TAG_LOGI(AAFwkTag::TEST,
         "AbilityManagerServiceFourteenthTest CheckCallAppServiceExtensionPermission_004 end");
 }
+
+/*
+ * Feature: AbilityManagerService
+ * Name: CheckSkillCrossUserPermission_001
+ * Function: CheckSkillCrossUserPermission
+ * SubFunction: NA
+ * FunctionPoints: Skill cross-user permission gate and multi-user concurrency
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, CheckSkillCrossUserPermission_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceFourteenthTest CheckSkillCrossUserPermission_001 start");
+    auto skillMgr = DelayedSingleton<SkillExecuteManager>::GetInstance();
+    EXPECT_NE(skillMgr, nullptr);
+    auto &status = MyStatus::GetInstance();
+    auto &userController = AbilityRuntime::UserController::GetInstance();
+    // climgr runs as the aimgr SA (uid 3092).
+    constexpr int32_t climgrUid = 3092;
+    constexpr int32_t callerUser = 100;
+    constexpr int32_t targetUser = 101;
+    constexpr uint32_t callerToken = 1;
+    userController.ClearDisplayId(0);
+
+    // A direct (non-climgr) caller must not be able to pick the target user.
+    status.ipcGetCallingUid_ = 12345;
+    EXPECT_EQ(skillMgr->CheckSkillCrossUserPermission(targetUser, callerUser, callerToken),
+        CHECK_PERMISSION_FAILED);
+
+    status.ipcGetCallingUid_ = climgrUid;
+    // Targets that never need a cross-user permission: invalid, U0/U1 and the caller's own user.
+    EXPECT_EQ(skillMgr->CheckSkillCrossUserPermission(INVALID_USER_ID, callerUser, callerToken), ERR_OK);
+    EXPECT_EQ(skillMgr->CheckSkillCrossUserPermission(U0_USER_ID, callerUser, callerToken), ERR_OK);
+    EXPECT_EQ(skillMgr->CheckSkillCrossUserPermission(U1_USER_ID, callerUser, callerToken), ERR_OK);
+    EXPECT_EQ(skillMgr->CheckSkillCrossUserPermission(callerUser, callerUser, callerToken), ERR_OK);
+
+    // Cross user without INTERACT: denied even for a foreground target.
+    userController.SetForegroundUserId(targetUser, 0);
+    status.permPermission_ = 0;
+    EXPECT_EQ(skillMgr->CheckSkillCrossUserPermission(targetUser, callerUser, callerToken),
+        CHECK_PERMISSION_FAILED);
+
+    // Cross user with INTERACT but a background target: rejected by the concurrency policy.
+    status.permPermission_ = 1;
+    userController.ClearDisplayId(0);
+    userController.SetForegroundUserId(callerUser, 0);
+    EXPECT_EQ(skillMgr->CheckSkillCrossUserPermission(targetUser, callerUser, callerToken), ERR_CROSS_USER);
+
+    // Cross user with INTERACT and a foreground target: allowed.
+    userController.ClearDisplayId(0);
+    userController.SetForegroundUserId(targetUser, 0);
+    EXPECT_EQ(skillMgr->CheckSkillCrossUserPermission(targetUser, callerUser, callerToken), ERR_OK);
+
+    // A U0/U1 caller may target the foreground user without INTERACT.
+    status.permPermission_ = 0;
+    EXPECT_EQ(skillMgr->CheckSkillCrossUserPermission(targetUser, U0_USER_ID, callerToken), ERR_OK);
+
+    userController.ClearDisplayId(0);
+    status.permPermission_ = 1;
+    status.ipcGetCallingUid_ = 1;
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceFourteenthTest CheckSkillCrossUserPermission_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Name: ExecuteInAppSkillWithTokenId_UserId_001
+ * Function: ExecuteInAppSkillWithTokenId
+ * SubFunction: NA
+ * FunctionPoints: Target userId range validation and legacy fallback
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, ExecuteInAppSkillWithTokenId_UserId_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceFourteenthTest ExecuteInAppSkillWithTokenId_UserId_001 start");
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_NE(abilityMs_, nullptr);
+    auto &status = MyStatus::GetInstance();
+    status.atkGetHapTokenInfo_ = 0;
+    status.atkHapTokenInfo_.userID = 100;
+    status.atkHapTokenInfo_.bundleName = "com.example.skill.host";
+    status.ipcGetCallingUid_ = 3092;
+
+    AppExecFwk::SkillExecuteRequest request;
+    request.callerTokenId = 1;
+    request.bundleName = "com.example.not.exist";
+    request.moduleName = "entry";
+    request.skillName = "demoSkill";
+
+    // Out-of-range target users are rejected before the skill query.
+    request.userId = -5;
+    EXPECT_EQ(abilityMs_->ExecuteInAppSkillWithTokenId(request, nullptr), ERR_INVALID_VALUE);
+    request.userId = BASE_USER_RANGE;
+    EXPECT_EQ(abilityMs_->ExecuteInAppSkillWithTokenId(request, nullptr), ERR_INVALID_VALUE);
+
+    // -1 keeps the legacy behavior and a valid same-user target passes the cross-user gate;
+    // both then fail on the unknown bundle.
+    request.userId = INVALID_USER_ID;
+    EXPECT_NE(abilityMs_->ExecuteInAppSkillWithTokenId(request, nullptr), ERR_OK);
+    request.userId = 100;
+    EXPECT_NE(abilityMs_->ExecuteInAppSkillWithTokenId(request, nullptr), ERR_OK);
+
+    status.atkGetHapTokenInfo_ = -1;
+    status.ipcGetCallingUid_ = 1;
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceFourteenthTest ExecuteInAppSkillWithTokenId_UserId_001 end");
+}
+
 } // namespace AAFwk
 } // namespace OHOS

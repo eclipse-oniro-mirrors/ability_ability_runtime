@@ -2450,7 +2450,7 @@ public:
         sptr<IAbilityConnection> connect) override;
 
     int32_t QuerySkillType(const std::string &bundleName, const std::string &moduleName,
-        const std::string &skillName, int32_t &skillType) override;
+        const std::string &skillName, int32_t userId, uint32_t callerTokenId, int32_t &skillType) override;
 
     /**
      * @brief Open file by uri.

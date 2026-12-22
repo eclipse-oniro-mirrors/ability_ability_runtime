@@ -49,6 +49,9 @@ public:
     int32_t CheckSkillPermission(const AppExecFwk::SkillInfo &skillInfo,
         uint32_t callerTokenId);
 
+    int32_t CheckSkillCrossUserPermission(int32_t targetUserId, int32_t callerUserId,
+        uint32_t callerTokenId);
+
     std::string CreateExecuteRecord(const sptr<IRemoteObject> &callerToken,
         const std::string &targetBundleName, const std::string &callerBundleName,
         uint32_t callerTokenId,

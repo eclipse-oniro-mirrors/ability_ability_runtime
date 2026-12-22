@@ -6587,6 +6587,9 @@ int32_t AbilityManagerStub::ExecuteInAppSkillWithTokenIdInner(MessageParcel &dat
     if (data.GetReadableBytes() > 0) {
         request.callerUid = data.ReadInt32();
     }
+    if (data.GetReadableBytes() > 0) {
+        request.userId = data.ReadInt32();
+    }
 
     int32_t result = ExecuteInAppSkillWithTokenId(request, callback);
     reply.WriteInt32(result);
@@ -6670,9 +6673,18 @@ int32_t AbilityManagerStub::QuerySkillTypeInner(MessageParcel &data, MessageParc
     std::string bundleName = Str16ToStr8(data.ReadString16());
     std::string moduleName = Str16ToStr8(data.ReadString16());
     std::string skillName = Str16ToStr8(data.ReadString16());
+    int32_t userId = INVALID_USER_ID;
+    uint32_t callerTokenId = 0;
+    // Tail fields (newer clients only): absent on old clients, so a short read must not fail.
+    if (data.GetReadableBytes() > 0) {
+        userId = data.ReadInt32();
+    }
+    if (data.GetReadableBytes() > 0) {
+        callerTokenId = data.ReadUint32();
+    }
 
     int32_t skillType = 0;
-    int32_t result = QuerySkillType(bundleName, moduleName, skillName, skillType);
+    int32_t result = QuerySkillType(bundleName, moduleName, skillName, userId, callerTokenId, skillType);
     reply.WriteInt32(result);
     if (result == ERR_OK) {
         reply.WriteInt32(skillType);

@@ -3046,14 +3046,17 @@ int32_t CliToolManagerService::ValidateSkillTypeFromParam(ExecToolParam &param, 
         TAG_LOGE(AAFwkTag::CLI_TOOL, "skillName is required in args");
         return ERR_INVALID_VALUE;
     }
-    return ValidateSkillType(bundleName, moduleName, skillName, skillType);
+    int32_t targetUserId = param.args.GetIntParam("userId", -1);
+    uint32_t callerTokenId = static_cast<uint32_t>(IPCSkeleton::GetCallingTokenID());
+    return ValidateSkillType(bundleName, moduleName, skillName, targetUserId, callerTokenId, skillType);
 }
 
 int32_t CliToolManagerService::ValidateSkillType(const std::string &bundleName,
-    const std::string &moduleName, const std::string &skillName, int32_t &skillType)
+    const std::string &moduleName, const std::string &skillName,
+    int32_t userId, uint32_t callerTokenId, int32_t &skillType)
 {
     auto queryRet = AAFwk::AbilityManagerClient::GetInstance()->QuerySkillType(
-        bundleName, moduleName, skillName, skillType);
+        bundleName, moduleName, skillName, userId, callerTokenId, skillType);
     if (queryRet != ERR_OK) {
         TAG_LOGE(AAFwkTag::CLI_TOOL, "querySkillType failed:%{public}d", queryRet);
         return queryRet;
@@ -3073,7 +3076,7 @@ int32_t CliToolManagerService::SetupAndStartSkillSession(const ExecToolParam &pa
     auto skillName = args.GetStringParam("skillName");
     auto scriptPath = args.GetStringParam("scriptPath");
     auto funcName = args.GetStringParam("functionName");
-    auto toolCallId = param.options.toolCallId;
+    auto userId = args.GetIntParam("userId", -1);
 
     ToolUtil::ExpandArgsJsonString(args);
     auto skillArgs = ToolUtil::FilterSkillArgs(args);
@@ -3101,11 +3104,12 @@ int32_t CliToolManagerService::SetupAndStartSkillSession(const ExecToolParam &pa
     skillRequest.scriptPath = scriptPath;
     skillRequest.functionName = funcName;
     skillRequest.skillArgs = skillArgs;
-    skillRequest.toolCallId = toolCallId;
+    skillRequest.toolCallId = param.options.toolCallId;
     // Stamped from the sanitized options; consumed by the AMS-side registration.
     skillRequest.taskId = record->taskId;
     // Forensic creator uid; the ownership anchor for the AMS-side registration.
     skillRequest.callerUid = record->callerUid;
+    skillRequest.userId = userId;
 
     TAG_LOGD(AAFwkTag::CLI_TOOL, "execSkill before ExecuteInAppSkillWithTokenId");
     int32_t ret = AAFwk::AbilityManagerClient::GetInstance()->ExecuteInAppSkillWithTokenId(
