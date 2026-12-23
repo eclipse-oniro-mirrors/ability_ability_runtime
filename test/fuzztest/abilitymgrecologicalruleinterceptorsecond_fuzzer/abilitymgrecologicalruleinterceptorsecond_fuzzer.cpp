@@ -40,6 +40,7 @@ constexpr int INPUT_ONE = 1;
 constexpr int INPUT_TWO = 2;
 constexpr int INPUT_THREE = 3;
 constexpr size_t U32_AT_SIZE = 4;
+constexpr size_t REQUIRED_U32_COUNT = 3;
 constexpr size_t OFFSET_ZERO = 24;
 constexpr size_t OFFSET_ONE = 16;
 constexpr size_t OFFSET_TWO = 8;
@@ -99,7 +100,7 @@ std::shared_ptr<AppExecFwk::AbilityInfo> GetFuzzAbilityInfo()
 
 bool DoSomethingInterestingWithMyAPI(const char* data, size_t size)
 {
-    if (data == nullptr || size < U32_AT_SIZE) {
+    if (data == nullptr || size < REQUIRED_U32_COUNT * U32_AT_SIZE) {
         return false;
     }
     
