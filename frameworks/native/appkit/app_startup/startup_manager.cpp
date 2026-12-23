@@ -976,6 +976,14 @@ int32_t StartupManager::GetStartupConfigString(const ModuleStartupConfigInfo &in
     bool newCreate = false;
     std::shared_ptr<AbilityBase::Extractor> extractor =
         AbilityBase::ExtractorUtil::GetExtractor(loadPath, newCreate);
+    if (extractor == nullptr) {
+        TAG_LOGE(AAFwkTag::STARTUP, "null extractor, hapPath: %{private}s", hapPath.c_str());
+        eventInfo.errCode = ERR_STARTUP_CONFIG_PATH_ERROR;
+        eventInfo.errReason = "null extractor";
+        AAFwk::EventReport::SendLaunchFrameworkEvent(
+            AAFwk::EventName::STARTUP_TASK_ERROR, HISYSEVENT_FAULT, eventInfo);
+        return ERR_STARTUP_CONFIG_PATH_ERROR;
+    }
     if (!extractor->ExtractToBufByName(profilePath, startupConfig, len)) {
         TAG_LOGE(AAFwkTag::STARTUP, "failed to get startup config, profilePath: %{private}s, hapPath: %{private}s",
             profilePath.c_str(), hapPath.c_str());
