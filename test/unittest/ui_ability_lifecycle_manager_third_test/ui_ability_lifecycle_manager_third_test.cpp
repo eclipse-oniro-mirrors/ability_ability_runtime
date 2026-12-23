@@ -2816,8 +2816,7 @@ std::shared_ptr<MockSingleKvStore> MakeKvStoreWithExitReason(AAFwk::Reason reaso
 
     if (hasRecoverInfo) {
         nlohmann::json recoverInfoJson = nlohmann::json {
-            { "recover_info_list", { recoverInfo } },
-            { "session_id_list", { 1 } },
+            { "recover_info_list", { { { "ability_name", recoverInfo }, { "session_id", 1 } } } },
         };
         DistributedKv::Value recoverValue(recoverInfoJson.dump());
         EXPECT_CALL(*kvStore, Get(_, _)).WillRepeatedly(
@@ -2851,6 +2850,39 @@ HWTEST_F(UIAbilityLifecycleManagerThirdTest, NotifyStackRecoverFromDied_0100, Te
     mgr->NotifyStackRecoverFromDied(abilityRecord);
     // QueryAppExitReason is read only: the death path must not rewrite the exit reason record.
     EXPECT_EQ(kvStore->putCallTimes_, 0);
+    DelayedSingleton<AbilityRuntime::AppExitReasonDataManager>::GetInstance()->kvStorePtr_ = nullptr;
+}
+
+/**
+ * @tc.name: UIAbilityLifecycleManager_HandleAppDataCleared_0400
+ * @tc.desc: recover info record with an invalid entry, no notify, record removed and no crash
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerThirdTest, HandleAppDataCleared_0400, TestSize.Level1)
+{
+    auto mockSceneSessionManagerLite = new (std::nothrow) Rosen::MockSceneSessionManagerLite();
+    Rosen::SessionManagerLite::GetInstance().sceneSessionManagerLiteProxy_ = mockSceneSessionManagerLite;
+    EXPECT_CALL(*mockSceneSessionManagerLite, NotifyStackRecoverFromAMS(_, _)).Times(0);
+
+    // Every entry of a record carries its own session id. An entry without the session id can not be used,
+    // so the whole record is treated as empty: there is nothing to notify, and the record is removed
+    // with the other recover info.
+    auto kvStore = std::make_shared<MockSingleKvStore>();
+    nlohmann::json recoverInfoJson = nlohmann::json {
+        { "recover_info_list", { { { "ability_name", NOTIFY_TEST_MODULE_NAME + NOTIFY_TEST_ABILITY_NAME } } } },
+    };
+    DistributedKv::Value recoverValue(recoverInfoJson.dump());
+    EXPECT_CALL(*kvStore, Get(_, _)).WillRepeatedly(
+        DoAll(SetArgReferee<1>(recoverValue), Return(DistributedKv::Status::SUCCESS)));
+    std::vector<DistributedKv::Entry> allEntries;
+    EXPECT_CALL(*kvStore, GetEntries(_, _)).WillRepeatedly(
+        DoAll(SetArgReferee<1>(allEntries), Return(DistributedKv::Status::SUCCESS)));
+    EXPECT_CALL(*kvStore, Delete(_)).Times(AtLeast(1))
+        .WillRepeatedly(Return(DistributedKv::Status::SUCCESS));
+    DelayedSingleton<AbilityRuntime::AppExitReasonDataManager>::GetInstance()->kvStorePtr_ = kvStore;
+
+    auto mgr = std::make_unique<UIAbilityLifecycleManager>();
+    mgr->HandleAppDataCleared(NOTIFY_TEST_BUNDLE_NAME, NOTIFY_TEST_ACCESS_TOKEN_ID);
     DelayedSingleton<AbilityRuntime::AppExitReasonDataManager>::GetInstance()->kvStorePtr_ = nullptr;
 }
 
@@ -3041,8 +3073,10 @@ HWTEST_F(UIAbilityLifecycleManagerThirdTest, HandleAppDataCleared_0100, TestSize
 
     auto kvStore = std::make_shared<MockSingleKvStore>();
     nlohmann::json recoverInfoJson = nlohmann::json {
-        { "recover_info_list", { NOTIFY_TEST_MODULE_NAME + NOTIFY_TEST_ABILITY_NAME } },
-        { "session_id_list", { 1, 2 } },
+        { "recover_info_list", {
+            { { "ability_name", NOTIFY_TEST_MODULE_NAME + NOTIFY_TEST_ABILITY_NAME }, { "session_id", 1 } },
+            { { "ability_name", NOTIFY_TEST_MODULE_NAME + "OtherAbility" }, { "session_id", 2 } },
+        } },
     };
     DistributedKv::Value recoverValue(recoverInfoJson.dump());
     EXPECT_CALL(*kvStore, Get(_, _)).WillRepeatedly(
