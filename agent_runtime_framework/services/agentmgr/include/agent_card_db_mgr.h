@@ -55,11 +55,20 @@ public:
     void MarkMigrationCompleted();
 
     /**
-     * @brief Backs up the whole kv store to a backup file in the storage directory.
-     * Called after successful data mutations so the corrupted-store recovery can
-     * restore agent cards instead of starting empty.
+     * @brief Submits an async backup task (ffrt) instead of backing up inline, so
+     * mutation paths never wait for the backup. Throttled to BACKUP_MIN_INTERVAL and
+     * deduped to one pending task. The backup file enables restoring agent cards
+     * when the store gets corrupted.
      */
     void BackupKvStore();
+
+    /**
+     * @brief Best-effort synchronous backup for graceful shutdown: runs only when a
+     * backup debt is pending (backupFlushScheduled_) and the kv store is already
+     * open; never opens, deletes or recreates the store, and leaves corruption
+     * recovery to the next start.
+     */
+    void FlushBackupKvStoreForShutdown();
 
 private:
     AgentCardDbMgr();
@@ -70,7 +79,14 @@ private:
     bool IsRecoverableStatus(DistributedKv::Status status);
     DistributedKv::Status RestoreFromBackupWithRetry();
     void RestoreIfStoreEmpty();
-    void ScheduleBackupFlush(const std::chrono::steady_clock::time_point &now);
+    // ffrt backup task body: clears the pending flag first, skips when the store is
+    // not open (keeping the throttle anchor), then anchors the window and runs the
+    // backup.
+    void ExecuteBackupTask();
+    // Requires kvStorePtrMutex_ held and kvStorePtr_ valid: backup + retry, and by
+    // default heals a corrupted store. heal=false keeps the backup side-effect free
+    // (shutdown flush): failure is logged and the previous backup file is kept.
+    void DoBackupLocked(bool heal = true);
     DistributedKv::Status RetryBackup();
     void DetectAndHealCorruptedStore(DistributedKv::Status status);
     DistributedKv::Status GetKvStore();
@@ -82,6 +98,9 @@ private:
     static const DistributedKv::StoreId STORE_ID;
     DistributedKv::DistributedKvDataManager dataManager_;
     std::shared_ptr<DistributedKv::SingleKvStore> kvStorePtr_;
+    // Guards kvStorePtr_, lastBackupTime_ and backupFlushScheduled_, and serializes all
+    // store IO (Put/Get/Backup/heal). Heal runs under the lock by design: while the
+    // store is being rebuilt it is unusable, so blocking concurrent calls is intended.
     mutable std::mutex kvStorePtrMutex_;
     std::chrono::steady_clock::time_point lastBackupTime_{};
     bool backupFlushScheduled_ = false;

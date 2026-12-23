@@ -652,9 +652,153 @@ HWTEST_F(AgentCardDbMgrTest, BackupKvStoreTest_013, TestSize.Level1)
     auto mockStore = std::make_shared<MockSingleKvStoreForDbMgr>();
     agentCardDbMgr.kvStorePtr_ = mockStore;
     mockStore->Backup_ = DistributedKv::Status::DB_ERROR;
-    agentCardDbMgr.BackupKvStore();
+    agentCardDbMgr.ExecuteBackupTask();
     EXPECT_EQ(mockStore->backupCallCount_, 2);
     EXPECT_EQ(agentCardDbMgr.kvStorePtr_, mockStore);
+}
+
+/**
+ * @tc.name: BackupKvStoreTest_020
+ * @tc.desc: BackupKvStore submits an async task and deduplicates pending submissions.
+ * @tc.type: FUNC
+ * @tc.require: AR000H1N32
+ */
+HWTEST_F(AgentCardDbMgrTest, BackupKvStoreTest_020, TestSize.Level1)
+{
+    AgentCardDbMgr agentCardDbMgr;
+    auto mockStore = std::make_shared<MockSingleKvStoreForDbMgr>();
+    agentCardDbMgr.kvStorePtr_ = mockStore;
+    agentCardDbMgr.BackupKvStore();
+    EXPECT_TRUE(agentCardDbMgr.backupFlushScheduled_);
+    agentCardDbMgr.BackupKvStore();
+    EXPECT_TRUE(agentCardDbMgr.backupFlushScheduled_);
+}
+
+/**
+ * @tc.name: BackupKvStoreTest_021
+ * @tc.desc: Successful InsertData schedules a pending backup task.
+ * @tc.type: FUNC
+ * @tc.require: AR000H1N32
+ */
+HWTEST_F(AgentCardDbMgrTest, BackupKvStoreTest_021, TestSize.Level1)
+{
+    AgentCardDbMgr agentCardDbMgr;
+    auto mockStore = std::make_shared<MockSingleKvStoreForDbMgr>();
+    agentCardDbMgr.kvStorePtr_ = mockStore;
+    auto cards = MakeStoredEntries({BuildValidCard("agent_backup_sched_021")});
+    EXPECT_EQ(agentCardDbMgr.InsertData("test", 100, cards), ERR_OK);
+    EXPECT_TRUE(agentCardDbMgr.backupFlushScheduled_);
+}
+
+/**
+ * @tc.name: ExecuteBackupTaskTest_010
+ * @tc.desc: Backup task claims the pending flag and the throttle anchor, then backs up.
+ * @tc.type: FUNC
+ * @tc.require: AR000H1N32
+ */
+HWTEST_F(AgentCardDbMgrTest, ExecuteBackupTaskTest_010, TestSize.Level1)
+{
+    AgentCardDbMgr agentCardDbMgr;
+    auto mockStore = std::make_shared<MockSingleKvStoreForDbMgr>();
+    agentCardDbMgr.kvStorePtr_ = mockStore;
+    auto before = std::chrono::steady_clock::now();
+    agentCardDbMgr.ExecuteBackupTask();
+    EXPECT_EQ(mockStore->backupCallCount_, 1);
+    EXPECT_FALSE(agentCardDbMgr.backupFlushScheduled_);
+    // Claim anchors the throttle window at execution time.
+    EXPECT_GT(agentCardDbMgr.lastBackupTime_, before);
+}
+
+/**
+ * @tc.name: ExecuteBackupTaskTest_011
+ * @tc.desc: Backup task with a closed store skips the backup, clears the pending flag
+ * and does not move the throttle anchor.
+ * @tc.type: FUNC
+ * @tc.require: AR000H1N32
+ */
+HWTEST_F(AgentCardDbMgrTest, ExecuteBackupTaskTest_011, TestSize.Level1)
+{
+    AgentCardDbMgr agentCardDbMgr;
+    agentCardDbMgr.backupFlushScheduled_ = true;
+    auto anchor = std::chrono::steady_clock::now() - std::chrono::seconds(10);
+    agentCardDbMgr.lastBackupTime_ = anchor;
+    agentCardDbMgr.ExecuteBackupTask();
+    EXPECT_FALSE(agentCardDbMgr.backupFlushScheduled_);
+    EXPECT_EQ(agentCardDbMgr.lastBackupTime_, anchor);
+}
+
+/**
+ * @tc.name: FlushBackupKvStoreForShutdownTest_010
+ * @tc.desc: Shutdown flush with a pending backup debt backs up an open store without
+ * throttle and clears the pending flag.
+ * @tc.type: FUNC
+ * @tc.require: AR000H1N32
+ */
+HWTEST_F(AgentCardDbMgrTest, FlushBackupKvStoreForShutdownTest_010, TestSize.Level1)
+{
+    AgentCardDbMgr agentCardDbMgr;
+    auto mockStore = std::make_shared<MockSingleKvStoreForDbMgr>();
+    agentCardDbMgr.kvStorePtr_ = mockStore;
+    agentCardDbMgr.backupFlushScheduled_ = true;
+    agentCardDbMgr.FlushBackupKvStoreForShutdown();
+    EXPECT_EQ(mockStore->backupCallCount_, 1);
+    EXPECT_FALSE(agentCardDbMgr.backupFlushScheduled_);
+}
+
+/**
+ * @tc.name: FlushBackupKvStoreForShutdownTest_011
+ * @tc.desc: Shutdown flush with a never-opened store is a no-op that still clears the
+ * pending flag.
+ * @tc.type: FUNC
+ * @tc.require: AR000H1N32
+ */
+HWTEST_F(AgentCardDbMgrTest, FlushBackupKvStoreForShutdownTest_011, TestSize.Level1)
+{
+    AgentCardDbMgr agentCardDbMgr;
+    agentCardDbMgr.backupFlushScheduled_ = true;
+    agentCardDbMgr.FlushBackupKvStoreForShutdown();
+    EXPECT_EQ(agentCardDbMgr.kvStorePtr_, nullptr);
+    EXPECT_FALSE(agentCardDbMgr.backupFlushScheduled_);
+}
+
+/**
+ * @tc.name: FlushBackupKvStoreForShutdownTest_012
+ * @tc.desc: Shutdown flush without a pending backup debt (flag unset, e.g. the async
+ * task already ran) does not back up again.
+ * @tc.type: FUNC
+ * @tc.require: AR000H1N32
+ */
+HWTEST_F(AgentCardDbMgrTest, FlushBackupKvStoreForShutdownTest_012, TestSize.Level1)
+{
+    AgentCardDbMgr agentCardDbMgr;
+    auto mockStore = std::make_shared<MockSingleKvStoreForDbMgr>();
+    agentCardDbMgr.kvStorePtr_ = mockStore;
+    agentCardDbMgr.FlushBackupKvStoreForShutdown();
+    EXPECT_EQ(mockStore->backupCallCount_, 0);
+    EXPECT_FALSE(agentCardDbMgr.backupFlushScheduled_);
+}
+
+/**
+ * @tc.name: FlushBackupKvStoreForShutdownTest_013
+ * @tc.desc: Shutdown flush keeps the store untouched on backup failure: even with a
+ * failing probe the corrupted-store rebuild (heal) is skipped.
+ * @tc.type: FUNC
+ * @tc.require: AR000H1N32
+ */
+HWTEST_F(AgentCardDbMgrTest, FlushBackupKvStoreForShutdownTest_013, TestSize.Level1)
+{
+    AgentCardDbMgr agentCardDbMgr;
+    auto mockStore = std::make_shared<MockSingleKvStoreForDbMgr>();
+    agentCardDbMgr.kvStorePtr_ = mockStore;
+    agentCardDbMgr.backupFlushScheduled_ = true;
+    mockStore->Backup_ = DistributedKv::Status::DB_ERROR;
+    // A real heal would probe via GetEntries and rebuild on failure; heal is skipped
+    // on the shutdown path, so the probe must never run and the store must stay.
+    mockStore->GetEntries_ = DistributedKv::Status::DATA_CORRUPTED;
+    agentCardDbMgr.FlushBackupKvStoreForShutdown();
+    EXPECT_EQ(mockStore->backupCallCount_, 2);
+    EXPECT_EQ(agentCardDbMgr.kvStorePtr_, mockStore);
+    EXPECT_FALSE(agentCardDbMgr.backupFlushScheduled_);
 }
 
 /**
