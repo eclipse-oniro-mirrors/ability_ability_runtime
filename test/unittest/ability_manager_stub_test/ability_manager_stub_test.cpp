@@ -5131,7 +5131,6 @@ HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_StartSelfUIAbilityInCurrentP
 {
     MessageParcel data;
     MessageParcel reply;
-    ASSERT_TRUE(data.WriteInterfaceToken(AbilityManagerStub::GetDescriptor()));
     Want want;
     ASSERT_TRUE(data.WriteParcelable(&want));
     std::string specifiedFlag = "testFlag";
@@ -5879,7 +5878,6 @@ HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_StartSelfUIAbilityWithTokenI
 {
     MessageParcel data;
     MessageParcel reply;
-    ASSERT_TRUE(data.WriteInterfaceToken(AbilityManagerStub::GetDescriptor()));
     Want want;
     ASSERT_TRUE(data.WriteParcelable(&want));
     ASSERT_TRUE(data.WriteBool(true));
@@ -5918,7 +5916,6 @@ HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_StartSelfUIAbilityWithStartO
 {
     MessageParcel data;
     MessageParcel reply;
-    ASSERT_TRUE(data.WriteInterfaceToken(AbilityManagerStub::GetDescriptor()));
     Want want;
     ASSERT_TRUE(data.WriteParcelable(&want));
     StartOptions startOptions;
@@ -5978,7 +5975,6 @@ HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_StartSelfUIAbilityByAppConte
 {
     MessageParcel data;
     MessageParcel reply;
-    ASSERT_TRUE(data.WriteInterfaceToken(AbilityManagerStub::GetDescriptor()));
     Want want;
     ASSERT_TRUE(data.WriteParcelable(&want));
     auto result = stub_->StartSelfUIAbilityByAppContextInner(data, reply);
