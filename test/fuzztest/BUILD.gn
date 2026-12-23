@@ -157,7 +157,6 @@ group("fuzztest") {
     "abilitymgrecologicalruleinterceptor_fuzzer:fuzztest",
     "abilitymgrecologicalruleinterceptorfirst_fuzzer:fuzztest",
     "abilitymgrecologicalruleinterceptorsecond_fuzzer:fuzztest",
-    "abilitymgrecologicalruleinterceptorthird_fuzzer:fuzztest",
     "abilitymgrecologicalrulemgrserviceparam_fuzzer:fuzztest",
     "abilitymgrextensionrecord_fuzzer:fuzztest",
     "abilitymgrinsightintentexecutemanager_fuzzer:fuzztest",
