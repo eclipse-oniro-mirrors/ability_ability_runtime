@@ -39,9 +39,14 @@ struct AbilitySessionInfo {
     bool isCallByScb = true;
     // Task attribution key (ohos.aafwk.param.agent.taskId) cached from the original caller want.
     std::string taskId;
-    // System-stamped intent and skill params snapshotted before the SCB round-trip and
-    // restored after it, so SCB-returned copies can't override the originals.
+    // System-stamped intent and skill params snapshotted before the window-side round trip and
+    // restored after it, so window-returned copies can't override the originals.
     OHOS::AAFwk::WantParams intentAndSkillParams;
+    // Internal auto-startup markers snapshotted before the window-side round trip and re-injected
+    // after it only from this snapshot: the relay entries strip them at the stub, and the
+    // window-returned want is never trusted.
+    bool hasHiddenStartAutoStartup = false;
+    bool hasAppAutoStartupLaunchReason = false;
 };
 
 #endif // OHOS_ABILITY_RUNTIME_ABILITY_SESSION_INFO_H

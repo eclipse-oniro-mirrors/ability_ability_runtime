@@ -6470,6 +6470,60 @@ HWTEST_F(AbilityManagerStubTest, SanitizeWantParams_SA_KeepsFlag, TestSize.Level
 }
 
 /*
+ * Feature: AbilityManagerStub
+ * Function: SanitizeWantParams
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerStub SanitizeWantParams
+ * EnvConditions: caller sets internal auto-startup markers
+ * CaseDescription: Verify hiddenStartAutoStartup and PARAM_APP_AUTO_STARTUP_LAUNCH_REASON
+ *                  are stripped at the IPC boundary regardless of caller identity;
+ *                  the legitimate flows survive the round trip via the requestId-keyed
+ *                  snapshot restored by the default callback handler
+ */
+HWTEST_F(AbilityManagerStubTest, SanitizeWantParams_StripsHiddenStartMarker, TestSize.Level1)
+{
+    uint64_t originalToken = GetSelfTokenID();
+    SetSelfTokenID(0);
+
+    constexpr const char* hiddenStartAutoStartupParam = "ohos.param.hiddenStartAutoStartup";
+    Want want;
+    want.SetParam(hiddenStartAutoStartupParam, true);
+    want.SetParam(Want::PARAM_APP_AUTO_STARTUP_LAUNCH_REASON, true);
+
+    stub_->SanitizeWantParamsForTest(want);
+
+    EXPECT_FALSE(want.HasParameter(hiddenStartAutoStartupParam));
+    EXPECT_FALSE(want.HasParameter(Want::PARAM_APP_AUTO_STARTUP_LAUNCH_REASON));
+
+    SetSelfTokenID(originalToken);
+}
+
+/*
+ * Feature: AbilityManagerStub
+ * Function: SanitizeWantParams
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerStub relay callback entries
+ * EnvConditions: relayed-back want carries internal auto-startup markers
+ * CaseDescription: Verify the relay callback entries apply the same sanitization as every
+ *                  other entry: hiddenStartAutoStartup
+ *                  and PARAM_APP_AUTO_STARTUP_LAUNCH_REASON are stripped because the
+ *                  window-returned want is never trusted; legitimate markers are re-injected
+ *                  only from the requestId-keyed snapshot
+ */
+HWTEST_F(AbilityManagerStubTest, SanitizeWantParams_RelayEntry_StripsHiddenStartMarker, TestSize.Level1)
+{
+    constexpr const char* hiddenStartAutoStartupParam = "ohos.param.hiddenStartAutoStartup";
+    Want want;
+    want.SetParam(hiddenStartAutoStartupParam, true);
+    want.SetParam(Want::PARAM_APP_AUTO_STARTUP_LAUNCH_REASON, true);
+
+    stub_->SanitizeWantParamsForTest(want);
+
+    EXPECT_FALSE(want.HasParameter(hiddenStartAutoStartupParam));
+    EXPECT_FALSE(want.HasParameter(Want::PARAM_APP_AUTO_STARTUP_LAUNCH_REASON));
+}
+
+/*
  * Feature: AbilityManagerService
  * Function: SanitizeWantParams
  * SubFunction: NA

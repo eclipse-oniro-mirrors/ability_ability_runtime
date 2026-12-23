@@ -82,6 +82,10 @@ protected:
     // callers (system ability / system app callers are kept).
     // Use for ALL Want reads EXCEPT legal InsightIntent execution channels
     // (ExecuteIntentForDistributedInner, StartAbilityByInsightIntentInner).
+    // Also strips the internal auto-startup markers at every entry, including
+    // the relay callback entries: the window-returned want is never trusted, and
+    // legitimate markers survive the round trip only through the requestId-keyed
+    // snapshot restored by the default callback handler.
     void SanitizeWantParams(Want &want);
 
 private:
