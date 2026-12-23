@@ -3939,5 +3939,142 @@ HWTEST_F(AbilityRecordTest, AaFwk_AbilityMS_FillProcessInfoFromSession_003, Test
     EXPECT_EQ(loadParam.requestId, 12345);
     GTEST_LOG_(INFO) << "FillProcessInfoFromSession_003 end";
 }
+
+/**
+ * @tc.name: AaFwk_AbilityRecord_HiddenStartParam_ConstructorIngestion
+ * @tc.desc: hidden-start-auto-startup param is consumed and removed from want at record construction,
+ *           never delivered to the application
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityRecordTest, AaFwk_AbilityRecord_HiddenStartParam_ConstructorIngestion, TestSize.Level1)
+{
+    constexpr const char* hiddenStartAutoStartupParam = "ohos.param.hiddenStartAutoStartup";
+    Want want;
+    want.SetParam(hiddenStartAutoStartupParam, true);
+    OHOS::AppExecFwk::AbilityInfo abilityInfo;
+    OHOS::AppExecFwk::ApplicationInfo applicationInfo;
+    auto abilityRecord = std::make_shared<AbilityRecord>(want, abilityInfo, applicationInfo);
+
+    EXPECT_FALSE(abilityRecord->GetWant().HasParameter(hiddenStartAutoStartupParam));
+    EXPECT_TRUE(abilityRecord->isWantHiddenStartAutoStartup_);
+    EXPECT_FALSE(abilityRecord->NeedCheckAutoStartupStatusBar());
+    GTEST_LOG_(INFO) << "HiddenStartParam_ConstructorIngestion end";
+}
+
+/**
+ * @tc.name: AaFwk_AbilityRecord_HiddenStartParam_SetWantIngestion
+ * @tc.desc: hidden-start-auto-startup param is stripped from want at SetWant (record birth
+ *           mark is fixed at construction and not re-read from new wants)
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityRecordTest, AaFwk_AbilityRecord_HiddenStartParam_SetWantIngestion, TestSize.Level1)
+{
+    constexpr const char* hiddenStartAutoStartupParam = "ohos.param.hiddenStartAutoStartup";
+    auto abilityRecord = GetAbilityRecord();
+
+    Want hiddenWant;
+    hiddenWant.SetParam(hiddenStartAutoStartupParam, true);
+    abilityRecord->SetWant(hiddenWant);
+    EXPECT_FALSE(abilityRecord->GetWant().HasParameter(hiddenStartAutoStartupParam));
+    // Warm start refresh: the per-start mark is re-armed by the delivered want.
+    EXPECT_TRUE(abilityRecord->isWantHiddenStartAutoStartup_);
+
+    Want normalWant;
+    abilityRecord->SetWant(normalWant);
+    EXPECT_FALSE(abilityRecord->GetWant().HasParameter(hiddenStartAutoStartupParam));
+    EXPECT_FALSE(abilityRecord->isWantHiddenStartAutoStartup_);
+    GTEST_LOG_(INFO) << "HiddenStartParam_SetWantIngestion end";
+}
+
+/*
+ * Feature: AbilityRecord
+ * Function: ProcessForegroundAbility
+ * SubFunction: hidden-start kill-check flag
+ * FunctionPoints: NA
+ * EnvConditions: NA
+ * CaseDescription: the flag is armed by the foreground whose own want carried the auto-startup
+ *                  hidden-start mark (per-start mark, consumed at arming); forged want params
+ *                  (stripped at stub, no mark) and keep-alive/preload hidden starts do not
+ *                  trigger the status-bar check; later foregrounds without a fresh mark resolve
+ *                  the flag to false (each start owns its own check)
+ */
+HWTEST_F(AbilityRecordTest, AbilityRecord_ProcessForegroundAbility_HiddenStartFlag, TestSize.Level1)
+{
+    EXPECT_NE(abilityRecord_, nullptr);
+    uint32_t tokenId = 0;
+    abilityRecord_->currentState_ = AbilityState::FOREGROUND;
+    abilityRecord_->pid_ = pid_;
+    abilityRecord_->isWantHiddenStartAutoStartup_ = true;
+
+    // the marker-carrying start's own foreground: armed, mark consumed
+    abilityRecord_->isReady_ = false;
+    ForegroundOptions options;
+    options.isStartupHide = true;
+    abilityRecord_->ProcessForegroundAbility(tokenId, options);
+    EXPECT_TRUE(abilityRecord_->needCheckAutoStartupStatusBar_);
+    EXPECT_FALSE(abilityRecord_->isWantHiddenStartAutoStartup_);
+
+    // visible foreground without a fresh mark resets the flag ("started in other situation")
+    options.isStartupHide = false;
+    abilityRecord_->ProcessForegroundAbility(tokenId, options);
+    EXPECT_FALSE(abilityRecord_->needCheckAutoStartupStatusBar_);
+
+    // later hidden foreground with no fresh mark (e.g. a re-shown record): must not re-arm
+    abilityRecord_->isReady_ = true;
+    options.isStartupHide = true;
+    abilityRecord_->ProcessForegroundAbility(tokenId, options);
+    EXPECT_FALSE(abilityRecord_->needCheckAutoStartupStatusBar_);
+
+    // keep-alive restart / preload: hidden start but no hidden-start mark
+    abilityRecord_->isReady_ = false;
+    abilityRecord_->isWantHiddenStartAutoStartup_ = false;
+    abilityRecord_->ProcessForegroundAbility(tokenId, options);
+    EXPECT_FALSE(abilityRecord_->needCheckAutoStartupStatusBar_);
+    GTEST_LOG_(INFO) << "ProcessForegroundAbility_HiddenStartFlag end";
+}
+
+/*
+ * Feature: AbilityRecord
+ * Function: SetWant / ProcessForegroundAbility
+ * SubFunction: hidden-start kill-check re-armed by a warm EDM hidden start
+ * FunctionPoints: NA
+ * EnvConditions: NA
+ * CaseDescription: a re-hidden start (want carrying the auto-startup hidden-start marker) landing
+ *                  on the loaded record refreshes the per-start mark at SetWant and re-arms the
+ *                  kill-check at its foreground (every start owns its own check); the mark is
+ *                  consumed by the arming foreground and the marker stays stripped from the
+ *                  record want
+ */
+HWTEST_F(AbilityRecordTest, AbilityRecord_HiddenStartCheck_ReHiddenStartReArms, TestSize.Level1)
+{
+    EXPECT_NE(abilityRecord_, nullptr);
+    constexpr const char* hiddenStartAutoStartupParam = "ohos.param.hiddenStartAutoStartup";
+    uint32_t tokenId = 0;
+    abilityRecord_->currentState_ = AbilityState::FOREGROUND;
+    abilityRecord_->pid_ = pid_;
+    abilityRecord_->isWantHiddenStartAutoStartup_ = true;
+    abilityRecord_->isReady_ = false;
+
+    // original auto-start hidden start: armed, mark consumed
+    ForegroundOptions options;
+    options.isStartupHide = true;
+    abilityRecord_->ProcessForegroundAbility(tokenId, options);
+    EXPECT_TRUE(abilityRecord_->needCheckAutoStartupStatusBar_);
+    EXPECT_FALSE(abilityRecord_->isWantHiddenStartAutoStartup_);
+
+    // warm EDM hidden start on the loaded record: SetWant refreshes the mark, its own
+    // foreground re-arms the check (CC-001: warm records are covered too)
+    abilityRecord_->isReady_ = true;
+    Want hiddenWant;
+    hiddenWant.SetParam(hiddenStartAutoStartupParam, true);
+    abilityRecord_->SetWant(hiddenWant);
+    EXPECT_TRUE(abilityRecord_->isWantHiddenStartAutoStartup_);
+    abilityRecord_->ProcessForegroundAbility(tokenId, options);
+
+    EXPECT_TRUE(abilityRecord_->needCheckAutoStartupStatusBar_);
+    EXPECT_FALSE(abilityRecord_->isWantHiddenStartAutoStartup_);
+    EXPECT_FALSE(abilityRecord_->GetWant().HasParameter(hiddenStartAutoStartupParam));
+    GTEST_LOG_(INFO) << "HiddenStartCheck_ReHiddenStartReArms end";
+}
 }  // namespace AAFwk
 }  // namespace OHOS

@@ -15,6 +15,7 @@
 
 #include <gtest/gtest.h>
 #include "app_mgr_util.h"
+#include "server_constant.h"
 #include "want_utils.h"
 #include "hilog_tag_wrapper.h"
 
@@ -242,6 +243,9 @@ HWTEST_F(WantUtilsTest, RemoveInvalidParam_001, TestSize.Level1)
     want.SetParam("ohos.ability_runtime.reusing_window", true);
     want.SetParam("specifyTokenId", true);
     want.SetParam("ohos.aafwk.param.windowMode", true);
+    // Internal auto-startup markers: forged copies die in the all-callers bucket.
+    want.SetParam(AbilityRuntime::ServerConstant::HIDDEN_START_AUTOSTARTUP, true);
+    want.SetParam(Want::PARAM_APP_AUTO_STARTUP_LAUNCH_REASON, true);
     WantUtils::RemoveInvalidParam(want);
     EXPECT_FALSE(want.HasParameter("ability.params.picker.erms.policy"));
     EXPECT_FALSE(want.HasParameter("component.startup.newRules"));
@@ -249,6 +253,8 @@ HWTEST_F(WantUtilsTest, RemoveInvalidParam_001, TestSize.Level1)
     EXPECT_FALSE(want.HasParameter("ohos.ability.params.request.callback"));
     EXPECT_FALSE(want.HasParameter("ohos.ability_runtime.reusing_window"));
     EXPECT_FALSE(want.HasParameter("specifyTokenId"));
+    EXPECT_FALSE(want.HasParameter(AbilityRuntime::ServerConstant::HIDDEN_START_AUTOSTARTUP));
+    EXPECT_FALSE(want.HasParameter(Want::PARAM_APP_AUTO_STARTUP_LAUNCH_REASON));
     EXPECT_TRUE(want.HasParameter("ohos.aafwk.param.windowMode"));
     TAG_LOGI(AAFwkTag::TEST, "WantUtilsTest RemoveInvalidParam_001 end");
 }
@@ -325,7 +331,6 @@ HWTEST_F(WantUtilsTest, Remove3rdInvalidParam_001, TestSize.Level1)
     want.SetParam("com.ohos.param.sessionId", true);
     want.SetParam("dialogSessionId", true);
     want.SetParam("freeInstallFromRemote", true);
-    want.SetParam("hiddenStartAutoStartup", true);
     want.SetParam("isCallBySCB", true);
     want.SetParam("isSelector", true);
     want.SetParam("isShellCall", true);
@@ -351,7 +356,6 @@ HWTEST_F(WantUtilsTest, Remove3rdInvalidParam_001, TestSize.Level1)
     EXPECT_FALSE(want.HasParameter("com.ohos.param.sessionId"));
     EXPECT_FALSE(want.HasParameter("dialogSessionId"));
     EXPECT_FALSE(want.HasParameter("freeInstallFromRemote"));
-    EXPECT_FALSE(want.HasParameter("hiddenStartAutoStartup"));
     EXPECT_FALSE(want.HasParameter("isCallBySCB"));
     EXPECT_FALSE(want.HasParameter("isSelector"));
     EXPECT_FALSE(want.HasParameter("isShellCall"));

@@ -33,6 +33,7 @@ namespace OHOS {
 namespace Rosen {
 struct PendingSessionActivationConfig;
 struct WindowShowParams;
+class ISession;
 }
 namespace AbilityRuntime {
 struct StartSpecifiedParam;
@@ -301,6 +302,14 @@ public:
      */
     void CallUIAbilityBySCB(const sptr<SessionInfo> &sessionInfo, AbilityRuntime::StartParamsBySCB &params,
         bool &isColdStart);
+
+    // Validate that the callback session token resolves to a genuine window-side session.
+    bool ValidateCallSessionToken(const sptr<SessionInfo> &sessionInfo);
+
+    // Register the pending call record and trigger its load; duplicate-session checks are
+    // left to the caller.
+    void LoadAbilityByCall(const UIAbilityRecordPtr &uiAbilityRecord, const sptr<SessionInfo> &sessionInfo,
+        AbilityRuntime::StartParamsBySCB &params);
 
     /**
      * OnAcceptWantResponse.
@@ -1007,6 +1016,66 @@ private:
         const AbilityRequest &abilityRequest, std::string &errMsg);
 
     /**
+     * @brief Send one pending activation with the round-trip snapshot armed as part
+     *        of the send: the snapshot is taken immediately before the send and rolled
+     *        back when the send fails, so no entry survives a send that never happened.
+     * @param abilityRequest The ability request feeding the snapshot
+     * @param sessionInfo The session info to be sent
+     * @param session The window-side session receiving the activation
+     * @return ERR_OK if successful, error code otherwise
+     */
+    int32_t SendPendingActivationWithStash(const AbilityRequest &abilityRequest,
+        sptr<SessionInfo> &sessionInfo, Rosen::ISession *session);
+
+    /**
+     * @brief Send a batch of pending activations and roll back the stashes on failure.
+     *
+     *        The stashes are armed at the session builders before the send; when the
+     *        batch send fails, no entry may survive a send that never happened.
+     * @param sessionInfoList The sessions to be sent
+     * @param session The window-side session receiving the batch activation
+     * @return ERR_OK if successful, error code otherwise
+     */
+    int32_t SendBatchPendingActivationWithStash(std::vector<sptr<SessionInfo>> &sessionInfoList,
+        Rosen::ISession *session);
+
+    /**
+     * @brief Arm the round-trip stashes of a whole session list, one entry per
+     *        round-trip participant.
+     *
+     *        Entries without a generated requestId (0, e.g. the split-screen
+     *        source placeholder) neither carry a snapshot nor ever come back as
+     *        a callback keyed by requestId, so they are skipped; any future
+     *        real session added to the batch is armed automatically.
+     * @param sessionInfoList The sessions to be sent as one batch
+     * @param abilityRequest The ability request feeding the snapshots
+     */
+    void CacheAbilitySessionInfos(std::vector<sptr<SessionInfo>> &sessionInfoList,
+        const AbilityRequest &abilityRequest);
+
+    /**
+     * @brief Drop the stashes of a whole session list, e.g. rolling back entries
+     *        armed at the session builders when the send is aborted before it starts.
+     * @param sessionInfoList The sessions whose stashes should be dropped
+     */
+    void RemoveAbilitySessionInfos(const std::vector<sptr<SessionInfo>> &sessionInfoList);
+
+    // Drop the stashes of a start-abilities batch, keyed by the request ids recorded in
+    // the batch's session list: the placeholder entries (null sessionInfo) that never
+    // armed one are no-ops.
+    void RemoveAbilitySessionInfosByRequestList(
+        const std::vector<std::pair<int32_t, sptr<SessionInfo>>> &sessionInfoList);
+
+    // Send the batch through the root scene session; rolls back the stashes when the root
+    // scene session cannot be resolved.
+    int32_t SendBatchByRootScene(std::vector<sptr<SessionInfo>> &sessionInfoList);
+
+    // Send the batch through the caller session after the per-session caller background
+    // checks; rolls back the stashes when the caller session is unusable.
+    int32_t SendBatchByCallerSession(UIAbilityRecordPtr callerAbilityRecord,
+        std::vector<sptr<SessionInfo>> &sessionInfoList);
+
+    /**
      * @brief Cache AbilitySessionInfo into sessionInfo->want for the SCB callback.
      * @param sessionInfo The session info to be updated
      * @param abilityRequest The ability request
@@ -1451,6 +1520,17 @@ private:
      */
     void HandleAbilitiesNormalSessionInfo(AbilityRequest &abilityRequest,
         std::shared_ptr<AbilitiesRequest> abilitiesRequest, int32_t requestId);
+
+    /**
+     * @brief Dispatch one request of a start-abilities batch to its channel: the
+     *        specified-process channel, a specified-mode placeholder, or a normal
+     *        session build. A non-zero return aborts the whole batch.
+     * @param abilityRequest The ability request
+     * @param abilitiesRequest The abilities request collecting the batch
+     * @return ERR_OK if handled, error code otherwise
+     */
+    int32_t HandleAbilitiesRequestItem(AbilityRequest &abilityRequest,
+        std::shared_ptr<AbilitiesRequest> abilitiesRequest);
 
     /**
      * @brief Remove instance key from ability request

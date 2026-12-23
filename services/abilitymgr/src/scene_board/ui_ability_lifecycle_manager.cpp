@@ -135,6 +135,24 @@ uint64_t GetAttributionDisplayId(const Want &want)
     return displayId < 0 ? 0 : static_cast<uint64_t>(displayId);
 }
 
+// The internal auto-startup hidden-start marker never crosses the boundary: the
+// round-trip snapshot is armed before the strip, and the callback leg restores the
+// marker from that snapshot only, so every outbound send strips the in-want copy and
+// the SCB-side pending queue never sees it.
+void StripHiddenStartMarkerForSend(sptr<SessionInfo> &sessionInfo)
+{
+    if (sessionInfo != nullptr) {
+        sessionInfo->want.RemoveParam(HIDDEN_START_AUTOSTARTUP);
+    }
+}
+
+void StripHiddenStartMarkersForSend(std::vector<sptr<SessionInfo>> &sessionInfoList)
+{
+    for (auto &sessionInfo : sessionInfoList) {
+        StripHiddenStartMarkerForSend(sessionInfo);
+    }
+}
+
 // Warm-start report: self-gated, skipped when the key is absent or the pid is not ready.
 void ReportTaskAttribution(const AbilityRequest &abilityRequest, const UIAbilityRecordPtr &uiAbilityRecord)
 {
@@ -905,7 +923,13 @@ void UIAbilityLifecycleManager::CacheAbilitySessionInfo(sptr<SessionInfo> &sessi
     }
     AbilitySessionInfo info;
     info.specifyTokenId = abilityRequest.specifyTokenId;
-    UpdateCallerInfoUtil::GetInstance().CacheCallerInfoFromWant(abilityRequest.want, info);
+    // Snapshot from the want actually sent over the boundary: callers may assemble
+    // sessionInfo->want independently of abilityRequest.want, and the sent copy is
+    // the authoritative one the round-trip callback must be measured against.
+    UpdateCallerInfoUtil::GetInstance().CacheCallerInfoFromWant(sessionInfo->want, info);
+    // Stash for the window-side callback: the callback handler restores the caller
+    // info and the task key from this cache (window-returned values are not consumed);
+    // a callback with no stash does not consume the task key either.
     info.isCallByScb = abilityRequest.want.GetBoolParam(ServerConstant::IS_CALL_BY_SCB, true);
     if (abilityRequest.isWebSandBoxClone) {
         sessionInfo->want.SetParam(AbilityRuntime::ServerConstant::DLP_INDEX,
@@ -918,8 +942,8 @@ void UIAbilityLifecycleManager::CacheAbilitySessionInfo(sptr<SessionInfo> &sessi
             info.creatorBundleName = abilityRequest.sandboxCloneParams->creatorBundleName;
         }
     } else {
-        info.callerBundleName = abilityRequest.want.GetStringParam(Want::PARAM_RESV_CALLER_BUNDLE_NAME);
-        info.callerTokenId = static_cast<uint32_t>(abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_TOKEN, 0));
+        info.callerBundleName = sessionInfo->want.GetStringParam(Want::PARAM_RESV_CALLER_BUNDLE_NAME);
+        info.callerTokenId = static_cast<uint32_t>(sessionInfo->want.GetIntParam(Want::PARAM_RESV_CALLER_TOKEN, 0));
     }
     StoreAbilitySessionInfo(sessionInfo->requestId, info);
     TAG_LOGD(AAFwkTag::ABILITYMGR, "AbilitySessionInfo cached: bundle = %{public}s, tokenId = %{public}u, "
@@ -1052,8 +1076,6 @@ int UIAbilityLifecycleManager::NotifySCBToStartUIAbility(AbilityRequest &ability
         sessionInfo->persistentId = persistentId;
         sessionInfo->reuse = reuse;
     }
-    // Cache AbilitySessionInfo before SCB notification.
-    CacheAbilitySessionInfo(sessionInfo, abilityRequest);
     sessionInfo->userId = userId_;
     sessionInfo->isAtomicService = (abilityInfo.applicationInfo.bundleType == AppExecFwk::BundleType::ATOMIC_SERVICE);
     TAG_LOGI(AAFwkTag::ABILITYMGR,
@@ -1121,23 +1143,13 @@ int UIAbilityLifecycleManager::NotifySCBToStartUIAbilities(std::vector<AbilityRe
     abilitiesRequest->requestKey = requestKey;
     for (AbilityRequest &abilityRequest : abilityRequestList) {
         abilitiesRequest->callerToken = abilityRequest.callerToken;
-        if (IsStartSpecifiedProcessRequest(abilityRequest)) {
-            ret = StartSpecifiedProcessRequest(abilityRequest, abilitiesRequest);
-            if (ret != ERR_OK) {
-                return ret;
-            }
-            continue;
+        ret = HandleAbilitiesRequestItem(abilityRequest, abilitiesRequest);
+        if (ret != ERR_OK) {
+            // The batch is abandoned before any send: roll back the stashes already
+            // armed for earlier members (no-op for entries that never armed one).
+            RemoveAbilitySessionInfosByRequestList(abilitiesRequest->sessionInfoList);
+            return ret;
         }
-        const auto &abilityInfo = abilityRequest.abilityInfo;
-        auto requestId = RequestIdUtil::GetRequestId();
-        if (abilityInfo.launchMode == AppExecFwk::LaunchMode::SPECIFIED) {
-            auto specifiedRequest = std::make_shared<SpecifiedRequest>(requestId, abilityRequest);
-            specifiedRequest->requestListId = abilitiesRequest->requestListId;
-            abilitiesRequest->sessionInfoList.emplace_back(requestId, nullptr);
-            AddSpecifiedRequest(specifiedRequest);
-            continue;
-        }
-        HandleAbilitiesNormalSessionInfo(abilityRequest, abilitiesRequest, requestId);
     }
 
     if (abilitiesRequest->doneCount < abilityRequestList.size()) {
@@ -1150,6 +1162,24 @@ int UIAbilityLifecycleManager::NotifySCBToStartUIAbilities(std::vector<AbilityRe
     }
     abilitiesRequestMap_.erase(requestListId);
     return ret;
+}
+
+int32_t UIAbilityLifecycleManager::HandleAbilitiesRequestItem(AbilityRequest &abilityRequest,
+    std::shared_ptr<AbilitiesRequest> abilitiesRequest)
+{
+    if (IsStartSpecifiedProcessRequest(abilityRequest)) {
+        return StartSpecifiedProcessRequest(abilityRequest, abilitiesRequest);
+    }
+    auto requestId = RequestIdUtil::GetRequestId();
+    if (abilityRequest.abilityInfo.launchMode == AppExecFwk::LaunchMode::SPECIFIED) {
+        auto specifiedRequest = std::make_shared<SpecifiedRequest>(requestId, abilityRequest);
+        specifiedRequest->requestListId = abilitiesRequest->requestListId;
+        abilitiesRequest->sessionInfoList.emplace_back(requestId, nullptr);
+        AddSpecifiedRequest(specifiedRequest);
+        return ERR_OK;
+    }
+    HandleAbilitiesNormalSessionInfo(abilityRequest, abilitiesRequest, requestId);
+    return ERR_OK;
 }
 
 int32_t UIAbilityLifecycleManager::HandleUIAbilityRequestList(std::vector<AbilityRequest> &abilityRequestList)
@@ -1190,6 +1220,8 @@ void UIAbilityLifecycleManager::HandleAbilitiesNormalSessionInfo(AbilityRequest 
 
     abilitiesRequest->sessionInfoList.emplace_back(requestId, sessionInfo);
     abilitiesRequest->doneCount++;
+    // Cache the round-trip snapshot before the session is sent.
+    CacheAbilitySessionInfo(sessionInfo, abilityRequest);
 }
 
 int32_t UIAbilityLifecycleManager::BatchNotifySCBPendingActivations(const AbilitiesRequest &abilitiesRequest)
@@ -1215,23 +1247,43 @@ int32_t UIAbilityLifecycleManager::BatchNotifySCBPendingActivations(const Abilit
 
     auto callerAbilityRecord = GetAbilityRecordByTokenLocked(abilitiesRequest.callerToken);
     if (callerAbilityRecord == nullptr || callerAbilityRecord->GetRestartAppFlag()) {
-        auto tmpSceneSession = iface_cast<Rosen::ISession>(GetRootSceneSession());
-        if (tmpSceneSession == nullptr) {
-            TAG_LOGE(AAFwkTag::ABILITYMGR, "null tmpSceneSession, scb does not exist");
-            return ERR_INVALID_VALUE;
-        }
-        for (auto sessionInfo : sessionInfoList) {
-            sessionInfo->canStartAbilityFromBackground = true;
-        }
-        TAG_LOGI(AAFwkTag::ABILITYMGR,
-            "scb call, StartUIAbilities BatchPendingSessionsActivation for rootSceneSession");
-        return static_cast<int>(tmpSceneSession->BatchPendingSessionsActivation(sessionInfoList));
+        return SendBatchByRootScene(sessionInfoList);
     }
+    return SendBatchByCallerSession(callerAbilityRecord, sessionInfoList);
+}
+
+int32_t UIAbilityLifecycleManager::SendBatchByRootScene(std::vector<sptr<SessionInfo>> &sessionInfoList)
+{
+    auto tmpSceneSession = iface_cast<Rosen::ISession>(GetRootSceneSession());
+    if (tmpSceneSession == nullptr) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "null tmpSceneSession, scb does not exist");
+        // Send never happened: roll back the stashes armed at the session builders.
+        RemoveAbilitySessionInfos(sessionInfoList);
+        return ERR_INVALID_VALUE;
+    }
+    for (auto sessionInfo : sessionInfoList) {
+        sessionInfo->canStartAbilityFromBackground = true;
+    }
+    TAG_LOGI(AAFwkTag::ABILITYMGR,
+        "scb call, StartUIAbilities BatchPendingSessionsActivation for rootSceneSession");
+    return SendBatchPendingActivationWithStash(sessionInfoList, tmpSceneSession);
+}
+
+int32_t UIAbilityLifecycleManager::SendBatchByCallerSession(UIAbilityRecordPtr callerAbilityRecord,
+    std::vector<sptr<SessionInfo>> &sessionInfoList)
+{
     auto callerSessionInfo = callerAbilityRecord->GetSessionInfo();
-    CHECK_POINTER_AND_RETURN(callerSessionInfo, ERR_INVALID_VALUE);
-    CHECK_POINTER_AND_RETURN(callerSessionInfo->sessionToken, ERR_INVALID_VALUE);
+    if (callerSessionInfo == nullptr || callerSessionInfo->sessionToken == nullptr) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "caller session or token is null");
+        RemoveAbilitySessionInfos(sessionInfoList);
+        return ERR_INVALID_VALUE;
+    }
     auto callerSession = iface_cast<Rosen::ISession>(callerSessionInfo->sessionToken);
-    CHECK_POINTER_AND_RETURN(callerSession, ERR_INVALID_VALUE);
+    if (callerSession == nullptr) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "caller session iface_cast failed");
+        RemoveAbilitySessionInfos(sessionInfoList);
+        return ERR_INVALID_VALUE;
+    }
     for (auto sessionInfo : sessionInfoList) {
         CheckCallerFromBackground(callerAbilityRecord, sessionInfo);
         auto requestId = sessionInfo->want.GetStringParam(KEY_REQUEST_ID);
@@ -1241,7 +1293,7 @@ int32_t UIAbilityLifecycleManager::BatchNotifySCBPendingActivations(const Abilit
         sessionInfo->want.RemoveParam(KEY_REQUEST_ID);
     }
     TAG_LOGI(AAFwkTag::ABILITYMGR, "scb call, StartUIAbilities BatchPendingSessionsActivation for callerSession");
-    return static_cast<int>(callerSession->BatchPendingSessionsActivation(sessionInfoList));
+    return SendBatchPendingActivationWithStash(sessionInfoList, callerSession);
 }
 
 void UIAbilityLifecycleManager::HandleAbilitiesRequestDone(int32_t requestId, int32_t requestListId,
@@ -1257,6 +1309,10 @@ void UIAbilityLifecycleManager::HandleAbilitiesRequestDone(int32_t requestId, in
 
     if (sessionInfo == nullptr) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "startUIAbilities sessionInfo not exist.");
+        // The batch is abandoned without a send: roll back the stashes already armed
+        // for its members (no-op for entries that never armed one, e.g. unresolved
+        // specified placeholders with a null sessionInfo).
+        RemoveAbilitySessionInfosByRequestList(abilitiesRequest->sessionInfoList);
         abilitiesRequestMap_.erase(it);
         auto callerRecord = Token::GetAbilityRecordByToken(abilitiesRequest->callerToken);
         if (callerRecord == nullptr) {
@@ -2012,6 +2068,7 @@ int32_t UIAbilityLifecycleManager::StartSelf(const UIAbilityRecordPtr &abilityRe
     abilityRecord->SetStartSelfRequestId(sessionInfo->requestId);
     TAG_LOGI(AAFwkTag::ABILITYMGR, "NativeModule completing foreground: %{public}s--%{public}d",
         abilityRecord->GetAbilityInfo().name.c_str(), sessionInfo->requestId);
+    StripHiddenStartMarkerForSend(sessionInfo);
     auto ret = static_cast<int>(session->PendingSessionActivation(sessionInfo));
     if (ret != ERR_OK) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "PendingSessionActivation failed:%{public}d", ret);
@@ -2285,15 +2342,19 @@ void UIAbilityLifecycleManager::CallUIAbilityBySCB(const sptr<SessionInfo> &sess
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
     std::lock_guard<ffrt::mutex> guard(sessionLock_);
     CHECK_POINTER_LOG(sessionInfo, "ByCall, null sessionInfo");
-    CHECK_POINTER_LOG(sessionInfo->sessionToken, "bycall, null sessionToken");
-    auto sessionToken = iface_cast<Rosen::ISession>(sessionInfo->sessionToken);
-    CHECK_POINTER_LOG(sessionToken, "ByCall, sessionToken null");
-    auto descriptor = Str16ToStr8(sessionToken->GetDescriptor());
-    if (descriptor != "OHOS.ISession") {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "ByCall, token's Descriptor: %{public}s", descriptor.c_str());
+    if (!ValidateCallSessionToken(sessionInfo)) {
         return;
     }
-
+    // Consume the stash armed at the boundary send: the window-returned want is never
+    // consumed as-is. A hit restores the authoritative snapshot; a miss (relays/
+    // replays) strips the task key, mirroring the default callback handler.
+    AbilitySessionInfo abilitySessionInfo;
+    if (GetAbilitySessionInfo(sessionInfo->requestId, abilitySessionInfo)) {
+        RemoveAbilitySessionInfo(sessionInfo->requestId);
+        UpdateCallerInfoUtil::GetInstance().RestoreCallerInfoToWant(sessionInfo->want, abilitySessionInfo);
+    } else {
+        sessionInfo->want.RemoveParam(Want::PARAM_RESV_AGENT_TASK_ID);
+    }
     TAG_LOGI(AAFwkTag::ABILITYMGR,
         "scb call, CallUIAbilityBySCB abilityId:%{public}" PRIu64 ", requestId: %{public}d, scbRequestId: %{public}d.",
         sessionInfo->uiAbilityId, sessionInfo->requestId, sessionInfo->scbRequestId);
@@ -2317,6 +2378,31 @@ void UIAbilityLifecycleManager::CallUIAbilityBySCB(const sptr<SessionInfo> &sess
         return;
     }
     isColdStart = true;
+    LoadAbilityByCall(uiAbilityRecord, sessionInfo, params);
+}
+
+bool UIAbilityLifecycleManager::ValidateCallSessionToken(const sptr<SessionInfo> &sessionInfo)
+{
+    if (sessionInfo->sessionToken == nullptr) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "bycall, null sessionToken");
+        return false;
+    }
+    auto sessionToken = iface_cast<Rosen::ISession>(sessionInfo->sessionToken);
+    if (sessionToken == nullptr) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "ByCall, sessionToken null");
+        return false;
+    }
+    auto descriptor = Str16ToStr8(sessionToken->GetDescriptor());
+    if (descriptor != "OHOS.ISession") {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "ByCall, token's Descriptor: %{public}s", descriptor.c_str());
+        return false;
+    }
+    return true;
+}
+
+void UIAbilityLifecycleManager::LoadAbilityByCall(const UIAbilityRecordPtr &uiAbilityRecord,
+    const sptr<SessionInfo> &sessionInfo, AbilityRuntime::StartParamsBySCB &params)
+{
     uiAbilityRecord->lifeCycleStateInfo_.sceneFlagBak = params.sceneFlag;
     uiAbilityRecord->SetInstanceKey(sessionInfo->instanceKey);
 
@@ -2361,6 +2447,72 @@ sptr<SessionInfo> UIAbilityLifecycleManager::CreateSessionInfo(const AbilityRequ
     return sessionInfo;
 }
 
+int32_t UIAbilityLifecycleManager::SendPendingActivationWithStash(const AbilityRequest &abilityRequest,
+    sptr<SessionInfo> &sessionInfo, Rosen::ISession *session)
+{
+    // The stash is armed immediately before the send and rolled back on failure:
+    // it exists exactly for a send in flight, never for a return without one.
+    CacheAbilitySessionInfo(sessionInfo, abilityRequest);
+    // The snapshot is armed: the in-want marker copy never crosses the boundary.
+    StripHiddenStartMarkerForSend(sessionInfo);
+    auto ret = static_cast<int32_t>(session->PendingSessionActivation(sessionInfo));
+    if (ret != ERR_OK) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "PendingSessionActivation failed:%{public}d", ret);
+        RemoveAbilitySessionInfo(sessionInfo->requestId);
+    }
+    return ret;
+}
+
+int32_t UIAbilityLifecycleManager::SendBatchPendingActivationWithStash(
+    std::vector<sptr<SessionInfo>> &sessionInfoList, Rosen::ISession *session)
+{
+    // The stashes are armed at the session builders before the send and rolled
+    // back on failure: they exist exactly for a send in flight, never for a
+    // return without one. The snapshots are already armed: strip the in-want
+    // marker copies before the batch crosses the boundary.
+    StripHiddenStartMarkersForSend(sessionInfoList);
+    auto ret = static_cast<int32_t>(session->BatchPendingSessionsActivation(sessionInfoList));
+    if (ret != ERR_OK) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "BatchPendingSessionsActivation failed:%{public}d", ret);
+        RemoveAbilitySessionInfos(sessionInfoList);
+    }
+    return ret;
+}
+
+void UIAbilityLifecycleManager::RemoveAbilitySessionInfos(const std::vector<sptr<SessionInfo>> &sessionInfoList)
+{
+    for (auto sessionInfo : sessionInfoList) {
+        if (sessionInfo == nullptr) {
+            continue;
+        }
+        RemoveAbilitySessionInfo(sessionInfo->requestId);
+    }
+}
+
+void UIAbilityLifecycleManager::RemoveAbilitySessionInfosByRequestList(
+    const std::vector<std::pair<int32_t, sptr<SessionInfo>>> &sessionInfoList)
+{
+    for (const auto &item : sessionInfoList) {
+        RemoveAbilitySessionInfo(item.first);
+    }
+}
+
+void UIAbilityLifecycleManager::CacheAbilitySessionInfos(std::vector<sptr<SessionInfo>> &sessionInfoList,
+    const AbilityRequest &abilityRequest)
+{
+    // One stash per round-trip participant. RequestIdUtil never yields 0, so a
+    // requestId of 0 marks a synthetic placeholder (e.g. the split-screen
+    // source session): it has nothing to snapshot and no callback keyed by its
+    // requestId ever returns, and storing under 0 would only breed a phantom
+    // entry any later RemoveAbilitySessionInfo(0) could eat.
+    for (auto &sessionInfo : sessionInfoList) {
+        if (sessionInfo == nullptr || sessionInfo->requestId == 0) {
+            continue;
+        }
+        CacheAbilitySessionInfo(sessionInfo, abilityRequest);
+    }
+}
+
 int UIAbilityLifecycleManager::NotifySCBPendingActivationInSplitMode(sptr<SessionInfo> &sessionInfo,
     const AbilityRequest &abilityRequest)
 {
@@ -2383,7 +2535,18 @@ int UIAbilityLifecycleManager::NotifySCBPendingActivationInSplitMode(sptr<Sessio
     for (auto &sessionInfo : sessionInfoList) {
         sessionInfo->canStartAbilityFromBackground = true;
     }
-    return static_cast<int>(tmpSceneSession->BatchPendingSessionsActivation(sessionInfoList, configList));
+    // Batch-shaped send: arm every round-trip participant in the list immediately
+    // before the send and roll them all back on failure, mirroring the single-send
+    // helper. Placeholder entries (requestId 0) are skipped by the arming helper
+    // and are no-ops in the rollback helper, so real entries added to this batch
+    // later are armed and rolled back automatically.
+    CacheAbilitySessionInfos(sessionInfoList, abilityRequest);
+    StripHiddenStartMarkersForSend(sessionInfoList);
+    auto ret = static_cast<int>(tmpSceneSession->BatchPendingSessionsActivation(sessionInfoList, configList));
+    if (ret != ERR_OK) {
+        RemoveAbilitySessionInfos(sessionInfoList);
+    }
+    return ret;
 }
 
 int UIAbilityLifecycleManager::NotifySCBPendingActivation(sptr<SessionInfo> &sessionInfo,
@@ -2447,11 +2610,7 @@ int UIAbilityLifecycleManager::NotifySCBPendingActivation(sptr<SessionInfo> &ses
             sessionInfo->splitRatioPreference, sessionInfo->want.GetIntParam(Want::PARAM_RESV_WINDOW_MODE,
                 AbilityWindowConfiguration::MULTI_WINDOW_DISPLAY_UNDEFINED),
             sessionInfo->requestId, sessionInfo->scbRequestId);
-        auto ret = static_cast<int>(callerSession->PendingSessionActivation(sessionInfo));
-        if (ret != ERR_OK) {
-            TAG_LOGE(AAFwkTag::ABILITYMGR, "PendingSessionActivation failed:%{public}d", ret);
-        }
-        return ret;
+        return SendPendingActivationWithStash(abilityRequest, sessionInfo, callerSession);
     }
     auto tmpSceneSession = iface_cast<Rosen::ISession>(GetRootSceneSession());
     if (tmpSceneSession == nullptr) {
@@ -2481,11 +2640,7 @@ int UIAbilityLifecycleManager::NotifySCBPendingActivation(sptr<SessionInfo> &ses
             AbilityWindowConfiguration::MULTI_WINDOW_DISPLAY_UNDEFINED),
         sessionInfo->requestId, sessionInfo->scbRequestId);
 
-    auto ret = static_cast<int>(tmpSceneSession->PendingSessionActivation(sessionInfo));
-    if (ret != ERR_OK) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "PendingSessionActivation failed:%{public}d", ret);
-    }
-    return ret;
+    return SendPendingActivationWithStash(abilityRequest, sessionInfo, tmpSceneSession);
 }
 
 bool UIAbilityLifecycleManager::CalcHideNativeWindow(int32_t persistentId,
@@ -2789,6 +2944,7 @@ int32_t UIAbilityLifecycleManager::BackToCallerAbilityWithResultLocked(sptr<Sess
     TAG_LOGI(AAFwkTag::ABILITYMGR, "scb call, backToCaller, windowMode:%{public}d",
         newSessionInfo->want.GetIntParam(Want::PARAM_RESV_WINDOW_MODE,
             AbilityWindowConfiguration::MULTI_WINDOW_DISPLAY_UNDEFINED));
+    StripHiddenStartMarkerForSend(newSessionInfo);
     auto ret = static_cast<int>(currentSession->PendingSessionActivation(newSessionInfo));
     return ret;
 }
@@ -2823,6 +2979,7 @@ int32_t UIAbilityLifecycleManager::BackToCallerAppWithResultLocked(sptr<SessionI
     TAG_LOGI(AAFwkTag::ABILITYMGR, "scb call, backToCaller, windowMode:%{public}d",
         newSessionInfo->want.GetIntParam(Want::PARAM_RESV_WINDOW_MODE,
             AbilityWindowConfiguration::MULTI_WINDOW_DISPLAY_UNDEFINED));
+    StripHiddenStartMarkerForSend(newSessionInfo);
     return static_cast<int32_t>(currentSession->PendingSessionActivation(newSessionInfo));
 }
 
@@ -3544,6 +3701,10 @@ void UIAbilityLifecycleManager::OnStartSpecifiedProcessResponse(const std::strin
         (abilityRequest.abilityInfo.applicationInfo.bundleType == AppExecFwk::BundleType::ATOMIC_SERVICE);
     TAG_LOGI(AAFwkTag::ABILITYMGR, "reused sessionId: %{public}d, userId: %{public}d", sessionInfo->persistentId,
         abilityRequest.userId);
+    // Cache the round-trip snapshot before the session is sent: the relay entries strip the internal
+    // auto-startup markers at the stub, and the round-trip callback restores them only
+    // from this snapshot (the window-returned want is never trusted).
+    CacheAbilitySessionInfo(sessionInfo, abilityRequest);
     if (request->requestListId != REQUEST_LIST_ID_INIT) {
         HandleAbilitiesRequestDone(requestId, request->requestListId, sessionInfo);
         return;
@@ -3654,6 +3815,10 @@ int32_t UIAbilityLifecycleManager::MoveAbilityToFront(const SpecifiedRequest &sp
     sessionInfo->nativeHideWindow = CalcHideNativeWindow(sessionInfo->persistentId, abilityRequest.abilityInfo);
     TAG_LOGI(AAFwkTag::ABILITYMGR, "MoveAbilityToFront: %{public}d-%{public}s", requestId,
         abilityRequest.specifiedFlag.c_str());
+    // Cache for both send paths (batch aggregation and direct send): the session
+    // crosses the window boundary either way and the round-trip callback restores
+    // from this snapshot only.
+    CacheAbilitySessionInfo(sessionInfo, abilityRequest);
     if (requestListId != REQUEST_LIST_ID_INIT) {
         HandleAbilitiesRequestDone(requestId, requestListId, sessionInfo);
         return ERR_OK;
@@ -3671,6 +3836,9 @@ int UIAbilityLifecycleManager::SendSessionInfoToSCB(UIAbilityRecordPtr &callerAb
     sptr<SessionInfo> &sessionInfo)
 {
     CHECK_POINTER_AND_RETURN(sessionInfo, ERR_INVALID_VALUE);
+    // The snapshot was armed by the caller before this send; strip the in-want marker
+    // copy so it never crosses the boundary (both branches below send this session).
+    StripHiddenStartMarkerForSend(sessionInfo);
     TAG_LOGD(AAFwkTag::ABILITYMGR, "call SendSessionInfoToSCB,windowLeft=%{public}d,windowTop=%{public}d,"
         "windowHeight=%{public}d,windowWidth=%{public}d,minWindowWidth=%{public}d,minWindowHeight=%{public}d,"
         "maxWindowWidth=%{public}d,mixWindowHeight=%{public}d,specifiedFlag=%{public}s",
@@ -3688,7 +3856,11 @@ int UIAbilityLifecycleManager::SendSessionInfoToSCB(UIAbilityRecordPtr &callerAb
     if (callerAbility != nullptr && (callerSessionInfo = callerAbility->GetSessionInfo()) != nullptr &&
         callerSessionInfo->sessionToken != nullptr) {
         auto callerSession = iface_cast<Rosen::ISession>(callerSessionInfo->sessionToken);
-        CHECK_POINTER_AND_RETURN(callerSession, ERR_INVALID_VALUE);
+        if (callerSession == nullptr) {
+            TAG_LOGE(AAFwkTag::ABILITYMGR, "caller session iface_cast failed");
+            RemoveAbilitySessionInfo(sessionInfo->requestId);
+            return ERR_INVALID_VALUE;
+        }
         CheckCallerFromBackground(callerAbility, sessionInfo);
         auto requestId = sessionInfo->want.GetStringParam(KEY_REQUEST_ID);
         if (!requestId.empty()) {
@@ -3708,10 +3880,20 @@ int UIAbilityLifecycleManager::SendSessionInfoToSCB(UIAbilityRecordPtr &callerAb
             sessionInfo->want.GetAbilityNameRef().c_str(), sessionInfo->splitRatioPreference,
             sessionInfo->want.GetIntParam(Want::PARAM_RESV_WINDOW_MODE,
                 AbilityWindowConfiguration::MULTI_WINDOW_DISPLAY_UNDEFINED));
-        callerSession->PendingSessionActivation(sessionInfo);
+        auto ret = static_cast<int32_t>(callerSession->PendingSessionActivation(sessionInfo));
+        if (ret != ERR_OK) {
+            TAG_LOGE(AAFwkTag::ABILITYMGR, "PendingSessionActivation failed:%{public}d", ret);
+            // Send never happened: roll back the stash armed at the session builder. The
+            // fire-and-forget return contract of this path is preserved.
+            RemoveAbilitySessionInfo(sessionInfo->requestId);
+        }
         return ERR_OK;
     }
-    CHECK_POINTER_AND_RETURN(tmpSceneSession, ERR_INVALID_VALUE);
+    if (tmpSceneSession == nullptr) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "null tmpSceneSession, scb does not exist");
+        RemoveAbilitySessionInfo(sessionInfo->requestId);
+        return ERR_INVALID_VALUE;
+    }
     sessionInfo->canStartAbilityFromBackground = true;
     auto abilityRecord = Token::GetAbilityRecordByToken(sessionInfo->callerToken);
     if (abilityRecord != nullptr) {
@@ -3734,13 +3916,25 @@ int UIAbilityLifecycleManager::SendSessionInfoToSCB(UIAbilityRecordPtr &callerAb
         sessionInfo->want.GetAbilityNameRef().c_str(), sessionInfo->splitRatioPreference,
         sessionInfo->want.GetIntParam(Want::PARAM_RESV_WINDOW_MODE,
             AbilityWindowConfiguration::MULTI_WINDOW_DISPLAY_UNDEFINED));
-    tmpSceneSession->PendingSessionActivation(sessionInfo);
+    // The stash was armed at the session builder: the in-want marker copy never
+    // crosses the boundary.
+    StripHiddenStartMarkerForSend(sessionInfo);
+    auto ret = static_cast<int32_t>(tmpSceneSession->PendingSessionActivation(sessionInfo));
+    if (ret != ERR_OK) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "PendingSessionActivation failed:%{public}d", ret);
+        // Send never happened: roll back the stash armed at the session builder. The
+        // fire-and-forget return contract of this path is preserved.
+        RemoveAbilitySessionInfo(sessionInfo->requestId);
+    }
     return ERR_OK;
 }
 
 void UIAbilityLifecycleManager::CreateSessionConfigurations(std::vector<sptr<SessionInfo>> &sessionInfoList,
     int primaryWindowId, std::vector<Rosen::PendingSessionActivationConfig> &configList, sptr<SessionInfo> sessionInfo)
 {
+    // Source-window placeholder: no requestId is assigned (stays 0), so the stash
+    // helpers treat it as a non-round-trip participant. RequestIdUtil never
+    // yields 0 for a real session.
     sptr<SessionInfo> sourceSessionInfo = new SessionInfo();
     sourceSessionInfo->persistentId = primaryWindowId;
     sessionInfoList.push_back(sourceSessionInfo);
@@ -3759,7 +3953,11 @@ int UIAbilityLifecycleManager::SendSessionInfoToSCBInSplitMode(int primaryWindow
     std::vector<Rosen::PendingSessionActivationConfig> configList;
     CreateSessionConfigurations(sessionInfoList, primaryWindowId, configList, sessionInfo);
     auto tmpSceneSession = iface_cast<Rosen::ISession>(GetRootSceneSession());
-    CHECK_POINTER_AND_RETURN(tmpSceneSession, ERR_INVALID_VALUE);
+    if (tmpSceneSession == nullptr) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "null tmpSceneSession, scb does not exist");
+        RemoveAbilitySessionInfos(sessionInfoList);
+        return ERR_INVALID_VALUE;
+    }
     for (auto &sessionInfo : sessionInfoList) {
         sessionInfo->canStartAbilityFromBackground = true;
     }
@@ -3767,7 +3965,14 @@ int UIAbilityLifecycleManager::SendSessionInfoToSCBInSplitMode(int primaryWindow
         "target: %{public}s, windowMode:%{public}d", sessionInfo->want.GetAbilityNameRef().c_str(),
         sessionInfo->want.GetIntParam(Want::PARAM_RESV_WINDOW_MODE,
             AbilityWindowConfiguration::MULTI_WINDOW_DISPLAY_UNDEFINED));
-    tmpSceneSession->BatchPendingSessionsActivation(sessionInfoList, configList);
+    StripHiddenStartMarkersForSend(sessionInfoList);
+    auto ret = static_cast<int32_t>(tmpSceneSession->BatchPendingSessionsActivation(sessionInfoList, configList));
+    if (ret != ERR_OK) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "BatchPendingSessionsActivation failed:%{public}d", ret);
+        // Send never happened: roll back the stashes armed at the session builders. The
+        // fire-and-forget return contract of this path is preserved.
+        RemoveAbilitySessionInfos(sessionInfoList);
+    }
     return ERR_OK;
 }
 
@@ -3782,6 +3987,8 @@ int32_t UIAbilityLifecycleManager::StartAbilityBySpecified(const SpecifiedReques
     sessionInfo->specifiedFlag = abilityRequest.specifiedFlag;
     sessionInfo->nativeHideWindow = NativeAbilityMetaData::HideWindowOnStartup(abilityRequest.abilityInfo);
     TAG_LOGI(AAFwkTag::ABILITYMGR, "specified flag:%{public}s", abilityRequest.specifiedFlag.c_str());
+    // Cache the round-trip snapshot before the session is sent.
+    CacheAbilitySessionInfo(sessionInfo, abilityRequest);
     if (specifiedRequest.requestListId != REQUEST_LIST_ID_INIT) {
         HandleAbilitiesRequestDone(specifiedRequest.requestId, specifiedRequest.requestListId, sessionInfo);
     } else {
@@ -3803,6 +4010,11 @@ int32_t UIAbilityLifecycleManager::StartSpecifiedAbilityDirectlyWithFlag(const A
     sessionInfo->requestCode = abilityRequest.requestCode;
     sessionInfo->specifiedFlag = abilityRequest.specifiedFlag;
     sessionInfo->nativeHideWindow = NativeAbilityMetaData::HideWindowOnStartup(abilityRequest.abilityInfo);
+    // Cache the round-trip snapshot before the session is sent: the default callback handler
+    // restores the caller info and the internal markers from this snapshot only (the
+    // window-returned want is never trusted). The sibling queued path of this same
+    // exact-specified flow arms the same way.
+    CacheAbilitySessionInfo(sessionInfo, abilityRequest);
     auto callerAbility = GetAbilityRecordByTokenLocked(abilityRequest.callerToken);
     return SendSessionInfoToSCB(callerAbility, sessionInfo);
 }
@@ -4528,6 +4740,7 @@ int UIAbilityLifecycleManager::MoveMissionToFront(int32_t sessionId, std::shared
         sessionInfo = sessionInfo->Clone();
     }
     CHECK_POINTER_AND_RETURN(sessionInfo, ERR_NO_MEMORY);
+    StripHiddenStartMarkerForSend(sessionInfo);
     auto ret = static_cast<int>(tmpSceneSession->PendingSessionActivation(sessionInfo));
     if (ret != ERR_OK) {
         RemoveAbilitySessionInfo(sessionInfo->requestId);
@@ -5195,14 +5408,13 @@ void UIAbilityLifecycleManager::StartSpecifiedRequest(SpecifiedRequest &specifie
             }
             sessionInfo->requestCode = request.requestCode;
             sessionInfo->userId = userId_;
-            // Cache AbilitySessionInfo before SCB notification.
-            CacheAbilitySessionInfo(sessionInfo, request);
             TAG_LOGI(AAFwkTag::ABILITYMGR, "StartSpecifiedRequest cold");
             std::string errMsg;
             auto result = NotifySCBPendingActivation(sessionInfo, request, errMsg);
             sessionInfo->want.RemoveAllFd();
             if (result != ERR_OK) {
-                RemoveAbilitySessionInfo(sessionInfo->requestId);
+                // The failed send already rolled back its stash inside
+                // SendPendingActivationWithStash; only the request bookkeeping remains.
                 RemoveInstanceKey(request);
                 SubmitSpecifiedFailTask(specifiedRequest.requestId, false);
                 return;
@@ -5369,7 +5581,13 @@ bool UIAbilityLifecycleManager::HandleColdAcceptWantDone(const AAFwk::Want &want
     UpdateSpecifiedFlag(uiAbilityRecord, flag);
     uiAbilityRecord->SetSpecifiedFlag(flag);
     auto isShellCall = specifiedRequest.abilityRequest.want.GetBoolParam(IS_SHELL_CALL, false);
-    ForegroundOptions options = { specifiedRequest.sceneFlag, isShellCall };
+    // The cold specified foreground is driven here instead of the normal start branch, so the
+    // hidden-start visibility is resolved from the original request the same way that branch
+    // resolves it from its own request.
+    const auto &processOptions = specifiedRequest.abilityRequest.startOptions.processOptions;
+    bool isStartupHide = processOptions != nullptr &&
+        processOptions->startupVisibility == StartupVisibility::STARTUP_HIDE;
+    ForegroundOptions options = { specifiedRequest.sceneFlag, isShellCall, isStartupHide };
     options.requestCode = specifiedRequest.abilityRequest.requestCode;
     uiAbilityRecord->ProcessForegroundAbility(specifiedRequest.callingTokenId, options,
         specifiedRequest.abilityRequest.want.GetBoolParam(ServerConstant::IS_CALL_BY_SCB, false));
@@ -5514,6 +5732,9 @@ int32_t UIAbilityLifecycleManager::NotifyStartupExceptionBySCB(int32_t requestId
             }
             tmpAbilityMap_.erase(it);
             callRequestCache_.erase(abilityRecord);
+            // Timeout abandons the round trip: the stash armed at the boundary send
+            // has no consumer anymore, drop it.
+            RemoveAbilitySessionInfo(requestId);
             return ERR_OK;
         }
     }
@@ -5523,6 +5744,11 @@ int32_t UIAbilityLifecycleManager::NotifyStartupExceptionBySCB(int32_t requestId
         std::string reasonFromSCB = "SCB intercepted this startup attempt";
         SendAbilityEvent(request->abilityRequest.abilityInfo, reasonFromSCB);
     }
+    // The round trip is abandoned regardless of which table tracked it: unregistered
+    // senders (e.g. the exact-specified direct path) arm their stash without any
+    // reachable failure handler of their own, so the stash is dropped here for every
+    // path. A miss is a no-op, and the request ids are unique per round trip.
+    RemoveAbilitySessionInfo(requestId);
 
     auto nextRequest = PopAndGetNextSpecified(requestId);
     if (nextRequest) {

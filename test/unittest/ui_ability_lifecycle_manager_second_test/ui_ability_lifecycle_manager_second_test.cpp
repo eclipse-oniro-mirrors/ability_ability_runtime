@@ -1234,6 +1234,16 @@ HWTEST_F(UIAbilityLifecycleManagerSecondTest, CacheAbilitySessionInfo_002, TestS
     abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_APP_ID, callerAppId);
     abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_APP_IDENTIFIER, callerAppIdentifier);
     abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_APP_CLONE_INDEX, callerAppCloneIndex);
+    // The snapshot source is the want actually sent: caller params live on sessionInfo->want.
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_TOKEN, static_cast<int32_t>(callerToken));
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_UID, callerUid);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_PID, callerPid);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_BUNDLE_NAME, callerBundleName);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_NATIVE_NAME, callerNativeName);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_ABILITY_NAME, callerAbilityName);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_APP_ID, callerAppId);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_APP_IDENTIFIER, callerAppIdentifier);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_APP_CLONE_INDEX, callerAppCloneIndex);
 
     mgr->CacheAbilitySessionInfo(sessionInfo, abilityRequest);
 
@@ -1298,6 +1308,17 @@ HWTEST_F(UIAbilityLifecycleManagerSecondTest, CacheAbilitySessionInfo_003, TestS
     abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_APP_ID, callerAppId);
     abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_APP_IDENTIFIER, callerAppIdentifier);
     abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_APP_CLONE_INDEX, callerAppCloneIndex);
+    // The snapshot source is the want actually sent: the want-carried caller params the
+    // restore side reads back live on sessionInfo->want; clone params come from the request.
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_TOKEN, static_cast<int32_t>(callerToken));
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_UID, callerUid);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_PID, callerPid);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_BUNDLE_NAME, callerBundleName);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_NATIVE_NAME, callerNativeName);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_ABILITY_NAME, callerAbilityName);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_APP_ID, callerAppId);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_APP_IDENTIFIER, callerAppIdentifier);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_APP_CLONE_INDEX, callerAppCloneIndex);
     mgr->CacheAbilitySessionInfo(sessionInfo, abilityRequest);
     EXPECT_EQ(sessionInfo->want.GetIntParam(AbilityRuntime::GlobalConstant::SANDBOX_CLONE_INDEX, -1), -1);
     AbilitySessionInfo info;
@@ -1336,6 +1357,10 @@ HWTEST_F(UIAbilityLifecycleManagerSecondTest, CacheAbilitySessionInfo_004, TestS
     abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_UID, callerUid);
     abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_PID, callerPid);
     abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_BUNDLE_NAME, callerBundleName);
+    // The snapshot source is the want actually sent: caller params live on sessionInfo->want.
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_UID, callerUid);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_PID, callerPid);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_BUNDLE_NAME, callerBundleName);
 
     mgr->CacheAbilitySessionInfo(sessionInfo, abilityRequest);
 
@@ -1403,6 +1428,38 @@ HWTEST_F(UIAbilityLifecycleManagerSecondTest, CacheAbilitySessionInfo_006, TestS
     EXPECT_TRUE(mgr->GetAbilitySessionInfo(unflaggedSession->requestId, info));
     EXPECT_TRUE(info.isCallByScb);
     mgr->RemoveAbilitySessionInfo(unflaggedSession->requestId);
+}
+
+/**
+ * @tc.name: UIAbilityLifecycleManager_CacheAbilitySessionInfo_0700
+ * @tc.desc: The snapshot source is the want actually sent: when the request want and the
+ *           sent want carry different caller params, the sent want's values win.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerSecondTest, CacheAbilitySessionInfo_007, TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    sptr<SessionInfo> sessionInfo(new SessionInfo());
+    ASSERT_NE(sessionInfo, nullptr);
+    AbilityRequest abilityRequest;
+    abilityRequest.isWebSandBoxClone = false;
+    // The request want carries stale/empty caller params (e.g. the hook-delegated reuse
+    // path assembles the authoritative want on the session directly): the snapshot must
+    // be measured against the sent want, not the request want.
+    abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_BUNDLE_NAME, std::string("com.test.stale"));
+
+    const std::string sentCallerBundleName = "com.test.sent";
+    const int32_t sentCallerUid = 44444;
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_BUNDLE_NAME, sentCallerBundleName);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_UID, sentCallerUid);
+
+    mgr->CacheAbilitySessionInfo(sessionInfo, abilityRequest);
+
+    AbilitySessionInfo info;
+    EXPECT_TRUE(mgr->GetAbilitySessionInfo(sessionInfo->requestId, info));
+    EXPECT_EQ(info.callerBundleName, sentCallerBundleName);
+    EXPECT_EQ(info.callerUid, sentCallerUid);
+    mgr->RemoveAbilitySessionInfo(sessionInfo->requestId);
 }
 
 /**

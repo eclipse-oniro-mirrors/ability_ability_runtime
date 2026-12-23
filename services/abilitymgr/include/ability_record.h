@@ -378,6 +378,12 @@ public:
     void SetWant(const Want &want);
 
     /**
+     * Remove internal auto-startup params from want_; requires wantLock_ held.
+     *
+     */
+    void RemoveAutoStartupInternalParams();
+
+    /**
      * get the want for start ability.
      *
      */
@@ -990,7 +996,11 @@ protected:
     bool isAttachDebug_ = false;
     bool isAssertDebug_ = false;
     bool isAppAutoStartup_ = false;
-    bool needCheckAutoStartupStatusBar_ = false;
+    // Hidden-start per-start mark: ingested at construction (cold start) and refreshed
+    // at SetWant (warm start), consumed by the first foreground processing after it.
+    // Producer of a true value: HiddenStartAutoStartupApp wants only.
+    std::atomic<bool> isWantHiddenStartAutoStartup_ = false;
+    std::atomic<bool> needCheckAutoStartupStatusBar_ = false;
     bool isRestartApp_ = false; // Only app calling RestartApp can be set to true
     bool isLaunching_ = true;
     bool securityFlag_ = false;

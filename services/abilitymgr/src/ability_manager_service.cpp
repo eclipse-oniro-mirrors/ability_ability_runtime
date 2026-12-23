@@ -3865,9 +3865,10 @@ int AbilityManagerService::StartUIAbilityBySCB(sptr<SessionInfo> sessionInfo, Ab
         CHECK_POINTER_AND_RETURN(uiAbilityManager, ERR_INVALID_VALUE);
         if (uiAbilityManager->GetUIAbilityRecordBySessionInfo(sessionInfo) == nullptr) {
             TAG_LOGI(AAFwkTag::ABILITYMGR, "first time open");
-            // Stale pre-start session with no free-install task: no stash, so the
-            // window-returned task key is not consumed (anti-replay by design).
+            // Stale pre-start session with no free-install task: drop the task key and
+            // the boundary stash (anti-replay by design, nothing is consumed as-is).
             sessionInfo->want.RemoveParam(Want::PARAM_RESV_AGENT_TASK_ID);
+            uiAbilityManager->RemoveAbilitySessionInfo(sessionInfo->requestId);
             return StartUIAbilityByPreInstallInner(sessionInfo, 0, params, isColdStart);
         }
         return StartUIAbilityBySCBDefault(sessionInfo, params, isColdStart);
@@ -3927,7 +3928,10 @@ int AbilityManagerService::StartUIAbilityBySCBDefault(sptr<SessionInfo> sessionI
         hasCachedInfo = uiAbilityManager->GetAbilitySessionInfo(sessionInfo->requestId, abilitySessionInfo);
         uiAbilityManager->RemoveAbilitySessionInfo(sessionInfo->requestId);
     }
-    // Restore cached caller info to want so SCB-returned IPC values don't override the originals.
+    // Restore cached caller info and snapshot-stamped markers to want so the
+    // window-returned IPC values don't override the originals (RestoreCallerInfoToWant
+    // re-injects the internal auto-startup markers from the snapshot only; no stash
+    // means no markers, same as the task key above).
     if (hasCachedInfo) {
         UpdateCallerInfoUtil::GetInstance().RestoreCallerInfoToWant(sessionInfo->want, abilitySessionInfo);
     } else {
@@ -13058,6 +13062,9 @@ int32_t AbilityManagerService::CheckAndSubmitAutoStartupStatusBarTask(std::share
 
     auto task = abilityAutoStartupService_->CreateHiddenStartCheckTask(abilityRecord);
     auto taskName = "CheckStatusBar_" + std::to_string(abilityRecord->GetApplicationInfo().uid);
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "submit hidden-start status bar check task, %{public}s/%{public}s, "
+        "uid: %{public}d", abilityRecord->GetInfoBundleName().c_str(),
+        abilityRecord->GetInfoAbilityName().c_str(), abilityRecord->GetApplicationInfo().uid);
     taskHandler_->SubmitTask(task, taskName, CREATE_STATUS_BAR_TIMEOUT_MILLISECONDS);
     return ERR_OK;
 }

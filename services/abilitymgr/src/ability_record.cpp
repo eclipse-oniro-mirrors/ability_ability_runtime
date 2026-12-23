@@ -117,7 +117,6 @@ constexpr const char* DMS_CALLER_NATIVE_NAME = "ohos.dms.param.sourceCallerNativ
 constexpr const char* DMS_CALLER_APP_ID = "ohos.dms.param.sourceCallerAppId";
 constexpr const char* DMS_CALLER_APP_IDENTIFIER = "ohos.dms.param.sourceCallerAppIdentifier";
 constexpr const char* IS_HOOK = "ohos.ability_runtime.is_hook";
-constexpr const char* HIDDEN_START_AUTOSTARTUP = "hiddenStartAutoStartup";
 const int32_t SHELL_ASSISTANT_DIETYPE = 0;
 std::atomic<int64_t> AbilityRecord::abilityRecordId = 0;
 const int32_t DEFAULT_USER_ID = 0;
@@ -160,7 +159,19 @@ AbilityRecord::AbilityRecord(const Want &want, const AppExecFwk::AbilityInfo &ab
     restartCount_ = restartMax_;
     isAppAutoStartup_ = want_.GetBoolParam(Want::PARAM_APP_AUTO_STARTUP_LAUNCH_REASON, false);
     if (want_.HasParameter(Want::PARAM_APP_AUTO_STARTUP_LAUNCH_REASON)) {
+        TAG_LOGD(AAFwkTag::ABILITYMGR, "ingest auto-startup launch reason, %{public}s/%{public}s",
+            abilityInfo_.applicationInfo.bundleName.c_str(), abilityInfo_.name.c_str());
         want_.RemoveParam(Want::PARAM_APP_AUTO_STARTUP_LAUNCH_REASON);
+    }
+    // Ingest the EDM auto-startup hidden-start marker for the kill-check flag (cold-start
+    // ingestion; warm starts re-ingest it at SetWant, see RemoveAutoStartupInternalParams);
+    // strip it so the app never sees it. Keep-alive/preload hidden starts never carry it.
+    if (want_.HasParameter(AbilityRuntime::ServerConstant::HIDDEN_START_AUTOSTARTUP)) {
+        isWantHiddenStartAutoStartup_ = want_.GetBoolParam(
+            AbilityRuntime::ServerConstant::HIDDEN_START_AUTOSTARTUP, false);
+        TAG_LOGI(AAFwkTag::ABILITYMGR, "ingest auto-startup hidden-start marker, %{public}s/%{public}s",
+            abilityInfo_.applicationInfo.bundleName.c_str(), abilityInfo_.name.c_str());
+        want_.RemoveParam(AbilityRuntime::ServerConstant::HIDDEN_START_AUTOSTARTUP);
     }
     SetDebugAppByWaitingDebugFlag();
     launchDebugInfo_.Update(want_);
@@ -486,8 +497,12 @@ void AbilityRecord::ProcessForegroundAbility(uint32_t tokenId, const ForegroundO
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
     TAG_LOGD(AAFwkTag::ABILITYMGR, "ability record: %{public}s/%{public}s", GetInfoBundleName().c_str(),
         GetInfoAbilityName().c_str());
-    needCheckAutoStartupStatusBar_ = GetBoolParam(HIDDEN_START_AUTOSTARTUP, false);
-    RemoveSpecifiedWantParam(HIDDEN_START_AUTOSTARTUP);
+    // Per-start mark, consumed here unconditionally: only the foreground driven by the
+    // marker-carrying want can arm the hidden-start kill-check (a warm EDM hidden start
+    // re-arms via its own SetWant ingestion; later starts own their own checks). Mirrors
+    // the legacy read-and-remove of the want param at the first foreground.
+    bool isHiddenStartAutoStartup = isWantHiddenStartAutoStartup_.exchange(false);
+    needCheckAutoStartupStatusBar_ = isHiddenStartAutoStartup && options.isStartupHide;
 #ifdef SUPPORT_UPMS
     GrantForegroundUriPermission(tokenId, options);
 #endif // SUPPORT_UPMS
@@ -2168,6 +2183,7 @@ void AbilityRecord::SetWant(const Want &want)
     want_.CloseAllFd();
 
     want_ = want;
+    RemoveAutoStartupInternalParams();
     if (launchDebugInfo_.isDebugAppSet) {
         want_.SetParam(AbilityConfig::DEBUG_APP, launchDebugInfo_.debugApp);
     } else {
@@ -2203,6 +2219,28 @@ void AbilityRecord::SetWant(const Want &want)
     }
     if (want_.HasParameter(AgentRuntime::AGENT_VERIFICATION_NONCE_KEY)) {
         want_.RemoveParam(AgentRuntime::AGENT_VERIFICATION_NONCE_KEY);
+    }
+}
+
+void AbilityRecord::RemoveAutoStartupInternalParams()
+{
+    // Per-start mark refresh: a warm start delivering a new want re-arms the hidden-start
+    // kill-check the same way a cold one does at construction. The strip below keeps the
+    // marker invisible to the application. Consumed by the next foreground processing.
+    isWantHiddenStartAutoStartup_ = want_.GetBoolParam(
+        AbilityRuntime::ServerConstant::HIDDEN_START_AUTOSTARTUP, false);
+    // Strip the auto-startup hidden-start marker; the per-start mark above already
+    // captured it and is not re-read from the want afterwards.
+    if (want_.HasParameter(AbilityRuntime::ServerConstant::HIDDEN_START_AUTOSTARTUP)) {
+        TAG_LOGI(AAFwkTag::ABILITYMGR, "strip auto-startup hidden-start marker (new want), %{public}s/%{public}s",
+            abilityInfo_.applicationInfo.bundleName.c_str(), abilityInfo_.name.c_str());
+        want_.RemoveParam(AbilityRuntime::ServerConstant::HIDDEN_START_AUTOSTARTUP);
+    }
+    // Internal marker: never deliver it to the application via onNewWant.
+    if (want_.HasParameter(Want::PARAM_APP_AUTO_STARTUP_LAUNCH_REASON)) {
+        TAG_LOGI(AAFwkTag::ABILITYMGR, "strip auto-startup launch reason (new want), %{public}s/%{public}s",
+            abilityInfo_.applicationInfo.bundleName.c_str(), abilityInfo_.name.c_str());
+        want_.RemoveParam(Want::PARAM_APP_AUTO_STARTUP_LAUNCH_REASON);
     }
 }
 

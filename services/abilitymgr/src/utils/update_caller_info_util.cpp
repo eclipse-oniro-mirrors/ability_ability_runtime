@@ -27,6 +27,7 @@
 #include "hitrace_meter.h"
 #include "ipc_skeleton.h"
 #include "global_constant.h"
+#include "server_constant.h"
 #include "exec_options.h"
 #include "permission_verification.h"
 #include "scene_board_judgement.h"
@@ -450,6 +451,12 @@ void UpdateCallerInfoUtil::CacheCallerInfoFromWant(const Want &want, AbilitySess
     info.callerAppIdentifier = want.GetStringParam(Want::PARAM_RESV_CALLER_APP_IDENTIFIER);
     info.callerAppCloneIndex = want.GetIntParam(Want::PARAM_RESV_CALLER_APP_CLONE_INDEX, 0);
     info.taskId = want.GetStringParam(Want::PARAM_RESV_AGENT_TASK_ID);
+    // Snapshot the internal auto-startup markers alongside the other system-stamped
+    // params: the relay entries strip them at the stub, and the restore side
+    // re-injects them from this snapshot only (the round-trip want is never trusted).
+    info.hasHiddenStartAutoStartup =
+        want.HasParameter(AbilityRuntime::ServerConstant::HIDDEN_START_AUTOSTARTUP);
+    info.hasAppAutoStartupLaunchReason = want.HasParameter(Want::PARAM_APP_AUTO_STARTUP_LAUNCH_REASON);
     CacheIntentAndSkillParams(want, info);
 }
 
@@ -475,6 +482,19 @@ void UpdateCallerInfoUtil::RestoreCallerInfoToWant(Want &want, const AbilitySess
         want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, info.taskId);
     }
     want.SetParam(AbilityRuntime::ServerConstant::IS_CALL_BY_SCB, info.isCallByScb);
+    // Internal auto-startup markers follow the same authoritative-snapshot rule as the
+    // task key: present in the snapshot restores them, absent strips whatever the round
+    // trip returned (forged copies die here).
+    if (info.hasHiddenStartAutoStartup) {
+        want.SetParam(AbilityRuntime::ServerConstant::HIDDEN_START_AUTOSTARTUP, true);
+    } else {
+        want.RemoveParam(AbilityRuntime::ServerConstant::HIDDEN_START_AUTOSTARTUP);
+    }
+    if (info.hasAppAutoStartupLaunchReason) {
+        want.SetParam(Want::PARAM_APP_AUTO_STARTUP_LAUNCH_REASON, true);
+    } else {
+        want.RemoveParam(Want::PARAM_APP_AUTO_STARTUP_LAUNCH_REASON);
+    }
     RestoreIntentAndSkillParams(want, info);
 }
 

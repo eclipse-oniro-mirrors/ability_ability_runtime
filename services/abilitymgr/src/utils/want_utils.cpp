@@ -18,6 +18,7 @@
 #include "ability_util.h"
 #include "global_constant.h"
 #include "in_process_call_wrapper.h"
+#include "server_constant.h"
 #include "utils/app_mgr_util.h"
 
 namespace OHOS {
@@ -36,7 +37,6 @@ constexpr const char* ANCO_PENDING_REQUEST = "ancoPendingRequest";
 constexpr const char* KEY_SESSION_ID = "com.ohos.param.sessionId";
 constexpr const char* DIALOG_SESSION_ID = "dialogSessionId";
 constexpr const char* PARAM_FREE_INSTALL_FROM_REMOTE_KEY = "freeInstallFromRemote";
-constexpr const char* HIDDEN_START_AUTOSTARTUP = "hiddenStartAutoStartup";
 constexpr const char* IS_CALL_BY_SCB = "isCallBySCB";
 constexpr const char* IS_SELECTOR = "isSelector";
 constexpr const char* IS_SHELL_CALL = "isShellCall";
@@ -149,6 +149,14 @@ void WantUtils::RemoveInvalidParam(Want &want)
     want.RemoveParam(REQUEST_CALLBACK_KEY);
     want.RemoveParam(REUSING_WINDOW);
     want.RemoveParam(SPECIFY_TOKEN_ID);
+    // Internal auto-startup markers, set only by in-process flows (HiddenStartAutoStartupApp
+    // / StartAutoStartupApps), so any IPC-carried copy is forged regardless of caller
+    // identity (privileged callers included). All IPC entries strip them, including the
+    // relay callback entries: the window-returned want is never trusted, and legitimate
+    // markers survive the round trip only through the requestId-keyed snapshot restored
+    // by the default callback handler.
+    want.RemoveParam(AbilityRuntime::ServerConstant::HIDDEN_START_AUTOSTARTUP);
+    want.RemoveParam(Want::PARAM_APP_AUTO_STARTUP_LAUNCH_REASON);
 }
 
 void WantUtils::Remove3rdInvalidParam(Want &want)
@@ -158,7 +166,6 @@ void WantUtils::Remove3rdInvalidParam(Want &want)
     want.RemoveParam(KEY_SESSION_ID);
     want.RemoveParam(DIALOG_SESSION_ID);
     want.RemoveParam(PARAM_FREE_INSTALL_FROM_REMOTE_KEY);
-    want.RemoveParam(HIDDEN_START_AUTOSTARTUP);
     want.RemoveParam(IS_CALL_BY_SCB);
     want.RemoveParam(IS_SELECTOR);
     want.RemoveParam(IS_SHELL_CALL);
