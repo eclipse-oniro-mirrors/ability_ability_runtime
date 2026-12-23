@@ -18,8 +18,11 @@
 #define protected public
 #include "ability_manager_errors.h"
 #include "permission_verification.h"
+#include "support_system_ability_permission.h"
 #undef private
 #undef protected
+#include "ipc_skeleton.h"
+#include "support_system_ability_permission.cpp"
 
 using namespace testing;
 using namespace testing::ext;
@@ -841,6 +844,176 @@ HWTEST_F(PermissionVerificationTest, JudgeStartInvisibleAbility_0001, TestSize.L
     aTkId = 20;
     ret = AAFwk::PermissionVerification::GetInstance()->JudgeStartInvisibleAbility(aTkId, false, sTkId);
     EXPECT_EQ(ret, true);
+}
+
+/**
+ * @tc.name: IsSupportSaCallPermission_0100
+ * @tc.desc: IsSupportSaCallPermission loads the whitelist (default list as fallback) on
+ *           first use and returns a stable result for the same calling uid
+ * @tc.type: FUNC
+ */
+HWTEST_F(PermissionVerificationTest, IsSupportSaCallPermission_0100, TestSize.Level1)
+{
+    EXPECT_EQ(SupportSystemAbilityPermission::IsSupportSaCallPermission(),
+        SupportSystemAbilityPermission::IsSupportSaCallPermission());
+}
+
+/**
+ * @tc.name: IsSupportSaKillPermission_0100
+ * @tc.desc: The calling uid of a unit test process is never in the hardcoded kill whitelist
+ * @tc.type: FUNC
+ */
+HWTEST_F(PermissionVerificationTest, IsSupportSaKillPermission_0100, TestSize.Level1)
+{
+    EXPECT_FALSE(SupportSystemAbilityPermission::IsSupportSaKillPermission());
+}
+
+/**
+ * @tc.name: ParseSupportedSaCallUids_0100
+ * @tc.desc: ParseSupportedSaCallUids returns true and fills parsed uids for a valid array
+ * @tc.type: FUNC
+ */
+HWTEST_F(PermissionVerificationTest, ParseSupportedSaCallUids_0100, TestSize.Level1)
+{
+    nlohmann::json config = nlohmann::json::parse(R"({"supportedSaCallUids": [1002, 3001, 10000]})");
+    std::set<int32_t> parsedUids;
+    EXPECT_TRUE(SupportSystemAbilityPermission::ParseSupportedSaCallUids(config, parsedUids));
+    EXPECT_EQ(parsedUids.size(), static_cast<size_t>(3));
+    EXPECT_GT(parsedUids.count(1002), 0);
+    EXPECT_GT(parsedUids.count(3001), 0);
+    EXPECT_GT(parsedUids.count(10000), 0);
+}
+
+/**
+ * @tc.name: ParseSupportedSaCallUids_0200
+ * @tc.desc: An explicit empty array is valid and produces an empty whitelist (deny all)
+ * @tc.type: FUNC
+ */
+HWTEST_F(PermissionVerificationTest, ParseSupportedSaCallUids_0200, TestSize.Level2)
+{
+    nlohmann::json config = nlohmann::json::parse(R"({"supportedSaCallUids": []})");
+    std::set<int32_t> parsedUids;
+    EXPECT_TRUE(SupportSystemAbilityPermission::ParseSupportedSaCallUids(config, parsedUids));
+    EXPECT_TRUE(parsedUids.empty());
+}
+
+/**
+ * @tc.name: ParseSupportedSaCallUids_0300
+ * @tc.desc: Missing supportedSaCallUids key falls back (returns false)
+ * @tc.type: FUNC
+ */
+HWTEST_F(PermissionVerificationTest, ParseSupportedSaCallUids_0300, TestSize.Level2)
+{
+    nlohmann::json config = nlohmann::json::parse(R"({"otherKey": 1})");
+    std::set<int32_t> parsedUids;
+    EXPECT_FALSE(SupportSystemAbilityPermission::ParseSupportedSaCallUids(config, parsedUids));
+    EXPECT_TRUE(parsedUids.empty());
+}
+
+/**
+ * @tc.name: ParseSupportedSaCallUids_0400
+ * @tc.desc: Non-array values (null, string, object, number) are invalid (returns false)
+ * @tc.type: FUNC
+ */
+HWTEST_F(PermissionVerificationTest, ParseSupportedSaCallUids_0400, TestSize.Level2)
+{
+    std::set<int32_t> parsedUids;
+    nlohmann::json nullValue = nlohmann::json::parse(R"({"supportedSaCallUids": null})");
+    EXPECT_FALSE(SupportSystemAbilityPermission::ParseSupportedSaCallUids(nullValue, parsedUids));
+    nlohmann::json stringValue = nlohmann::json::parse(R"({"supportedSaCallUids": "1002"})");
+    EXPECT_FALSE(SupportSystemAbilityPermission::ParseSupportedSaCallUids(stringValue, parsedUids));
+    nlohmann::json objectValue = nlohmann::json::parse(R"({"supportedSaCallUids": {"uid": 1002}})");
+    EXPECT_FALSE(SupportSystemAbilityPermission::ParseSupportedSaCallUids(objectValue, parsedUids));
+    nlohmann::json numberValue = nlohmann::json::parse(R"({"supportedSaCallUids": 1002})");
+    EXPECT_FALSE(SupportSystemAbilityPermission::ParseSupportedSaCallUids(numberValue, parsedUids));
+}
+
+/**
+ * @tc.name: ParseSupportedSaCallUids_0500
+ * @tc.desc: Non-integer array elements (string, float, boolean) are invalid (returns false)
+ * @tc.type: FUNC
+ */
+HWTEST_F(PermissionVerificationTest, ParseSupportedSaCallUids_0500, TestSize.Level2)
+{
+    std::set<int32_t> parsedUids;
+    nlohmann::json stringElement = nlohmann::json::parse(R"({"supportedSaCallUids": [1002, "3001"]})");
+    EXPECT_FALSE(SupportSystemAbilityPermission::ParseSupportedSaCallUids(stringElement, parsedUids));
+    nlohmann::json floatElement = nlohmann::json::parse(R"({"supportedSaCallUids": [1002.5]})");
+    EXPECT_FALSE(SupportSystemAbilityPermission::ParseSupportedSaCallUids(floatElement, parsedUids));
+    nlohmann::json boolElement = nlohmann::json::parse(R"({"supportedSaCallUids": [true]})");
+    EXPECT_FALSE(SupportSystemAbilityPermission::ParseSupportedSaCallUids(boolElement, parsedUids));
+}
+
+/**
+ * @tc.name: ParseSupportedSaCallUids_0600
+ * @tc.desc: Out-of-range elements (0, negative, INT32_MAX + 1, 2^32 + 1002) are invalid
+ * @tc.type: FUNC
+ */
+HWTEST_F(PermissionVerificationTest, ParseSupportedSaCallUids_0600, TestSize.Level2)
+{
+    std::set<int32_t> parsedUids;
+    nlohmann::json zeroElement = nlohmann::json::parse(R"({"supportedSaCallUids": [0]})");
+    EXPECT_FALSE(SupportSystemAbilityPermission::ParseSupportedSaCallUids(zeroElement, parsedUids));
+    nlohmann::json negativeElement = nlohmann::json::parse(R"({"supportedSaCallUids": [-1]})");
+    EXPECT_FALSE(SupportSystemAbilityPermission::ParseSupportedSaCallUids(negativeElement, parsedUids));
+    nlohmann::json overflowElement = nlohmann::json::parse(R"({"supportedSaCallUids": [2147483648]})");
+    EXPECT_FALSE(SupportSystemAbilityPermission::ParseSupportedSaCallUids(overflowElement, parsedUids));
+    nlohmann::json wrappedElement = nlohmann::json::parse(R"({"supportedSaCallUids": [4294967398]})");
+    EXPECT_FALSE(SupportSystemAbilityPermission::ParseSupportedSaCallUids(wrappedElement, parsedUids));
+}
+
+/**
+ * @tc.name: ParseSupportedSaCallUids_0700
+ * @tc.desc: Mixing valid uids with one invalid element fails the whole array (returns false)
+ * @tc.type: FUNC
+ */
+HWTEST_F(PermissionVerificationTest, ParseSupportedSaCallUids_0700, TestSize.Level2)
+{
+    nlohmann::json config = nlohmann::json::parse(R"({"supportedSaCallUids": [1002, 9999, "3001"]})");
+    std::set<int32_t> parsedUids;
+    EXPECT_FALSE(SupportSystemAbilityPermission::ParseSupportedSaCallUids(config, parsedUids));
+}
+
+/**
+ * @tc.name: GetSupportedSaCallUids_0100
+ * @tc.desc: GetSupportedSaCallUids loads the default/shipped whitelist (expected values based on
+ *           the built-in default table; the test environment has no customized config)
+ * @tc.type: FUNC
+ */
+HWTEST_F(PermissionVerificationTest, GetSupportedSaCallUids_0100, TestSize.Level1)
+{
+    const std::set<int32_t>& uids = SupportSystemAbilityPermission::GetSupportedSaCallUids();
+    EXPECT_GT(uids.count(1002), 0);
+    EXPECT_GT(uids.count(3001), 0);
+    EXPECT_GT(uids.count(10000), 0);
+    EXPECT_EQ(uids.count(0), 0);
+    EXPECT_EQ(uids.count(5523), 0);
+    EXPECT_EQ(uids.count(9999), 0);
+    EXPECT_EQ(uids.count(10001), 0);
+}
+
+/**
+ * @tc.name: GetSupportedSaCallUids_0200
+ * @tc.desc: GetSupportedSaCallUids is lazily initialized once per process (stable reference)
+ * @tc.type: FUNC
+ */
+HWTEST_F(PermissionVerificationTest, GetSupportedSaCallUids_0200, TestSize.Level1)
+{
+    const std::set<int32_t>& first = SupportSystemAbilityPermission::GetSupportedSaCallUids();
+    const std::set<int32_t>& second = SupportSystemAbilityPermission::GetSupportedSaCallUids();
+    EXPECT_EQ(&first, &second);
+}
+
+/**
+ * @tc.name: GetSupportedSaCallUids_0300
+ * @tc.desc: IsSupportSaCallPermission is consistent with the whitelist query of the calling uid
+ * @tc.type: FUNC
+ */
+HWTEST_F(PermissionVerificationTest, GetSupportedSaCallUids_0300, TestSize.Level1)
+{
+    int32_t callingUid = static_cast<int32_t>(IPCSkeleton::GetCallingUid());
+    EXPECT_EQ(SupportSystemAbilityPermission::IsSupportSaCallPermission(),
+        SupportSystemAbilityPermission::GetSupportedSaCallUids().count(callingUid) > 0);
 }
 
 /**
