@@ -126,7 +126,7 @@ int32_t AppMgrProxy::MakeImage(const AAFwk::Want &want, int32_t userId,
 }
 
 namespace {
-bool WriteDaemonDescriptor(MessageParcel &data, const AAFwk::LaunchServiceDescriptor &descriptor)
+bool WriteDaemonDescriptor(MessageParcel &data, const AbilityRuntime::LaunchServiceDescriptor &descriptor)
 {
     return data.WriteString(descriptor.bundleName) && data.WriteString(descriptor.moduleName) &&
         data.WriteString(descriptor.serviceName) && data.WriteInt32(descriptor.userId) &&
@@ -3478,7 +3478,7 @@ bool AppMgrProxy::IsDelayedProcessEnabled(int32_t pid)
 }
 
 int32_t AppMgrProxy::SendDaemonRequest(
-    AppMgrInterfaceCode code, const AAFwk::LaunchServiceDescriptor &descriptor, const char *operation)
+    AppMgrInterfaceCode code, const AbilityRuntime::LaunchServiceDescriptor &descriptor, const char *operation)
 {
     MessageParcel data;
     MessageParcel reply;
@@ -3495,22 +3495,22 @@ int32_t AppMgrProxy::SendDaemonRequest(
     return reply.ReadInt32();
 }
 
-int32_t AppMgrProxy::RegisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor)
+int32_t AppMgrProxy::RegisterDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor)
 {
     return SendDaemonRequest(AppMgrInterfaceCode::REGISTER_LAUNCH_SERVICE, descriptor, "register");
 }
 
-int32_t AppMgrProxy::UnregisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor)
+int32_t AppMgrProxy::UnregisterDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor)
 {
     return SendDaemonRequest(AppMgrInterfaceCode::UNREGISTER_LAUNCH_SERVICE, descriptor, "unregister");
 }
 
-int32_t AppMgrProxy::StartDaemon(const AAFwk::LaunchServiceDescriptor &descriptor)
+int32_t AppMgrProxy::StartDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor)
 {
     return SendDaemonRequest(AppMgrInterfaceCode::START_LAUNCH_SERVICE, descriptor, "start");
 }
 
-int32_t AppMgrProxy::StopDaemon(const AAFwk::LaunchServiceDescriptor &descriptor)
+int32_t AppMgrProxy::StopDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor)
 {
     return SendDaemonRequest(AppMgrInterfaceCode::STOP_LAUNCH_SERVICE, descriptor, "stop");
 }
@@ -3637,7 +3637,7 @@ int32_t AppMgrProxy::UnregisterLaunchServiceObserver(const sptr<AbilityRuntime::
 }
 
 int32_t AppMgrProxy::ConnectLaunchService(
-    const AAFwk::LaunchServiceDescriptor &descriptor, sptr<IRemoteObject> callback)
+    const AbilityRuntime::LaunchServiceDescriptor &descriptor, sptr<IRemoteObject> callback)
 {
     if (callback == nullptr) {
         return ERR_INVALID_VALUE;

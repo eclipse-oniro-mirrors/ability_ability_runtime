@@ -29,7 +29,7 @@ int LaunchServiceConnection::OnRemoteRequest(
         return ERR_INVALID_STATE;
     }
     if (code == ILaunchServiceConnection::ON_CONNECT) {
-        AAFwk::LaunchServiceDescriptor descriptor;
+        AbilityRuntime::LaunchServiceDescriptor descriptor;
         if (!data.ReadString(descriptor.bundleName) || !data.ReadString(descriptor.moduleName) ||
             !data.ReadString(descriptor.serviceName) || !data.ReadInt32(descriptor.userId) ||
             !data.ReadInt32(descriptor.appIndex)) {
@@ -40,7 +40,7 @@ int LaunchServiceConnection::OnRemoteRequest(
         return ERR_OK;
     }
     if (code == ILaunchServiceConnection::ON_DISCONNECT) {
-        AAFwk::LaunchServiceDescriptor descriptor;
+        AbilityRuntime::LaunchServiceDescriptor descriptor;
         if (!data.ReadString(descriptor.bundleName) || !data.ReadString(descriptor.moduleName) ||
             !data.ReadString(descriptor.serviceName) || !data.ReadInt32(descriptor.userId) ||
             !data.ReadInt32(descriptor.appIndex)) {
@@ -57,7 +57,7 @@ int LaunchServiceConnection::OnRemoteRequest(
 }
 
 void LaunchServiceConnection::OnConnect(
-    const AAFwk::LaunchServiceDescriptor &descriptor, sptr<IRemoteObject> remote)
+    const AbilityRuntime::LaunchServiceDescriptor &descriptor, sptr<IRemoteObject> remote)
 {
     std::vector<sptr<ILaunchServiceConnectCallback>> callbacks;
     {
@@ -74,7 +74,7 @@ void LaunchServiceConnection::OnConnect(
     }
 }
 
-void LaunchServiceConnection::OnDisconnect(const AAFwk::LaunchServiceDescriptor &descriptor)
+void LaunchServiceConnection::OnDisconnect(const AbilityRuntime::LaunchServiceDescriptor &descriptor)
 {
     std::vector<sptr<ILaunchServiceConnectCallback>> callbacks;
     {
@@ -107,7 +107,7 @@ void LaunchServiceConnection::AddConnectCallback(sptr<ILaunchServiceConnectCallb
         return;
     }
     sptr<IRemoteObject> remote;
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         callbacks_.push_back(callback);

@@ -785,7 +785,7 @@ int32_t AppMgrStub::HandleClearUpApplicationDataBySelf(MessageParcel &data, Mess
 }
 
 namespace {
-int32_t ReadDaemonDescriptor(MessageParcel &data, AAFwk::LaunchServiceDescriptor &descriptor)
+int32_t ReadDaemonDescriptor(MessageParcel &data, AbilityRuntime::LaunchServiceDescriptor &descriptor)
 {
     if (!data.ReadString(descriptor.bundleName) || !data.ReadString(descriptor.moduleName) ||
         !data.ReadString(descriptor.serviceName) || !data.ReadInt32(descriptor.userId) ||
@@ -811,7 +811,7 @@ int32_t HandleDaemonResult(MessageParcel &reply, int32_t result)
 template <typename Operation>
 int32_t HandleDaemonRequest(MessageParcel &data, MessageParcel &reply, Operation operation)
 {
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     auto result = ReadDaemonDescriptor(data, descriptor);
     return HandleDaemonResult(reply, result == ERR_OK ? operation(descriptor) : result);
 }
@@ -924,7 +924,7 @@ int32_t AppMgrStub::HandleUnregisterLaunchServiceObserver(MessageParcel &data, M
 
 int32_t AppMgrStub::HandleConnectLaunchService(MessageParcel &data, MessageParcel &reply)
 {
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     auto result = ReadDaemonDescriptor(data, descriptor);
     if (result != ERR_OK) {
         return HandleDaemonResult(reply, result);

@@ -92,7 +92,7 @@ class ConnectionCallbackRemoteMock : public IRemoteStub<AbilityRuntime::ILaunchS
 public:
     ConnectionCallbackRemoteMock() = default;
     ~ConnectionCallbackRemoteMock() override = default;
-    void OnConnect(const AAFwk::LaunchServiceDescriptor &descriptor, sptr<IRemoteObject> remoteObject) override
+    void OnConnect(const AbilityRuntime::LaunchServiceDescriptor &descriptor, sptr<IRemoteObject> remoteObject) override
     {
         bundleName = descriptor.bundleName;
         moduleName = descriptor.moduleName;
@@ -103,7 +103,7 @@ public:
         ++onConnectCalls;
         signal_.Notify();
     }
-    void OnDisconnect(const AAFwk::LaunchServiceDescriptor &descriptor) override
+    void OnDisconnect(const AbilityRuntime::LaunchServiceDescriptor &descriptor) override
     {
         ++onDisconnectCalls;
         signal_.Notify();
@@ -206,7 +206,7 @@ public:
 
     void ConnectDirect(const LaunchServiceKey &key, const sptr<IRemoteObject> &callback)
     {
-        AAFwk::LaunchServiceDescriptor descriptor;
+        AbilityRuntime::LaunchServiceDescriptor descriptor;
         descriptor.bundleName = key.bundleName;
         descriptor.moduleName = key.moduleName;
         descriptor.serviceName = key.serviceName;
@@ -223,7 +223,7 @@ public:
  */
 HWTEST_F(LaunchServiceConnectManagerTest, ConnectManager_Connect_001, TestSize.Level1)
 {
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     EXPECT_EQ(manager_.Connect(key_, descriptor, nullptr), ERR_INVALID_VALUE);
     std::lock_guard<std::mutex> lock(manager_.mutex_);
     EXPECT_TRUE(manager_.serviceRecords_.empty());
@@ -285,7 +285,7 @@ HWTEST_F(LaunchServiceConnectManagerTest, ConnectManager_Connect_004, TestSize.L
     auto callback = sptr<ConnectionCallbackRemoteMock>::MakeSptr();
     ASSERT_NE(callback, nullptr);
     ConnectDirect(key_, callback);
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     EXPECT_EQ(manager_.Connect(key_, descriptor, callback), ERR_OK);
     std::lock_guard<std::mutex> lock(manager_.mutex_);
     EXPECT_EQ(manager_.serviceRecords_.at(key_).connections.size(), 1u);
@@ -303,7 +303,7 @@ HWTEST_F(LaunchServiceConnectManagerTest, ConnectManager_Connect_005, TestSize.L
     manager_.SetTaskHandler(handler);
     auto scheduler = sptr<SchedulerRemoteMock>::MakeSptr();
     ASSERT_NE(scheduler, nullptr);
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     ASSERT_EQ(manager_.OnServicePublished(key_, scheduler), ERR_OK);
     auto callback = sptr<ConnectionCallbackRemoteMock>::MakeSptr();
     ASSERT_NE(callback, nullptr);
@@ -323,7 +323,7 @@ HWTEST_F(LaunchServiceConnectManagerTest, ConnectManager_Connect_006, TestSize.L
 {
     auto scheduler = sptr<SchedulerRemoteMock>::MakeSptr();
     ASSERT_NE(scheduler, nullptr);
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     ASSERT_EQ(manager_.OnServicePublished(key_, scheduler), ERR_OK);
     auto first = sptr<ConnectionCallbackRemoteMock>::MakeSptr();
     auto second = sptr<ConnectionCallbackRemoteMock>::MakeSptr();
@@ -344,7 +344,7 @@ HWTEST_F(LaunchServiceConnectManagerTest, ConnectManager_Connect_007, TestSize.L
 {
     auto scheduler = sptr<SchedulerRemoteMock>::MakeSptr();
     ASSERT_NE(scheduler, nullptr);
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     ASSERT_EQ(manager_.OnServicePublished(key_, scheduler), ERR_OK);
     auto callback = sptr<ConnectionCallbackRemoteMock>::MakeSptr();
     ASSERT_NE(callback, nullptr);
@@ -424,7 +424,7 @@ HWTEST_F(LaunchServiceConnectManagerTest, ConnectManager_OnServicePublished_003,
     EXPECT_TRUE(handler->HasTimedTask(MakePublishTimeoutTaskName(key_)));
     auto scheduler = sptr<SchedulerRemoteMock>::MakeSptr();
     ASSERT_NE(scheduler, nullptr);
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     EXPECT_EQ(manager_.OnServicePublished(key_, scheduler), ERR_OK);
     ASSERT_TRUE(scheduler->signal_.WaitFor(1));
     EXPECT_EQ(scheduler->onClientConnectCalls.load(), 1);
@@ -444,7 +444,7 @@ HWTEST_F(LaunchServiceConnectManagerTest, ConnectManager_OnServicePublished_004,
     manager_.SetTaskHandler(handler);
     auto scheduler = sptr<SchedulerRemoteMock>::MakeSptr();
     ASSERT_NE(scheduler, nullptr);
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     EXPECT_EQ(manager_.OnServicePublished(key_, scheduler), ERR_OK);
     EXPECT_EQ(scheduler->onClientConnectCalls.load(), 0);
     EXPECT_EQ(handler->CountSubmitted(MakeConnectTimeoutTaskName(key_)), 0);
@@ -474,7 +474,7 @@ HWTEST_F(LaunchServiceConnectManagerTest, ConnectManager_OnStubReady_002, TestSi
     manager_.SetTaskHandler(handler);
     auto scheduler = sptr<SchedulerRemoteMock>::MakeSptr();
     ASSERT_NE(scheduler, nullptr);
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     ASSERT_EQ(manager_.OnServicePublished(key_, scheduler), ERR_OK);
     auto callback = sptr<ConnectionCallbackRemoteMock>::MakeSptr();
     ASSERT_NE(callback, nullptr);
@@ -502,7 +502,7 @@ HWTEST_F(LaunchServiceConnectManagerTest, ConnectManager_OnStubReady_003, TestSi
     manager_.SetTaskHandler(handler);
     auto scheduler = sptr<SchedulerRemoteMock>::MakeSptr();
     ASSERT_NE(scheduler, nullptr);
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     ASSERT_EQ(manager_.OnServicePublished(key_, scheduler), ERR_OK);
     auto first = sptr<ConnectionCallbackRemoteMock>::MakeSptr();
     auto second = sptr<ConnectionCallbackRemoteMock>::MakeSptr();
@@ -539,7 +539,7 @@ HWTEST_F(LaunchServiceConnectManagerTest, ConnectManager_OnStubReady_004, TestSi
 {
     auto scheduler = sptr<SchedulerRemoteMock>::MakeSptr();
     ASSERT_NE(scheduler, nullptr);
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     ASSERT_EQ(manager_.OnServicePublished(key_, scheduler), ERR_OK);
     auto callback = sptr<ConnectionCallbackRemoteMock>::MakeSptr();
     ASSERT_NE(callback, nullptr);
@@ -569,7 +569,7 @@ HWTEST_F(LaunchServiceConnectManagerTest, ConnectManager_OnStubReady_Late_001, T
     manager_.SetTaskHandler(handler);
     auto scheduler = sptr<SchedulerRemoteMock>::MakeSptr();
     ASSERT_NE(scheduler, nullptr);
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     ASSERT_EQ(manager_.OnServicePublished(key_, scheduler), ERR_OK);
     sptr<IPCObjectStub> daemonStub = sptr<IPCObjectStub>::MakeSptr();
     ASSERT_NE(daemonStub, nullptr);
@@ -616,7 +616,7 @@ HWTEST_F(LaunchServiceConnectManagerTest, ConnectManager_Disconnect_003, TestSiz
     manager_.SetTaskHandler(handler);
     auto scheduler = sptr<SchedulerRemoteMock>::MakeSptr();
     ASSERT_NE(scheduler, nullptr);
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     ASSERT_EQ(manager_.OnServicePublished(key_, scheduler), ERR_OK);
     auto callback = sptr<ConnectionCallbackRemoteMock>::MakeSptr();
     ASSERT_NE(callback, nullptr);
@@ -648,7 +648,7 @@ HWTEST_F(LaunchServiceConnectManagerTest, ConnectManager_Disconnect_004, TestSiz
 {
     auto scheduler = sptr<SchedulerRemoteMock>::MakeSptr();
     ASSERT_NE(scheduler, nullptr);
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     ASSERT_EQ(manager_.OnServicePublished(key_, scheduler), ERR_OK);
     auto first = sptr<ConnectionCallbackRemoteMock>::MakeSptr();
     auto second = sptr<ConnectionCallbackRemoteMock>::MakeSptr();
@@ -679,7 +679,7 @@ HWTEST_F(LaunchServiceConnectManagerTest, ConnectManager_Disconnect_Connecting_0
 {
     auto scheduler = sptr<SchedulerRemoteMock>::MakeSptr();
     ASSERT_NE(scheduler, nullptr);
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     ASSERT_EQ(manager_.OnServicePublished(key_, scheduler), ERR_OK);
     auto callback = sptr<ConnectionCallbackRemoteMock>::MakeSptr();
     ASSERT_NE(callback, nullptr);
@@ -716,7 +716,7 @@ HWTEST_F(LaunchServiceConnectManagerTest, ConnectManager_RemoveService_002, Test
 {
     auto scheduler = sptr<SchedulerRemoteMock>::MakeSptr();
     ASSERT_NE(scheduler, nullptr);
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     ASSERT_EQ(manager_.OnServicePublished(key_, scheduler), ERR_OK);
     auto callback = sptr<ConnectionCallbackRemoteMock>::MakeSptr();
     ASSERT_NE(callback, nullptr);
@@ -767,7 +767,7 @@ HWTEST_F(LaunchServiceConnectManagerTest, ConnectManager_HandleConnectTimeout_00
 {
     auto scheduler = sptr<SchedulerRemoteMock>::MakeSptr();
     ASSERT_NE(scheduler, nullptr);
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     ASSERT_EQ(manager_.OnServicePublished(key_, scheduler), ERR_OK);
     auto callback = sptr<ConnectionCallbackRemoteMock>::MakeSptr();
     ASSERT_NE(callback, nullptr);
@@ -853,7 +853,7 @@ HWTEST_F(LaunchServiceConnectManagerTest, ConnectManager_OnCallbackDied_002, Tes
 {
     auto scheduler = sptr<SchedulerRemoteMock>::MakeSptr();
     ASSERT_NE(scheduler, nullptr);
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     ASSERT_EQ(manager_.OnServicePublished(key_, scheduler), ERR_OK);
     auto callback = sptr<ConnectionCallbackRemoteMock>::MakeSptr();
     ASSERT_NE(callback, nullptr);
@@ -896,7 +896,7 @@ HWTEST_F(LaunchServiceConnectManagerTest, ConnectManager_DeathRecipient_002, Tes
 {
     auto scheduler = sptr<SchedulerRemoteMock>::MakeSptr();
     ASSERT_NE(scheduler, nullptr);
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     ASSERT_EQ(manager_.OnServicePublished(key_, scheduler), ERR_OK);
     auto callback = sptr<ConnectionCallbackRemoteMock>::MakeSptr();
     ASSERT_NE(callback, nullptr);
@@ -949,7 +949,7 @@ HWTEST_F(LaunchServiceConnectManagerTest, ConnectManager_TimeoutDelays_001, Test
     ConnectDirect(key_, callback);
     auto scheduler = sptr<SchedulerRemoteMock>::MakeSptr();
     ASSERT_NE(scheduler, nullptr);
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     ASSERT_EQ(manager_.OnServicePublished(key_, scheduler), ERR_OK);
     ASSERT_TRUE(scheduler->signal_.WaitFor(1));
     // The publish timeout (first waiter) and connect timeout (scheduler round) are both 10s.

@@ -13819,22 +13819,23 @@ std::shared_ptr<LaunchServiceManager> AppMgrServiceInner::GetLaunchServiceManage
     return launchServiceManager_;
 }
 
-int32_t AppMgrServiceInner::RegisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor, int32_t callerUid)
+int32_t AppMgrServiceInner::RegisterDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor, int32_t callerUid)
 {
     return GetLaunchServiceManager()->RegisterDaemon(descriptor, callerUid);
 }
 
-int32_t AppMgrServiceInner::UnregisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor, int32_t callerUid)
+int32_t AppMgrServiceInner::UnregisterDaemon(
+    const AbilityRuntime::LaunchServiceDescriptor &descriptor, int32_t callerUid)
 {
     return GetLaunchServiceManager()->UnregisterDaemon(descriptor, callerUid);
 }
 
-int32_t AppMgrServiceInner::StartDaemon(const AAFwk::LaunchServiceDescriptor &descriptor, int32_t callerUid)
+int32_t AppMgrServiceInner::StartDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor, int32_t callerUid)
 {
     return GetLaunchServiceManager()->StartDaemon(descriptor, callerUid);
 }
 
-int32_t AppMgrServiceInner::StopDaemon(const AAFwk::LaunchServiceDescriptor &descriptor, int32_t callerUid)
+int32_t AppMgrServiceInner::StopDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor, int32_t callerUid)
 {
     return GetLaunchServiceManager()->StopDaemon(descriptor, callerUid);
 }
@@ -13861,7 +13862,7 @@ void AppMgrServiceInner::SetLaunchServicesEnabled(const std::string &bundleName,
 void AppMgrServiceInner::StartLaunchServicesAfterBoot()
 {
     std::call_once(launchServicesBootFlag_, [this]() {
-        GetLaunchServiceManager()->StartLaunchServices("", Constants::ALL_USERID, Constants::INITIAL_APP_INDEX, true);
+        GetLaunchServiceManager()->StartLaunchServices("", Constants::ALL_USERID, Constants::INITIAL_APP_INDEX);
     });
 }
 
@@ -13877,7 +13878,7 @@ int32_t AppMgrServiceInner::UnregisterLaunchServiceObserver(
     return GetLaunchServiceManager()->UnregisterLaunchServiceObserver(observer);
 }
 
-int32_t AppMgrServiceInner::ConnectLaunchService(const AAFwk::LaunchServiceDescriptor &descriptor,
+int32_t AppMgrServiceInner::ConnectLaunchService(const AbilityRuntime::LaunchServiceDescriptor &descriptor,
     sptr<IRemoteObject> callback, int32_t callerUid)
 {
     return GetLaunchServiceManager()->ConnectLaunchService(descriptor, callback, callerUid);

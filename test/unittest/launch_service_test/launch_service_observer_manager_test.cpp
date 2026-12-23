@@ -146,9 +146,7 @@ HWTEST_F(LaunchServiceObserverManagerTest, CountAndRemoveObserver_001, TestSize.
     EXPECT_EQ(manager_.CountObserversLocked(200), 0u);
     ASSERT_EQ(manager_.observers_.size(), 1u);
     const int id = manager_.observers_.begin()->first;
-    auto record = manager_.observers_.begin()->second;
     manager_.RemoveObserver(id);
-    EXPECT_FALSE(record->active);
     EXPECT_TRUE(manager_.observers_.empty());
     manager_.RemoveObserver(id);
     manager_.NotifyProcessStateChanged({});
@@ -168,7 +166,6 @@ HWTEST_F(LaunchServiceObserverManagerTest, AllocateObserverId_Wrap_001, TestSize
     ASSERT_EQ(manager_.RegisterObserver(observer, 0, 100), ERR_OK);
     manager_.nextObserverId_ = 1;
     EXPECT_EQ(manager_.AllocateObserverIdLocked(), 2);
-    EXPECT_EQ(&LaunchServiceObserverManager::GetInstance(), &LaunchServiceObserverManager::GetInstance());
 }
 
 

@@ -86,16 +86,13 @@ HWTEST_F(LaunchServicePidfdRecordTest, AddWatcher_ExitedProcessDispatchesCleanup
     LaunchServiceKey key {"com.example.daemon", "entry", "worker", 100, 0};
     const pid_t pid = std::numeric_limits<pid_t>::max();
     launchManager->launchServiceRuntimeRecords_[key].pid = pid;
-    launchManager->launchServiceRuntimeRecords_[key].generation = 1;
     EXPECT_TRUE(manager_.AddWatcher(pid, PidFdType::LAUNCH_SERVICE));
     auto completed = std::make_shared<std::promise<void>>();
     auto future = completed->get_future();
     auto task = handler->SubmitTask([completed]() { completed->set_value(); });
     ASSERT_TRUE(task);
     ASSERT_EQ(future.wait_for(std::chrono::seconds(3)), std::future_status::ready);
-    ASSERT_EQ(launchManager->launchServiceRuntimeRecords_.count(key), 1u);
-    EXPECT_EQ(launchManager->launchServiceRuntimeRecords_.at(key).pid, 0);
-    EXPECT_EQ(launchManager->launchServiceRuntimeRecords_.at(key).generation, 1u);
+    EXPECT_EQ(launchManager->launchServiceRuntimeRecords_.count(key), 0u);
 }
 
 /**
@@ -120,7 +117,7 @@ HWTEST_F(LaunchServiceInnerTest, ManagerAndBoot_001, TestSize.Level1)
  */
 HWTEST_F(LaunchServiceInnerTest, RegisterDaemon_001, TestSize.Level1)
 {
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     EXPECT_EQ(inner_->RegisterDaemon(descriptor, 20000001), ERR_INVALID_VALUE);
 }
 
@@ -131,7 +128,7 @@ HWTEST_F(LaunchServiceInnerTest, RegisterDaemon_001, TestSize.Level1)
  */
 HWTEST_F(LaunchServiceInnerTest, UnregisterDaemon_001, TestSize.Level1)
 {
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     EXPECT_EQ(inner_->UnregisterDaemon(descriptor, 20000001), ERR_INVALID_VALUE);
 }
 
@@ -142,7 +139,7 @@ HWTEST_F(LaunchServiceInnerTest, UnregisterDaemon_001, TestSize.Level1)
  */
 HWTEST_F(LaunchServiceInnerTest, StartDaemon_001, TestSize.Level1)
 {
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     EXPECT_EQ(inner_->StartDaemon(descriptor, 20000001), ERR_INVALID_VALUE);
 }
 
@@ -153,7 +150,7 @@ HWTEST_F(LaunchServiceInnerTest, StartDaemon_001, TestSize.Level1)
  */
 HWTEST_F(LaunchServiceInnerTest, StopDaemon_001, TestSize.Level1)
 {
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     EXPECT_EQ(inner_->StopDaemon(descriptor, 20000001), ERR_INVALID_VALUE);
 }
 
@@ -204,7 +201,7 @@ HWTEST_F(LaunchServiceInnerTest, Observer_001, TestSize.Level1)
 
 /**
  * @tc.name: ProcessExited_001
- * @tc.desc: Process exit clears PID on the same manager runtime record.
+ * @tc.desc: Process exit removes the non-keepalive runtime record.
  * @tc.type: FUNC
  */
 HWTEST_F(LaunchServiceInnerTest, ProcessExited_001, TestSize.Level1)
@@ -212,10 +209,8 @@ HWTEST_F(LaunchServiceInnerTest, ProcessExited_001, TestSize.Level1)
     auto manager = inner_->GetLaunchServiceManager();
     LaunchServiceKey key {"com.example.daemon", "entry", "worker", 100, 0};
     manager->launchServiceRuntimeRecords_[key].pid = 123;
-    manager->launchServiceRuntimeRecords_[key].generation = 1;
     inner_->OnLaunchServiceProcessExited(123);
-    EXPECT_EQ(manager->launchServiceRuntimeRecords_.at(key).pid, 0);
-    EXPECT_EQ(manager->launchServiceRuntimeRecords_.at(key).generation, 1u);
+    EXPECT_EQ(manager->launchServiceRuntimeRecords_.count(key), 0u);
 }
 
 /**
@@ -229,15 +224,13 @@ HWTEST_F(LaunchServiceInnerTest, DispatchLaunchServiceProcessExitCleanup_001, Te
     auto manager = inner_->GetLaunchServiceManager();
     LaunchServiceKey key {"com.example.daemon", "entry", "worker", 100, 0};
     manager->launchServiceRuntimeRecords_[key].pid = 123;
-    manager->launchServiceRuntimeRecords_[key].generation = 1;
     inner_->DispatchLaunchServiceProcessExitCleanup(123);
     auto completed = std::make_shared<std::promise<void>>();
     auto future = completed->get_future();
     auto handle = launchHandler_->SubmitTask([completed]() { completed->set_value(); });
     ASSERT_TRUE(handle);
     ASSERT_EQ(future.wait_for(std::chrono::seconds(3)), std::future_status::ready);
-    EXPECT_EQ(manager->launchServiceRuntimeRecords_.at(key).pid, 0);
-    EXPECT_EQ(manager->launchServiceRuntimeRecords_.at(key).generation, 1u);
+    EXPECT_EQ(manager->launchServiceRuntimeRecords_.count(key), 0u);
 }
 
 /**

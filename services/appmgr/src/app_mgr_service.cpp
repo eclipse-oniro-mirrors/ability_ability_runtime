@@ -42,6 +42,7 @@
 #include "hitrace_meter.h"
 #include "in_process_call_wrapper.h"
 #include "ipc_skeleton.h"
+#include "parameter.h"
 #include "parameters.h"
 #include "perf_profile.h"
 #include "permission_constants.h"
@@ -96,9 +97,12 @@ constexpr int32_t HIPROFILER_UID = 3063;
 constexpr int32_t REPORT_TEMPLATE_PROCESS_READY_DELAY_TIME = 2000;
 constexpr int32_t LAUNCH_SERVICE_TASK_TIMEOUT_MS = 5000;
 constexpr int32_t MAX_APP_INDEX = 1000;
+constexpr const char *IAM_FRAMEWORK_READY = "bootevent.useriam.fwkready";
 constexpr const char *TASK_START_LAUNCH_SERVICES_AFTER_IAM = "StartLaunchServicesAfterIAM";
 
 namespace {
+std::mutex g_iamReadyServiceMutex;
+wptr<AppMgrService> g_iamReadyService;
 #define CHECK_CALLER_IS_SYSTEM_APP                                                             \
     if (!AAFwk::PermissionVerification::GetInstance()->JudgeCallerIsAllowedToUseSystemAPI()) { \
         TAG_LOGE(AAFwkTag::APPMGR, "can't use SA");    \
@@ -253,9 +257,17 @@ void AppMgrService::OnStart()
     if (!AddSystemAbilityListener(URI_PERMISSION_MGR_SERVICE_ID)) {
         TAG_LOGE(AAFwkTag::APPMGR, "failed to add upms listener");
     }
-    if (!AddSystemAbilityListener(SUBSYS_USERIAM_SYS_ABILITY_USERAUTH)) {
-        TAG_LOGE(AAFwkTag::APPMGR, "failed to add IAM listener");
+    {
+        std::lock_guard<std::mutex> lock(g_iamReadyServiceMutex);
+        g_iamReadyService = this;
     }
+    auto watchResult = WatchParameter(IAM_FRAMEWORK_READY, IAMReadyParameterCallback, nullptr);
+    if (watchResult != 0) {
+        TAG_LOGE(AAFwkTag::APPMGR, "failed to watch IAM ready parameter: %{public}d", watchResult);
+    }
+    // Read after subscribing so readiness before or during registration is not missed.
+    auto readyValue = system::GetParameter(IAM_FRAMEWORK_READY, "false");
+    IAMReadyParameterCallback(IAM_FRAMEWORK_READY, readyValue.c_str(), nullptr);
     TAG_LOGI(AAFwkTag::APPMGR, "start service success");
     PerfProfile::GetInstance().SetAmsLoadEndTime(GetTickCount());
     PerfProfile::GetInstance().Dump();
@@ -2051,12 +2063,6 @@ void AppMgrService::OnAddSystemAbility(int32_t systemAbilityId, const std::strin
         TAG_LOGE(AAFwkTag::APPMGR, "not ready");
         return;
     }
-    if (systemAbilityId == SUBSYS_USERIAM_SYS_ABILITY_USERAUTH) {
-        if (ScheduleLaunchServicesAfterIAMReady() != ERR_OK) {
-            TAG_LOGE(AAFwkTag::APPMGR, "failed to schedule launch services after IAM ready");
-        }
-        return;
-    }
     if (systemAbilityId == URI_PERMISSION_MGR_SERVICE_ID) {
         AAFwk::UriPermissionManagerClient::GetInstance().SetUriPermServiceStarted();
     }
@@ -3020,7 +3026,7 @@ int32_t AppMgrService::RunLaunchServiceTask(
     return future.get();
 }
 
-int32_t AppMgrService::RegisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor)
+int32_t AppMgrService::RegisterDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor)
 {
     if (!IsDaemonDeviceSupported()) {
         return AAFwk::ERR_CAPABILITY_NOT_SUPPORT;
@@ -3038,7 +3044,7 @@ int32_t AppMgrService::RegisterDaemon(const AAFwk::LaunchServiceDescriptor &desc
         [descriptor, callerUid](const auto &inner) { return inner->RegisterDaemon(descriptor, callerUid); });
 }
 
-int32_t AppMgrService::UnregisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor)
+int32_t AppMgrService::UnregisterDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor)
 {
     if (!IsDaemonDeviceSupported()) {
         return AAFwk::ERR_CAPABILITY_NOT_SUPPORT;
@@ -3056,7 +3062,7 @@ int32_t AppMgrService::UnregisterDaemon(const AAFwk::LaunchServiceDescriptor &de
         [descriptor, callerUid](const auto &inner) { return inner->UnregisterDaemon(descriptor, callerUid); });
 }
 
-int32_t AppMgrService::StartDaemon(const AAFwk::LaunchServiceDescriptor &descriptor)
+int32_t AppMgrService::StartDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor)
 {
     if (!IsDaemonDeviceSupported()) {
         return AAFwk::ERR_CAPABILITY_NOT_SUPPORT;
@@ -3076,7 +3082,7 @@ int32_t AppMgrService::StartDaemon(const AAFwk::LaunchServiceDescriptor &descrip
         [descriptor, callerUid](const auto &inner) { return inner->StartDaemon(descriptor, callerUid); });
 }
 
-int32_t AppMgrService::StopDaemon(const AAFwk::LaunchServiceDescriptor &descriptor)
+int32_t AppMgrService::StopDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor)
 {
     if (!IsDaemonDeviceSupported()) {
         return AAFwk::ERR_CAPABILITY_NOT_SUPPORT;
@@ -3196,6 +3202,28 @@ int32_t AppMgrService::SetLaunchServicesEnabled(const std::string &bundleName, i
     return handle ? ERR_OK : AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
 }
 
+void AppMgrService::IAMReadyParameterCallback(const char *key, const char *value, void *context)
+{
+    if (!IsDaemonDeviceSupported()) {
+        return;
+    }
+    if (key == nullptr || value == nullptr ||
+        std::string(key) != IAM_FRAMEWORK_READY || std::string(value) != "true") {
+        return;
+    }
+    sptr<AppMgrService> service;
+    {
+        std::lock_guard<std::mutex> lock(g_iamReadyServiceMutex);
+        service = g_iamReadyService.promote();
+    }
+    if (service == nullptr) {
+        return;
+    }
+    if (service->ScheduleLaunchServicesAfterIAMReady() != ERR_OK) {
+        TAG_LOGE(AAFwkTag::APPMGR, "failed to schedule launch services after IAM ready");
+    }
+}
+
 int32_t AppMgrService::ScheduleLaunchServicesAfterIAMReady()
 {
     if (!IsReady()) {
@@ -3209,7 +3237,13 @@ int32_t AppMgrService::ScheduleLaunchServicesAfterIAMReady()
     if (launchHandler == nullptr) {
         return AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
     }
-    auto task = [inner = appMgrServiceInner_]() { inner->StartLaunchServicesAfterBoot(); };
+    auto task = [inner = appMgrServiceInner_]() {
+        inner->StartLaunchServicesAfterBoot();
+        auto result = RemoveParameterWatcher(IAM_FRAMEWORK_READY, IAMReadyParameterCallback, nullptr);
+        if (result != 0) {
+            TAG_LOGE(AAFwkTag::APPMGR, "failed to remove IAM ready parameter watcher: %{public}d", result);
+        }
+    };
     auto handle = launchHandler->SubmitTask(task,
         AAFwk::TaskAttribute{
             .taskName_ = TASK_START_LAUNCH_SERVICES_AFTER_IAM, .taskQos_ = AAFwk::TaskQoS::USER_INTERACTIVE});
@@ -3256,7 +3290,7 @@ int32_t AppMgrService::UnregisterLaunchServiceObserver(const sptr<AbilityRuntime
 }
 
 int32_t AppMgrService::ConnectLaunchService(
-    const AAFwk::LaunchServiceDescriptor &descriptor, sptr<IRemoteObject> callback)
+    const AbilityRuntime::LaunchServiceDescriptor &descriptor, sptr<IRemoteObject> callback)
 {
     if (!IsDaemonDeviceSupported()) {
         return AAFwk::ERR_CAPABILITY_NOT_SUPPORT;
