@@ -11215,5 +11215,113 @@ HWTEST_F(UIAbilityLifecycleManagerTest, RevokeDelegator_TaskAttributionKeyRelaye
     EXPECT_TRUE(launchWant->HasParameter(Want::PARAM_RESV_AGENT_TASK_ID));
 }
 
+/**
+ * @tc.name: UIAbilityLifecycleManager_IsForegroundUIAbilityExistByPid_0100
+ * @tc.desc: empty session map -> no foreground UIAbility exists
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, IsForegroundUIAbilityExistByPid_001, TestSize.Level1)
+{
+    auto mgr = std::make_unique<UIAbilityLifecycleManager>();
+    ASSERT_NE(mgr, nullptr);
+    EXPECT_FALSE(mgr->IsForegroundUIAbilityExistByPid(1234));
+}
+
+/**
+ * @tc.name: UIAbilityLifecycleManager_IsForegroundUIAbilityExistByPid_0200
+ * @tc.desc: a FOREGROUND record of the pid exists -> true
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, IsForegroundUIAbilityExistByPid_002, TestSize.Level1)
+{
+    auto mgr = std::make_unique<UIAbilityLifecycleManager>();
+    ASSERT_NE(mgr, nullptr);
+    AbilityRequest abilityRequest;
+    abilityRequest.abilityInfo.type = AppExecFwk::AbilityType::PAGE;
+    auto abilityRecord = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
+    ASSERT_NE(abilityRecord, nullptr);
+    abilityRecord->SetPid(1234);
+    abilityRecord->SetAbilityState(AbilityState::FOREGROUND);
+    mgr->sessionAbilityMap_.emplace(1, abilityRecord);
+    EXPECT_TRUE(mgr->IsForegroundUIAbilityExistByPid(1234));
+}
+
+/**
+ * @tc.name: UIAbilityLifecycleManager_IsForegroundUIAbilityExistByPid_0300
+ * @tc.desc: the pid's only record is BACKGROUND -> false
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, IsForegroundUIAbilityExistByPid_003, TestSize.Level1)
+{
+    auto mgr = std::make_unique<UIAbilityLifecycleManager>();
+    ASSERT_NE(mgr, nullptr);
+    AbilityRequest abilityRequest;
+    abilityRequest.abilityInfo.type = AppExecFwk::AbilityType::PAGE;
+    auto abilityRecord = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
+    ASSERT_NE(abilityRecord, nullptr);
+    abilityRecord->SetPid(1234);
+    abilityRecord->SetAbilityState(AbilityState::BACKGROUND);
+    mgr->sessionAbilityMap_.emplace(1, abilityRecord);
+    EXPECT_FALSE(mgr->IsForegroundUIAbilityExistByPid(1234));
+}
+
+/**
+ * @tc.name: UIAbilityLifecycleManager_IsForegroundUIAbilityExistByPid_0400
+ * @tc.desc: records belong to another pid -> false
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, IsForegroundUIAbilityExistByPid_004, TestSize.Level1)
+{
+    auto mgr = std::make_unique<UIAbilityLifecycleManager>();
+    ASSERT_NE(mgr, nullptr);
+    AbilityRequest abilityRequest;
+    abilityRequest.abilityInfo.type = AppExecFwk::AbilityType::PAGE;
+    auto abilityRecord = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
+    ASSERT_NE(abilityRecord, nullptr);
+    abilityRecord->SetPid(5678);
+    abilityRecord->SetAbilityState(AbilityState::FOREGROUND);
+    mgr->sessionAbilityMap_.emplace(1, abilityRecord);
+    EXPECT_FALSE(mgr->IsForegroundUIAbilityExistByPid(1234));
+}
+
+/**
+ * @tc.name: UIAbilityLifecycleManager_IsForegroundUIAbilityExistByPid_0500
+ * @tc.desc: a null record entry is skipped without crash, the foreground record still found
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, IsForegroundUIAbilityExistByPid_005, TestSize.Level1)
+{
+    auto mgr = std::make_unique<UIAbilityLifecycleManager>();
+    ASSERT_NE(mgr, nullptr);
+    mgr->sessionAbilityMap_.emplace(1, nullptr);
+    AbilityRequest abilityRequest;
+    abilityRequest.abilityInfo.type = AppExecFwk::AbilityType::PAGE;
+    auto abilityRecord = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
+    ASSERT_NE(abilityRecord, nullptr);
+    abilityRecord->SetPid(1234);
+    abilityRecord->SetAbilityState(AbilityState::FOREGROUND);
+    mgr->sessionAbilityMap_.emplace(2, abilityRecord);
+    EXPECT_TRUE(mgr->IsForegroundUIAbilityExistByPid(1234));
+}
+
+/**
+ * @tc.name: UIAbilityLifecycleManager_IsForegroundUIAbilityExistByPid_0600
+ * @tc.desc: a FOREGROUNDING record of the pid counts as foreground
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, IsForegroundUIAbilityExistByPid_006, TestSize.Level1)
+{
+    auto mgr = std::make_unique<UIAbilityLifecycleManager>();
+    ASSERT_NE(mgr, nullptr);
+    AbilityRequest abilityRequest;
+    abilityRequest.abilityInfo.type = AppExecFwk::AbilityType::PAGE;
+    auto abilityRecord = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
+    ASSERT_NE(abilityRecord, nullptr);
+    abilityRecord->SetPid(1234);
+    abilityRecord->SetAbilityState(AbilityState::FOREGROUNDING);
+    mgr->sessionAbilityMap_.emplace(1, abilityRecord);
+    EXPECT_TRUE(mgr->IsForegroundUIAbilityExistByPid(1234));
+}
+
 }  // namespace AAFwk
 }  // namespace OHOS

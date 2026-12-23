@@ -559,6 +559,15 @@ public:
     size_t CleanTaskAttributionsByTaskId(const std::string &taskId);
 
     /**
+     * @brief Check whether at least one foreground UIAbility exists for the given pid.
+     *        A foreground record is one whose state is FOREGROUND or FOREGROUNDING.
+     *        Acquires sessionLock_ internally; do NOT call while holding sessionLock_.
+     * @param pid The process id to check.
+     * @return true if a foreground UIAbility of the pid exists, false otherwise.
+     */
+    bool IsForegroundUIAbilityExistByPid(int32_t pid) const;
+
+    /**
      * @brief Get ability record by token (thread-safe).
      *        Acquires sessionLock_ internally; do NOT call while holding sessionLock_
      *        (use GetAbilityRecordByTokenLocked instead).

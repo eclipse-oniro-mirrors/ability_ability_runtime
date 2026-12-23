@@ -464,6 +464,8 @@ public:
 
     bool IsBundleStarting(pid_t pid);
 
+    bool IsForegroundUIAbilityExistByPid(int32_t pid) const;
+
     void HandleAppDataCleared(const std::string &bundleName, uint32_t accessTokenId);
 
     void RecordPidKilling(pid_t pid, const std::string &reason, bool isKillPrecedeStart);

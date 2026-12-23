@@ -14908,6 +14908,23 @@ int32_t AbilityManagerService::ResolveUnknownCallerBackgroundCall(pid_t callerPi
     return ERR_INVALID_VALUE;
 }
 
+bool AbilityManagerService::IsProcessHasForegroundAbility(int32_t pid, int32_t uid)
+{
+    HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    if (!Rosen::SceneBoardJudgement::IsSceneBoardEnabled()) {
+        // MissionList mode has no callerToken; keep the dominate-screen result before the
+        // hap-token exemption was introduced instead of querying MissionListManager.
+        TAG_LOGD(AAFwkTag::ABILITYMGR, "not scene board, no foreground ability exemption.");
+        return false;
+    }
+    auto uiAbilityManager = GetUIAbilityManagerByUid(uid);
+    if (uiAbilityManager == nullptr) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "uiAbilityManager is nullptr, uid: %{public}d", uid);
+        return false;
+    }
+    return uiAbilityManager->IsForegroundUIAbilityExistByPid(pid);
+}
+
 int32_t AbilityManagerService::SetBackgroundCall(const AppExecFwk::RunningProcessInfo &processInfo,
     const AbilityRequest &abilityRequest, bool &isBackgroundCall) const
 {

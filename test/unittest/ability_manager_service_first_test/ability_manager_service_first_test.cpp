@@ -4277,6 +4277,57 @@ HWTEST_F(AbilityManagerServiceFirstTest, ResolveUnknownCallerBackgroundCall_005,
     TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFirstTest ResolveUnknownCallerBackgroundCall_005 end");
 }
 
+namespace {
+std::shared_ptr<UIAbilityRecord> MakeForegroundTestRecord(int32_t pid, AbilityState state)
+{
+    AbilityRequest abilityRequest;
+    abilityRequest.abilityInfo.type = AppExecFwk::AbilityType::PAGE;
+    auto abilityRecord = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
+    if (abilityRecord != nullptr) {
+        abilityRecord->SetPid(pid);
+        abilityRecord->SetAbilityState(state);
+    }
+    return abilityRecord;
+}
+} // namespace
+
+/*
+ * Feature: AbilityManagerService
+ * Function: IsProcessHasForegroundAbility
+ * FunctionPoints: SceneBoard mode checks whether the calling pid itself holds a foreground UIAbility.
+ */
+HWTEST_F(AbilityManagerServiceFirstTest, IsProcessHasForegroundAbility_001, TestSize.Level1)
+{
+    DirectBootTestContext context;
+    constexpr int32_t testPid = 4321;
+    int32_t testUid = DIRECT_BOOT_TEST_USER * AppExecFwk::Constants::BASE_USER_RANGE;
+    auto manager = context.abilityManager_->subManagersHelper_->uiAbilityManagers_.at(DIRECT_BOOT_TEST_USER);
+    ASSERT_NE(manager, nullptr);
+    auto abilityRecord = MakeForegroundTestRecord(testPid, AbilityState::FOREGROUND);
+    ASSERT_NE(abilityRecord, nullptr);
+    manager->sessionAbilityMap_.emplace(1, abilityRecord);
+
+    EXPECT_TRUE(context.abilityManager_->IsProcessHasForegroundAbility(testPid, testUid));
+    EXPECT_FALSE(context.abilityManager_->IsProcessHasForegroundAbility(testPid + 1, testUid));
+
+    abilityRecord->SetAbilityState(AbilityState::BACKGROUND);
+    EXPECT_FALSE(context.abilityManager_->IsProcessHasForegroundAbility(testPid, testUid));
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: IsProcessHasForegroundAbility
+ * FunctionPoints: MissionList mode is simplified to the pre-hap-token dominate-screen result.
+ */
+HWTEST_F(AbilityManagerServiceFirstTest, IsProcessHasForegroundAbility_002, TestSize.Level1)
+{
+    DirectBootTestState oldState = GetDirectBootTestState();
+    GetDirectBootTestState().active = false;
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    EXPECT_FALSE(abilityMs->IsProcessHasForegroundAbility(4321, 0));
+    GetDirectBootTestState() = oldState;
+}
+
 /*
  * Feature: AbilityManagerService
  * Name: BlockAllAppStart_NotSupported_001

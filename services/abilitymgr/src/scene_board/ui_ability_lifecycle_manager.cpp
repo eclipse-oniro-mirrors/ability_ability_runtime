@@ -5229,6 +5229,21 @@ void UIAbilityLifecycleManager::SignRestartProcess(int32_t pid)
     }
 }
 
+bool UIAbilityLifecycleManager::IsForegroundUIAbilityExistByPid(int32_t pid) const
+{
+    std::lock_guard<ffrt::mutex> guard(sessionLock_);
+    for (auto &[sessionId, abilityRecord] : sessionAbilityMap_) {
+        if (abilityRecord == nullptr || abilityRecord->GetPid() != pid) {
+            continue;
+        }
+        if (abilityRecord->IsForeground()) {
+            TAG_LOGD(AAFwkTag::ABILITYMGR, "foreground uiability exists, pid: %{public}d", pid);
+            return true;
+        }
+    }
+    return false;
+}
+
 void UIAbilityLifecycleManager::CompleteFirstFrameDrawing(int32_t sessionId) const
 {
     TAG_LOGD(AAFwkTag::ABILITYMGR, "called");
