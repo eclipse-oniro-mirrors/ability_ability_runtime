@@ -13,6 +13,8 @@
  * limitations under the License.
  */
 
+#include <chrono>
+
 #include <gtest/gtest.h>
 
 #include "ability_manager_errors.h"
@@ -3317,6 +3319,117 @@ HWTEST_F(UIAbilityLifecycleManagerTest, HandleAbilitiesRequestItem_DispatchChann
 
 /*
  * Feature: UIAbilityLifecycleManager
+ * Function: StoreAbilitySessionInfo / GetAbilitySessionInfo
+ * SubFunction: fresh stash entry survives within the aging interval
+ * FunctionPoints: NA
+ * EnvConditions: NA
+ * CaseDescription: a stash stored under the default aging interval is returned
+ *                  intact by a subsequent get — the window round trip reads it
+ *                  back with the snapshot fields preserved
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, StoreAbilitySessionInfo_FreshEntryHit_0100, TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    AbilitySessionInfo info;
+    info.callerBundleName = "com.test.aging.fresh";
+    mgr->StoreAbilitySessionInfo(401, info);
+
+    AbilitySessionInfo out;
+    EXPECT_TRUE(mgr->GetAbilitySessionInfo(401, out));
+    EXPECT_EQ(out.callerBundleName, "com.test.aging.fresh");
+}
+
+/*
+ * Feature: UIAbilityLifecycleManager
+ * Function: GetAbilitySessionInfo
+ * SubFunction: conservative aging — a late consumer is served, not rejected
+ * FunctionPoints: NA
+ * EnvConditions: NA
+ * CaseDescription: an entry backdated past the aging interval is still served
+ *                  when its consumer arrives (age never rejects a hit); the
+ *                  entry disappears only after its one-shot consumption
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, GetAbilitySessionInfo_ExpiredEntryStillServed_0100, TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    AbilitySessionInfo info;
+    info.callerBundleName = "com.test.aging.late";
+    int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    UIAbilityLifecycleManager::AgingAbilitySessionInfo aged;
+    aged.info = info;
+    aged.storeTimeMs = nowMs - UIAbilityLifecycleManager::ABILITY_SESSION_INFO_AGING_INTERVAL_MS - 1;
+    mgr->abilitySessionInfoMap_.emplace(402, aged);
+
+    AbilitySessionInfo out;
+    // the round trip comes back late: served with the snapshot intact
+    EXPECT_TRUE(mgr->GetAbilitySessionInfo(402, out));
+    EXPECT_EQ(out.callerBundleName, "com.test.aging.late");
+    // consumed at the consume point (Get+Remove): one-shot, gone afterwards
+    mgr->RemoveAbilitySessionInfo(402);
+    EXPECT_FALSE(mgr->GetAbilitySessionInfo(402, out));
+}
+
+/*
+ * Feature: UIAbilityLifecycleManager
+ * Function: StoreAbilitySessionInfo / RemoveExpiredAbilitySessionInfosLocked
+ * SubFunction: the store-time sweep reaps expired entries, fresh ones survive
+ * FunctionPoints: NA
+ * EnvConditions: NA
+ * CaseDescription: storing a fresh entry sweeps an already backdated entry out
+ *                  of the map while the fresh entry itself stays readable —
+ *                  the sweep never touches entries inside their window
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, StoreAbilitySessionInfo_SweepDropsExpiredOnStore_0100, TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    AbilitySessionInfo info;
+    info.callerBundleName = "com.test.aging.sweep";
+    int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    UIAbilityLifecycleManager::AgingAbilitySessionInfo aged;
+    aged.info = info;
+    aged.storeTimeMs = nowMs - UIAbilityLifecycleManager::ABILITY_SESSION_INFO_AGING_INTERVAL_MS - 1;
+    mgr->abilitySessionInfoMap_.emplace(405, aged);
+
+    mgr->StoreAbilitySessionInfo(406, info);
+
+    AbilitySessionInfo out;
+    EXPECT_FALSE(mgr->GetAbilitySessionInfo(405, out));
+    EXPECT_TRUE(mgr->GetAbilitySessionInfo(406, out));
+    EXPECT_EQ(out.callerBundleName, "com.test.aging.sweep");
+}
+
+/*
+ * Feature: UIAbilityLifecycleManager
+ * Function: GetAbilitySessionInfo
+ * SubFunction: a miss leaves the map untouched — reaping is store-path only
+ * FunctionPoints: NA
+ * EnvConditions: NA
+ * CaseDescription: a get for an unknown requestId (relay/replay miss) does not
+ *                  reap anything: the backdated entry survives and is still
+ *                  served to its own late consumer
+ */
+HWTEST_F(UIAbilityLifecycleManagerTest, GetAbilitySessionInfo_MissKeepsExpiredForConsumer_0100, TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    AbilitySessionInfo info;
+    info.callerBundleName = "com.test.aging.miss";
+    int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    UIAbilityLifecycleManager::AgingAbilitySessionInfo aged;
+    aged.info = info;
+    aged.storeTimeMs = nowMs - UIAbilityLifecycleManager::ABILITY_SESSION_INFO_AGING_INTERVAL_MS - 1;
+    mgr->abilitySessionInfoMap_.emplace(407, aged);
+
+    AbilitySessionInfo out;
+    EXPECT_FALSE(mgr->GetAbilitySessionInfo(408, out));
+    EXPECT_TRUE(mgr->GetAbilitySessionInfo(407, out));
+    EXPECT_EQ(out.callerBundleName, "com.test.aging.miss");
+}
+
+/*
+ * Feature: UIAbilityLifecycleManager
  * Function: StartSpecifiedAbilityDirectlyWithFlag
  * SubFunction: stash arming on the exact-specified direct send
  * FunctionPoints: NA
@@ -3653,8 +3766,8 @@ HWTEST_F(UIAbilityLifecycleManagerTest, OnStartSpecifiedProcessTimeoutResponse_0
     auto specifiedRequest = std::make_shared<SpecifiedRequest>(requestId, abilityRequest);
     auto &list = uiAbilityLifecycleManager->specifiedRequestList_[std::string()];
     list.push_back(specifiedRequest);
-    int32_t requestId_2 = 2;
-    list.push_back(std::make_shared<SpecifiedRequest>(requestId_2, abilityRequest));
+    int32_t requestId2 = 2;
+    list.push_back(std::make_shared<SpecifiedRequest>(requestId2, abilityRequest));
 
     uiAbilityLifecycleManager->OnStartSpecifiedProcessTimeoutResponse(0);
     EXPECT_FALSE(list.empty());
@@ -3675,8 +3788,8 @@ HWTEST_F(UIAbilityLifecycleManagerTest, OnStartSpecifiedProcessTimeoutResponse_0
     auto specifiedRequest = std::make_shared<SpecifiedRequest>(requestId, abilityRequest);
     auto &list = uiAbilityLifecycleManager->specifiedRequestList_[std::string()];
     list.push_back(specifiedRequest);
-    int32_t requestId_2 = 2;
-    list.push_back(std::make_shared<SpecifiedRequest>(requestId_2, abilityRequest));
+    int32_t requestId2 = 2;
+    list.push_back(std::make_shared<SpecifiedRequest>(requestId2, abilityRequest));
 
     uiAbilityLifecycleManager->OnStartSpecifiedProcessTimeoutResponse(0);
     EXPECT_FALSE(list.empty());
@@ -8991,7 +9104,7 @@ HWTEST_F(UIAbilityLifecycleManagerTest, NotifyCompleteGamePreLaunch_004, TestSiz
 
 /**
  * @tc.name: NotifyCompleteGamePreLaunch_005
- * @tc.desc: Test NotifyCompleteGamePreLaunch when caller uid is FOUNDATION_UID, uid check should pass.
+ * @tc.desc: Test NotifyCompleteGamePreLaunch when caller uid is foundation uid, uid check should pass.
  * @tc.type: FUNC
  */
 HWTEST_F(UIAbilityLifecycleManagerTest, NotifyCompleteGamePreLaunch_005, TestSize.Level1)
@@ -9003,8 +9116,8 @@ HWTEST_F(UIAbilityLifecycleManagerTest, NotifyCompleteGamePreLaunch_005, TestSiz
     request.abilityInfo.type = AppExecFwk::AbilityType::PAGE;
     auto record = UIAbilityRecord::CreateAbilityRecord(request);
     ASSERT_NE(record, nullptr);
-    constexpr int32_t FOUNDATION_UID = 5523;
-    IPCSkeleton::SetCallingUid(FOUNDATION_UID);
+    constexpr int32_t foundationUid = 5523;
+    IPCSkeleton::SetCallingUid(foundationUid);
     record->SetUid(100);
     // Foundation uid should pass uid check, then hit IsGameSAPreLaunch check
     auto result = mgr->NotifyCompleteGamePreLaunch(record->GetToken());

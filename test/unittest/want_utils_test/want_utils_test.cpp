@@ -434,5 +434,59 @@ HWTEST_F(WantUtilsTest, Remove3rdInvalidParam_004, TestSize.Level1)
     EXPECT_TRUE(want.HasParameter("specifyTokenId"));
     TAG_LOGI(AAFwkTag::TEST, "WantUtilsTest Remove3rdInvalidParam_004 end");
 }
+/*
+ * Feature: WantUtilsTest
+ * Function: RemoveInvalidParam
+ * SubFunction: NA
+ * FunctionPoints: WantUtils RemoveInvalidParam strips the start-with-wait
+ *                 observer id regardless of caller identity, keeps internal markers
+ *                 (third-party-only bucket)
+ */
+HWTEST_F(WantUtilsTest, RemoveInvalidParam_005, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "WantUtilsTest RemoveInvalidParam_005 start");
+    Want want;
+    want.SetParam(Want::START_ABILITY_WITH_WAIT_OBSERVER_ID_KEY, 3);
+    want.SetParam("queryWantFromErms", true);
+    WantUtils::RemoveInvalidParam(want);
+    EXPECT_FALSE(want.HasParameter(Want::START_ABILITY_WITH_WAIT_OBSERVER_ID_KEY));
+    EXPECT_TRUE(want.HasParameter("queryWantFromErms"));
+    TAG_LOGI(AAFwkTag::TEST, "WantUtilsTest RemoveInvalidParam_005 end");
+}
+
+/*
+ * Feature: WantUtilsTest
+ * Function: Remove3rdInvalidParam
+ * SubFunction: NA
+ * FunctionPoints: WantUtils Remove3rdInvalidParam strips internal markers,
+ *                 scene correlation ids, assert-fault session id variants,
+ *                 close-on-blur marker and atomic-service share router for
+ *                 third-party callers
+ */
+HWTEST_F(WantUtilsTest, Remove3rdInvalidParam_005, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "WantUtilsTest Remove3rdInvalidParam_005 start");
+    Want want;
+    want.SetParam("queryWantFromErms", true);
+    want.SetParam("send_to_erms_embedded", 1);
+    want.SetParam("send_to_erms_targetLinkFeature", std::string("feature"));
+    want.SetParam("send_to_erms_targetLinkType", 1);
+    want.SetParam(Want::PARAM_RESV_APP_REQUEST_ID, 100);
+    want.SetParam(Want::PARAM_RESV_SCB_REQUEST_ID, 200);
+    want.SetParam(Want::PARAM_ASSERT_FAULT_SESSION_ID, std::string("12345"));
+    want.SetParam("supportCloseOnBlur", true);
+    want.SetParam(Want::ATOMIC_SERVICE_SHARE_ROUTER, std::string("router"));
+    WantUtils::Remove3rdInvalidParam(want);
+    EXPECT_FALSE(want.HasParameter("queryWantFromErms"));
+    EXPECT_FALSE(want.HasParameter("send_to_erms_embedded"));
+    EXPECT_FALSE(want.HasParameter("send_to_erms_targetLinkFeature"));
+    EXPECT_FALSE(want.HasParameter("send_to_erms_targetLinkType"));
+    EXPECT_FALSE(want.HasParameter(Want::PARAM_RESV_APP_REQUEST_ID));
+    EXPECT_FALSE(want.HasParameter(Want::PARAM_RESV_SCB_REQUEST_ID));
+    EXPECT_FALSE(want.HasParameter(Want::PARAM_ASSERT_FAULT_SESSION_ID));
+    EXPECT_FALSE(want.HasParameter("supportCloseOnBlur"));
+    EXPECT_FALSE(want.HasParameter(Want::ATOMIC_SERVICE_SHARE_ROUTER));
+    TAG_LOGI(AAFwkTag::TEST, "WantUtilsTest Remove3rdInvalidParam_005 end");
+}
 } // namespace AAFwk
 } // namespace OHOS

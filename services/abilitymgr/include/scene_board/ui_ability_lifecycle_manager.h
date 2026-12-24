@@ -223,6 +223,10 @@ public:
 
     /**
      * @brief Retrieve AbilitySessionInfo from the internal map by requestId.
+     *        A hit is served regardless of age: the round trip the stash was
+     *        armed for has arrived. Reaping is owned by the store path alone
+     *        (every stash begins with a store, so an abandoned entry is reaped
+     *        at most one start later).
      * @param requestId The request ID used as the map key.
      * @param info Output parameter for the sandbox clone info.
      * @return true if found, false otherwise.
@@ -1599,7 +1603,19 @@ private:
     std::unordered_map<int32_t, ffrt::task_handle> exitReasonTasks_; // for sync querying exit-reason task
 
     mutable ffrt::mutex abilitySessionInfoMapLock_;
-    std::unordered_map<int32_t, AbilitySessionInfo> abilitySessionInfoMap_;
+    // Session-info stash entry with its aging clock. Each entry carries the
+    // steady-clock timestamp of its arming send; the overwrite in
+    // StoreAbilitySessionInfo refreshes it, so a re-armed stash (e.g. the
+    // free-install re-entry) starts a fresh window. The interval bounds the
+    // window round trip the stash was armed for (same budget as the existing
+    // round-trip timeouts); entries whose round trip never returns
+    // are reaped by the lazy sweep instead of living forever.
+    struct AgingAbilitySessionInfo {
+        AbilitySessionInfo info;
+        int64_t storeTimeMs = 0;
+    };
+    static constexpr int64_t ABILITY_SESSION_INFO_AGING_INTERVAL_MS = 10000; // 10s
+    std::unordered_map<int32_t, AgingAbilitySessionInfo> abilitySessionInfoMap_;
 
     /**
      * Cleanup the game pre-launch extend delayed task handle for the given ability record.
@@ -1607,6 +1623,13 @@ private:
      * @param abilityRecordId The record id of the ability.
      */
     void CleanupExtendTask(int32_t abilityRecordId);
+
+    /**
+     * @brief Drop every session-info stash entry older than the aging interval.
+     *        Caller must hold abilitySessionInfoMapLock_.
+     * @param nowMs Current monotonic ms timestamp, taken once by the caller.
+     */
+    void RemoveExpiredAbilitySessionInfosLocked(int64_t nowMs);
 
     ffrt::mutex extendTaskMutex_;
     std::unordered_map<int32_t, ffrt::task_handle> extendTaskMap_; // for game pre-launch extend delayed task

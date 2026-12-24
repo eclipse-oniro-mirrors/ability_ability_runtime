@@ -13,6 +13,8 @@
  * limitations under the License.
  */
 
+#include <chrono>
+
 #include "scene_board/ui_ability_lifecycle_manager.h"
 
 #include "ability_manager_service.h"
@@ -879,7 +881,14 @@ bool UIAbilityLifecycleManager::AddStartCallerTimestamp(int32_t callerUid)
 void UIAbilityLifecycleManager::StoreAbilitySessionInfo(int32_t requestId, const AbilitySessionInfo &info)
 {
     std::lock_guard<ffrt::mutex> guard(abilitySessionInfoMapLock_);
-    abilitySessionInfoMap_[requestId] = info;
+    // Monotonic ms clock: immune to wall-clock jumps. The overwrite also
+    // refreshes the aging clock: a re-armed stash (e.g. the free-install
+    // re-entry after install finishes) starts a fresh window for the round
+    // trip it arms.
+    const int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    abilitySessionInfoMap_[requestId] = { info, nowMs };
+    RemoveExpiredAbilitySessionInfosLocked(nowMs);
     TAG_LOGD(AAFwkTag::ABILITYMGR, "StoreAbilitySessionInfo requestId=%{public}d, bundle=%{public}s, "
         "tokenId=%{public}u, isWebSandBoxClone=%{public}d, specifyTokenId=%{public}u, "
         "callerUid=%{public}d, callerPid=%{public}d, "
@@ -891,12 +900,19 @@ void UIAbilityLifecycleManager::StoreAbilitySessionInfo(int32_t requestId, const
 bool UIAbilityLifecycleManager::GetAbilitySessionInfo(int32_t requestId, AbilitySessionInfo &info) const
 {
     std::lock_guard<ffrt::mutex> guard(abilitySessionInfoMapLock_);
+    // Conservative aging: a hit is served regardless of age — the round trip
+    // the stash was armed for has arrived, and the snapshot is still the data
+    // that request must read back. The miss branch stays lean on purpose:
+    // reaping is owned by the store path alone. Every stash begins with a
+    // store, so an abandoned entry is reaped at most one start later, and a
+    // lingering expired entry changes nothing semantically (hits are served
+    // regardless of age; replay protection is one-shot consumption).
     auto it = abilitySessionInfoMap_.find(requestId);
     if (it == abilitySessionInfoMap_.end()) {
         TAG_LOGW(AAFwkTag::ABILITYMGR, "sess not found,reqId=%{public}d", requestId);
         return false;
     }
-    info = it->second;
+    info = it->second.info;
     TAG_LOGD(AAFwkTag::ABILITYMGR, "GetAbilitySessionInfo requestId=%{public}d, bundle=%{public}s, tokenId=%{public}u, "
         "isWebSandBoxClone=%{public}d, specifyTokenId=%{public}u, callerUid=%{public}d, callerPid=%{public}d, "
         "callerNativeName=%{public}s", requestId, info.callerBundleName.c_str(),
@@ -912,6 +928,18 @@ void UIAbilityLifecycleManager::RemoveAbilitySessionInfo(int32_t requestId)
     if (it != abilitySessionInfoMap_.end()) {
         abilitySessionInfoMap_.erase(it);
         TAG_LOGD(AAFwkTag::ABILITYMGR, "RemoveAbilitySessionInfo requestId=%{public}d", requestId);
+    }
+}
+
+void UIAbilityLifecycleManager::RemoveExpiredAbilitySessionInfosLocked(int64_t nowMs)
+{
+    for (auto it = abilitySessionInfoMap_.begin(); it != abilitySessionInfoMap_.end();) {
+        if (nowMs - it->second.storeTimeMs >= ABILITY_SESSION_INFO_AGING_INTERVAL_MS) {
+            TAG_LOGW(AAFwkTag::ABILITYMGR, "aging sweep drop requestId=%{public}d", it->first);
+            it = abilitySessionInfoMap_.erase(it);
+        } else {
+            ++it;
+        }
     }
 }
 

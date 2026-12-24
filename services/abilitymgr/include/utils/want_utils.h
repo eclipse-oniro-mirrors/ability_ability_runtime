@@ -25,6 +25,24 @@
 
 namespace OHOS {
 namespace AAFwk {
+// Single source of truth for internal want markers shared between the
+// third-party strip logic (WantUtils::Remove3rdInvalidParam) and the
+// service-side readers/writers of the same markers. The strip and the
+// read/write must match by exact string; keep them referencing these
+// constants so a single-side spelling drift cannot silently break the
+// anti-forgery invariant.
+// - These markers are set only by in-process service flows
+//   (EcologicalRuleInterceptor / ImplicitStartProcessor / embedded atomic
+//   service rule queries) after the IPC boundary, so a third-party
+//   IPC-carried copy is always forged.
+// - supportCloseOnBlur is kept for system callers because the dialog want
+//   round-trips between IPC, but has no legitimate third-party carrier.
+constexpr const char* QUERY_WANT_FROM_ERMS = "queryWantFromErms";
+constexpr const char* SEND_TO_ERMS_EMBEDDED = "send_to_erms_embedded";
+constexpr const char* SEND_TO_ERMS_TARGET_LINK_FEATURE = "send_to_erms_targetLinkFeature";
+constexpr const char* SEND_TO_ERMS_TARGET_LINK_TYPE = "send_to_erms_targetLinkType";
+constexpr const char* SUPPORT_CLOSE_ON_BLUR = "supportCloseOnBlur";
+
 /**
  * @class WantUtils
  * provides want utilities.

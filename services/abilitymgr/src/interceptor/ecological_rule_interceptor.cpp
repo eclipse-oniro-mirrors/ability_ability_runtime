@@ -22,6 +22,7 @@
 #include "parameters.h"
 #include "start_ability_context.h"
 #include "start_ability_utils.h"
+#include "utils/want_utils.h"
 
 namespace OHOS {
 namespace AAFwk {
@@ -84,7 +85,7 @@ ErrCode EcologicalRuleInterceptor::DoProcess(AbilityInterceptorParam &param)
 #ifdef SUPPORT_GRAPHICS
     if (param.isVisible && rule.replaceWant) {
         param.want = *rule.replaceWant;
-        param.want.SetParam("queryWantFromErms", true);
+        param.want.SetParam(QUERY_WANT_FROM_ERMS, true);
     }
 #endif
     return ERR_ECOLOGICAL_CONTROL_STATUS;
@@ -202,7 +203,7 @@ ErrCode EcologicalRuleInterceptor::QueryAtomicServiceStartupRule(
 #ifdef SUPPORT_GRAPHICS
     if (_rule.replaceWant != nullptr) {
         replaceWant = _rule.replaceWant;
-        replaceWant->SetParam("queryWantFromErms", true);
+        replaceWant->SetParam(QUERY_WANT_FROM_ERMS, true);
         return ERR_ECOLOGICAL_CONTROL_STATUS;
     }
 #endif
@@ -213,8 +214,8 @@ void EcologicalRuleInterceptor::GetEcologicalTargetInfo(const StartAbilityContex
     const Want &want, const std::shared_ptr<AppExecFwk::AbilityInfo> &abilityInfo, ErmsCallerInfo &callerInfo)
 {
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
-    callerInfo.targetLinkFeature = want.GetStringParam("send_to_erms_targetLinkFeature");
-    callerInfo.targetLinkType = want.GetIntParam("send_to_erms_targetLinkType", 0);
+    callerInfo.targetLinkFeature = want.GetStringParam(SEND_TO_ERMS_TARGET_LINK_FEATURE);
+    callerInfo.targetLinkType = want.GetIntParam(SEND_TO_ERMS_TARGET_LINK_TYPE, 0);
     if (ctx.startAbilityInfo &&
         ctx.startAbilityInfo->abilityInfo.bundleName == want.GetBundleNameRef() &&
         ctx.startAbilityInfo->abilityInfo.name == want.GetAbilityNameRef()) {
@@ -304,7 +305,7 @@ void EcologicalRuleInterceptor::InitErmsCallerInfo(const StartAbilityContext &ct
         callerInfo.packageName = want.GetStringParam(Want::PARAM_RESV_CALLER_BUNDLE_NAME);
         callerInfo.uid = want.GetIntParam(Want::PARAM_RESV_CALLER_UID, IPCSkeleton::GetCallingUid());
         callerInfo.pid = want.GetIntParam(Want::PARAM_RESV_CALLER_PID, IPCSkeleton::GetCallingPid());
-        callerInfo.embedded = want.GetIntParam("send_to_erms_embedded", 0);
+        callerInfo.embedded = want.GetIntParam(SEND_TO_ERMS_EMBEDDED, 0);
     }
 
     callerInfo.userId = userId;

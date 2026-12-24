@@ -709,8 +709,8 @@ HWTEST_F(UIAbilityLifecycleManagerThirdTest, OnStartSpecifiedFailed_003, TestSiz
     auto &list = uiAbilityLifecycleManager->specifiedRequestList_[std::string()];
     list.push_back(specifiedRequest);
 
-    int32_t requestId_2 = 2;
-    list.push_back(std::make_shared<SpecifiedRequest>(requestId_2, abilityRequest));
+    int32_t requestId2 = 2;
+    list.push_back(std::make_shared<SpecifiedRequest>(requestId2, abilityRequest));
 
     auto abilityRecord = std::make_shared<UIAbilityRecord>(
         abilityRequest.want, abilityRequest.abilityInfo, abilityRequest.appInfo, abilityRequest.requestCode);
