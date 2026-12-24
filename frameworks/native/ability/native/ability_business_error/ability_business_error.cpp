@@ -25,10 +25,14 @@ using namespace OHOS::AAFwk;
 namespace {
 constexpr const char* TAG_PERMISSION = " permission:";
 constexpr const char* ERROR_MSG_OK = "OK.";
-constexpr const char* ERROR_MSG_PERMISSION_DENIED = "The application does not have permission to call the interface.";
+constexpr const char* ERROR_MSG_PERMISSION_DENIED =
+    "Permission verification failed. The application does not have the permission required to call the API.";
 constexpr const char* ERROR_MSG_NOT_SYSTEM_APP = "The application is not system-app, can not use system-api.";
 constexpr const char* ERROR_MSG_INVALID_PARAM = "Invalid input parameter.";
-constexpr const char* ERROR_MSG_CAPABILITY_NOT_SUPPORT = "Capability not supported.";
+constexpr const char* ERROR_MSG_CAPABILITY_NOT_SUPPORT =
+    "Capability not supported. Possible causes: 1. The hardware does not support the capability; "
+    "2. The chip does not support the capability; "
+    "3. A dependent service feature is not supported.";
 constexpr const char* ERROR_MSG_EMULATOR_NOT_SUPPORTED =
     "The capability is not supported on the emulator at this time.";
 constexpr const char* ERROR_MSG_INNER = "Internal error.";
@@ -81,7 +85,9 @@ constexpr const char* ERROR_MSG_START_OPTIONS_CHECK_FAILED = "The StartOptions c
 constexpr const char* ERROR_MSG_ABILITY_ALREADY_RUNNING = "The ability is already running.";
 constexpr const char* ERROR_MSG_NOT_SUPPORT_CROSS_APP_START =
     "Redirection to a third-party application is not allowed in API version greater than 11.";
-constexpr const char* ERROR_MSG_CANNOT_MATCH_ANY_COMPONENT = "No matching ability is found.";
+constexpr const char* ERROR_MSG_CANNOT_MATCH_ANY_COMPONENT =
+    "No matching ability is found. Check whether the target application is installed and whether "
+    "the Want parameters or App Linking domain/path match the target ability's skills.";
 constexpr const char* ERROR_MSG_TARGET_BUNDLE_NOT_EXIST = "The bundle does not exist or no patch has been applied.";
 constexpr const char* ERROR_MSG_NO_MAIN_ABILITY = "The target bundle has no MainAbility.";
 constexpr const char* ERROR_MSG_NO_STATUS_BAR_ABILITY = "The target app has no status-bar ability.";

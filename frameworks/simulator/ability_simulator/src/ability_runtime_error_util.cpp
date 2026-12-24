@@ -134,7 +134,8 @@ const std::map<int32_t, std::string> ERROR_MSG_MAP = {
     { ERR_ABILITY_RUNTIME_EXTERNAL_NOT_SUPPORT_CROSS_APP_START,
         "Redirection to a third-party application is not allowed in API version greater than 11." },
     { ERR_ABILITY_RUNTIME_EXTERNAL_CANNOT_MATCH_ANY_COMPONENT,
-        "No matching ability is found." },
+        "No matching ability is found. Check whether the target application is installed and whether "
+        "the Want parameters or App Linking domain/path match the target ability's skills." },
     { ERR_ABILITY_RUNTIME_EXTERNAL_INVALID_URI_FLAG,
         "Invalid URI flag." },
     { ERR_ABILITY_RUNTIME_EXTERNAL_INVALID_URI_TYPE,
