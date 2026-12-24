@@ -8159,11 +8159,6 @@ void AbilityManagerService::RegisterCancelListener(const sptr<IWantSender> &send
     const sptr<IWantReceiver> &receiver)
 {
     TAG_LOGI(AAFwkTag::WANTAGENT, "register cancel listener");
-    if (!PermissionVerification::GetInstance()->IsSACall() &&
-        !PermissionVerification::GetInstance()->IsSystemAppCall()) {
-        TAG_LOGE(AAFwkTag::WANTAGENT, "not sa call or system app");
-        return;
-    }
     auto pendingWantManager = GetCurrentPendingWantManager();
     CHECK_POINTER(pendingWantManager);
     CHECK_POINTER(sender);
@@ -8175,11 +8170,6 @@ void AbilityManagerService::UnregisterCancelListener(
     const sptr<IWantSender> &sender, const sptr<IWantReceiver> &receiver)
 {
     TAG_LOGI(AAFwkTag::WANTAGENT, "unregister cancel listener");
-    if (!PermissionVerification::GetInstance()->IsSACall() &&
-        !PermissionVerification::GetInstance()->IsSystemAppCall()) {
-        TAG_LOGE(AAFwkTag::WANTAGENT, "not sa call or system app");
-        return;
-    }
     auto pendingWantManager = GetCurrentPendingWantManager();
     CHECK_POINTER(pendingWantManager);
     CHECK_POINTER(sender);
@@ -18100,8 +18090,7 @@ int32_t AbilityManagerService::UpdateSessionInfoBySCB(std::list<SessionInfo> &se
 
 bool AbilityManagerService::CheckSenderWantInfo(int32_t callerUid, const WantSenderInfo &wantSenderInfo)
 {
-    if (!AAFwk::PermissionVerification::GetInstance()->IsSACall() &&
-        !AAFwk::PermissionVerification::GetInstance()->IsSystemAppCall()) {
+    if (!AAFwk::PermissionVerification::GetInstance()->IsSACall()) {
         auto bms = AbilityUtil::GetBundleManagerHelper();
         CHECK_POINTER_AND_RETURN(bms, false);
 
