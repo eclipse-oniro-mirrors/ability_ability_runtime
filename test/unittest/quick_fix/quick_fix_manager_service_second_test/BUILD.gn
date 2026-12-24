@@ -44,7 +44,7 @@ ohos_unittest("quick_fix_manager_service_second_test") {
 
   configs = [ "${ability_runtime_services_path}/common:common_config" ]
 
-  cflags = []
+  cflags = [ "-fno-access-control" ]
 
   if (target_cpu == "arm") {
     cflags += [ "-DBINDER_IPC_32BIT" ]
