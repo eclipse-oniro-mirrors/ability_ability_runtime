@@ -677,8 +677,10 @@ HWTEST_F(AppExitReasonDataManagerTest, AppExitReasonDataManager_GetRecoverSessio
 {
     std::shared_ptr<MockSingleKvStore> kvStorePtr = std::make_shared<MockSingleKvStore>();
     nlohmann::json recoverInfoJson = nlohmann::json {
-        { "recover_info_list", { MODULE_NAME + ABILITY_NAME } },
-        { "session_id_list", { SESSION_ID, SESSION_ID + 1 } },
+        { "recover_info_list", {
+            { { "ability_name", MODULE_NAME + ABILITY_NAME }, { "session_id", SESSION_ID } },
+            { { "ability_name", MODULE_NAME + ABILITY_NAME + "2" }, { "session_id", SESSION_ID + 1 } },
+        } },
     };
     kvStorePtr->hasGetValue_ = true;
     kvStorePtr->getValue_ = DistributedKv::Value(recoverInfoJson.dump());
@@ -750,6 +752,34 @@ HWTEST_F(AppExitReasonDataManagerTest, AppExitReasonDataManager_GetRecoverSessio
     std::shared_ptr<MockSingleKvStore> kvStorePtr = std::make_shared<MockSingleKvStore>();
     kvStorePtr->hasGetValue_ = true;
     kvStorePtr->getValue_ = DistributedKv::Value("test_value");
+    kvStorePtr->Get_ = DistributedKv::Status::SUCCESS;
+    DelayedSingleton<AppExitReasonDataManager>::GetInstance()->kvStorePtr_ = kvStorePtr;
+
+    std::vector<int32_t> sessionIds;
+    auto result = DelayedSingleton<AppExitReasonDataManager>::GetInstance()->GetRecoverSessionIdsByTokenId(
+        ACCESS_TOKEN_ID, sessionIds);
+    EXPECT_EQ(result, ERR_OK);
+    EXPECT_TRUE(sessionIds.empty());
+    DelayedSingleton<AppExitReasonDataManager>::GetInstance()->kvStorePtr_ = nullptr;
+}
+
+/* *
+ * @tc.name: AppExitReasonDataManager_GetRecoverSessionIdsByTokenId_005
+ * @tc.desc: GetRecoverSessionIdsByTokenId when the record has an entry without the session id
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppExitReasonDataManagerTest, AppExitReasonDataManager_GetRecoverSessionIdsByTokenId_005,
+    TestSize.Level1)
+{
+    std::shared_ptr<MockSingleKvStore> kvStorePtr = std::make_shared<MockSingleKvStore>();
+    // Every entry of a record carries its own session id. An entry without it can not be used, so the whole
+    // record is treated as empty and no session id is returned.
+    nlohmann::json recoverInfoJson = nlohmann::json {
+        { "recover_info_list", { { { "ability_name", MODULE_NAME + ABILITY_NAME } },
+            { { "ability_name", MODULE_NAME + "other_ability" }, { "session_id", SESSION_ID + 1 } } } },
+    };
+    kvStorePtr->hasGetValue_ = true;
+    kvStorePtr->getValue_ = DistributedKv::Value(recoverInfoJson.dump());
     kvStorePtr->Get_ = DistributedKv::Status::SUCCESS;
     DelayedSingleton<AppExitReasonDataManager>::GetInstance()->kvStorePtr_ = kvStorePtr;
 

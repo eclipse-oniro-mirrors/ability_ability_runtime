@@ -138,12 +138,21 @@ private:
     void InnerDeleteSessionId(const int32_t sessionId);
     void InnerAddSessionId(const int32_t sessionId, uint32_t accessTokenId);
 
-    void UpdateAbilityRecoverInfo(uint32_t accessTokenId,
-        const std::vector<std::string> &recoverInfoList, const std::vector<int> &sessionIdList);
-    DistributedKv::Value ConvertAbilityRecoverInfoToValue(
-        const std::vector<std::string> &recoverInfoList, const std::vector<int> &sessionIdList);
-    void ConvertAbilityRecoverInfoFromValue(
-        const DistributedKv::Value &value, std::vector<std::string> &recoverInfoList, std::vector<int> &sessionIdList);
+    // One ability whose state can be recovered, paired with the session it belongs to.
+    struct AbilityRecoverInfo {
+        std::string abilityName;
+        int32_t sessionId = 0;
+    };
+
+    void UpdateAbilityRecoverInfo(uint32_t accessTokenId, const std::vector<AbilityRecoverInfo> &recoverInfoList);
+    DistributedKv::Value ConvertAbilityRecoverInfoToValue(const std::vector<AbilityRecoverInfo> &recoverInfoList);
+    void ConvertAbilityRecoverInfoFromValue(const DistributedKv::Value &value,
+        std::vector<AbilityRecoverInfo> &recoverInfoList);
+    bool ParseCurrentRecoverInfo(const nlohmann::json &infoListJson, std::vector<AbilityRecoverInfo> &infoList);
+    bool GetRecoverInfoRecord(uint32_t accessTokenId, std::vector<AbilityRecoverInfo> &recoverInfoList,
+        bool &recordExists);
+    int32_t UpdateRecordedSessionId(uint32_t accessTokenId, int32_t sessionId,
+        std::vector<AbilityRecoverInfo> &recoverInfoList, std::vector<AbilityRecoverInfo>::iterator pos);
     void InnerDeleteAbilityRecoverInfo(uint32_t accessTokenId);
     DistributedKv::Key GetAbilityRecoverInfoKey(uint32_t accessTokenId);
     DistributedKv::Value ConvertAppExitReasonInfoToValueOfExtensionName(

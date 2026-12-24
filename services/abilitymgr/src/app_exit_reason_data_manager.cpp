@@ -16,6 +16,7 @@
 #include "app_exit_reason_data_manager.h"
 
 #include <cstdint>
+#include <limits>
 
 #include "ability_manager_errors.h"
 #include "accesstoken_kit.h"
@@ -40,7 +41,8 @@ const std::string JSON_KEY_TIME_STAMP = "time_stamp";
 const std::string JSON_KEY_ABILITY_LIST = "ability_list";
 const std::string KEY_RECOVER_INFO_PREFIX = "recover_info";
 const std::string JSON_KEY_RECOVER_INFO_LIST = "recover_info_list";
-const std::string JSON_KEY_SESSION_ID_LIST = "session_id_list";
+const std::string JSON_KEY_ABILITY_NAME = "ability_name";
+const std::string JSON_KEY_SESSION_ID = "session_id";
 const std::string JSON_KEY_EXTENSION_NAME = "extension_name";
 const std::string JSON_KEY_ACCESSTOKENId = "access_token_id";
 const std::string SEPARATOR = ":";
@@ -68,6 +70,20 @@ const std::vector<std::string> FINGERPRINT_PARAMS = {
     "const.product.incremental.version",
     "const.comp.hl.product_base_version.real"
 };
+
+// A session id is stored as int32_t. A wider integer in the store would be cut to another id when it is read,
+// so only values that fit are accepted.
+bool IsSessionIdValue(const nlohmann::json &value)
+{
+    if (!value.is_number_integer()) {
+        return false;
+    }
+    if (value.is_number_unsigned()) {
+        return value.get<uint64_t>() <= static_cast<uint64_t>(std::numeric_limits<int32_t>::max());
+    }
+    int64_t sessionId = value.get<int64_t>();
+    return sessionId >= std::numeric_limits<int32_t>::min() && sessionId <= std::numeric_limits<int32_t>::max();
+}
 } // namespace
 AppExitReasonDataManager::AppExitReasonDataManager() {}
 
@@ -545,38 +561,28 @@ int32_t AppExitReasonDataManager::AddAbilityRecoverInfo(uint32_t accessTokenId,
         }
     }
 
-    DistributedKv::Key key = GetAbilityRecoverInfoKey(accessTokenId);
-    DistributedKv::Value value;
-    DistributedKv::Status status;
-    {
-        std::lock_guard lock(kvStorePtrMutex_);
-        status = kvStorePtr_->Get(key, value);
-    }
-    if (status != DistributedKv::Status::SUCCESS && status != DistributedKv::Status::KEY_NOT_FOUND) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "AddAbilityRecoverInfo get error: %{public}d", status);
+    std::vector<AbilityRecoverInfo> recoverInfoList;
+    bool recordExists = false;
+    if (!GetRecoverInfoRecord(accessTokenId, recoverInfoList, recordExists)) {
         return ERR_INVALID_VALUE;
     }
 
-    std::vector<std::string> recoverInfoList;
-    std::vector<int> sessionIdList;
     std::string recoverInfo = moduleName + abilityName;
-    if (status == DistributedKv::Status::SUCCESS) {
-        ConvertAbilityRecoverInfoFromValue(value, recoverInfoList, sessionIdList);
-        auto pos = std::find(recoverInfoList.begin(), recoverInfoList.end(), recoverInfo);
+    if (recordExists) {
+        auto pos = std::find_if(recoverInfoList.begin(), recoverInfoList.end(),
+            [&recoverInfo](const AbilityRecoverInfo &item) { return item.abilityName == recoverInfo; });
         if (pos != recoverInfoList.end()) {
             TAG_LOGW(AAFwkTag::ABILITYMGR, "AddAbilityRecoverInfo recoverInfo already record");
-            int index = std::distance(recoverInfoList.begin(), pos);
-            sessionIdList[index] = sessionId;
-            return ERR_OK;
+            return UpdateRecordedSessionId(accessTokenId, sessionId, recoverInfoList, pos);
         }
     }
 
-    recoverInfoList.emplace_back(recoverInfo);
-    sessionIdList.emplace_back(sessionId);
-    value = ConvertAbilityRecoverInfoToValue(recoverInfoList, sessionIdList);
+    recoverInfoList.emplace_back(AbilityRecoverInfo { recoverInfo, sessionId });
+    DistributedKv::Status status;
     {
         std::lock_guard lock(kvStorePtrMutex_);
-        status = kvStorePtr_->Put(key, value);
+        status = kvStorePtr_->Put(GetAbilityRecoverInfoKey(accessTokenId),
+            ConvertAbilityRecoverInfoToValue(recoverInfoList));
     }
 
     if (status != DistributedKv::Status::SUCCESS) {
@@ -584,6 +590,48 @@ int32_t AppExitReasonDataManager::AddAbilityRecoverInfo(uint32_t accessTokenId,
         return ERR_INVALID_OPERATION;
     }
     dbWriteCounter_.UpdateWriteCount(APP_EXIT_REASON_STORAGE_DIR);
+    InnerAddSessionId(sessionId, accessTokenId);
+    return ERR_OK;
+}
+
+// Reads the record of the token. recordExists is false when the token has no record yet.
+bool AppExitReasonDataManager::GetRecoverInfoRecord(uint32_t accessTokenId,
+    std::vector<AbilityRecoverInfo> &recoverInfoList, bool &recordExists)
+{
+    recordExists = false;
+    DistributedKv::Value value;
+    DistributedKv::Status status;
+    {
+        std::lock_guard lock(kvStorePtrMutex_);
+        status = kvStorePtr_->Get(GetAbilityRecoverInfoKey(accessTokenId), value);
+    }
+    if (status == DistributedKv::Status::KEY_NOT_FOUND) {
+        return true;
+    }
+    if (status != DistributedKv::Status::SUCCESS) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "AddAbilityRecoverInfo get error: %{public}d", status);
+        return false;
+    }
+
+    recordExists = true;
+    ConvertAbilityRecoverInfoFromValue(value, recoverInfoList);
+    return true;
+}
+
+// Handles an ability that is already in the record. pos is the position of its entry in recoverInfoList. Nothing is
+// written while its session id is unchanged. When the session id changed, the new pairing is stored and the session
+// id index is moved to the new id.
+int32_t AppExitReasonDataManager::UpdateRecordedSessionId(uint32_t accessTokenId, int32_t sessionId,
+    std::vector<AbilityRecoverInfo> &recoverInfoList, std::vector<AbilityRecoverInfo>::iterator pos)
+{
+    if (pos->sessionId == sessionId) {
+        return ERR_OK;
+    }
+
+    int32_t oldSessionId = pos->sessionId;
+    pos->sessionId = sessionId;
+    UpdateAbilityRecoverInfo(accessTokenId, recoverInfoList);
+    InnerDeleteSessionId(oldSessionId);
     InnerAddSessionId(sessionId, accessTokenId);
     return ERR_OK;
 }
@@ -612,13 +660,10 @@ int32_t AppExitReasonDataManager::DeleteAllRecoverInfoByTokenId(uint32_t tokenId
         return ERR_INVALID_VALUE;
     }
 
-    std::vector<std::string> recoverInfoList;
-    std::vector<int> sessionIdList;
-    ConvertAbilityRecoverInfoFromValue(value, recoverInfoList, sessionIdList);
-    if (!sessionIdList.empty()) {
-        for (auto sessionId : sessionIdList) {
-            InnerDeleteSessionId(sessionId);
-        }
+    std::vector<AbilityRecoverInfo> recoverInfoList;
+    ConvertAbilityRecoverInfoFromValue(value, recoverInfoList);
+    for (const auto &item : recoverInfoList) {
+        InnerDeleteSessionId(item.sessionId);
     }
 
     InnerDeleteAbilityRecoverInfo(tokenId);
@@ -744,6 +789,10 @@ int32_t AppExitReasonDataManager::DeleteAbilityRecoverInfoBySessionId(const int3
 {
     AAFwk::RecordCostTimeUtil timeRecord("DeleteAbilityRecoverInfoBySessionId");
     TAG_LOGI(AAFwkTag::ABILITYMGR, "sessionId %{public}d", sessionId);
+    // A session id is positive; the index key of 0 is the record key of token 0, so nothing is looked up for it.
+    if (sessionId <= 0) {
+        return ERR_OK;
+    }
     {
         std::lock_guard lock(kvStorePtrMutex_);
         if (!CheckKvStore()) {
@@ -751,7 +800,6 @@ int32_t AppExitReasonDataManager::DeleteAbilityRecoverInfoBySessionId(const int3
             return ERR_NO_INIT;
         }
     }
- 
     uint32_t accessTokenId = GetTokenIdBySessionID(sessionId);
     DistributedKv::Key key = GetAbilityRecoverInfoKey(accessTokenId);
     DistributedKv::Value value;
@@ -765,24 +813,25 @@ int32_t AppExitReasonDataManager::DeleteAbilityRecoverInfoBySessionId(const int3
         return ERR_INVALID_VALUE;
     }
 
-    std::vector<std::string> recoverInfoList;
-    std::vector<int> sessionIdList;
-    ConvertAbilityRecoverInfoFromValue(value, recoverInfoList, sessionIdList);
-    auto pos = std::find(sessionIdList.begin(), sessionIdList.end(), sessionId);
-    if (pos != sessionIdList.end()) {
-        sessionIdList.erase(std::remove(sessionIdList.begin(), sessionIdList.end(), sessionId),
-            sessionIdList.end());
-        int index = std::distance(sessionIdList.begin(), pos);
-        recoverInfoList.erase(std::remove(recoverInfoList.begin(), recoverInfoList.end(), recoverInfoList[index]),
-            recoverInfoList.end());
+    std::vector<AbilityRecoverInfo> recoverInfoList;
+    ConvertAbilityRecoverInfoFromValue(value, recoverInfoList);
+    auto pos = std::find_if(recoverInfoList.begin(), recoverInfoList.end(),
+        [sessionId](const AbilityRecoverInfo &item) { return item.sessionId == sessionId; });
+    if (pos != recoverInfoList.end()) {
+        // Each entry carries its own name and session id, so removing the entry keeps the others paired.
+        recoverInfoList.erase(pos);
         InnerDeleteSessionId(sessionId);
-        UpdateAbilityRecoverInfo(accessTokenId, recoverInfoList, sessionIdList);
+        UpdateAbilityRecoverInfo(accessTokenId, recoverInfoList);
         TAG_LOGI(AAFwkTag::ABILITYMGR, "DeleteAbilityRecoverInfoBySessionId remove recoverInfo succeed");
+    } else if (recoverInfoList.empty()) {
+        // The record holds no usable entry and is removed below. The index that led here is removed with it,
+        // otherwise it would keep pointing to a record that no longer exists.
+        InnerDeleteSessionId(sessionId);
     }
-    if (sessionIdList.empty()) {
+    if (recoverInfoList.empty()) {
         InnerDeleteAbilityRecoverInfo(accessTokenId);
     }
- 
+
     TAG_LOGI(AAFwkTag::ABILITYMGR, "DeleteAbilityRecoverInfoBySessionId finished");
     return ERR_OK;
 }
@@ -813,20 +862,17 @@ int32_t AppExitReasonDataManager::DeleteAbilityRecoverInfo(
         return ERR_INVALID_VALUE;
     }
 
-    std::vector<std::string> recoverInfoList;
-    std::vector<int> sessionIdList;
+    std::vector<AbilityRecoverInfo> recoverInfoList;
     std::string recoverInfo = moduleName + abilityName;
-    ConvertAbilityRecoverInfoFromValue(value, recoverInfoList, sessionIdList);
-    auto pos = std::find(recoverInfoList.begin(), recoverInfoList.end(), recoverInfo);
+    ConvertAbilityRecoverInfoFromValue(value, recoverInfoList);
+    auto pos = std::find_if(recoverInfoList.begin(), recoverInfoList.end(),
+        [&recoverInfo](const AbilityRecoverInfo &item) { return item.abilityName == recoverInfo; });
     if (pos != recoverInfoList.end()) {
-        recoverInfoList.erase(std::remove(recoverInfoList.begin(), recoverInfoList.end(), recoverInfo),
-            recoverInfoList.end());
-        int index = std::distance(recoverInfoList.begin(), pos);
-        int sessionId = sessionIdList[index];
-        sessionIdList.erase(std::remove(sessionIdList.begin(), sessionIdList.end(), sessionId),
-            sessionIdList.end());
+        // The session id is read before the entry is removed.
+        int32_t sessionId = pos->sessionId;
+        recoverInfoList.erase(pos);
         InnerDeleteSessionId(sessionId);
-        UpdateAbilityRecoverInfo(accessTokenId, recoverInfoList, sessionIdList);
+        UpdateAbilityRecoverInfo(accessTokenId, recoverInfoList);
         TAG_LOGI(AAFwkTag::ABILITYMGR, "DeleteAbilityRecoverInfo remove recoverInfo succeed");
     }
     if (recoverInfoList.empty()) {
@@ -868,11 +914,11 @@ int32_t AppExitReasonDataManager::GetAbilityRecoverInfo(
         return ERR_INVALID_VALUE;
     }
 
-    std::vector<std::string> recoverInfoList;
-    std::vector<int> sessionIdList;
+    std::vector<AbilityRecoverInfo> recoverInfoList;
     std::string recoverInfo = moduleName + abilityName;
-    ConvertAbilityRecoverInfoFromValue(value, recoverInfoList, sessionIdList);
-    auto pos = std::find(recoverInfoList.begin(), recoverInfoList.end(), recoverInfo);
+    ConvertAbilityRecoverInfoFromValue(value, recoverInfoList);
+    auto pos = std::find_if(recoverInfoList.begin(), recoverInfoList.end(),
+        [&recoverInfo](const AbilityRecoverInfo &item) { return item.abilityName == recoverInfo; });
     if (pos != recoverInfoList.end()) {
         hasRecoverInfo = true;
         TAG_LOGI(AAFwkTag::ABILITYMGR, "GetAbilityRecoverInfo hasRecoverInfo found info");
@@ -905,11 +951,10 @@ int32_t AppExitReasonDataManager::GetRecoverSessionIdsByTokenId(uint32_t tokenId
         return ERR_INVALID_VALUE;
     }
 
-    std::vector<std::string> recoverInfoList;
-    std::vector<int> sessionIdList;
-    ConvertAbilityRecoverInfoFromValue(value, recoverInfoList, sessionIdList);
-    for (auto sessionId : sessionIdList) {
-        sessionIds.emplace_back(sessionId);
+    std::vector<AbilityRecoverInfo> recoverInfoList;
+    ConvertAbilityRecoverInfoFromValue(value, recoverInfoList);
+    for (const auto &item : recoverInfoList) {
+        sessionIds.emplace_back(item.sessionId);
     }
     return ERR_OK;
 }
@@ -1004,7 +1049,7 @@ bool AppExitReasonDataManager::GetUIExtensionAbilityExitReason(const std::string
 }
 
 void AppExitReasonDataManager::UpdateAbilityRecoverInfo(uint32_t accessTokenId,
-    const std::vector<std::string> &recoverInfoList, const std::vector<int> &sessionIdList)
+    const std::vector<AbilityRecoverInfo> &recoverInfoList)
 {
     AAFwk::RecordCostTimeUtil timeRecord("UpdateAbilityRecoverInfo");
     if (kvStorePtr_ == nullptr) {
@@ -1023,7 +1068,7 @@ void AppExitReasonDataManager::UpdateAbilityRecoverInfo(uint32_t accessTokenId,
         return;
     }
 
-    DistributedKv::Value value = ConvertAbilityRecoverInfoToValue(recoverInfoList, sessionIdList);
+    DistributedKv::Value value = ConvertAbilityRecoverInfoToValue(recoverInfoList);
     {
         std::lock_guard lock(kvStorePtrMutex_);
         status = kvStorePtr_->Put(key, value);
@@ -1035,11 +1080,17 @@ void AppExitReasonDataManager::UpdateAbilityRecoverInfo(uint32_t accessTokenId,
 }
 
 DistributedKv::Value AppExitReasonDataManager::ConvertAbilityRecoverInfoToValue(
-    const std::vector<std::string> &recoverInfoList, const std::vector<int> &sessionIdList)
+    const std::vector<AbilityRecoverInfo> &recoverInfoList)
 {
+    nlohmann::json infoListJson = nlohmann::json::array();
+    for (const auto &item : recoverInfoList) {
+        infoListJson.emplace_back(nlohmann::json {
+            { JSON_KEY_ABILITY_NAME, item.abilityName },
+            { JSON_KEY_SESSION_ID, item.sessionId },
+        });
+    }
     nlohmann::json jsonObject = nlohmann::json {
-        { JSON_KEY_RECOVER_INFO_LIST, recoverInfoList },
-        { JSON_KEY_SESSION_ID_LIST, sessionIdList },
+        { JSON_KEY_RECOVER_INFO_LIST, infoListJson },
     };
     DistributedKv::Value value(jsonObject.dump());
     TAG_LOGI(AAFwkTag::ABILITYMGR, "ConvertAbilityRecoverInfoToValue value: %{public}s", value.ToString().c_str());
@@ -1047,33 +1098,45 @@ DistributedKv::Value AppExitReasonDataManager::ConvertAbilityRecoverInfoToValue(
 }
 
 void AppExitReasonDataManager::ConvertAbilityRecoverInfoFromValue(const DistributedKv::Value &value,
-    std::vector<std::string> &recoverInfoList, std::vector<int> &sessionIdList)
+    std::vector<AbilityRecoverInfo> &recoverInfoList)
 {
+    recoverInfoList.clear();
     nlohmann::json jsonObject = nlohmann::json::parse(value.ToString(), nullptr, false);
     if (jsonObject.is_discarded()) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "parse json sting failed");
         return;
     }
-    if (jsonObject.contains(JSON_KEY_RECOVER_INFO_LIST)
-        && jsonObject[JSON_KEY_RECOVER_INFO_LIST].is_array()) {
-        recoverInfoList.clear();
-        auto size = jsonObject[JSON_KEY_RECOVER_INFO_LIST].size();
-        for (size_t i = 0; i < size; i++) {
-            if (jsonObject[JSON_KEY_RECOVER_INFO_LIST][i].is_string()) {
-                recoverInfoList.emplace_back(jsonObject[JSON_KEY_RECOVER_INFO_LIST][i]);
-            }
-        }
+    if (!jsonObject.contains(JSON_KEY_RECOVER_INFO_LIST) || !jsonObject[JSON_KEY_RECOVER_INFO_LIST].is_array()) {
+        return;
     }
-    if (jsonObject.contains(JSON_KEY_SESSION_ID_LIST)
-        && jsonObject[JSON_KEY_SESSION_ID_LIST].is_array()) {
-        sessionIdList.clear();
-        auto size = jsonObject[JSON_KEY_SESSION_ID_LIST].size();
-        for (size_t i = 0; i < size; i++) {
-            if (jsonObject[JSON_KEY_SESSION_ID_LIST][i].is_number_integer()) {
-                sessionIdList.emplace_back(jsonObject[JSON_KEY_SESSION_ID_LIST][i]);
-            }
-        }
+    const nlohmann::json &infoListJson = jsonObject[JSON_KEY_RECOVER_INFO_LIST];
+    if (infoListJson.empty()) {
+        return;
     }
+
+    // Only entries in the format written by this version are accepted: one object per ability. A record in any
+    // other format is dropped here. Records of earlier versions are removed by ResetRecoverInfoOnOtaUpgrade.
+    std::vector<AbilityRecoverInfo> infoList;
+    if (!ParseCurrentRecoverInfo(infoListJson, infoList)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "recover info record is invalid, entry count %{public}zu", infoListJson.size());
+        return;
+    }
+    recoverInfoList.swap(infoList);
+}
+
+// Entries in the current format: one object per ability, carrying its name and its session id.
+bool AppExitReasonDataManager::ParseCurrentRecoverInfo(const nlohmann::json &infoListJson,
+    std::vector<AbilityRecoverInfo> &infoList)
+{
+    for (const auto &item : infoListJson) {
+        if (!item.is_object() || !item.contains(JSON_KEY_ABILITY_NAME) || !item.contains(JSON_KEY_SESSION_ID) ||
+            !item[JSON_KEY_ABILITY_NAME].is_string() || !IsSessionIdValue(item[JSON_KEY_SESSION_ID])) {
+            return false;
+        }
+        infoList.emplace_back(AbilityRecoverInfo { item[JSON_KEY_ABILITY_NAME].get<std::string>(),
+            item[JSON_KEY_SESSION_ID].get<int32_t>() });
+    }
+    return true;
 }
 
 void AppExitReasonDataManager::ConvertAccessTokenIdFromValue(const DistributedKv::Value &value,
@@ -1113,11 +1176,16 @@ void AppExitReasonDataManager::InnerAddSessionId(const int sessionId, uint32_t a
 {
     AAFwk::RecordCostTimeUtil timeRecord("InnerAddSessionId");
     TAG_LOGI(AAFwkTag::ABILITYMGR, "InnerAddSessionId begin");
+    // A session id is positive. Entries recorded without a session carry 0, and the index key of 0 is the record
+    // key of token 0, so no index is written for such ids.
+    if (sessionId <= 0) {
+        return;
+    }
     if (kvStorePtr_ == nullptr) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "null kvStorePtr_");
         return;
     }
- 
+
     DistributedKv::Key key = GetSessionIdKey(sessionId);
     DistributedKv::Value value = ConvertAccessTokenIdToValue(accessTokenId);
     DistributedKv::Status status;
