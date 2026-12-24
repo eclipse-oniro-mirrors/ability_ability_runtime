@@ -164,7 +164,7 @@ int32_t InsightIntentDbCache::SaveBatchInsightIntentTotalInfo(const std::vector<
 bool InsightIntentDbCache::DeleteInsightIntentTotalInfo(const IntentKey &key)
 {
     if (!HasBundleCache(key)) {
-        TAG_LOGI(AAFwkTag::INTENT, "no intent cache, skip delete, bundleName: %{public}s, "
+        TAG_LOGD(AAFwkTag::INTENT, "no intent cache, skip delete, bundleName: %{public}s, "
             "moduleName: %{public}s, userId: %{public}d",
             key.bundleName.c_str(), key.moduleName.c_str(), key.userId);
         return false;
