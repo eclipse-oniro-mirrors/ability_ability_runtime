@@ -15,6 +15,8 @@
 
 #include "utils/ability_permission_util.h"
 
+#include <unistd.h>
+
 #include "ability_info.h"
 #include "ability_manager_errors.h"
 #include "ability_util.h"
@@ -44,18 +46,20 @@ namespace {
 constexpr const char* IS_DELEGATOR_CALL = "isDelegatorCall";
 constexpr int32_t BASE_USER_RANGE = 200000;
 constexpr int32_t INDEX_PID = 0;
-constexpr int32_t INDEX_TOKENID = 1;
-constexpr int32_t INDEX_COUNT = 2;
+constexpr int32_t INDEX_TID = 1;
+constexpr int32_t INDEX_TOKENID = 2;
+constexpr int32_t INDEX_COUNT = 3;
 }
 
-StartSelfUIAbilityRecordGuard::StartSelfUIAbilityRecordGuard(pid_t pid, int32_t tokenId) : pid_(pid)
+StartSelfUIAbilityRecordGuard::StartSelfUIAbilityRecordGuard(pid_t pid, int32_t tokenId)
+    : pid_(pid), tid_(static_cast<pid_t>(gettid()))
 {
-    AbilityPermissionUtil::GetInstance().AddStartSelfUIAbilityRecord(pid, tokenId);
+    AbilityPermissionUtil::GetInstance().AddStartSelfUIAbilityRecord(pid, tid_, tokenId);
 }
 
 StartSelfUIAbilityRecordGuard::~StartSelfUIAbilityRecordGuard()
 {
-    AbilityPermissionUtil::GetInstance().RemoveStartSelfUIAbilityRecord(pid_);
+    AbilityPermissionUtil::GetInstance().RemoveStartSelfUIAbilityRecord(pid_, tid_);
 }
 
 AbilityPermissionUtil &AbilityPermissionUtil::GetInstance()
@@ -299,12 +303,12 @@ int32_t AbilityPermissionUtil::CheckStartCallHasFloatingWindow(const sptr<IRemot
 }
 #endif // SUPPORT_SCREEN
 
-void AbilityPermissionUtil::AddStartSelfUIAbilityRecord(pid_t pid, int32_t tokenId)
+void AbilityPermissionUtil::AddStartSelfUIAbilityRecord(pid_t pid, pid_t tid, int32_t tokenId)
 {
     std::lock_guard<ffrt::mutex> guard(startSelfUIAbilityRecordsMutex_);
     auto iter = startSelfUIAbilityRecords_.begin();
     for (; iter != startSelfUIAbilityRecords_.end(); iter++) {
-        if ((*iter)[INDEX_PID] == pid) {
+        if ((*iter)[INDEX_PID] == pid && (*iter)[INDEX_TID] == tid) {
             break;
         }
     }
@@ -314,15 +318,15 @@ void AbilityPermissionUtil::AddStartSelfUIAbilityRecord(pid_t pid, int32_t token
         return;
     }
     TAG_LOGI(AAFwkTag::ABILITYMGR, "create new record");
-    startSelfUIAbilityRecords_.push_back({pid, tokenId, 1});
+    startSelfUIAbilityRecords_.push_back({pid, tid, tokenId, 1});
 }
 
-void AbilityPermissionUtil::RemoveStartSelfUIAbilityRecord(pid_t pid)
+void AbilityPermissionUtil::RemoveStartSelfUIAbilityRecord(pid_t pid, pid_t tid)
 {
     std::lock_guard<ffrt::mutex> guard(startSelfUIAbilityRecordsMutex_);
     auto iter = startSelfUIAbilityRecords_.begin();
     for (; iter != startSelfUIAbilityRecords_.end(); iter++) {
-        if ((*iter)[INDEX_PID] == pid) {
+        if ((*iter)[INDEX_PID] == pid && (*iter)[INDEX_TID] == tid) {
             break;
         }
     }
@@ -338,12 +342,12 @@ void AbilityPermissionUtil::RemoveStartSelfUIAbilityRecord(pid_t pid)
     (*iter)[INDEX_COUNT]--;
 }
 
-int AbilityPermissionUtil::GetTokenIdByPid(pid_t pid)
+int AbilityPermissionUtil::GetTokenIdByPid(pid_t pid, pid_t tid)
 {
     std::lock_guard<ffrt::mutex> guard(startSelfUIAbilityRecordsMutex_);
     auto iter = startSelfUIAbilityRecords_.begin();
     for (; iter != startSelfUIAbilityRecords_.end(); iter++) {
-        if ((*iter)[INDEX_PID] == pid) {
+        if ((*iter)[INDEX_PID] == pid && (*iter)[INDEX_TID] == tid) {
             return (*iter)[INDEX_TOKENID];
         }
     }
@@ -356,7 +360,7 @@ bool AbilityPermissionUtil::IsStartSelfUIAbility()
         return false;
     }
     auto callerPid = IPCSkeleton::GetCallingPid();
-    auto tokenId = GetTokenIdByPid(callerPid);
+    auto tokenId = GetTokenIdByPid(callerPid, static_cast<pid_t>(gettid()));
     if (tokenId < 0) {
         return false;
     }

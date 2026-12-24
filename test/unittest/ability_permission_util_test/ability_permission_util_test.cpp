@@ -14,6 +14,7 @@
  */
 
 #include <gtest/gtest.h>
+#include <thread>
 #include <unistd.h>
 
 #define private public
@@ -464,7 +465,7 @@ HWTEST_F(AbilityPermissionUtilTest, AbilityPermissionUtil_CheckMultiInstance_070
     MockAppMgrImpl::retInstanceKeys = instanceKeys;
     AppUtils::isStartOptionsWithAnimation = true;
     AbilityPermissionUtil instance;
-    instance.startSelfUIAbilityRecords_.push_back({getprocpid(), 1000, 1});
+    instance.startSelfUIAbilityRecords_.push_back({getprocpid(), static_cast<pid_t>(gettid()), 1000, 1});
     PermissionVerification::retVerifyStartSelfUIAbility = true;
 
     Want want;
@@ -955,9 +956,10 @@ HWTEST_F(AbilityPermissionUtilTest, StartSelfUIAbilityRecordGuard_0100, TestSize
     StartSelfUIAbilityRecordGuard startSelfUIAbilityRecordGuard(pid, tokenId);
     EXPECT_FALSE(AbilityPermissionUtil::GetInstance().startSelfUIAbilityRecords_.empty());
 
-    AbilityPermissionUtil::GetInstance().AddStartSelfUIAbilityRecord(pid, tokenId);
+    AbilityPermissionUtil::GetInstance().AddStartSelfUIAbilityRecord(pid, static_cast<pid_t>(gettid()), tokenId);
     for (const auto &item : AbilityPermissionUtil::GetInstance().startSelfUIAbilityRecords_) {
-        EXPECT_EQ(item[2], 2);
+        EXPECT_EQ(item[2], tokenId);
+        EXPECT_EQ(item[3], 2);
     }
 }
 
@@ -974,11 +976,12 @@ HWTEST_F(AbilityPermissionUtilTest, AddStartSelfUIAbilityRecord_0100, TestSize.L
 
     AbilityPermissionUtil instance;
     EXPECT_TRUE(instance.startSelfUIAbilityRecords_.empty());
-    instance.startSelfUIAbilityRecords_.push_back({pid, tokenId, 1});
+    instance.startSelfUIAbilityRecords_.push_back({pid, static_cast<pid_t>(gettid()), tokenId, 1});
     EXPECT_FALSE(instance.startSelfUIAbilityRecords_.empty());
 
-    instance.AddStartSelfUIAbilityRecord(pid, tokenId);
-    EXPECT_EQ(instance.startSelfUIAbilityRecords_[0][2], 2);
+    instance.AddStartSelfUIAbilityRecord(pid, static_cast<pid_t>(gettid()), tokenId);
+    EXPECT_EQ(instance.startSelfUIAbilityRecords_[0][2], tokenId);
+    EXPECT_EQ(instance.startSelfUIAbilityRecords_[0][3], 2);
 }
 
 /**
@@ -994,10 +997,10 @@ HWTEST_F(AbilityPermissionUtilTest, RemoveStartSelfUIAbilityRecord_0100, TestSiz
 
     AbilityPermissionUtil instance;
     EXPECT_TRUE(instance.startSelfUIAbilityRecords_.empty());
-    instance.startSelfUIAbilityRecords_.push_back({pid, tokenId, 1});
+    instance.startSelfUIAbilityRecords_.push_back({pid, static_cast<pid_t>(gettid()), tokenId, 1});
     EXPECT_FALSE(instance.startSelfUIAbilityRecords_.empty());
 
-    instance.RemoveStartSelfUIAbilityRecord(pid);
+    instance.RemoveStartSelfUIAbilityRecord(pid, static_cast<pid_t>(gettid()));
     EXPECT_TRUE(instance.startSelfUIAbilityRecords_.empty());
 }
 
@@ -1010,19 +1013,21 @@ HWTEST_F(AbilityPermissionUtilTest, RemoveStartSelfUIAbilityRecord_0100, TestSiz
 HWTEST_F(AbilityPermissionUtilTest, RemoveStartSelfUIAbilityRecord_0200, TestSize.Level2)
 {
     pid_t pid = 8888;
-    AbilityPermissionUtil::GetInstance().startSelfUIAbilityRecords_.clear();
-    AbilityPermissionUtil::GetInstance().RemoveStartSelfUIAbilityRecord(pid);
-    EXPECT_EQ(AbilityPermissionUtil::GetInstance().startSelfUIAbilityRecords_.size(), 0);
+    auto &records = AbilityPermissionUtil::GetInstance().startSelfUIAbilityRecords_;
+    records.clear();
+    AbilityPermissionUtil::GetInstance().RemoveStartSelfUIAbilityRecord(pid, static_cast<pid_t>(gettid()));
+    EXPECT_EQ(records.size(), 0);
 
-    AbilityPermissionUtil::GetInstance().startSelfUIAbilityRecords_.push_back({pid, 1, 1});
-    EXPECT_EQ(AbilityPermissionUtil::GetInstance().startSelfUIAbilityRecords_.size(), 1);
-    AbilityPermissionUtil::GetInstance().RemoveStartSelfUIAbilityRecord(pid);
-    EXPECT_EQ(AbilityPermissionUtil::GetInstance().startSelfUIAbilityRecords_.size(), 0);
+    records.push_back({pid, static_cast<pid_t>(gettid()), 1, 1});
+    EXPECT_EQ(records.size(), 1);
+    AbilityPermissionUtil::GetInstance().RemoveStartSelfUIAbilityRecord(pid, static_cast<pid_t>(gettid()));
+    EXPECT_EQ(records.size(), 0);
 
-    AbilityPermissionUtil::GetInstance().startSelfUIAbilityRecords_.push_back({pid, 1, 2});
-    AbilityPermissionUtil::GetInstance().RemoveStartSelfUIAbilityRecord(pid);
-    for (const auto &item : AbilityPermissionUtil::GetInstance().startSelfUIAbilityRecords_) {
+    records.push_back({pid, static_cast<pid_t>(gettid()), 1, 2});
+    AbilityPermissionUtil::GetInstance().RemoveStartSelfUIAbilityRecord(pid, static_cast<pid_t>(gettid()));
+    for (const auto &item : records) {
         EXPECT_EQ(item[2], 1);
+        EXPECT_EQ(item[3], 1);
     }
 }
 
@@ -1036,11 +1041,12 @@ HWTEST_F(AbilityPermissionUtilTest, GetTokenIdByPid_0100, TestSize.Level2)
 {
     pid_t pid = 8888;
     AbilityPermissionUtil::GetInstance().startSelfUIAbilityRecords_.clear();
-    auto ret = AbilityPermissionUtil::GetInstance().GetTokenIdByPid(pid);
+    auto ret = AbilityPermissionUtil::GetInstance().GetTokenIdByPid(pid, static_cast<pid_t>(gettid()));
     EXPECT_EQ(ret, -1);
 
-    AbilityPermissionUtil::GetInstance().startSelfUIAbilityRecords_.push_back({pid, 1, 1});
-    ret = AbilityPermissionUtil::GetInstance().GetTokenIdByPid(pid);
+    auto &records = AbilityPermissionUtil::GetInstance().startSelfUIAbilityRecords_;
+    records.push_back({pid, static_cast<int32_t>(gettid()), 1, 1});
+    ret = AbilityPermissionUtil::GetInstance().GetTokenIdByPid(pid, static_cast<pid_t>(gettid()));
     EXPECT_EQ(ret, 1);
 }
 
@@ -1061,7 +1067,7 @@ HWTEST_F(AbilityPermissionUtilTest, IsStartSelfUIAbility_0100, TestSize.Level2)
     EXPECT_EQ(ret, false);
 
     AbilityPermissionUtil instance;
-    instance.startSelfUIAbilityRecords_.push_back({getprocpid(), 1000, 1});
+    instance.startSelfUIAbilityRecords_.push_back({getprocpid(), static_cast<pid_t>(gettid()), 1000, 1});
     PermissionVerification::retVerifyStartSelfUIAbility = false;
     ret = instance.IsStartSelfUIAbility();
     EXPECT_EQ(ret, false);
@@ -1069,6 +1075,38 @@ HWTEST_F(AbilityPermissionUtilTest, IsStartSelfUIAbility_0100, TestSize.Level2)
     PermissionVerification::retVerifyStartSelfUIAbility = true;
     ret = instance.IsStartSelfUIAbility();
     EXPECT_EQ(ret, true);
+}
+
+/**
+ * @tc.name: IsStartSelfUIAbility_0200
+ * @tc.desc: Self-ui-ability record is scoped to the creating thread; a concurrent request
+ *           from another thread of the same pid cannot reuse the exemption.
+ * @tc.type: FUNC
+ * @tc.require: NA
+ */
+HWTEST_F(AbilityPermissionUtilTest, IsStartSelfUIAbility_0200, TestSize.Level2)
+{
+    bool oriIsStartOptionsWithAnimation = AppUtils::isStartOptionsWithAnimation;
+    bool oriRetVerifyStartSelfUIAbility = PermissionVerification::retVerifyStartSelfUIAbility;
+
+    AppUtils::isStartOptionsWithAnimation = true;
+    PermissionVerification::retVerifyStartSelfUIAbility = true;
+    AbilityPermissionUtil::GetInstance().startSelfUIAbilityRecords_.clear();
+
+    AbilityPermissionUtil::GetInstance().startSelfUIAbilityRecords_.push_back(
+        {getprocpid(), static_cast<int32_t>(gettid()), 1000, 1});
+    EXPECT_EQ(AbilityPermissionUtil::GetInstance().IsStartSelfUIAbility(), true);
+
+    bool otherThreadRet = true;
+    std::thread worker([&otherThreadRet]() {
+        otherThreadRet = AbilityPermissionUtil::GetInstance().IsStartSelfUIAbility();
+    });
+    worker.join();
+    EXPECT_EQ(otherThreadRet, false);
+
+    AbilityPermissionUtil::GetInstance().startSelfUIAbilityRecords_.clear();
+    AppUtils::isStartOptionsWithAnimation = oriIsStartOptionsWithAnimation;
+    PermissionVerification::retVerifyStartSelfUIAbility = oriRetVerifyStartSelfUIAbility;
 }
 
 /**
