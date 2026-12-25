@@ -2027,7 +2027,7 @@ HWTEST_F(AbilityManagerServiceSecondTest, CheckSenderWantInfo_001, TestSize.Leve
  * SubFunction: NA
  * FunctionPoints: AbilityManagerService CheckSenderWantInfo
  * EnvConditions: NA
- * CaseDescription: Verify system app caller skips bundle name checking
+ * CaseDescription: Verify system app caller also goes through bundle name checking
  */
 HWTEST_F(AbilityManagerServiceSecondTest, CheckSenderWantInfo_002, TestSize.Level1)
 {
@@ -2040,7 +2040,7 @@ HWTEST_F(AbilityManagerServiceSecondTest, CheckSenderWantInfo_002, TestSize.Leve
     bool oldIsSystemApp = MyStatus::GetInstance().isSystemAppCall_;
     MyStatus::GetInstance().permPermission_ = 0;      // not SA call
     MyStatus::GetInstance().isSystemAppCall_ = true;  // system app call
-    EXPECT_TRUE(abilityMs_->CheckSenderWantInfo(callerUid, wantSenderInfo));
+    EXPECT_FALSE(abilityMs_->CheckSenderWantInfo(callerUid, wantSenderInfo));
     MyStatus::GetInstance().permPermission_ = oldPerm;
     MyStatus::GetInstance().isSystemAppCall_ = oldIsSystemApp;
     TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceSecondTest CheckSenderWantInfo_002 end");
