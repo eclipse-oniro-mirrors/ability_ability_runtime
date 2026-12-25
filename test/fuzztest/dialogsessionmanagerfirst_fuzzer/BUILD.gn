@@ -66,6 +66,7 @@ ohos_fuzztest("DialogSessionManagerFirstFuzzTest") {
     "${ability_runtime_services_path}/abilitymgr:abilityms",
     "${ability_runtime_services_path}/common:app_util",
     "${ability_runtime_services_path}/common:perm_verification",
+    "${ability_runtime_services_path}/common:user_controller",
   ]
 
   external_deps = [
