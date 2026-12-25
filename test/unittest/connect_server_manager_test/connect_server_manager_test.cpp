@@ -343,5 +343,119 @@ HWTEST_F(ConnectServerManagerTest, AddInstance_0100, TestSize.Level1)
     TAG_LOGI(AAFwkTag::TEST, "AddInstance_0100 is end");
 }
 
+/*
+ * @tc.number    : StoreInstanceForDebug_0100
+ * @tc.name      : ConnectServerManager
+ * @tc.desc      : Test StoreInstanceForDebug registers instance without notification when not connected
+ */
+HWTEST_F(ConnectServerManagerTest, StoreInstanceForDebug_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "StoreInstanceForDebug_0100 is start");
+    int32_t tid = 3;
+    int32_t instanceId = 3;
+    const std::string instanceName = "testInstance";
+    ConnectServerManager &connectServerManager = AbilityRuntime::ConnectServerManager::Get();
+    connectServerManager.instanceMap_.clear();
+    connectServerManager.isConnected_ = false;
+    bool result = connectServerManager.StoreInstanceForDebug(tid, instanceId, instanceName);
+    EXPECT_EQ(connectServerManager.instanceMap_.size(), 1);
+    EXPECT_FALSE(result);
+    connectServerManager.isConnected_ = false;
+    TAG_LOGI(AAFwkTag::TEST, "StoreInstanceForDebug_0100 is end");
+}
+
+/*
+ * @tc.number    : StoreInstanceForDebug_0200
+ * @tc.name      : ConnectServerManager
+ * @tc.desc      : Test StoreInstanceForDebug returns false for duplicate instance
+ */
+HWTEST_F(ConnectServerManagerTest, StoreInstanceForDebug_0200, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "StoreInstanceForDebug_0200 is start");
+    int32_t tid = 4;
+    int32_t instanceId = 4;
+    const std::string instanceName = "testInstance";
+    ConnectServerManager &connectServerManager = AbilityRuntime::ConnectServerManager::Get();
+    connectServerManager.instanceMap_.clear();
+    connectServerManager.isConnected_ = true;
+    bool result = connectServerManager.StoreInstanceForDebug(tid, instanceId, instanceName);
+    EXPECT_EQ(connectServerManager.instanceMap_.size(), 1);
+    EXPECT_TRUE(result);
+    result = connectServerManager.StoreInstanceForDebug(tid, instanceId, instanceName);
+    EXPECT_EQ(connectServerManager.instanceMap_.size(), 1);
+    EXPECT_FALSE(result);
+    connectServerManager.isConnected_ = false;
+    TAG_LOGI(AAFwkTag::TEST, "StoreInstanceForDebug_0200 is end");
+}
+
+/*
+ * @tc.number    : StoreInstanceForDebug_0300
+ * @tc.name      : ConnectServerManager
+ * @tc.desc      : Test StoreInstanceForDebug returns true for new instance when connected
+ */
+HWTEST_F(ConnectServerManagerTest, StoreInstanceForDebug_0300, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "StoreInstanceForDebug_0300 is start");
+    int32_t tid = 5;
+    int32_t instanceId = 5;
+    const std::string instanceName = "testInstance";
+    ConnectServerManager &connectServerManager = AbilityRuntime::ConnectServerManager::Get();
+    connectServerManager.instanceMap_.clear();
+    connectServerManager.isConnected_ = true;
+    bool result = connectServerManager.StoreInstanceForDebug(tid, instanceId, instanceName);
+    EXPECT_EQ(connectServerManager.instanceMap_.size(), 1);
+    EXPECT_TRUE(result);
+    connectServerManager.isConnected_ = false;
+    TAG_LOGI(AAFwkTag::TEST, "StoreInstanceForDebug_0300 is end");
+}
+
+/*
+ * @tc.number    : NotifyInstanceAdded_0100
+ * @tc.name      : ConnectServerManager
+ * @tc.desc      : Test NotifyInstanceAdded returns false when instance is not registered
+ */
+HWTEST_F(ConnectServerManagerTest, NotifyInstanceAdded_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "NotifyInstanceAdded_0100 is start");
+    int32_t tid = 6;
+    int32_t instanceId = 6;
+    const std::string instanceName = "testInstance";
+    ConnectServerManager &connectServerManager = AbilityRuntime::ConnectServerManager::Get();
+    connectServerManager.instanceMap_.clear();
+    connectServerManager.isConnected_ = true;
+    bool result = connectServerManager.NotifyInstanceAdded(tid, instanceId, instanceName);
+    EXPECT_FALSE(result);
+    EXPECT_EQ(connectServerManager.instanceMap_.size(), 0);
+    connectServerManager.isConnected_ = false;
+    TAG_LOGI(AAFwkTag::TEST, "NotifyInstanceAdded_0100 is end");
+}
+
+/*
+ * @tc.number    : NotifyInstanceAdded_0200
+ * @tc.name      : ConnectServerManager
+ * @tc.desc      : Test NotifyInstanceAdded returns false when not connected and no crash when connected
+ */
+HWTEST_F(ConnectServerManagerTest, NotifyInstanceAdded_0200, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "NotifyInstanceAdded_0200 is start");
+    int32_t tid = 7;
+    int32_t instanceId = 7;
+    const std::string instanceName = "testInstance";
+    ConnectServerManager &connectServerManager = AbilityRuntime::ConnectServerManager::Get();
+    connectServerManager.instanceMap_.clear();
+    connectServerManager.isConnected_ = false;
+    bool result = connectServerManager.StoreInstanceForDebug(tid, instanceId, instanceName);
+    EXPECT_FALSE(result);
+    result = connectServerManager.NotifyInstanceAdded(tid, instanceId, instanceName);
+    EXPECT_FALSE(result);
+    connectServerManager.isConnected_ = true;
+    // The return value of the connected case depends on whether libark_connect_inspector.z.so
+    // is loadable in the runtime environment (device: loadable -> true; host without the so:
+    // not loadable -> false), so only crash-safety is asserted here, not the return value.
+    connectServerManager.NotifyInstanceAdded(tid, instanceId, instanceName);
+    connectServerManager.isConnected_ = false;
+    TAG_LOGI(AAFwkTag::TEST, "NotifyInstanceAdded_0200 is end");
+}
+
 } // namespace AAFwk
 } // namespace OHOS
