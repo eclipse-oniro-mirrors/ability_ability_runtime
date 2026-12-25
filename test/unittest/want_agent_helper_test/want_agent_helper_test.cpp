@@ -1800,4 +1800,58 @@ HWTEST_F(WantAgentHelperTest, WantAgentHelper_6760, Function | MediumTest | Leve
     EXPECT_EQ(skipExtra->GetParam("drop"), nullptr);
     EXPECT_EQ(skipExtra->Size(), 1);
 }
+
+/*
+ * @tc.number    : WantAgentHelper_6770
+ * @tc.name      : WantAgentHelper GetWants
+ * @tc.desc      : 1.GetWants WantAgent is nullptr
+ */
+HWTEST_F(WantAgentHelperTest, WantAgentHelper_6770, Function | MediumTest | Level1)
+{
+    std::shared_ptr<WantAgentHelper> wantAgentHelper = std::make_shared<WantAgentHelper>();
+    std::shared_ptr<WantAgent> wantAgent(nullptr);
+    std::vector<std::shared_ptr<AAFwk::Want>> wants;
+    ErrCode result = wantAgentHelper->GetWants(wantAgent, wants);
+    EXPECT_EQ(result, ERR_ABILITY_RUNTIME_EXTERNAL_INVALID_WANTAGENT);
+    EXPECT_EQ(wants.size(), 0);
+}
+
+/*
+ * @tc.number    : WantAgentHelper_6780
+ * @tc.name      : WantAgentHelper GetWants
+ * @tc.desc      : 1.GetWants WantAgent.PendingWant.target is nullptr
+ */
+HWTEST_F(WantAgentHelperTest, WantAgentHelper_6780, Function | MediumTest | Level1)
+{
+    std::shared_ptr<WantAgentHelper> wantAgentHelper = std::make_shared<WantAgentHelper>();
+    std::shared_ptr<PendingWant> pendingWant(nullptr);
+    std::shared_ptr<WantAgent> wantAgent = std::make_shared<WantAgent>(pendingWant);
+    std::vector<std::shared_ptr<AAFwk::Want>> wants;
+    ErrCode result = wantAgentHelper->GetWants(wantAgent, wants);
+    EXPECT_EQ(result, ERR_ABILITY_RUNTIME_EXTERNAL_INVALID_WANTAGENT);
+    EXPECT_EQ(wants.size(), 0);
+}
+
+/*
+ * @tc.number    : WantAgentHelper_6790
+ * @tc.name      : WantAgentHelper GetWants
+ * @tc.desc      : 1.GetWants with local WantAgent, verify the Want content is returned
+ */
+HWTEST_F(WantAgentHelperTest, WantAgentHelper_6790, Function | MediumTest | Level1)
+{
+    std::shared_ptr<WantAgentHelper> wantAgentHelper = std::make_shared<WantAgentHelper>();
+    std::shared_ptr<AAFwk::Want> expectedWant = std::make_shared<AAFwk::Want>();
+    expectedWant->SetElement(ElementName("deviceId", "bundleName", "abilityName"));
+    std::shared_ptr<LocalPendingWant> localPendingWant = std::make_shared<LocalPendingWant>(
+        "TestBundleName", expectedWant, 0);
+    std::shared_ptr<WantAgent> wantAgent = std::make_shared<WantAgent>(localPendingWant);
+
+    std::vector<std::shared_ptr<AAFwk::Want>> wants;
+    ErrCode result = wantAgentHelper->GetWants(wantAgent, wants);
+    EXPECT_EQ(result, NO_ERROR);
+    ASSERT_EQ(wants.size(), 1);
+    ASSERT_NE(wants[0], nullptr);
+    EXPECT_EQ(wants[0]->GetElement().GetBundleName(), "bundleName");
+    EXPECT_EQ(wants[0]->GetElement().GetAbilityName(), "abilityName");
+}
 }  // namespace OHOS::AbilityRuntime::WantAgent
