@@ -688,7 +688,7 @@ bool TransformToEntryInfo(const ExtractInsightIntentProfileInfo &insightIntent, 
             continue;
         }
         info.executeMode.emplace_back(mode->second);
-        TAG_LOGI(AAFwkTag::INTENT, "mode: %{public}s", mode->first.c_str());
+        TAG_LOGD(AAFwkTag::INTENT, "mode: %{public}s", mode->first.c_str());
     }
     info.parameters = insightIntent.parameters;
     TAG_LOGD(AAFwkTag::INTENT, "entry parameters: %{public}s", info.parameters.c_str());
