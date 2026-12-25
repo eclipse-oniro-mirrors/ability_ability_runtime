@@ -42,6 +42,7 @@
 #include "mem_dump_callback_interface.h"
 #include "memory_level_info.h"
 #include "running_process_info.h"
+#include "sanitize_want_params.h"
 #include "want.h"
 
 namespace OHOS {
@@ -1443,6 +1444,7 @@ int32_t AppMgrStub::HandleStartUserTestProcess(MessageParcel &data, MessageParce
         TAG_LOGE(AAFwkTag::APPMGR, "want is nullptr");
         return ERR_INVALID_VALUE;
     }
+    AAFwk::SanitizeWantParams(*want);
     auto observer = data.ReadRemoteObject();
     std::unique_ptr<BundleInfo> bundleInfo(data.ReadParcelable<BundleInfo>());
     if (bundleInfo == nullptr) {
@@ -1489,6 +1491,7 @@ int32_t AppMgrStub::HandleScheduleAcceptWantDone(MessageParcel &data, MessagePar
         TAG_LOGE(AAFwkTag::APPMGR, "want is nullptr");
         return ERR_INVALID_VALUE;
     }
+    AAFwk::SanitizeWantParams(*want);
     auto flag = data.ReadString();
 
     want->AdoptAllLegacyFd(AAFwk::FdTraversalMode::RECURSIVE);
@@ -1879,6 +1882,7 @@ int32_t AppMgrStub::HandleStartNativeProcessForDebugger(MessageParcel &data, Mes
         TAG_LOGE(AAFwkTag::APPMGR, "want is nullptr");
         return ERR_INVALID_VALUE;
     }
+    AAFwk::SanitizeWantParams(*want);
     auto result = StartNativeProcessForDebugger(*want);
     if (!reply.WriteInt32(result)) {
         TAG_LOGE(AAFwkTag::APPMGR, "fail to write result.");

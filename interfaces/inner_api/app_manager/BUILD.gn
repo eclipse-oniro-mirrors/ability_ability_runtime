@@ -203,6 +203,7 @@ ohos_shared_library("app_manager") {
     "${ability_runtime_path}/utils/server/startup:startup_util",
     "${ability_runtime_services_path}/common:app_util",
     "${ability_runtime_services_path}/common:hisysevent_report",
+    "${ability_runtime_services_path}/common:sanitize_want_params",
     "${ability_runtime_services_path}/common:task_handler_wrap",
   ]
 

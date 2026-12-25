@@ -183,6 +183,7 @@ ohos_shared_library("ability_manager") {
     "${ability_runtime_path}/utils/global/common:runtime_utils",
     "${ability_runtime_services_path}/abilitymgr:wantagent_manager",
     "${ability_runtime_services_path}/common:app_util",
+    "${ability_runtime_services_path}/common:sanitize_want_params",
   ]
 
   external_deps = [

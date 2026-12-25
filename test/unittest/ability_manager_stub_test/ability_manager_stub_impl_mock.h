@@ -20,6 +20,7 @@
 #include <iremote_stub.h>
 #include "ability_manager_interface.h"
 #include "sandbox_clone_params.h"
+#include "sanitize_want_params.h"
 #define private public
 #include "ability_manager_stub.h"
 #undef private
