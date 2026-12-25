@@ -6692,6 +6692,161 @@ HWTEST_F(AbilityManagerStubTest, SanitizeWantParams_SA_StripsSpecifyTokenId, Tes
 
 /*
  * Feature: AbilityManagerService
+ * Function: SanitizeWantParams
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerStub SanitizeWantParams
+ * EnvConditions: caller sets the aa start-with-wait observer id
+ * CaseDescription: Verify the aa start-with-wait observer id is stripped
+ *                  regardless of caller identity (third-party token here);
+ *                  it is injected service-side by RegisterObserver after the
+ *                  IPC boundary
+ */
+HWTEST_F(AbilityManagerStubTest, SanitizeWantParams_StripsStartWithWaitKey_ThirdParty, TestSize.Level1)
+{
+    uint64_t originalToken = GetSelfTokenID();
+    SetSelfTokenID(0);
+
+    Want want;
+    want.SetParam(Want::START_ABILITY_WITH_WAIT_OBSERVER_ID_KEY, 3);
+    want.SetParam("queryWantFromErms", true);
+
+    stub_->SanitizeWantParamsForTest(want);
+
+    EXPECT_FALSE(want.HasParameter(Want::START_ABILITY_WITH_WAIT_OBSERVER_ID_KEY));
+    // Internal markers are third-party-only bucket; stripped here as well.
+    EXPECT_FALSE(want.HasParameter("queryWantFromErms"));
+
+    SetSelfTokenID(originalToken);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: SanitizeWantParams
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerStub SanitizeWantParams
+ * EnvConditions: SA caller sets the aa start-with-wait observer id
+ * CaseDescription: Verify the aa start-with-wait observer id is stripped even
+ *                  for SA caller, while internal markers are kept for
+ *                  system callers (third-party-only bucket)
+ */
+HWTEST_F(AbilityManagerStubTest, SanitizeWantParams_StripsStartWithWaitKey_SA, TestSize.Level1)
+{
+    uint64_t originalToken = GetSelfTokenID();
+    const char *perms[] = { "ohos.permission.INTERACT_ACROSS_LOCAL_ACCOUNTS" };
+    NativeTokenInfoParams infoInstance = {
+        .dcapsNum = 0,
+        .permsNum = 1,
+        .aclsNum = 0,
+        .dcaps = nullptr,
+        .perms = perms,
+        .acls = nullptr,
+        .aplStr = "system_core",
+    };
+    infoInstance.processName = "ability_manager_stub_test";
+    uint64_t nativeToken = GetAccessTokenId(&infoInstance);
+    SetSelfTokenID(nativeToken);
+    Security::AccessToken::AccessTokenKit::ReloadNativeTokenInfo();
+
+    Want want;
+    want.SetParam(Want::START_ABILITY_WITH_WAIT_OBSERVER_ID_KEY, 3);
+    want.SetParam("queryWantFromErms", true);
+    want.SetParam("send_to_erms_embedded", 1);
+    want.SetParam("send_to_erms_targetLinkFeature", std::string("feature"));
+    want.SetParam("send_to_erms_targetLinkType", 1);
+
+    stub_->SanitizeWantParamsForTest(want);
+
+    EXPECT_FALSE(want.HasParameter(Want::START_ABILITY_WITH_WAIT_OBSERVER_ID_KEY));
+    EXPECT_TRUE(want.HasParameter("queryWantFromErms"));
+    EXPECT_TRUE(want.HasParameter("send_to_erms_embedded"));
+    EXPECT_TRUE(want.HasParameter("send_to_erms_targetLinkFeature"));
+    EXPECT_TRUE(want.HasParameter("send_to_erms_targetLinkType"));
+
+    SetSelfTokenID(originalToken);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: SanitizeWantParams
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerStub SanitizeWantParams
+ * EnvConditions: third-party caller sets scene correlation / dialog session params
+ * CaseDescription: Verify scene request ids, assert-fault session id (both spelling
+ *                  variants), supportCloseOnBlur and atomic-service share router
+ *                  are stripped for non-system-API caller
+ */
+HWTEST_F(AbilityManagerStubTest, SanitizeWantParams_ThirdParty_StripsSceneSessionParams, TestSize.Level1)
+{
+    uint64_t originalToken = GetSelfTokenID();
+    SetSelfTokenID(0);
+
+    Want want;
+    want.SetParam(Want::PARAM_RESV_APP_REQUEST_ID, 100);
+    want.SetParam(Want::PARAM_RESV_SCB_REQUEST_ID, 200);
+    want.SetParam(Want::PARAM_ASSERT_FAULT_SESSION_ID, std::string("12345"));
+    want.SetParam("supportCloseOnBlur", true);
+    want.SetParam(Want::ATOMIC_SERVICE_SHARE_ROUTER, std::string("router"));
+
+    stub_->SanitizeWantParamsForTest(want);
+
+    EXPECT_FALSE(want.HasParameter(Want::PARAM_RESV_APP_REQUEST_ID));
+    EXPECT_FALSE(want.HasParameter(Want::PARAM_RESV_SCB_REQUEST_ID));
+    EXPECT_FALSE(want.HasParameter(Want::PARAM_ASSERT_FAULT_SESSION_ID));
+    EXPECT_FALSE(want.HasParameter("supportCloseOnBlur"));
+    EXPECT_FALSE(want.HasParameter(Want::ATOMIC_SERVICE_SHARE_ROUTER));
+
+    SetSelfTokenID(originalToken);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: SanitizeWantParams
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerStub SanitizeWantParams
+ * EnvConditions: SA caller sets scene correlation / dialog session params
+ * CaseDescription: Verify SA caller keeps the scene request ids, assert-fault
+ *                  session id, supportCloseOnBlur and share router: the dialog
+ *                  want round-trips through scene-board IPC entries and the values
+ *                  are re-injected service-side afterwards
+ */
+HWTEST_F(AbilityManagerStubTest, SanitizeWantParams_SA_KeepsSceneSessionParams, TestSize.Level1)
+{
+    uint64_t originalToken = GetSelfTokenID();
+    const char *perms[] = { "ohos.permission.INTERACT_ACROSS_LOCAL_ACCOUNTS" };
+    NativeTokenInfoParams infoInstance = {
+        .dcapsNum = 0,
+        .permsNum = 1,
+        .aclsNum = 0,
+        .dcaps = nullptr,
+        .perms = perms,
+        .acls = nullptr,
+        .aplStr = "system_core",
+    };
+    infoInstance.processName = "ability_manager_stub_test";
+    uint64_t nativeToken = GetAccessTokenId(&infoInstance);
+    SetSelfTokenID(nativeToken);
+    Security::AccessToken::AccessTokenKit::ReloadNativeTokenInfo();
+
+    Want want;
+    want.SetParam(Want::PARAM_RESV_APP_REQUEST_ID, 100);
+    want.SetParam(Want::PARAM_RESV_SCB_REQUEST_ID, 200);
+    want.SetParam(Want::PARAM_ASSERT_FAULT_SESSION_ID, std::string("12345"));
+    want.SetParam("supportCloseOnBlur", true);
+    want.SetParam(Want::ATOMIC_SERVICE_SHARE_ROUTER, std::string("router"));
+
+    stub_->SanitizeWantParamsForTest(want);
+
+    EXPECT_TRUE(want.HasParameter(Want::PARAM_RESV_APP_REQUEST_ID));
+    EXPECT_TRUE(want.HasParameter(Want::PARAM_RESV_SCB_REQUEST_ID));
+    EXPECT_TRUE(want.HasParameter(Want::PARAM_ASSERT_FAULT_SESSION_ID));
+    EXPECT_TRUE(want.HasParameter("supportCloseOnBlur"));
+    EXPECT_TRUE(want.HasParameter(Want::ATOMIC_SERVICE_SHARE_ROUTER));
+
+    SetSelfTokenID(originalToken);
+}
+
+/*
+ * Feature: AbilityManagerService
  * Function: StartAbilityInnerSpecifyTokenId
  * SubFunction: NA
  * FunctionPoints: AbilityManagerStub SanitizeWantParams

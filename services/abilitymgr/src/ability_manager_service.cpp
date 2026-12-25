@@ -292,7 +292,6 @@ constexpr const char* FOUNDATION_PROCESS_NAME = "foundation";
 constexpr const char* RSS_PROCESS_NAME = "resource_schedule_service";
 constexpr const char* IS_PRELOAD_UIEXTENSION_ABILITY = "ability.want.params.is_preload_uiextension_ability";
 constexpr const char* UIEXTENSION_MODAL_TYPE = "ability.want.params.modalType";
-constexpr const char* SUPPORT_CLOSE_ON_BLUR = "supportCloseOnBlur";
 constexpr const char* ATOMIC_SERVICE_PREFIX = "com.atomicservice.";
 constexpr const char* PARAM_SPECIFIED_PROCESS_FLAG = "ohosSpecifiedProcessFlag";
 #ifdef MEMMGR_OVERRIDE_ENABLE
@@ -1983,8 +1982,8 @@ int AbilityManagerService::StartAbilityInner(StartAbilityWrapParam &param)
                 interceptorExecuter_->DoProcess(interceptorParam);
             param.startAbilityCtx.SyncFrom(interceptorParam.startAbilityCtx);
             newWant = interceptorParam.want;
-            bool isReplaceWantExist = newWant.GetBoolParam("queryWantFromErms", false);
-            newWant.RemoveParam("queryWantFromErms");
+            bool isReplaceWantExist = newWant.GetBoolParam(QUERY_WANT_FROM_ERMS, false);
+            newWant.RemoveParam(QUERY_WANT_FROM_ERMS);
             if (result != ERR_OK && !isReplaceWantExist) {
                 TAG_LOGE(AAFwkTag::ABILITYMGR, "doProcess failed or replaceWant absent");
                 AbilityEventUtil::SendStartAbilityErrorEvent(*eventInfo, result, "doProcess failed or replaceWant absent");
@@ -2338,7 +2337,7 @@ int AbilityManagerService::PreStartFreeInstall(const Want &want, sptr<IRemoteObj
     if (freeInstallManager_ == nullptr) {
         return ERR_NULL_FREE_INSTALL_MANAGER;
     }
-    (const_cast<Want &>(want)).RemoveParam("send_to_erms_embedded");
+    (const_cast<Want &>(want)).RemoveParam(SEND_TO_ERMS_EMBEDDED);
     localWant = want;
     if (!localWant.GetDeviceIdRef().empty()) {
         localWant.SetDeviceId("");
@@ -2488,7 +2487,7 @@ int AbilityManagerService::StartAbilityDetails(const Want &want, const AbilitySt
                 "can not start remote free install");
             return ERR_INVALID_VALUE;
         }
-        (const_cast<Want &>(want)).RemoveParam("send_to_erms_embedded");
+        (const_cast<Want &>(want)).RemoveParam(SEND_TO_ERMS_EMBEDDED);
         Want localWant = want;
         UpdateCallerInfoUtil::GetInstance().UpdateCallerInfo(localWant, callerToken);
         auto param = std::make_shared<FreeInstallParams>();
@@ -2944,7 +2943,7 @@ int AbilityManagerService::StartAbilityForOptionInner(const Want &want, const St
             AbilityEventUtil::SendStartAbilityErrorEvent(*eventInfo, ERR_INVALID_VALUE, "not allow remote free install");
             return ERR_INVALID_VALUE;
         }
-        (const_cast<Want &>(want)).RemoveParam("send_to_erms_embedded");
+        (const_cast<Want &>(want)).RemoveParam(SEND_TO_ERMS_EMBEDDED);
         Want localWant = want;
         if (!isStartAsCaller) {
             TAG_LOGD(AAFwkTag::ABILITYMGR, "do not start as caller, UpdateCallerInfo");
@@ -3163,8 +3162,8 @@ int AbilityManagerService::StartAbilityForOptionInner(const Want &want, const St
         interceptorExecuter_->DoProcess(interceptorParam);
     ctx.SyncFrom(interceptorParam.startAbilityCtx);
     newWant = interceptorParam.want;
-    bool isReplaceWantExist = newWant.GetBoolParam("queryWantFromErms", false);
-    newWant.RemoveParam("queryWantFromErms");
+    bool isReplaceWantExist = newWant.GetBoolParam(QUERY_WANT_FROM_ERMS, false);
+    newWant.RemoveParam(QUERY_WANT_FROM_ERMS);
     if (result != ERR_OK && !isReplaceWantExist) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "doProcess failed or replaceWant absent");
         AbilityEventUtil::SendStartAbilityErrorEvent(*eventInfo, result, "doProcess failed or replaceWant absent");
@@ -3305,8 +3304,8 @@ int32_t AbilityManagerService::StartUIAbilitiesInSplitWindowModeHandleWant(const
         return result;
     }
     Want newWant = abilityRequest.want;
-    bool isReplaceWantExist = newWant.GetBoolParam("queryWantFromErms", false);
-    newWant.RemoveParam("queryWantFromErms");
+    bool isReplaceWantExist = newWant.GetBoolParam(QUERY_WANT_FROM_ERMS, false);
+    newWant.RemoveParam(QUERY_WANT_FROM_ERMS);
     auto callerTokenId = IPCSkeleton::GetCallingTokenID();
     const auto &abilityInfo = abilityRequest.abilityInfo;
     RemoveUnauthorizedLaunchReasonMessage(secondaryWant, abilityRequest, callerTokenId);
@@ -3546,8 +3545,8 @@ int32_t AbilityManagerService::StartUIAbilitiesHandleWant(const Want &want, sptr
     }
 
     Want newWant = abilityRequest.want;
-    bool isReplaceWantExist = newWant.GetBoolParam("queryWantFromErms", false);
-    newWant.RemoveParam("queryWantFromErms");
+    bool isReplaceWantExist = newWant.GetBoolParam(QUERY_WANT_FROM_ERMS, false);
+    newWant.RemoveParam(QUERY_WANT_FROM_ERMS);
 
     auto callerTokenId = IPCSkeleton::GetCallingTokenID();
     RemoveUnauthorizedLaunchReasonMessage(want, abilityRequest, callerTokenId);
@@ -4018,8 +4017,8 @@ int AbilityManagerService::StartUIAbilityBySCBDefault(sptr<SessionInfo> sessionI
             interceptorExecuter_->DoProcess(interceptorParam);
         ctx.SyncFrom(interceptorParam.startAbilityCtx);
         newWant = interceptorParam.want;
-        bool isReplaceWantExist = newWant.GetBoolParam("queryWantFromErms", false);
-        newWant.RemoveParam("queryWantFromErms");
+        bool isReplaceWantExist = newWant.GetBoolParam(QUERY_WANT_FROM_ERMS, false);
+        newWant.RemoveParam(QUERY_WANT_FROM_ERMS);
         if (result != ERR_OK) {
             if (!isReplaceWantExist) {
                 TAG_LOGE(AAFwkTag::ABILITYMGR, "doProcess failed or replaceWant absent");
@@ -5590,7 +5589,7 @@ int AbilityManagerService::StartUIExtensionAbility(const sptr<SessionInfo> &exte
             }
             extensionSessionInfo->want.SetElementName(bundleInfo.name, bundleInfo.abilityInfos.begin()->name);
         }
-        extensionSessionInfo->want.SetParam("send_to_erms_embedded", 1);
+        extensionSessionInfo->want.SetParam(SEND_TO_ERMS_EMBEDDED, 1);
     }
     std::string extensionTypeStr = extensionSessionInfo->want.GetStringParam(UIEXTENSION_TYPE_KEY);
     AppExecFwk::ExtensionAbilityType extensionType = extensionTypeStr.empty() ?
@@ -11643,8 +11642,8 @@ int32_t AbilityManagerService::ExecutePrelaunchInterceptors(AbilityRequest &abil
     int32_t result = interceptorExecuter_ == nullptr ? ERR_NULL_INTERCEPTOR_EXECUTER :
         interceptorExecuter_->DoProcess(interceptorParam);
     // Strip the ERMS redirect marker so it never leaks into the dispatched request.
-    bool isReplaceWantExist = abilityRequest.want.GetBoolParam("queryWantFromErms", false);
-    abilityRequest.want.RemoveParam("queryWantFromErms");
+    bool isReplaceWantExist = abilityRequest.want.GetBoolParam(QUERY_WANT_FROM_ERMS, false);
+    abilityRequest.want.RemoveParam(QUERY_WANT_FROM_ERMS);
     if (result == ERR_OK) {
         return ERR_OK;
     }
@@ -18499,7 +18498,7 @@ bool AbilityManagerService::IsEmbeddedOpenAllowed(sptr<IRemoteObject> callerToke
     std::string bundleName = ATOMIC_SERVICE_PREFIX + appId;
     Want want;
     want.SetBundle(bundleName);
-    want.SetParam("send_to_erms_embedded", 1);
+    want.SetParam(SEND_TO_ERMS_EMBEDDED, 1);
     UpdateCallerInfoUtil::GetInstance().UpdateCallerInfo(want, callerToken);
     int32_t callerUserId = AbilityRuntime::UserController::GetInstance().GetCallerUserId();
     int32_t ret = freeInstallManager_->StartFreeInstall(want, callerUserId, 0, callerToken);
@@ -18544,7 +18543,7 @@ int32_t AbilityManagerService::QueryAtomicServiceStartupRule(sptr<IRemoteObject>
 
     Want want;
     want.SetBundle(ATOMIC_SERVICE_PREFIX + appId);
-    want.SetParam("send_to_erms_embedded", 1);
+    want.SetParam(SEND_TO_ERMS_EMBEDDED, 1);
     UpdateCallerInfoUtil::GetInstance().UpdateCallerInfo(want, callerToken);
     auto userId = callerAbility->GetOwnerMissionUserId();
     int32_t ret = freeInstallManager_->StartFreeInstall(want, userId, 0, callerToken);
@@ -19325,8 +19324,8 @@ int AbilityManagerService::StartUIAbilityByPreInstallInner(sptr<SessionInfo> ses
         interceptorExecuter_->DoProcess(interceptorParam);
     ctx.SyncFrom(interceptorParam.startAbilityCtx);
     newWant = interceptorParam.want;
-    bool isReplaceWantExist = newWant.GetBoolParam("queryWantFromErms", false);
-    newWant.RemoveParam("queryWantFromErms");
+    bool isReplaceWantExist = newWant.GetBoolParam(QUERY_WANT_FROM_ERMS, false);
+    newWant.RemoveParam(QUERY_WANT_FROM_ERMS);
     if (result != ERR_OK && !isReplaceWantExist) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "doProcess failed or replaceWant absent");
         return result;

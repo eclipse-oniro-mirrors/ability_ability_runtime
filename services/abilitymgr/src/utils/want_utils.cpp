@@ -157,6 +157,10 @@ void WantUtils::RemoveInvalidParam(Want &want)
     // by the default callback handler.
     want.RemoveParam(AbilityRuntime::ServerConstant::HIDDEN_START_AUTOSTARTUP);
     want.RemoveParam(Want::PARAM_APP_AUTO_STARTUP_LAUNCH_REASON);
+    // aa-tool start-with-wait correlation id, injected service-side by
+    // AbilityStartWithWaitObserverManager::RegisterObserver after the IPC boundary;
+    // an IPC-carried copy is always forged.
+    want.RemoveParam(Want::START_ABILITY_WITH_WAIT_OBSERVER_ID_KEY);
 }
 
 void WantUtils::Remove3rdInvalidParam(Want &want)
@@ -185,6 +189,27 @@ void WantUtils::Remove3rdInvalidParam(Want &want)
     want.RemoveParam(PARAM_FREEINSTALL_CALLING_APPID);
     want.RemoveParam(PARAM_FREEINSTALL_CALLING_BUNDLENAMES);
     want.RemoveParam(AbilityRuntime::GlobalConstant::GAME_PRELAUNCH);
+    // Internal markers (see constant block above): stripped for third-party
+    // callers; system callers keep them.
+    want.RemoveParam(QUERY_WANT_FROM_ERMS);
+    want.RemoveParam(SEND_TO_ERMS_EMBEDDED);
+    want.RemoveParam(SEND_TO_ERMS_TARGET_LINK_FEATURE);
+    want.RemoveParam(SEND_TO_ERMS_TARGET_LINK_TYPE);
+    // Scene correlation ids: the legitimate values travel as AbilitySessionInfo
+    // struct fields and are re-injected service-side after the IPC boundary
+    // (ui_ability_lifecycle_manager), so a want-param copy is always forged.
+    want.RemoveParam(Want::PARAM_RESV_APP_REQUEST_ID);
+    want.RemoveParam(Want::PARAM_RESV_SCB_REQUEST_ID);
+    // Assert-fault dialog session id: injected service-side when build
+    // the assert dialog want (RequestAssertFaultDialog); kept for system
+    // callers because the dialog want round-trips through IPC entries.
+    want.RemoveParam(Want::PARAM_ASSERT_FAULT_SESSION_ID);
+    // System dialog / scene-board session markers (see constant block above).
+    want.RemoveParam(SUPPORT_CLOSE_ON_BLUR);
+    // Share-router info is vouched by system share flows; the service-side
+    // RemoveAtomicServiceShareRouterIfNeeded still decides by target type and
+    // permission for system callers, third-party callers are stripped here.
+    want.RemoveParam(Want::ATOMIC_SERVICE_SHARE_ROUTER);
 }
 }  // namespace AAFwk
 }  // namespace OHOS

@@ -29,6 +29,7 @@
 #include "multi_app_utils.h"
 #include "start_ability_utils.h"
 #include "startup_util.h"
+#include "utils/want_utils.h"
 #ifdef WITH_DLP
 #include "dlp_file_kits.h"
 #endif // WITH_DLP
@@ -1115,16 +1116,16 @@ void ImplicitStartProcessor::SetTargetLinkInfo(const std::vector<AppExecFwk::Ski
 {
     for (const auto& iter : skillUri) {
         if (iter.isMatch) {
-            want.RemoveParam("send_to_erms_targetLinkFeature");
-            want.SetParam("send_to_erms_targetLinkFeature", iter.linkFeature);
-            want.RemoveParam("send_to_erms_targetLinkType");
+            want.RemoveParam(SEND_TO_ERMS_TARGET_LINK_FEATURE);
+            want.SetParam(SEND_TO_ERMS_TARGET_LINK_FEATURE, iter.linkFeature);
+            want.RemoveParam(SEND_TO_ERMS_TARGET_LINK_TYPE);
             if (want.GetBoolParam(OPEN_LINK_APP_LINKING_ONLY, false)) {
-                want.SetParam("send_to_erms_targetLinkType", AbilityCallerInfo::LINK_TYPE_UNIVERSAL_LINK);
+                want.SetParam(SEND_TO_ERMS_TARGET_LINK_TYPE, AbilityCallerInfo::LINK_TYPE_UNIVERSAL_LINK);
             } else if ((iter.scheme == "https" || iter.scheme == "http") &&
                 want.GetActionRef().compare(ACTION_VIEW) == 0) {
-                want.SetParam("send_to_erms_targetLinkType", AbilityCallerInfo::LINK_TYPE_WEB_LINK);
+                want.SetParam(SEND_TO_ERMS_TARGET_LINK_TYPE, AbilityCallerInfo::LINK_TYPE_WEB_LINK);
             } else {
-                want.SetParam("send_to_erms_targetLinkType", AbilityCallerInfo::LINK_TYPE_DEEP_LINK);
+                want.SetParam(SEND_TO_ERMS_TARGET_LINK_TYPE, AbilityCallerInfo::LINK_TYPE_DEEP_LINK);
             }
         }
     }
