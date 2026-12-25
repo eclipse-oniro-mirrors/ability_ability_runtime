@@ -148,6 +148,8 @@ public:
 
 class TestIntentCallback : public AbilityRuntime::InsightIntentExecuteCallbackInterface {
 public:
+    virtual ~TestIntentCallback() = default;
+
     void ProcessInsightIntentExecute(int32_t resultCode, AppExecFwk::InsightIntentExecuteResult executeResult) override
     {
         ++callCount_;
