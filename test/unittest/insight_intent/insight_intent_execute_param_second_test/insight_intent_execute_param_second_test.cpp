@@ -121,10 +121,16 @@ HWTEST_F(InsightIntentExecuteParamSecondTest, ReadFromParcel_0200, TestSize.Leve
     wantParams.SetParam("ohos.insightIntent.srcEntry", AAFwk::String::Box("testEntry"));
     wantParams.SetParam("ohos.insightIntent.executeParam.uris", AAFwk::String::Box("testUri"));
     wantParams.SetParam("ohos.insightIntent.executeParam.flags", AAFwk::String::Box("testFlags"));
-    parcel.WriteParcelable(&wantParams);
+    InsightIntentExecuteParam sourceParam;
+    sourceParam.bundleName_ = "test.bundleName";
+    sourceParam.insightIntentParam_ = std::make_shared<WantParams>(wantParams);
+    ASSERT_TRUE(sourceParam.Marshalling(parcel));
     InsightIntentExecuteParam param;
     bool ret = param.ReadFromParcel(parcel);
     EXPECT_TRUE(ret);
+    EXPECT_EQ(param.bundleName_, "test.bundleName");
+    ASSERT_NE(param.insightIntentParam_, nullptr);
+    EXPECT_EQ(param.insightIntentParam_->GetStringParam("ohos.insightIntent.executeParam.name"), "test.bundleName");
     TAG_LOGI(AAFwkTag::TEST, "end.");
 }
 
@@ -162,10 +168,18 @@ HWTEST_F(InsightIntentExecuteParamSecondTest, Unmarshalling_0200, TestSize.Level
     wantParams.SetParam("ohos.insightIntent.srcEntry", AAFwk::String::Box("testEntry"));
     wantParams.SetParam("ohos.insightIntent.executeParam.uris", AAFwk::String::Box("testUri"));
     wantParams.SetParam("ohos.insightIntent.executeParam.flags", AAFwk::String::Box("testFlags"));
-    parcel.WriteParcelable(&wantParams);
+    InsightIntentExecuteParam sourceParam;
+    sourceParam.bundleName_ = "test.bundleName";
+    sourceParam.insightIntentParam_ = std::make_shared<WantParams>(wantParams);
+    ASSERT_TRUE(sourceParam.Marshalling(parcel));
     InsightIntentExecuteParam param;
     auto retPtr = param.Unmarshalling(parcel);
-    EXPECT_NE(retPtr, nullptr);
+    ASSERT_NE(retPtr, nullptr);
+    EXPECT_EQ(retPtr->bundleName_, "test.bundleName");
+    ASSERT_NE(retPtr->insightIntentParam_, nullptr);
+    EXPECT_EQ(retPtr->insightIntentParam_->GetStringParam("ohos.insightIntent.executeParam.name"),
+        "test.bundleName");
+    delete retPtr;
     TAG_LOGI(AAFwkTag::TEST, "end.");
 }
 
