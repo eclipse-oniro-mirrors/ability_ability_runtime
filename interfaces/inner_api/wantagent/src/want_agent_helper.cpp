@@ -832,10 +832,11 @@ ErrCode WantAgentHelper::GetWants(const std::shared_ptr<WantAgent> &agent,
     }
 
     auto pendingWant = agent->GetPendingWant();
-    std::shared_ptr<WantSenderInfo> info = pendingWant->GetWantSenderInfoFromProxy(pendingWant->GetTarget());
-    if (info == nullptr) {
-        TAG_LOGE(AAFwkTag::WANTAGENT, "null wantSenderInfo");
-        return ERR_ABILITY_RUNTIME_EXTERNAL_INVALID_PARAMETER;
+    std::shared_ptr<WantSenderInfo> info = std::make_shared<WantSenderInfo>();
+    ErrCode result = pendingWant->GetWantSenderInfoFromProxy(pendingWant->GetTarget(), info);
+    if (result != NO_ERROR) {
+        TAG_LOGE(AAFwkTag::WANTAGENT, "getWantSenderInfoFromProxy failed: %{public}d", result);
+        return result;
     }
 
     for (const auto &wantInfo : info->allWants) {

@@ -251,8 +251,8 @@ public:
 
     std::shared_ptr<AAFwk::WantSenderInfo> GetWantSenderInfo(const sptr<AAFwk::IWantSender> &target);
 
-    std::shared_ptr<AAFwk::WantSenderInfo> GetWantSenderInfoFromProxy(
-        const sptr<AAFwk::IWantSender> &target);
+    ErrCode GetWantSenderInfoFromProxy(const sptr<AAFwk::IWantSender> &target,
+        std::shared_ptr<AAFwk::WantSenderInfo> &info);
 
     // add return error code interface
     ErrCode GetType(const sptr<AAFwk::IWantSender> &target, int32_t &operType);
