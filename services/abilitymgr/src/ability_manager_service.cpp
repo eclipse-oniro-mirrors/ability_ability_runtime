@@ -11212,6 +11212,9 @@ int AbilityManagerService::GetWantSenderInfo(const sptr<IWantSender> &target, st
 int AbilityManagerService::GetWantSenderInfoFromProxy(const sptr<IWantSender> &target,
     std::shared_ptr<WantSenderInfo> &info)
 {
+    HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    TAG_LOGD(AAFwkTag::WANTAGENT, "Get want sender info from proxy.");
+    XCOLLIE_TIMER_DEFAULT(__PRETTY_FUNCTION__);
     CHECK_POINTER_AND_RETURN(target, ERR_INVALID_VALUE);
     sptr<IRemoteObject> obj = target->AsObject();
     if (!obj || obj->IsProxyObject()) {
@@ -11219,6 +11222,13 @@ int AbilityManagerService::GetWantSenderInfoFromProxy(const sptr<IWantSender> &t
         return ERR_INVALID_VALUE;
     }
     CHECK_POINTER_AND_RETURN(info, ERR_INVALID_VALUE);
+    // only allow ans use this inner interface
+    constexpr int32_t NOTIFICATION_SERVICE_UID = 6061;
+    int32_t callingUid = IPCSkeleton::GetCallingUid();
+    if (callingUid != NOTIFICATION_SERVICE_UID) {
+        TAG_LOGE(AAFwkTag::WANTAGENT, "caller uid %{public}d is not notification service", callingUid);
+        return CHECK_PERMISSION_FAILED;
+    }
     sptr<PendingWantRecord> record = static_cast<PendingWantRecord*>(target.GetRefPtr());
     CHECK_POINTER_AND_RETURN(record, ERR_INVALID_VALUE);
     int32_t userId = -1;
@@ -11232,7 +11242,6 @@ int AbilityManagerService::GetWantSenderInfoFromProxy(const sptr<IWantSender> &t
         pendingWantManager = GetCurrentPendingWantManager();
     }
     CHECK_POINTER_AND_RETURN(pendingWantManager, ERR_INVALID_VALUE);
-    CHECK_CALLER_IS_SYSTEM_APP;
     return pendingWantManager->GetWantSenderInfoFromProxy(target, info);
 }
 
