@@ -701,12 +701,16 @@ HWTEST_F(AgentCardDbMgrTest, ExecuteBackupTaskTest_010, TestSize.Level1)
     AgentCardDbMgr agentCardDbMgr;
     auto mockStore = std::make_shared<MockSingleKvStoreForDbMgr>();
     agentCardDbMgr.kvStorePtr_ = mockStore;
-    auto before = std::chrono::steady_clock::now();
+    // Seed a stale anchor and compare against it: two adjacent now() samples can
+    // land on the same coarse clock tick, so a strict GT against a fresh capture
+    // would flake. Monotonicity keeps the GT deterministic here.
+    auto staleAnchor = std::chrono::steady_clock::now() - std::chrono::seconds(10);
+    agentCardDbMgr.lastBackupTime_ = staleAnchor;
     agentCardDbMgr.ExecuteBackupTask();
     EXPECT_EQ(mockStore->backupCallCount_, 1);
     EXPECT_FALSE(agentCardDbMgr.backupFlushScheduled_);
     // Claim anchors the throttle window at execution time.
-    EXPECT_GT(agentCardDbMgr.lastBackupTime_, before);
+    EXPECT_GT(agentCardDbMgr.lastBackupTime_, staleAnchor);
 }
 
 /**

@@ -2001,12 +2001,17 @@ HWTEST_F(CliFunctionDataManagerTest, CliFunctionDataManager_ExecuteBackupTask_00
     auto mockStore = std::make_shared<MockSingleKvStore>();
     CliFunctionDataManager::GetInstance().kvStorePtr_ = mockStore;
     CliFunctionDataManager::GetInstance().backupFlushScheduled_ = true;
-    auto before = std::chrono::steady_clock::now();
+    // Seed a stale anchor and compare against it: two adjacent now() samples can
+    // land on the same coarse clock tick, so a strict GT against a fresh capture
+    // would flake. Monotonicity keeps the GT deterministic here.
+    auto staleAnchor = std::chrono::steady_clock::now() - std::chrono::seconds(10);
+    CliFunctionDataManager::GetInstance().lastBackupTime_ = staleAnchor;
     CliFunctionDataManager::GetInstance().ExecuteBackupTask();
     EXPECT_EQ(mockStore->backupCallCount_, 1);
     EXPECT_FALSE(CliFunctionDataManager::GetInstance().backupFlushScheduled_);
     // Claim anchors the throttle window at execution time.
-    EXPECT_GT(CliFunctionDataManager::GetInstance().lastBackupTime_, before);
+    EXPECT_GT(CliFunctionDataManager::GetInstance().lastBackupTime_, staleAnchor);
+    CliFunctionDataManager::GetInstance().lastBackupTime_ = std::chrono::steady_clock::time_point{};
 
     TAG_LOGI(AAFwkTag::CLI_TOOL, "CliFunctionDataManager_ExecuteBackupTask_001 end");
 }
