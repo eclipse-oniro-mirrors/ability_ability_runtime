@@ -11223,9 +11223,8 @@ int AbilityManagerService::GetWantSenderInfoFromProxy(const sptr<IWantSender> &t
     }
     CHECK_POINTER_AND_RETURN(info, ERR_INVALID_VALUE);
     // only allow ans use this inner interface
-    constexpr int32_t NOTIFICATION_SERVICE_UID = 6061;
     int32_t callingUid = IPCSkeleton::GetCallingUid();
-    if (callingUid != NOTIFICATION_SERVICE_UID) {
+    if (callingUid != SUBFOUNDATION_UID) {
         TAG_LOGE(AAFwkTag::WANTAGENT, "caller uid %{public}d is not notification service", callingUid);
         return CHECK_PERMISSION_FAILED;
     }
