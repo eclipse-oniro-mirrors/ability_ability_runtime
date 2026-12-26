@@ -18,6 +18,7 @@
 #include <chrono>
 
 #include "ability_manager_errors.h"
+#include "app_utils.h"
 #include "hilog_tag_wrapper.h"
 #include "interceptor/ability_interceptor_interface.h"
 #include "want.h"
@@ -38,6 +39,10 @@ constexpr const char *EVENT_VERSION = "1.0";
 
 void SecurityAuditReport::ReportEdmBlockedStart(const AbilityInterceptorParam &param)
 {
+    if (!AppUtils::GetInstance().IsSupportDelayedProcessExit()) {
+        TAG_LOGD(AAFwkTag::ABILITYMGR, "device not supported ReportEdmBlockedStart");
+        return;
+    }
 #ifdef ABILITYMS_SECURITY_GUARD_ENABLE
     using namespace Security::SecurityGuard;
     auto timeStamp = std::chrono::duration_cast<std::chrono::milliseconds>(
