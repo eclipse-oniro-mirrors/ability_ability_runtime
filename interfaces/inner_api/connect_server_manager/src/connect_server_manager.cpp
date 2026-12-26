@@ -301,6 +301,67 @@ bool ConnectServerManager::AddInstance(int32_t tid, int32_t instanceId, const st
     return true;
 }
 
+bool ConnectServerManager::StoreInstanceForDebug(int32_t tid, int32_t instanceId,
+    const std::string& instanceName)
+{
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto result = instanceMap_.try_emplace(instanceId, std::make_pair(instanceName, tid));
+        if (!result.second) {
+            TAG_LOGW(AAFwkTag::JSRUNTIME, "instance %{public}d added", instanceId);
+            return false;
+        }
+    }
+
+    if (!isConnected_) {
+        TAG_LOGW(AAFwkTag::JSRUNTIME, "not Connected");
+        return false;
+    }
+    return true;
+}
+
+bool ConnectServerManager::NotifyInstanceAdded(int32_t tid, int32_t instanceId,
+    const std::string& instanceName)
+{
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (instanceMap_.find(instanceId) == instanceMap_.end()) {
+            TAG_LOGE(AAFwkTag::JSRUNTIME, "instance %{public}d not registered", instanceId);
+            return false;
+        }
+    }
+
+    if (!isConnected_) {
+        TAG_LOGW(AAFwkTag::JSRUNTIME, "not Connected");
+        return false;
+    }
+
+    TAG_LOGD(AAFwkTag::JSRUNTIME, "called");
+    ConnectServerManager::Get().AddInstanceCallback(instanceId);
+    if (!LoadConnectServerDebuggerSo()) {
+        return false;
+    }
+    // Get the message including information of new instance, which will be send to IDE.
+    std::string message = GetInstanceMapMessage("addInstance", instanceId, instanceName, tid);
+
+    auto storeMessage = reinterpret_cast<StoreMessage>(dlsym(handlerConnectServerSo_, "StoreMessage"));
+    if (storeMessage == nullptr) {
+        TAG_LOGE(AAFwkTag::JSRUNTIME, "null StoreMessage");
+        return false;
+    }
+    storeMessage(instanceId, message);
+
+    auto sendMessage =
+        reinterpret_cast<OHOS::AbilityRuntime::SendMessage>(dlsym(handlerConnectServerSo_, "SendMessage"));
+    if (sendMessage == nullptr) {
+        TAG_LOGE(AAFwkTag::JSRUNTIME, "null SendMessage");
+        return false;
+    }
+    // if connected, message will be sent immediately.
+    sendMessage(message);
+    return true;
+}
+
 void ConnectServerManager::RemoveInstance(int32_t instanceId)
 {
     TAG_LOGD(AAFwkTag::JSRUNTIME, "called");

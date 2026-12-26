@@ -40,6 +40,22 @@ public:
     void StartConnectServer(const std::string& bundleName, int socketFd, bool isLocalAbstract);
     void StopConnectServer(bool isCloseSo = true);
     bool AddInstance(int32_t tid, int32_t instanceId, const std::string& instanceName = "PandaDebugger");
+    // Register a debug instance WITHOUT notifying the IDE. Split from AddInstance for worker
+    // debug startup: the caller must initialize the instance's debugger (StoreDebuggerInfo /
+    // NotifyDebugMode) BEFORE calling NotifyInstanceAdded, so that an IDE connection triggered
+    // by the addInstance message always finds the debugger fully initialized.
+    // Return semantics match AddInstance up to the connection check: true only when the
+    // instance is newly registered AND the IDE is currently connected (the debug library
+    // is only loaded later, in NotifyInstanceAdded).
+    bool StoreInstanceForDebug(int32_t tid, int32_t instanceId,
+        const std::string& instanceName = "PandaDebugger");
+    // Send the addInstance message to the IDE for an instance registered via
+    // StoreInstanceForDebug. Valid only when StoreInstanceForDebug returned true and the
+    // instance's debugger has been initialized. Returns false without sending when the IDE
+    // is not connected or the message could not be sent; the instance stays registered and
+    // is notified on the next IDE connection via SendDebuggerInfo.
+    bool NotifyInstanceAdded(int32_t tid, int32_t instanceId,
+        const std::string& instanceName = "PandaDebugger");
     void RemoveInstance(int32_t instanceId);
     void SendInspector(const std::string& jsonTreeStr, const std::string& jsonSnapshotStr);
     void SendMessage(const std::string &message);
