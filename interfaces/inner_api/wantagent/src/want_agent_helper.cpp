@@ -803,7 +803,7 @@ ErrCode WantAgentHelper::GetWant(const std::shared_ptr<WantAgent> &agent, std::s
     return agent->GetPendingWant()->GetWant(agent->GetPendingWant()->GetTarget(), want);
 }
 
-ErrCode WantAgentHelper::GetWants(const std::shared_ptr<WantAgent> &agent,
+ErrCode WantAgentHelper::GetWantsFromProxy(const std::shared_ptr<WantAgent> &agent,
     std::vector<std::shared_ptr<AAFwk::Want>> &wants)
 {
     if (agent == nullptr) {

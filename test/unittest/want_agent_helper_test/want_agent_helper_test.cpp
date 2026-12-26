@@ -1811,7 +1811,7 @@ HWTEST_F(WantAgentHelperTest, WantAgentHelper_6770, Function | MediumTest | Leve
     std::shared_ptr<WantAgentHelper> wantAgentHelper = std::make_shared<WantAgentHelper>();
     std::shared_ptr<WantAgent> wantAgent(nullptr);
     std::vector<std::shared_ptr<AAFwk::Want>> wants;
-    ErrCode result = wantAgentHelper->GetWants(wantAgent, wants);
+    ErrCode result = wantAgentHelper->GetWantsFromProxy(wantAgent, wants);
     EXPECT_EQ(result, ERR_ABILITY_RUNTIME_EXTERNAL_INVALID_WANTAGENT);
     EXPECT_EQ(wants.size(), 0);
 }
@@ -1827,7 +1827,7 @@ HWTEST_F(WantAgentHelperTest, WantAgentHelper_6780, Function | MediumTest | Leve
     std::shared_ptr<PendingWant> pendingWant(nullptr);
     std::shared_ptr<WantAgent> wantAgent = std::make_shared<WantAgent>(pendingWant);
     std::vector<std::shared_ptr<AAFwk::Want>> wants;
-    ErrCode result = wantAgentHelper->GetWants(wantAgent, wants);
+    ErrCode result = wantAgentHelper->GetWantsFromProxy(wantAgent, wants);
     EXPECT_EQ(result, ERR_ABILITY_RUNTIME_EXTERNAL_INVALID_WANTAGENT);
     EXPECT_EQ(wants.size(), 0);
 }
@@ -1847,7 +1847,7 @@ HWTEST_F(WantAgentHelperTest, WantAgentHelper_6790, Function | MediumTest | Leve
     std::shared_ptr<WantAgent> wantAgent = std::make_shared<WantAgent>(localPendingWant);
 
     std::vector<std::shared_ptr<AAFwk::Want>> wants;
-    ErrCode result = wantAgentHelper->GetWants(wantAgent, wants);
+    ErrCode result = wantAgentHelper->GetWantsFromProxy(wantAgent, wants);
     EXPECT_EQ(result, NO_ERROR);
     ASSERT_EQ(wants.size(), 1);
     ASSERT_NE(wants[0], nullptr);
