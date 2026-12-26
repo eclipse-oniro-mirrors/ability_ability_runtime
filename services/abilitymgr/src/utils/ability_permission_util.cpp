@@ -17,6 +17,7 @@
 
 #include "ability_info.h"
 #include "ability_manager_errors.h"
+#include "ability_manager_service.h"
 #include "ability_util.h"
 #include "app_utils.h"
 #include "accesstoken_kit.h"
@@ -42,7 +43,6 @@ namespace OHOS {
 namespace AAFwk {
 namespace {
 constexpr const char* IS_DELEGATOR_CALL = "isDelegatorCall";
-constexpr int32_t BASE_USER_RANGE = 200000;
 constexpr int32_t INDEX_PID = 0;
 constexpr int32_t INDEX_TOKENID = 1;
 constexpr int32_t INDEX_COUNT = 2;
@@ -107,8 +107,18 @@ bool AbilityPermissionUtil::IsDominateScreen(const Want &want, bool isPendingWan
             TAG_LOGI(AAFwkTag::ABILITYMGR, "caller from capi.");
             return false;
         }
-        // Bypass screen-domination when the caller resolves to a hap token (e.g. ohos-aa acting on
-        // behalf of a hap application): a resolvable hap token is not a dominate-screen caller.
+        bool isAppProcess = processInfo.pid_ != 0 || !processInfo.processName_.empty();
+        if (isAppProcess) {
+            auto abilityMs = DelayedSingleton<AbilityManagerService>::GetInstance();
+            if (abilityMs != nullptr && abilityMs->IsProcessHasForegroundAbility(callerPid, processInfo.uid_)) {
+                TAG_LOGD(AAFwkTag::ABILITYMGR, "caller process has foreground ability, not dominate screen.");
+                return false;
+            }
+            TAG_LOGE(AAFwkTag::ABILITYMGR, "app process without foreground ability, dominate screen.");
+            return true;
+        }
+        // The caller is not an app process, or AppMs failed to resolve it: allow a hap-token
+        // caller (e.g. a cli-fork child carrying the app's hap token), reject others.
         uint32_t hapTokenId = 0;
         if (GetClosestHapTokenId(IPCSkeleton::GetCallingTokenID(), hapTokenId) == ERR_OK && hapTokenId != 0) {
             TAG_LOGD(AAFwkTag::ABILITYMGR, "caller resolves to a hap token, not dominate screen.");

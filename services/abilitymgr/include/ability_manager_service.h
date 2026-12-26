@@ -2925,6 +2925,19 @@ public:
 
     std::shared_ptr<UIAbilityLifecycleManager> GetUIAbilityManagerByUserId(int32_t userId) const;
 
+    /**
+     * @brief Check whether the given process holds a foreground UIAbility.
+     *        SceneBoard mode queries the uid's UIAbilityLifecycleManager and checks only
+     *        records belonging to pid. In the MissionList mode the caller has no callerToken,
+     *        so it is simplified to the pre-hap-token dominate-screen result (false).
+     *        Lock ownership: UIAbilityLifecycleManager::IsForegroundUIAbilityExistByPid acquires
+     *        sessionLock_ internally; callers must NOT hold sessionLock_.
+     * @param pid The calling process id.
+     * @param uid The uid of the calling process, used to resolve the user's manager.
+     * @return true only when the process itself has a foreground UIAbility.
+     */
+    bool IsProcessHasForegroundAbility(int32_t pid, int32_t uid);
+
     std::shared_ptr<UIExtensionAbilityManager> GetUIExtensionAbilityManagerByUserId(int32_t userId);
 
     // MSG 0 - 20 represents timeout message

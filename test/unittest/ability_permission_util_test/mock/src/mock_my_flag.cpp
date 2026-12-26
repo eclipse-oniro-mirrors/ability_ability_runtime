@@ -18,5 +18,10 @@
 namespace OHOS {
 namespace AAFwk {
 int MyFlag::flag_ = 0;
+int MyFlag::mockProcessPid_ = 0;
+int MyFlag::mockProcessUid_ = 0;
+int MyFlag::mockGetHapTokenInfoRet_ = -1;
+unsigned int MyFlag::mockHapTokenId_ = 0;
+bool MyFlag::mockProcessHasForegroundAbility_ = false;
 } // namespace AAFwk
 } // namespace OHOS
