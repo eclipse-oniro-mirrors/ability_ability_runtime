@@ -475,6 +475,12 @@ PendingWant *PendingWant::Unmarshalling(Parcel &parcel)
     return pendingWant;
 }
 
+ErrCode PendingWant::GetWantSenderInfoFromProxy(const sptr<AAFwk::IWantSender> &target,
+    std::shared_ptr<WantSenderInfo> &info)
+{
+    return WantAgentClient::GetInstance().GetWantSenderInfoFromProxy(target, info);
+}
+
 std::shared_ptr<WantSenderInfo> PendingWant::GetWantSenderInfo(const sptr<AAFwk::IWantSender> &target)
 {
     std::shared_ptr<WantSenderInfo> info = std::make_shared<WantSenderInfo>();

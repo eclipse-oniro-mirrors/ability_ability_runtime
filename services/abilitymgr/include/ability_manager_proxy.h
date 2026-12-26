@@ -889,6 +889,9 @@ public:
 
     virtual int GetWantSenderInfo(const sptr<IWantSender> &target, std::shared_ptr<WantSenderInfo> &info) override;
 
+    virtual int GetWantSenderInfoFromProxy(const sptr<IWantSender> &target,
+        std::shared_ptr<WantSenderInfo> &info) override;
+
     virtual int GetAppMemorySize() override;
 
     virtual bool IsRamConstrainedDevice() override;

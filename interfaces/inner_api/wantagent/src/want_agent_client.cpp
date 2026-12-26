@@ -413,6 +413,38 @@ ErrCode WantAgentClient::GetPendingRequestWantFromProxy(const sptr<IWantSender> 
     return NO_ERROR;
 }
 
+ErrCode WantAgentClient::GetWantSenderInfoFromProxy(const sptr<IWantSender> &target,
+    std::shared_ptr<WantSenderInfo> &info)
+{
+    CHECK_POINTER_AND_RETURN(target, INVALID_PARAMETERS_ERR);
+    CHECK_POINTER_AND_RETURN(info, INVALID_PARAMETERS_ERR);
+    auto abms = GetAbilityManager();
+    CHECK_POINTER_AND_RETURN(abms, ABILITY_SERVICE_NOT_CONNECTED);
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option;
+    if (!WriteInterfaceToken(data)) {
+        return INNER_ERR;
+    }
+    if (!data.WriteRemoteObject(target->AsObject())) {
+        TAG_LOGE(AAFwkTag::WANTAGENT, "target write failed");
+        return INNER_ERR;
+    }
+    auto error = abms->SendRequest(static_cast<uint32_t>(AbilityManagerInterfaceCode::GET_WANT_SENDER_INFO_FROM_PROXY),
+        data, reply, option);
+    if (error != NO_ERROR) {
+        TAG_LOGE(AAFwkTag::WANTAGENT, "request error:%{public}d", error);
+        return error;
+    }
+    std::unique_ptr<WantSenderInfo> wantSenderInfo(reply.ReadParcelable<WantSenderInfo>());
+    if (!wantSenderInfo) {
+        TAG_LOGE(AAFwkTag::WANTAGENT, "read wantSenderInfo failed");
+        return INNER_ERR;
+    }
+    info = std::move(wantSenderInfo);
+    return NO_ERROR;
+}
+
 ErrCode WantAgentClient::GetWantSenderInfo(const sptr<IWantSender> &target, std::shared_ptr<WantSenderInfo> &info)
 {
     CHECK_POINTER_AND_RETURN(target, INVALID_PARAMETERS_ERR);

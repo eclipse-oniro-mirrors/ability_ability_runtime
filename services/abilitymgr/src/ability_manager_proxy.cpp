@@ -2988,6 +2988,33 @@ int AbilityManagerProxy::GetPendingRequestWantFromProxy(const sptr<IWantSender> 
     return NO_ERROR;
 }
 
+int AbilityManagerProxy::GetWantSenderInfoFromProxy(const sptr<IWantSender> &target,
+    std::shared_ptr<WantSenderInfo> &info)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option;
+    if (!WriteInterfaceToken(data)) {
+        return INNER_ERR;
+    }
+    if (target == nullptr || !data.WriteRemoteObject(target->AsObject())) {
+        TAG_LOGE(AAFwkTag::WANTAGENT, "target write fail");
+        return INNER_ERR;
+    }
+    auto error = SendRequest(AbilityManagerInterfaceCode::GET_WANT_SENDER_INFO_FROM_PROXY, data, reply, option);
+    if (error != NO_ERROR) {
+        TAG_LOGE(AAFwkTag::WANTAGENT, "request error:%{public}d", error);
+        return error;
+    }
+    std::unique_ptr<WantSenderInfo> wantSenderInfo(reply.ReadParcelable<WantSenderInfo>());
+    if (!wantSenderInfo) {
+        TAG_LOGE(AAFwkTag::WANTAGENT, "read wantSenderInfo fail");
+        return INNER_ERR;
+    }
+    info = std::move(wantSenderInfo);
+    return NO_ERROR;
+}
+
 int AbilityManagerProxy::GetWantSenderInfo(const sptr<IWantSender> &target, std::shared_ptr<WantSenderInfo> &info)
 {
     MessageParcel data;
