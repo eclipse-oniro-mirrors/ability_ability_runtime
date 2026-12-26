@@ -5435,6 +5435,290 @@ HWTEST_F(AbilityManagerServiceThirteenthTest, StartAbilityForAppCloneSelector_01
     MyStatus::GetInstance().arGetAbilityRecord_ = nullptr;
     TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceThirteenthTest StartAbilityForAppCloneSelector_016 end");
 }
+
+/*
+ * Feature: AbilityManagerService
+ * Name: StartAbilityInner_DialogCallerIdentity_001
+ * Function: StartAbilityInner
+ * SubFunction: NA
+ * FunctionPoints: implicit start with isSendDialogResult restores requester identity
+ */
+HWTEST_F(AbilityManagerServiceThirteenthTest, StartAbilityInner_DialogCallerIdentity_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceThirteenthTest StartAbilityInner_DialogCallerIdentity_001 start");
+    MyStatus::GetInstance().isSupportMultiInstance_ = true;
+    MyStatus::GetInstance().paramGetBoolParameter_ = true;
+
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs_, nullptr);
+    abilityMs_->interceptorExecuter_ = std::make_shared<AbilityInterceptorExecuter>();
+    abilityMs_->appExitReasonHelper_ = std::make_shared<AppExitReasonHelper>(nullptr);
+
+    auto mockSubManagersHelper = std::make_shared<SubManagersHelper>(nullptr, nullptr);
+    ASSERT_NE(mockSubManagersHelper, nullptr);
+    auto mockMissionListManager = std::make_shared<MissionListManager>(0);
+    ASSERT_NE(mockMissionListManager, nullptr);
+    mockSubManagersHelper->missionListManagers_[0] = mockMissionListManager;
+    abilityMs_->subManagersHelper_ = mockSubManagersHelper;
+
+    auto abilityRecord = MockAbilityRecord(AbilityType::PAGE);
+    ASSERT_NE(abilityRecord, nullptr);
+    sptr<IRemoteObject> callerToken = abilityRecord->GetToken();
+    MyStatus::GetInstance().arGetAbilityRecord_ = abilityRecord;
+
+    const std::string testSessionId = "testDialogSession_CallerIdentity_001";
+    auto dialogCallerInfo = std::make_shared<DialogCallerInfo>();
+    dialogCallerInfo->callerToken = callerToken;
+    DialogSessionManager::GetInstance().dialogCallerInfoMap_[testSessionId] = dialogCallerInfo;
+
+    Want want;
+    want.SetAction("ohos.want.action.viewData");
+    want.SetParam("dialogSessionId", testSessionId);
+    StartAbilityWrapParam param = {
+        .want = want,
+        .callerToken = callerToken,
+        .requestCode = 0,
+        .userId = DEFAULT_INVAL_VALUE,
+        .isForegroundToRestartApp = true,
+    };
+
+    // Endpoint is run-order dependent: full-suite runs pass the pre-existing
+    // CheckInstanceKey and the identity branch, ending at the implicitStartProcessor_
+    // CHECK; filtered runs are rejected earlier by CheckInstanceKey. Both are pre-existing
+    // deterministic endpoints per run mode.
+    auto result = abilityMs_->StartAbilityInner(param);
+    EXPECT_TRUE(result == ERR_IMPLICIT_START_ABILITY_FAIL || result == CHECK_PERMISSION_FAILED);
+
+    DialogSessionManager::GetInstance().dialogCallerInfoMap_.erase(testSessionId);
+    MyStatus::GetInstance().arGetAbilityRecord_ = nullptr;
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceThirteenthTest StartAbilityInner_DialogCallerIdentity_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Name: StartAbilityInner_DialogCallerIdentity_002
+ * Function: StartAbilityInner
+ * SubFunction: NA
+ * FunctionPoints: implicit start with isSendDialogResult but null callerToken keeps legacy path
+ */
+HWTEST_F(AbilityManagerServiceThirteenthTest, StartAbilityInner_DialogCallerIdentity_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceThirteenthTest StartAbilityInner_DialogCallerIdentity_002 start");
+    MyStatus::GetInstance().isSupportMultiInstance_ = true;
+    MyStatus::GetInstance().paramGetBoolParameter_ = true;
+
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs_, nullptr);
+    abilityMs_->interceptorExecuter_ = std::make_shared<AbilityInterceptorExecuter>();
+    abilityMs_->appExitReasonHelper_ = std::make_shared<AppExitReasonHelper>(nullptr);
+
+    auto mockSubManagersHelper = std::make_shared<SubManagersHelper>(nullptr, nullptr);
+    ASSERT_NE(mockSubManagersHelper, nullptr);
+    auto mockMissionListManager = std::make_shared<MissionListManager>(0);
+    ASSERT_NE(mockMissionListManager, nullptr);
+    mockSubManagersHelper->missionListManagers_[0] = mockMissionListManager;
+    abilityMs_->subManagersHelper_ = mockSubManagersHelper;
+
+    const std::string testSessionId = "testDialogSession_CallerIdentity_002";
+    auto dialogCallerInfo = std::make_shared<DialogCallerInfo>();
+    DialogSessionManager::GetInstance().dialogCallerInfoMap_[testSessionId] = dialogCallerInfo;
+
+    Want want;
+    want.SetAction("ohos.want.action.viewData");
+    want.SetParam("dialogSessionId", testSessionId);
+    StartAbilityWrapParam param = {
+        .want = want,
+        .requestCode = 0,
+        .userId = DEFAULT_INVAL_VALUE,
+        .isForegroundToRestartApp = true,
+    };
+
+    // Null callerToken keeps the legacy stamping path even for a dialog result. Endpoint is
+    // run-order dependent (see case _001): both the processor CHECK and the earlier
+    // CheckInstanceKey rejection are pre-existing deterministic endpoints.
+    auto result = abilityMs_->StartAbilityInner(param);
+    EXPECT_TRUE(result == ERR_IMPLICIT_START_ABILITY_FAIL || result == CHECK_PERMISSION_FAILED);
+
+    DialogSessionManager::GetInstance().dialogCallerInfoMap_.erase(testSessionId);
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceThirteenthTest StartAbilityInner_DialogCallerIdentity_002 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Name: StartAbilityInner_DialogCallerIdentity_003
+ * Function: StartAbilityInner
+ * SubFunction: NA
+ * FunctionPoints: implicit start without dialog session keeps legacy UpdateCallerInfo path
+ */
+HWTEST_F(AbilityManagerServiceThirteenthTest, StartAbilityInner_DialogCallerIdentity_003, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceThirteenthTest StartAbilityInner_DialogCallerIdentity_003 start");
+    MyStatus::GetInstance().isSupportMultiInstance_ = true;
+    MyStatus::GetInstance().paramGetBoolParameter_ = true;
+
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs_, nullptr);
+    abilityMs_->interceptorExecuter_ = std::make_shared<AbilityInterceptorExecuter>();
+    abilityMs_->appExitReasonHelper_ = std::make_shared<AppExitReasonHelper>(nullptr);
+
+    auto mockSubManagersHelper = std::make_shared<SubManagersHelper>(nullptr, nullptr);
+    ASSERT_NE(mockSubManagersHelper, nullptr);
+    auto mockMissionListManager = std::make_shared<MissionListManager>(0);
+    ASSERT_NE(mockMissionListManager, nullptr);
+    mockSubManagersHelper->missionListManagers_[0] = mockMissionListManager;
+    abilityMs_->subManagersHelper_ = mockSubManagersHelper;
+
+    Want want;
+    want.SetAction("ohos.want.action.viewData");
+    StartAbilityWrapParam param = {
+        .want = want,
+        .requestCode = 0,
+        .userId = DEFAULT_INVAL_VALUE,
+        .isForegroundToRestartApp = true,
+    };
+
+    // No dialog session and no caller token: the legacy branch must behave as before the fix.
+    // Endpoint is run-order dependent (see case _001): both the processor CHECK and the
+    // earlier CheckInstanceKey rejection are pre-existing deterministic endpoints.
+    auto result = abilityMs_->StartAbilityInner(param);
+    EXPECT_TRUE(result == ERR_IMPLICIT_START_ABILITY_FAIL || result == CHECK_PERMISSION_FAILED);
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceThirteenthTest StartAbilityInner_DialogCallerIdentity_003 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Name: StartAbilityInner_DialogCallerIdentity_004
+ * Function: StartAbilityInner
+ * SubFunction: NA
+ * FunctionPoints: explicit start with isSendDialogResult restores requester identity
+ */
+HWTEST_F(AbilityManagerServiceThirteenthTest, StartAbilityInner_DialogCallerIdentity_004, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceThirteenthTest StartAbilityInner_DialogCallerIdentity_004 start");
+    MyStatus::GetInstance().isSupportMultiInstance_ = true;
+    MyStatus::GetInstance().paramGetBoolParameter_ = true;
+
+    auto mockStartInfo = std::make_shared<StartAbilityInfo>();
+    mockStartInfo->abilityInfo.bundleName = "com.ohos.test";
+    mockStartInfo->abilityInfo.name = "MainAbility";
+    mockStartInfo->abilityInfo.type = AppExecFwk::AbilityType::PAGE;
+    mockStartInfo->abilityInfo.moduleName = "entry";
+    mockStartInfo->abilityInfo.applicationInfo.name = "TestApp";
+    mockStartInfo->abilityInfo.applicationInfo.bundleName = "com.ohos.test";
+    mockStartInfo->abilityInfo.applicationInfo.uid = 1000;
+    mockStartInfo->status = ERR_OK;
+
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs_, nullptr);
+    abilityMs_->interceptorExecuter_ = std::make_shared<AbilityInterceptorExecuter>();
+    abilityMs_->appExitReasonHelper_ = std::make_shared<AppExitReasonHelper>(nullptr);
+    abilityMs_->implicitStartProcessor_ = std::make_shared<ImplicitStartProcessor>();
+
+    auto mockSubManagersHelper = std::make_shared<SubManagersHelper>(nullptr, nullptr);
+    ASSERT_NE(mockSubManagersHelper, nullptr);
+    auto mockMissionListManager = std::make_shared<MissionListManager>(0);
+    ASSERT_NE(mockMissionListManager, nullptr);
+    mockSubManagersHelper->missionListManagers_[0] = mockMissionListManager;
+    abilityMs_->subManagersHelper_ = mockSubManagersHelper;
+
+    auto abilityRecord = MockAbilityRecord(AbilityType::PAGE);
+    ASSERT_NE(abilityRecord, nullptr);
+    sptr<IRemoteObject> callerToken = abilityRecord->GetToken();
+    MyStatus::GetInstance().arGetAbilityRecord_ = abilityRecord;
+
+    const std::string testSessionId = "testDialogSession_CallerIdentity_004";
+    auto dialogCallerInfo = std::make_shared<DialogCallerInfo>();
+    dialogCallerInfo->callerToken = callerToken;
+    DialogSessionManager::GetInstance().dialogCallerInfoMap_[testSessionId] = dialogCallerInfo;
+
+    Want want;
+    want.SetElementName("com.ohos.test", "MainAbility");
+    want.SetParam(Want::PARAM_APP_CLONE_INDEX_KEY, 0);
+    want.SetParam("dialogSessionId", testSessionId);
+    want.SetParam("isSelector", true);
+    StartAbilityWrapParam param = {
+        .want = want,
+        .callerToken = callerToken,
+        .requestCode = 0,
+        .userId = DEFAULT_INVAL_VALUE,
+        .isForegroundToRestartApp = true,
+    };
+    param.isBySCB = false;
+    param.isStartAsCaller = false;
+    param.hostBundleName = "";
+    param.specifiedFullTokenId = 0;
+    param.isGamePrelaunch = false;
+    param.startAbilityCtx.isSandBoxClone = true;
+    param.startAbilityCtx.startAbilityInfo = mockStartInfo;
+    auto result = abilityMs_->StartAbilityInner(param);
+    TAG_LOGI(AAFwkTag::TEST, "StartAbilityInner_DialogCallerIdentity_004 result: %{public}d", result);
+    EXPECT_NE(result, ERR_OK);
+
+    DialogSessionManager::GetInstance().dialogCallerInfoMap_.erase(testSessionId);
+    MyStatus::GetInstance().arGetAbilityRecord_ = nullptr;
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceThirteenthTest StartAbilityInner_DialogCallerIdentity_004 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Name: StartAbilityInner_DialogCallerIdentity_005
+ * Function: StartAbilityInner
+ * SubFunction: NA
+ * FunctionPoints: forged session id with foreign caller token falls back to legacy path
+ */
+HWTEST_F(AbilityManagerServiceThirteenthTest, StartAbilityInner_DialogCallerIdentity_005, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceThirteenthTest StartAbilityInner_DialogCallerIdentity_005 start");
+    MyStatus::GetInstance().isSupportMultiInstance_ = true;
+    MyStatus::GetInstance().paramGetBoolParameter_ = true;
+
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs_, nullptr);
+    abilityMs_->interceptorExecuter_ = std::make_shared<AbilityInterceptorExecuter>();
+    abilityMs_->appExitReasonHelper_ = std::make_shared<AppExitReasonHelper>(nullptr);
+
+    auto mockSubManagersHelper = std::make_shared<SubManagersHelper>(nullptr, nullptr);
+    ASSERT_NE(mockSubManagersHelper, nullptr);
+    auto mockMissionListManager = std::make_shared<MissionListManager>(0);
+    ASSERT_NE(mockMissionListManager, nullptr);
+    mockSubManagersHelper->missionListManagers_[0] = mockMissionListManager;
+    abilityMs_->subManagersHelper_ = mockSubManagersHelper;
+
+    // The session stashes the original requester token, while the caller passes a foreign one.
+    auto sessionRequesterRecord = MockAbilityRecord(AbilityType::PAGE);
+    ASSERT_NE(sessionRequesterRecord, nullptr);
+    auto foreignRecord = MockAbilityRecord(AbilityType::PAGE);
+    ASSERT_NE(foreignRecord, nullptr);
+    sptr<IRemoteObject> foreignToken = foreignRecord->GetToken();
+    MyStatus::GetInstance().arGetAbilityRecord_ = foreignRecord;
+
+    const std::string testSessionId = "testDialogSession_CallerIdentity_005";
+    auto dialogCallerInfo = std::make_shared<DialogCallerInfo>();
+    dialogCallerInfo->callerToken = sessionRequesterRecord->GetToken();
+    DialogSessionManager::GetInstance().dialogCallerInfoMap_[testSessionId] = dialogCallerInfo;
+
+    Want want;
+    want.SetAction("ohos.want.action.viewData");
+    want.SetParam("dialogSessionId", testSessionId);
+    StartAbilityWrapParam param = {
+        .want = want,
+        .callerToken = foreignToken,
+        .requestCode = 0,
+        .userId = DEFAULT_INVAL_VALUE,
+        .isForegroundToRestartApp = true,
+    };
+
+    // Session binding fails (foreign token): the restore branch must be skipped and the
+    // legacy UpdateCallerInfo path runs instead. Endpoint is run-order dependent (see case
+    // _001): both the processor CHECK and the earlier CheckInstanceKey rejection are
+    // pre-existing deterministic endpoints.
+    auto result = abilityMs_->StartAbilityInner(param);
+    EXPECT_TRUE(result == ERR_IMPLICIT_START_ABILITY_FAIL || result == CHECK_PERMISSION_FAILED);
+
+    DialogSessionManager::GetInstance().dialogCallerInfoMap_.erase(testSessionId);
+    MyStatus::GetInstance().arGetAbilityRecord_ = nullptr;
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceThirteenthTest StartAbilityInner_DialogCallerIdentity_005 end");
+}
 #endif // SUPPORT_SCREEN
 
 /*

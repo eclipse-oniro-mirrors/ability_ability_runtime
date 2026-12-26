@@ -1625,12 +1625,17 @@ int AbilityManagerService::StartAbilityInner(StartAbilityWrapParam &param)
 #endif
     std::string dialogSessionId = param.want.GetStringParam("dialogSessionId");
     bool isSendDialogResult = false;
+    // Session binding: the caller identity restore only applies when the caller token passed
+    // in is exactly the requester token stashed in the dialog session.
+    bool isDialogCallerBound = false;
     AAFwk::SelectorType selectorType = AAFwk::SelectorType::WITHOUT_SELECTOR;
 #ifdef SUPPORT_SCREEN
     auto dialogCallerInfo = DialogSessionManager::GetInstance().GetDialogCallerInfo(dialogSessionId);
     if (!dialogSessionId.empty() && dialogCallerInfo != nullptr) {
         isSendDialogResult = true;
         selectorType = dialogCallerInfo->type;
+        isDialogCallerBound = dialogCallerInfo->callerToken != nullptr &&
+            dialogCallerInfo->callerToken == param.callerToken;
     }
 #endif // SUPPORT_SCREEN
 
@@ -1808,8 +1813,13 @@ int AbilityManagerService::StartAbilityInner(StartAbilityWrapParam &param)
         if (param.specifyTokenId > 0 && param.callerToken != nullptr) { // for sa specify tokenId and caller token
             UpdateCallerInfoUtil::GetInstance().UpdateCallerInfoFromToken(abilityRequest.want, param.callerToken);
         } else if (!param.isStartAsCaller) {
-            TAG_LOGD(AAFwkTag::ABILITYMGR, "do not start as caller, UpdateCallerInfo");
-            UpdateCallerInfoUtil::GetInstance().UpdateCallerInfo(abilityRequest.want, param.callerToken);
+            if (isDialogCallerBound) {
+                // Restore the requester identity from the session-bound caller token.
+                UpdateCallerInfoUtil::GetInstance().UpdateCallerInfoFromToken(abilityRequest.want,  param.callerToken);
+            } else {
+                TAG_LOGD(AAFwkTag::ABILITYMGR, "do not start as caller, UpdateCallerInfo");
+                UpdateCallerInfoUtil::GetInstance().UpdateCallerInfo(abilityRequest.want, param.callerToken);
+            }
         } else {
             TAG_LOGD(AAFwkTag::ABILITYMGR, "start as caller, skip UpdateCallerInfo!");
         }
@@ -1899,8 +1909,13 @@ int AbilityManagerService::StartAbilityInner(StartAbilityWrapParam &param)
         // for sa specify tokenId and caller token
         UpdateCallerInfoUtil::GetInstance().UpdateCallerInfoFromToken(abilityRequest.want, param.callerToken);
     } else if (!param.isStartAsCaller) {
-        TAG_LOGD(AAFwkTag::ABILITYMGR, "do not start as caller, UpdateCallerInfo");
-        UpdateCallerInfoUtil::GetInstance().UpdateCallerInfo(abilityRequest.want, param.callerToken);
+        if (isDialogCallerBound) {
+            // Restore the requester identity from the session-bound caller token.
+            UpdateCallerInfoUtil::GetInstance().UpdateCallerInfoFromToken(abilityRequest.want, param.callerToken);
+        } else {
+            TAG_LOGD(AAFwkTag::ABILITYMGR, "do not start as caller, UpdateCallerInfo");
+            UpdateCallerInfoUtil::GetInstance().UpdateCallerInfo(abilityRequest.want, param.callerToken);
+        }
     } else if (callerBundleName == BUNDLE_NAME_DIALOG ||
         (isSendDialogResult && param.want.GetBoolParam("isSelector", false))) {
 #ifdef SUPPORT_SCREEN
