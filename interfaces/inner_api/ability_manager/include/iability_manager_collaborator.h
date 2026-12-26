@@ -356,9 +356,7 @@ public:
 
     /**
      * @brief Unbind the service of collaborator-managed apps (bridge disconnect request to the broker).
-     * Async: the send status only says whether the request was posted; the broker reports the actual
-     * unbind result via connect's OnAbilityDisconnectDone, so callers must not gate follow-up
-     * disconnect fallbacks on this return value.
+     * Async: broker calls back via connect's OnAbilityDisconnectDone.
      * @param connect the connection callback used when binding.
      * @return 0 when the unbind request is sent successfully or else failed.
      */

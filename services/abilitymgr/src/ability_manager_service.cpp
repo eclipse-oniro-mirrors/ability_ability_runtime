@@ -7321,8 +7321,6 @@ void AbilityManagerService::UnbindFromAncoBroker(const sptr<IAbilityConnection> 
         if (!collaborator) {
             continue;
         }
-        // Async fire-and-forget: the broker reports the actual unbind result via
-        // OnAbilityDisconnectDone, so never gate the disconnect fallback on the send status.
         int32_t unbindRet = collaborator->UnBindAncoService(connect->AsObject());
         TAG_LOGI(AAFwkTag::ABILITYMGR, "collaborator(%{public}d) UnBindAncoService ret %{public}d",
             collaboratorType, unbindRet);
@@ -7341,7 +7339,6 @@ int AbilityManagerService::DisconnectLocalAbility(const sptr<IAbilityConnection>
         return ret;
     }
 
-    // Async fire-and-forget: do not block the cross-user disconnect fallback on the broker result.
     UnbindFromAncoBroker(connect);
 
     auto commonManagers = GetCommonExtensionManagers();
