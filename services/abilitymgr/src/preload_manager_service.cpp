@@ -85,6 +85,15 @@ int32_t PreloadManagerService::PreloadApplication(const std::string &bundleName,
 
 int32_t PreloadManagerService::LaunchGameCustomized(const std::string &bundleName, int32_t userId, int32_t appIndex)
 {
+    bool isGameSACall = IPCSkeleton::GetCallingUid() == AbilityRuntime::GlobalConstant::GAME_SA_UID;
+    bool isShellCall = AAFwk::PermissionVerification::GetInstance()->IsShellCall();
+    bool isDevelopMode = OHOS::system::GetBoolParameter(DEVELOPER_MODE_STATE, false);
+    if (!(isGameSACall || (isShellCall && isDevelopMode))) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "LaunchGameCustomized Permission check failed: callingUid: %{public}d, "
+            "isGameSACall = %{public}d, isShellCall = %{private}d, isDevelopMode = %{private}d",
+            IPCSkeleton::GetCallingUid(), isGameSACall, isShellCall, isDevelopMode);
+        return CHECK_PERMISSION_FAILED;
+    }
     Want launchWant;
     AppExecFwk::AbilityInfo abilityInfo;
     if (appIndex == 0) {
@@ -97,16 +106,14 @@ int32_t PreloadManagerService::LaunchGameCustomized(const std::string &bundleNam
         TAG_LOGE(AAFwkTag::ABILITYMGR, "verify preload game failed");
         return ret;
     }
-
-    bool isGameSACall = IPCSkeleton::GetCallingUid() == AbilityRuntime::GlobalConstant::GAME_SA_UID;
-    bool isShellCall = AAFwk::PermissionVerification::GetInstance()->IsShellCall();
-    bool isDevelopMode = OHOS::system::GetBoolParameter(DEVELOPER_MODE_STATE, false);
-    bool isDebugApp = abilityInfo.applicationInfo.appProvisionType == AppExecFwk::Constants::APP_PROVISION_TYPE_DEBUG;
-    if (!(isGameSACall || (isShellCall && isDevelopMode && isDebugApp))) {
-        TAG_LOGE(AAFwkTag::ABILITYMGR, "Permission check failed: callingUid: %{public}d, isGameSACall = %{public}d, "
-            "isShellCall = %{private}d, isDevelopMode = %{private}d, isDebugApp = %{private}d",
-            IPCSkeleton::GetCallingUid(), isGameSACall, isShellCall, isDevelopMode, isDebugApp);
-        return CHECK_PERMISSION_FAILED;
+    if (!isGameSACall) {
+        bool isDebugApp = abilityInfo.applicationInfo.debug &&
+            abilityInfo.applicationInfo.appProvisionType == AppExecFwk::Constants::APP_PROVISION_TYPE_DEBUG;
+        if (!isDebugApp) {
+            TAG_LOGE(AAFwkTag::ABILITYMGR, "LaunchGameCustomized Permission check failed: isDebugApp = %{private}d",
+                isDebugApp);
+            return CHECK_PERMISSION_FAILED;
+        }
     }
 
     StartAbilityWrapParam startAbilityWrapParam;
