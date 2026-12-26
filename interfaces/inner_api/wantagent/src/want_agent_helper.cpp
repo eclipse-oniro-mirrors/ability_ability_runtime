@@ -832,7 +832,7 @@ ErrCode WantAgentHelper::GetWants(const std::shared_ptr<WantAgent> &agent,
     }
 
     auto pendingWant = agent->GetPendingWant();
-    std::shared_ptr<WantSenderInfo> info = pendingWant->GetWantSenderInfo(pendingWant->GetTarget());
+    std::shared_ptr<WantSenderInfo> info = pendingWant->GetWantSenderInfoFromProxy(pendingWant->GetTarget());
     if (info == nullptr) {
         TAG_LOGE(AAFwkTag::WANTAGENT, "null wantSenderInfo");
         return ERR_ABILITY_RUNTIME_EXTERNAL_INVALID_PARAMETER;

@@ -1279,6 +1279,9 @@ public:
      */
     virtual int GetWantSenderInfo(const sptr<IWantSender> &target, std::shared_ptr<WantSenderInfo> &info) override;
 
+    virtual int GetWantSenderInfoFromProxy(const sptr<IWantSender> &target,
+        std::shared_ptr<WantSenderInfo> &info) override;
+
     /**
      * @brief Register the holder of a want sender for shared detection.
      * @param target The target want sender.

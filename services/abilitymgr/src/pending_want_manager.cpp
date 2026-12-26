@@ -821,6 +821,44 @@ int32_t PendingWantManager::GetPendingRequestWantFromProxy(const sptr<IWantSende
     return NO_ERROR;
 }
 
+int32_t PendingWantManager::GetWantSenderInfoFromProxy(const sptr<IWantSender> &target,
+    std::shared_ptr<WantSenderInfo> &info)
+{
+    TAG_LOGD(AAFwkTag::WANTAGENT, "begin");
+    if (target == nullptr) {
+        TAG_LOGE(AAFwkTag::WANTAGENT, "null target");
+        return ERR_INVALID_VALUE;
+    }
+    sptr<IRemoteObject> obj = target->AsObject();
+    if (obj == nullptr || obj->IsProxyObject()) {
+        TAG_LOGE(AAFwkTag::WANTAGENT, "target obj null or a proxy object");
+        return ERR_INVALID_VALUE;
+    }
+    if (info == nullptr) {
+        TAG_LOGE(AAFwkTag::WANTAGENT, "null info");
+        return ERR_INVALID_VALUE;
+    }
+    sptr<PendingWantRecord> targetRecord = static_cast<PendingWantRecord*>(target.GetRefPtr());
+    if (targetRecord == nullptr || targetRecord->GetKey() == nullptr) {
+        TAG_LOGE(AAFwkTag::WANTAGENT, "null targetRecord or key");
+        return ERR_INVALID_VALUE;
+    }
+    WantSenderInfo wantSenderInfo;
+    wantSenderInfo.requestCode = targetRecord->GetKey()->GetRequestCode();
+    wantSenderInfo.type = targetRecord->GetKey()->GetType();
+    wantSenderInfo.flags = (uint32_t)(targetRecord->GetKey()->GetFlags());
+    wantSenderInfo.allWants = targetRecord->GetKey()->GetAllWantsInfos();
+    wantSenderInfo.appIndex = targetRecord->GetKey()->GetAppIndex();
+    wantSenderInfo.userId = targetRecord->GetKey()->GetUserId();
+    auto wantSenderInfoTemp = new (std::nothrow) WantSenderInfo(wantSenderInfo);
+    if (wantSenderInfoTemp == nullptr) {
+        TAG_LOGE(AAFwkTag::WANTAGENT, "null wantSenderInfo");
+        return ERR_INVALID_VALUE;
+    }
+    info.reset(wantSenderInfoTemp);
+    return NO_ERROR;
+}
+
 int32_t PendingWantManager::GetWantSenderInfo(const sptr<IWantSender> &target, std::shared_ptr<WantSenderInfo> &info)
 {
     TAG_LOGD(AAFwkTag::WANTAGENT, "begin");

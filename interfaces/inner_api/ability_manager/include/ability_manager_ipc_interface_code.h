@@ -430,6 +430,9 @@ enum class AbilityManagerInterfaceCode {
     // ipc id for get want from proxy
     GET_PENDING_REQUEST_WANT_FROM_PROXY = 1075,
 
+    // ipc id for get want sender info from proxy
+    GET_WANT_SENDER_INFO_FROM_PROXY = 1148,
+
     START_UI_ABILITY_WITH_CALLBACK = 1076,
 
     // ipc id for continue ability(1101)

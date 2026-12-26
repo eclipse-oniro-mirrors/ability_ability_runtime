@@ -462,6 +462,9 @@ int AbilityManagerStub::OnRemoteRequestInnerEighth(uint32_t code, MessageParcel 
     if (interfaceCode == AbilityManagerInterfaceCode::GET_PENDING_WANT_SENDER_INFO) {
         return GetWantSenderInfoInner(data, reply);
     }
+    if (interfaceCode == AbilityManagerInterfaceCode::GET_WANT_SENDER_INFO_FROM_PROXY) {
+        return GetWantSenderInfoFromProxyInner(data, reply);
+    }
     if (interfaceCode == AbilityManagerInterfaceCode::GET_APP_MEMORY_SIZE) {
         return GetAppMemorySizeInner(data, reply);
     }
@@ -2708,6 +2711,28 @@ int AbilityManagerStub::GetPendingRequestWantFromProxyInner(MessageParcel &data,
         return ERR_INVALID_VALUE;
     }
     reply.WriteParcelable(want.get());
+    return NO_ERROR;
+}
+
+int AbilityManagerStub::GetWantSenderInfoFromProxyInner(MessageParcel &data, MessageParcel &reply)
+{
+    HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    sptr<IWantSender> wantSender = iface_cast<IWantSender>(data.ReadRemoteObject());
+    if (wantSender == nullptr) {
+        TAG_LOGE(AAFwkTag::WANTAGENT, "wantSender null");
+        return ERR_INVALID_VALUE;
+    }
+
+    std::shared_ptr<WantSenderInfo> info = std::make_shared<WantSenderInfo>();
+    int32_t result = GetWantSenderInfoFromProxy(wantSender, info);
+    if (result != NO_ERROR) {
+        TAG_LOGE(AAFwkTag::WANTAGENT, "getWantSenderInfoFromProxy fail");
+        return ERR_INVALID_VALUE;
+    }
+    if (!reply.WriteParcelable(info.get())) {
+        TAG_LOGE(AAFwkTag::WANTAGENT, "write wantSenderInfo fail");
+        return ERR_INVALID_VALUE;
+    }
     return NO_ERROR;
 }
 

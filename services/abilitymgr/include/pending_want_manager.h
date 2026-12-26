@@ -169,6 +169,8 @@ public:
     int32_t GetPendingRequestWantFromProxy(const sptr<IWantSender> &target, std::shared_ptr<Want> &want);
     int32_t GetWantSenderInfo(const sptr<IWantSender> &target, std::shared_ptr<WantSenderInfo> &info);
 
+    int32_t GetWantSenderInfoFromProxy(const sptr<IWantSender> &target, std::shared_ptr<WantSenderInfo> &info);
+
     void CancelWantSenderLocked(PendingWantRecord &record, bool cleanAbility);
     int32_t PendingWantStartAbility(const Want &want, const sptr<StartOptions> &startOptions,
         const sptr<IRemoteObject> &callerToken, int32_t requestCode, const int32_t callerUid, int32_t callerTokenId,
