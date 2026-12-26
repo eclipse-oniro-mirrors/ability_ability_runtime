@@ -758,6 +758,30 @@ int ImplicitStartProcessor::FindExtensionInfo(const AppExecFwk::ElementName &ele
     return ERR_APP_CLONE_INDEX_INVALID;
 }
 
+static void AddBmsAppInfos(const std::vector<AppExecFwk::AbilityInfo> &bmsApps,
+    std::vector<DialogAppInfo> &dialogAppInfos)
+{
+    for (const auto &abilityInfo : bmsApps) {
+        DialogAppInfo dialogAppInfo;
+        dialogAppInfo.abilityName = abilityInfo.name;
+        dialogAppInfo.bundleName = abilityInfo.bundleName;
+        dialogAppInfo.moduleName = abilityInfo.moduleName;
+        dialogAppInfo.abilityIconId = abilityInfo.iconId;
+        dialogAppInfo.abilityLabelId = abilityInfo.labelId;
+        dialogAppInfo.bundleIconId = abilityInfo.applicationInfo.iconId;
+        dialogAppInfo.bundleLabelId = abilityInfo.applicationInfo.labelId;
+        dialogAppInfo.visible = abilityInfo.visible;
+        dialogAppInfo.appIndex = abilityInfo.applicationInfo.appIndex;
+        dialogAppInfo.accessTokenId = abilityInfo.applicationInfo.accessTokenId;
+        dialogAppInfo.skills = abilityInfo.skills;
+        dialogAppInfo.permissions = abilityInfo.permissions;
+        dialogAppInfo.multiAppMode = abilityInfo.applicationInfo.multiAppMode;
+        dialogAppInfo.codePath = abilityInfo.applicationInfo.codePath;
+        dialogAppInfo.installSource = abilityInfo.applicationInfo.installSource;
+        dialogAppInfos.emplace_back(dialogAppInfo);
+    }
+}
+
 int ImplicitStartProcessor::QueryBmsAppInfos(AbilityRequest &request, int32_t userId,
     std::vector<DialogAppInfo> &dialogAppInfos)
 {
@@ -794,27 +818,7 @@ int ImplicitStartProcessor::QueryBmsAppInfos(AbilityRequest &request, int32_t us
             bmsApps.emplace_back(abilityInfo);
         }
     }
-    if (!bmsApps.empty()) {
-        for (const auto &abilityInfo : bmsApps) {
-            DialogAppInfo dialogAppInfo;
-            dialogAppInfo.abilityName = abilityInfo.name;
-            dialogAppInfo.bundleName = abilityInfo.bundleName;
-            dialogAppInfo.moduleName = abilityInfo.moduleName;
-            dialogAppInfo.abilityIconId = abilityInfo.iconId;
-            dialogAppInfo.abilityLabelId = abilityInfo.labelId;
-            dialogAppInfo.bundleIconId = abilityInfo.applicationInfo.iconId;
-            dialogAppInfo.bundleLabelId = abilityInfo.applicationInfo.labelId;
-            dialogAppInfo.visible = abilityInfo.visible;
-            dialogAppInfo.appIndex = abilityInfo.applicationInfo.appIndex;
-            dialogAppInfo.accessTokenId = abilityInfo.applicationInfo.accessTokenId;
-            dialogAppInfo.skills = abilityInfo.skills;
-            dialogAppInfo.permissions = abilityInfo.permissions;
-            dialogAppInfo.multiAppMode = abilityInfo.applicationInfo.multiAppMode;
-            dialogAppInfo.codePath = abilityInfo.applicationInfo.codePath;
-            dialogAppInfo.installSource = abilityInfo.applicationInfo.installSource;
-            dialogAppInfos.emplace_back(dialogAppInfo);
-        }
-    }
+    AddBmsAppInfos(bmsApps, dialogAppInfos);
     return ERR_OK;
 }
 
