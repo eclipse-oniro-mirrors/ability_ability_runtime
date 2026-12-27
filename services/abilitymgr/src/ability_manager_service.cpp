@@ -7310,11 +7310,11 @@ int AbilityManagerService::ConnectRemoteAbility(Want &want, const sptr<IRemoteOb
     return dmsClient.ConnectRemoteAbility(want, connect);
 }
 
-bool AbilityManagerService::UnbindFromAncoBroker(const sptr<IAbilityConnection> &connect)
+void AbilityManagerService::UnbindFromAncoBroker(const sptr<IAbilityConnection> &connect)
 {
     if (!system::GetBoolParameter(IS_OVERSEA, false)) {
         TAG_LOGD(AAFwkTag::ABILITYMGR, "not oversea device, skip UnBindAncoService");
-        return false;
+        return;
     }
     for (int32_t collaboratorType : {CollaboratorType::RESERVE_TYPE, CollaboratorType::OTHERS_TYPE}) {
         auto collaborator = GetCollaborator(collaboratorType);
@@ -7324,11 +7324,7 @@ bool AbilityManagerService::UnbindFromAncoBroker(const sptr<IAbilityConnection> 
         int32_t unbindRet = collaborator->UnBindAncoService(connect->AsObject());
         TAG_LOGI(AAFwkTag::ABILITYMGR, "collaborator(%{public}d) UnBindAncoService ret %{public}d",
             collaboratorType, unbindRet);
-        if (unbindRet == ERR_OK) {
-            return true;
-        }
     }
-    return false;
 }
 
 int AbilityManagerService::DisconnectLocalAbility(const sptr<IAbilityConnection> &connect)
@@ -7343,9 +7339,7 @@ int AbilityManagerService::DisconnectLocalAbility(const sptr<IAbilityConnection>
         return ret;
     }
 
-    if (UnbindFromAncoBroker(connect)) {
-        return ERR_OK;
-    }
+    UnbindFromAncoBroker(connect);
 
     auto commonManagers = GetCommonExtensionManagers();
     for (auto &item : commonManagers) {

@@ -3307,8 +3307,8 @@ private:
     int32_t BridgeConnectToAncoBroker(const Want &want, const sptr<IAbilityConnection> &connect,
         const AbilityRequest &abilityRequest, int32_t userId);
 
-    // Returns true if the bridged anco connection is unbound.
-    bool UnbindFromAncoBroker(const sptr<IAbilityConnection> &connect);
+    // Async: ask the anco broker to unbind the connection, result is reported via callback.
+    void UnbindFromAncoBroker(const sptr<IAbilityConnection> &connect);
 
     int32_t ConnectLocalAbility(
         const Want &want,
