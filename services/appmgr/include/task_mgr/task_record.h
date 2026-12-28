@@ -29,6 +29,8 @@
 
 namespace OHOS {
 namespace AppExecFwk {
+class AgentTaskStateBase;
+
 // Snapshot payload of the armed one-shot timer: the taskId and the deadline captured
 // when THIS timer was armed (a stale fire mismatches and stays a no-op), plus the timer
 // handle for the stop side.
@@ -38,10 +40,18 @@ struct TimeoutContext {
     ffrt_timer_t handle = ffrt_error;
 };
 
-// In-memory task record keyed by the globally unique taskId. Protected by TaskManagerService::tasksMutex_.
+// In-memory task record keyed by the globally unique task id. Both channels share
+// this one shape: systemapi startTask records and agent-channel records (the
+// createAgentTask localId doubles as the task key). An agent record in its
+// SUBMITTED phase only fills the creator and title fields; the priority, deadline
+// and timer are stamped at activation. Protected by TaskManagerService::tasksMutex_.
 struct TaskRecord {
     std::string taskId;
     int32_t priority = TASK_PRIORITY_DEFAULT;
+    // Agent-channel task title/description from createAgentTask; empty for systemapi
+    // records. Not exposed over IPC yet; kept for the future query surface.
+    std::string title;
+    std::string description;
     int32_t creatorUid = -1;
     pid_t creatorPid = -1;
     uint32_t creatorTokenId = 0;
@@ -53,22 +63,12 @@ struct TaskRecord {
     std::map<AttributionId, AttributionRecord> attributions;
     std::unique_ptr<TimeoutContext> timeoutCtx;
     bool el5LockHeld = false;
-    // True when the record was activated through the public agent channel
+    // True when the record was created through the public agent channel
     // (createAgentTask + startAgentTask) rather than the systemapi startTask.
     bool fromAgentApi = false;
-};
-
-// SUBMITTED (pre-attribution) record of createAgentTask, keyed by the generated localId.
-struct SubmittedTaskRecord {
-    std::string localId;
-    std::string title;
-    std::string description;
-    int32_t creatorUid = -1;
-    pid_t creatorPid = -1;
-    uint32_t creatorTokenId = 0;
-    int32_t userId = -1;
-    std::string creatorBundleName;
-    int64_t createTimeMillis = 0;
+    // Agent-channel lifecycle state, managed through agent_task_state_machine.h;
+    // nullptr for systemapi records.
+    AgentTaskStateBase *state = nullptr;
 };
 }  // namespace AppExecFwk
 }  // namespace OHOS

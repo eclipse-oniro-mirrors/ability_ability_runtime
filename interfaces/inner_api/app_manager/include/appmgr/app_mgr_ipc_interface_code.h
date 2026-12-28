@@ -202,6 +202,8 @@ enum class AppMgrInterfaceCode {
     CREATE_AGENT_TASK = 177,
     START_AGENT_TASK = 178,
     FINISH_AGENT_TASK = 179,
+    GET_AGENT_TASK_INFO = 180,
+    IS_AGENT_TASK_SUPPORTED = 181,
 };
 } // AppExecFwk
 } // OHOS

@@ -2416,6 +2416,34 @@ int32_t AppMgrClient::FinishAgentTask(const std::string &localId, const std::str
     return service->FinishAgentTask(localId, reason);
 }
 
+int32_t AppMgrClient::GetAgentTaskInfo(const std::string &localId, AppExecFwk::AgentTaskInfo &info)
+{
+    if (mgrHolder_ == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "mgrHolder is nullptr.");
+        return ERROR_SERVICE_NOT_CONNECTED;
+    }
+    sptr<IAppMgr> service = iface_cast<IAppMgr>(mgrHolder_->GetRemoteObject());
+    if (service == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Service is nullptr.");
+        return AppMgrResultCode::ERROR_SERVICE_NOT_CONNECTED;
+    }
+    return service->GetAgentTaskInfo(localId, info);
+}
+
+int32_t AppMgrClient::IsAgentTaskSupported(bool &supported)
+{
+    if (mgrHolder_ == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "mgrHolder is nullptr.");
+        return ERROR_SERVICE_NOT_CONNECTED;
+    }
+    sptr<IAppMgr> service = iface_cast<IAppMgr>(mgrHolder_->GetRemoteObject());
+    if (service == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Service is nullptr.");
+        return AppMgrResultCode::ERROR_SERVICE_NOT_CONNECTED;
+    }
+    return service->IsAgentTaskSupported(supported);
+}
+
 int32_t AppMgrClient::FinishTask(const std::string &taskId)
 {
     if (mgrHolder_ == nullptr) {

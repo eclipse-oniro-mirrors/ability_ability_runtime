@@ -459,6 +459,23 @@ public:
     int32_t FinishAgentTask(const std::string &localId, const std::string &reason) override;
 
     /**
+     * @brief Queries the live state of the agent task with the specified local id,
+     *        gated to foundation-process callers.
+     * @param localId Indicates the task id returned by CreateAgentTask.
+     * @param info Indicates the queried task info (id, creator identity and state),
+     *        written only on success.
+     * @return Returns ERR_OK on success; others on failure.
+     */
+    int32_t GetAgentTaskInfo(const std::string &localId, AppExecFwk::AgentTaskInfo &info) override;
+
+    /**
+     * @brief Queries whether the agent task capability is enabled on this device.
+     * @param supported Indicates whether the capability is enabled, written only on success.
+     * @return Returns ERR_OK on success; others on failure.
+     */
+    int32_t IsAgentTaskSupported(bool &supported) override;
+
+    /**
      * @brief Finishes the task with the specified task id.
      * @param taskId Indicates the attribution key of the task.
      * @return Returns ERR_OK on success; others on failure.

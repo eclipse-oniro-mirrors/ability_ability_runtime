@@ -89,7 +89,7 @@ enum class AbilityErrorCode {
 
     // implicit start can not match any component.
     ERROR_CODE_CANNOT_MATCH_ANY_COMPONENT = 16000019,
-    
+
     // the context is not ability context.
     ERR_ABILITY_RUNTIME_EXTERNAL_NOT_ABILITY_CONTEXT = 16000020,
 
@@ -319,7 +319,7 @@ enum class AbilityErrorCode {
     ERROR_CODE_NOT_IN_KIOSK_MODE = 16000112,
 
     ERROR_CODE_APP_NOT_IN_FOCUS = 16000113,
-    
+
     ERROR_CODE_NOT_ISOLATION_PROCESS = 16000115,
 
     ERROR_CODE_ALREADY_MASTER_PROCESS = 16000116,
@@ -386,7 +386,7 @@ enum class AbilityErrorCode {
     // agent task manager: the task does not exist.
     ERROR_CODE_TASK_NOT_FOUND = 16000302,
 
-    // agent task manager: the global submitted task quota is exhausted.
+    // agent task manager: the per-app live-task quota is exhausted.
     ERROR_CODE_TASK_SUBMITTED_EXCEEDED = 16000303,
 
     ERROR_CODE_BUNDLE_NAME_INVALID = 18500001,
@@ -452,12 +452,12 @@ enum class AgentManagerErrorOperation {
     COMPLETE_LOW_CODE_AGENT,
 };
 
-std::string GetErrorMsg(const AbilityErrorCode& errCode);
-std::string GetNoPermissionErrorMsg(const std::string& permission);
+std::string GetErrorMsg(const AbilityErrorCode &errCode);
+std::string GetNoPermissionErrorMsg(const std::string &permission);
 AbilityErrorCode GetJsErrorCodeByNativeError(int32_t errCode);
 std::string GetInnerErrorMsg(AbilityInnerErrorMsg innerErrMsg);
-std::string GetErrorMsgByNativeError(int32_t errCode, const std::string& innerErrMsg = "",
-    const std::string& permission = "");
+std::string GetErrorMsgByNativeError(int32_t errCode, const std::string &innerErrMsg = "",
+                                     const std::string &permission = "");
 std::string GetAgentManagerErrorMsg(int32_t errCode, AgentManagerErrorOperation operation);
 }  // namespace AbilityRuntime
 }  // namespace OHOS

@@ -265,7 +265,7 @@ int32_t TaskManagerService::StartTask(const std::string &taskId, const AppExecFw
 {
     HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
     TAG_LOGD(AAFwkTag::APPMGR, "called");
-    if (!CheckParam(taskId)) {
+    if (!IsTaskIdLengthValid(taskId)) {
         TAG_LOGW(AAFwkTag::APPMGR, "invalid param, taskId size: %{public}zu", taskId.size());
         return INVALID_PARAMETERS_ERR;
     }
@@ -350,13 +350,21 @@ int32_t TaskManagerService::CreateAgentTask(const std::string &title, const std:
     TaskCallerInfo caller = GetCallerInfo();
     {
         std::lock_guard<ffrt::mutex> lock(tasksMutex_);
-        // Global ceiling of the light store; the per-app quota is still deferred.
-        if (submittedTasks_.size() >= TASK_MAX_SUBMITTED_TOTAL) {
-            TAG_LOGW(AAFwkTag::APPMGR, "submitted task quota exhausted, total: %{public}zu",
-                submittedTasks_.size());
+        // Global ceiling on total records in tasks_ (agent + systemapi channels),
+        // then the per-app ceiling on live agent tasks (SUBMITTED + WORKING).
+        if (tasks_.size() >= GetMaxTasksGlobal()) {
+            TAG_LOGW(AAFwkTag::APPMGR, "global task quota exhausted, count: %{public}zu, "
+                "limit: %{public}u", tasks_.size(), GetMaxTasksGlobal());
+            return ERR_INVALID_OPERATION;
+        }
+        auto countIt = taskCountByUid_.find(caller.uid);
+        if (countIt != taskCountByUid_.end() && countIt->second >= GetMaxTasksPerApp()) {
+            TAG_LOGW(AAFwkTag::APPMGR, "per-app task quota exhausted, uid: %{public}d, "
+                "count: %{public}u, limit: %{public}u", caller.uid, countIt->second,
+                GetMaxTasksPerApp());
             return ERR_TASK_SUBMITTED_EXCEEDED;
         }
-        // localId is the future active task key, so it must dodge both key tables.
+        // localId is the task key shared by both channels, so it must dodge the key table.
         constexpr int32_t LOCAL_ID_MAX_RETRY = 5;
         bool inserted = false;
         for (int32_t i = 0; i < LOCAL_ID_MAX_RETRY; ++i) {
@@ -366,12 +374,12 @@ int32_t TaskManagerService::CreateAgentTask(const std::string &title, const std:
                 return INNER_ERR;
             }
             if (tasks_.find(candidate) != tasks_.end()) {
-                TAG_LOGW(AAFwkTag::APPMGR, "localId hits active key, candidate: %{public}s",
+                TAG_LOGW(AAFwkTag::APPMGR, "localId hits existing key, candidate: %{private}s",
                     candidate.c_str());
                 continue;
             }
-            SubmittedTaskRecord record;
-            record.localId = candidate;
+            TaskRecord record;
+            record.taskId = candidate;
             record.title = title;
             record.description = description;
             record.creatorUid = caller.uid;
@@ -380,12 +388,16 @@ int32_t TaskManagerService::CreateAgentTask(const std::string &title, const std:
             record.userId = caller.userId;
             record.creatorBundleName = caller.bundleName;
             record.createTimeMillis = NowMillis();
-            if (submittedTasks_.emplace(candidate, std::move(record)).second) {
+            record.fromAgentApi = true;
+            // The record enters the store in SUBMITTED directly; CREATE has no handler.
+            record.state = &AgentTaskSubmittedState::GetInstance();
+            if (tasks_.emplace(candidate, std::move(record)).second) {
                 localId = candidate;
                 inserted = true;
+                ChangeTaskCountLocked(caller.uid, 1);
                 break;
             }
-            TAG_LOGW(AAFwkTag::APPMGR, "localId hits submitted key, candidate: %{public}s",
+            TAG_LOGW(AAFwkTag::APPMGR, "localId insert raced, candidate: %{private}s",
                 candidate.c_str());
         }
         if (!inserted) {
@@ -393,7 +405,7 @@ int32_t TaskManagerService::CreateAgentTask(const std::string &title, const std:
             return INNER_ERR;
         }
     }
-    TAG_LOGI(AAFwkTag::APPMGR, "agent task submitted, localId: %{public}s, title size: %{public}zu, "
+    TAG_LOGI(AAFwkTag::APPMGR, "agent task submitted, localId: %{private}s, title size: %{public}zu, "
         "creator uid: %{public}d, pid: %{public}d, bundle: %{public}s",
         localId.c_str(), title.size(), caller.uid, caller.pid, caller.bundleName.c_str());
     return ERR_OK;
@@ -403,44 +415,43 @@ int32_t TaskManagerService::StartAgentTask(const std::string &localId)
 {
     HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
     TAG_LOGD(AAFwkTag::APPMGR, "called");
-    if (!CheckParam(localId)) {
+    if (!IsTaskIdLengthValid(localId)) {
         TAG_LOGW(AAFwkTag::APPMGR, "invalid param, localId size: %{public}zu", localId.size());
         return INVALID_PARAMETERS_ERR;
     }
     TaskCallerInfo caller = GetCallerInfo();
     RegisterScheduleListeners();
-    SubmittedTaskRecord ticket;
-    {
-        std::lock_guard<ffrt::mutex> lock(tasksMutex_);
-        auto it = submittedTasks_.find(localId);
-        if (it == submittedTasks_.end()) {
-            TAG_LOGW(AAFwkTag::APPMGR, "task not found, localId: %{public}s", localId.c_str());
-            return ERR_TASK_NOT_FOUND;
-        }
-        // One app uid hosts several processes; only the creating process itself may activate.
-        if (it->second.creatorUid != caller.uid || it->second.creatorPid != caller.pid) {
-            TAG_LOGW(AAFwkTag::APPMGR, "caller is not the creator process, rejected, localId: %{public}s",
-                localId.c_str());
-            return ERR_TASK_NOT_FOUND;
-        }
-        // Consume the ticket first so a concurrent activation of the same id sees
-        // ERR_TASK_NOT_FOUND; a failed activation restores it below.
-        ticket = std::move(it->second);
-        submittedTasks_.erase(it);
-    }
     auto &judge = TaskPriorityJudge::GetInstance();
     judge.TrackForeground(caller.pid);
     int32_t priority = judge.JudgeLevel(caller.pid);
-    // Lock discipline: never hold tasksMutex_ while calling StartTaskInner (it locks internally).
-    int32_t ret = StartTaskInner(caller, localId, priority, 0, true);
-    if (ret != ERR_OK) {
-        TAG_LOGW(AAFwkTag::APPMGR, "activate failed, ticket restored, localId: %{public}s, ret: %{public}d",
-            localId.c_str(), ret);
+    {
         std::lock_guard<ffrt::mutex> lock(tasksMutex_);
-        submittedTasks_.emplace(localId, std::move(ticket));
-        return ret;
+        auto it = tasks_.find(localId);
+        // One app uid hosts several processes; only the creating process itself may activate.
+        if (it == tasks_.end() || !it->second.fromAgentApi ||
+            it->second.creatorUid != caller.uid || it->second.creatorPid != caller.pid) {
+            TAG_LOGW(AAFwkTag::APPMGR, "task not found or caller is not the creator process, rejected, "
+                "localId: %{private}s", localId.c_str());
+            return ERR_TASK_NOT_FOUND;
+        }
+        if (it->second.state->GetState() == AgentTaskState::WORKING) {
+            TAG_LOGW(AAFwkTag::APPMGR, "task already activated, localId: %{private}s", localId.c_str());
+            return ERR_TASK_ALREADY_EXISTS;
+        }
+        int32_t timeoutSeconds = GetTimeoutSeconds();
+        // Stamp the activation inputs first: the handler arms the timeout timer
+        // from record.deadlineMillis, so the deadline must be on the record before
+        // the transition. The submitted-count drop, the timer arm and the roll-back
+        // on timer failure all live in AgentTaskSubmittedState::HandleActivate now.
+        it->second.priority = priority;
+        it->second.timeoutSeconds = timeoutSeconds;
+        it->second.deadlineMillis = NowMillis() + static_cast<int64_t>(timeoutSeconds) * MILLIS_PER_SECOND;
+        AgentTaskState nextState = AgentTaskState::UNSPECIFIED;
+        if (ApplyAgentTransitionLocked(it->second, &AgentTaskStateBase::HandleActivate, nextState) != ERR_OK) {
+            return INNER_ERR;
+        }
     }
-    TAG_LOGI(AAFwkTag::APPMGR, "agent task activated, localId: %{public}s, priority: %{public}d, "
+    TAG_LOGI(AAFwkTag::APPMGR, "agent task activated, localId: %{private}s, priority: %{public}d, "
         "creator uid: %{public}d, pid: %{public}d", localId.c_str(), priority, caller.uid, caller.pid);
     return ERR_OK;
 }
@@ -449,7 +460,7 @@ int32_t TaskManagerService::FinishAgentTask(const std::string &localId, const st
 {
     HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
     TAG_LOGD(AAFwkTag::APPMGR, "called");
-    if (!CheckParam(localId) || !IsAgentTaskTextValid(reason, TASK_REASON_MAX_LEN)) {
+    if (!IsTaskIdLengthValid(localId) || !IsAgentTaskTextValid(reason, TASK_REASON_MAX_LEN)) {
         TAG_LOGW(AAFwkTag::APPMGR, "invalid param, localId size: %{public}zu, reason size: %{public}zu",
             localId.size(), reason.size());
         return INVALID_PARAMETERS_ERR;
@@ -457,39 +468,58 @@ int32_t TaskManagerService::FinishAgentTask(const std::string &localId, const st
     TaskCallerInfo caller = GetCallerInfo();
     {
         std::lock_guard<ffrt::mutex> lock(tasksMutex_);
-        auto it = submittedTasks_.find(localId);
-        if (it != submittedTasks_.end()) {
-            // One app uid hosts several processes; only the creating process itself may finish.
-            if (it->second.creatorUid != caller.uid || it->second.creatorPid != caller.pid) {
-                TAG_LOGW(AAFwkTag::APPMGR, "caller is not the creator process, rejected, localId: %{public}s",
-                    localId.c_str());
-                return ERR_TASK_NOT_FOUND;
-            }
-            // A never-activated ticket ends directly: nothing was scheduled, no TaskRecord exists.
-            submittedTasks_.erase(it);
-            TAG_LOGI(AAFwkTag::APPMGR, "agent task finished before activation, localId: %{public}s, "
+        auto it = tasks_.find(localId);
+        // One app uid hosts several processes; only the creating process itself may finish.
+        // An agent task is finished through this channel only by its own creator; the
+        // systemapi finishTask keeps serving the records it created.
+        if (it == tasks_.end() || !it->second.fromAgentApi ||
+            it->second.creatorUid != caller.uid || it->second.creatorPid != caller.pid) {
+            TAG_LOGW(AAFwkTag::APPMGR, "task not found or caller is not the creator process, rejected, "
+                "localId: %{private}s", localId.c_str());
+            return ERR_TASK_NOT_FOUND;
+        }
+        if (it->second.state->GetState() == AgentTaskState::SUBMITTED) {
+            // A never-activated ticket ends directly: nothing was scheduled, no timer armed.
+            AgentTaskState nextState = AgentTaskState::UNSPECIFIED;
+            ApplyAgentTransitionLocked(it->second, &AgentTaskStateBase::HandleFinish, nextState);
+            tasks_.erase(it);
+            TAG_LOGI(AAFwkTag::APPMGR, "agent task finished before activation, localId: %{private}s, "
                 "reason: %{public}s", localId.c_str(), reason.c_str());
             return ERR_OK;
         }
-        auto taskIt = tasks_.find(localId);
-        if (taskIt == tasks_.end()) {
-            TAG_LOGW(AAFwkTag::APPMGR, "task not found, localId: %{public}s", localId.c_str());
-            return ERR_TASK_NOT_FOUND;
-        }
-        TaskRecord &record = taskIt->second;
-        // An agent task is finished through this channel only by its own creator; the
-        // systemapi finishTask keeps serving the records it created.
-        if (!record.fromAgentApi || record.creatorUid != caller.uid || record.creatorPid != caller.pid) {
-            TAG_LOGW(AAFwkTag::APPMGR, "caller is not the creator process, rejected, localId: %{public}s",
-                localId.c_str());
-            return ERR_TASK_NOT_FOUND;
-        }
     }
     // Lock discipline: FinishTaskInner locks internally; log outside the mutex.
-    TAG_LOGI(AAFwkTag::APPMGR, "agent task finishing, localId: %{public}s, reason: %{public}s",
+    TAG_LOGI(AAFwkTag::APPMGR, "agent task finishing, localId: %{private}s, reason: %{public}s",
         localId.c_str(), reason.c_str());
     return FinishTaskInner(localId, TaskFinishReason::FINISHED_BY_CALLER, caller.uid, caller.pid,
         SKIP_DEADLINE_CHECK);
+}
+
+int32_t TaskManagerService::GetAgentTaskInfo(const std::string &localId, AgentTaskInfo &info)
+{
+    HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
+    TAG_LOGD(AAFwkTag::APPMGR, "called");
+    if (!IsTaskIdLengthValid(localId)) {
+        TAG_LOGW(AAFwkTag::APPMGR, "invalid param, localId size: %{public}zu", localId.size());
+        return INVALID_PARAMETERS_ERR;
+    }
+    {
+        std::lock_guard<ffrt::mutex> lock(tasksMutex_);
+        auto it = tasks_.find(localId);
+        // Only agent-channel records carry a state; a systemapi startTask record
+        // sharing the key would answer UNSPECIFIED, so it is reported as not live.
+        if (it != tasks_.end() && it->second.fromAgentApi) {
+            info.localId = localId;
+            info.creatorUid = it->second.creatorUid;
+            info.creatorPid = it->second.creatorPid;
+            info.state = it->second.state->GetState();
+            return ERR_OK;
+        }
+    }
+    // Terminal records are erased on finish (delete-as-terminal), so a live miss
+    // covers both never-created and already-terminal tasks.
+    TAG_LOGW(AAFwkTag::APPMGR, "task not live, localId: %{private}s", localId.c_str());
+    return ERR_TASK_NOT_FOUND;
 }
 
 int32_t TaskManagerService::FinishTask(const std::string &taskId)
@@ -505,11 +535,11 @@ int32_t TaskManagerService::FinishTask(const std::string &taskId)
 }
 
 int32_t TaskManagerService::StartTaskInner(const TaskCallerInfo &caller, const std::string &taskId,
-    int32_t priority, int32_t timeout, bool el5LockHeld, bool fromAgentApi)
+    int32_t priority, int32_t timeout, bool el5LockHeld)
 {
     std::lock_guard<ffrt::mutex> lock(tasksMutex_);
-    if (tasks_.size() >= TASK_MAX_ACTIVE_TASKS) {
-        TAG_LOGW(AAFwkTag::APPMGR, "too many active tasks: %{public}zu", tasks_.size());
+    if (tasks_.size() >= GetMaxTasksGlobal()) {
+        TAG_LOGW(AAFwkTag::APPMGR, "too many tasks: %{public}zu", tasks_.size());
         return ERR_INVALID_OPERATION;
     }
     if (tasks_.find(taskId) != tasks_.end()) {
@@ -518,7 +548,6 @@ int32_t TaskManagerService::StartTaskInner(const TaskCallerInfo &caller, const s
     }
     TaskRecord record;
     record.taskId = taskId;
-    record.fromAgentApi = fromAgentApi;
     record.priority = priority;
     record.creatorUid = caller.uid;
     record.creatorPid = caller.pid;
@@ -541,6 +570,21 @@ int32_t TaskManagerService::StartTaskInner(const TaskCallerInfo &caller, const s
         "bundle: %{public}s, timeout(s): %{public}d",
         taskId.c_str(), priority, caller.uid, caller.pid, caller.bundleName.c_str(), record.timeoutSeconds);
     return ERR_OK;
+}
+
+// Maps an active-side finish reason onto the state-machine hop; systemapi records
+// (fromAgentApi false) never consult this mapping.
+AgentTaskHandler FinishReasonToHandler(TaskFinishReason reason)
+{
+    switch (reason) {
+        case TaskFinishReason::FINISHED_BY_TIMEOUT:
+            return &AgentTaskStateBase::HandleTimeout;
+        case TaskFinishReason::FINISHED_BY_CREATOR_DIED:
+            return &AgentTaskStateBase::HandleCreatorDied;
+        case TaskFinishReason::FINISHED_BY_CALLER:
+        default:
+            return &AgentTaskStateBase::HandleFinish;
+    }
 }
 
 int32_t TaskManagerService::FinishTaskInner(const std::string &taskId, TaskFinishReason reason,
@@ -569,6 +613,19 @@ int32_t TaskManagerService::FinishTaskInner(const std::string &taskId, TaskFinis
                 taskId.c_str(), it->second.creatorUid, it->second.creatorPid, callerUid, callerPid);
             return ERR_TASK_NOT_FOUND;
         }
+        // The systemapi finish channel serves active records only: a ticket still in
+        // SUBMITTED is finished through FinishAgentTask or reclaimed by the creator's
+        // death, never through the taskpool channel.
+        if (it->second.fromAgentApi && !IsActiveTask(it->second)) {
+            TAG_LOGW(AAFwkTag::APPMGR, "task not active, taskId: %{public}s", taskId.c_str());
+            return ERR_TASK_NOT_FOUND;
+        }
+        if (it->second.fromAgentApi) {
+            // Delete-as-terminal: run the final hop and stamp the terminal label
+            // into the log; the record itself leaves the map right below.
+            AgentTaskState terminalState = AgentTaskState::UNSPECIFIED;
+            ApplyAgentTransitionLocked(it->second, FinishReasonToHandler(reason), terminalState);
+        }
         int64_t aliveMillis = NowMillis() - it->second.createTimeMillis;
         taskUserId = it->second.userId;
         el5LockHeld = it->second.el5LockHeld;
@@ -589,7 +646,7 @@ int32_t TaskManagerService::FinishTaskInner(const std::string &taskId, TaskFinis
         // stop foreground tracking when no live task belongs to the creator any more
         bool creatorHasTask = false;
         for (const auto &item : tasks_) {
-            if (item.second.creatorPid == creatorPid) {
+            if (item.second.creatorPid == creatorPid && IsActiveTask(item.second)) {
                 creatorHasTask = true;
                 break;
             }
@@ -629,7 +686,8 @@ void TaskManagerService::OnTaskTimeout(const std::string &taskId, int64_t expect
 
 void TaskManagerService::OnProcessDied(pid_t pid, int32_t uid)
 {
-    // SUBMITTED records have no timeout window, so creator death is their only reclaim path.
+    // Only the creating process may activate or finish a submitted record, so a dead
+    // creator's records are orphaned: reclaim them together with their quota slots.
     RemoveSubmittedTasksByCreatorInner(pid, uid);
     FinishTasksByCreatorInner(pid, uid);
     // RemoveManagedProcessFromAllTasksInner also cleans the schedule index of the dead pid
@@ -657,6 +715,10 @@ void TaskManagerService::RejudgeTasks(pid_t pid)
     for (auto &item : tasks_) {
         TaskRecord &record = item.second;
         if (pid > 0 && record.creatorPid != pid) {
+            continue;
+        }
+        // A SUBMITTED agent ticket is not scheduled yet: nothing to re-judge.
+        if (!IsActiveTask(record)) {
             continue;
         }
         int32_t newLevel = TaskPriorityJudge::GetInstance().JudgeLevel(record.creatorPid);
@@ -771,9 +833,14 @@ void TaskManagerService::RemoveSubmittedTasksByCreatorInner(pid_t pid, int32_t u
     size_t removedCount = 0;
     {
         std::lock_guard<ffrt::mutex> lock(tasksMutex_);
-        for (auto it = submittedTasks_.begin(); it != submittedTasks_.end();) {
-            if (it->second.creatorPid == pid && it->second.creatorUid == uid) {
-                it = submittedTasks_.erase(it);
+        for (auto it = tasks_.begin(); it != tasks_.end();) {
+            TaskRecord &record = it->second;
+            if (record.fromAgentApi && record.state->GetState() == AgentTaskState::SUBMITTED &&
+                record.creatorPid == pid && record.creatorUid == uid) {
+                // Delete-as-terminal: run the lifecycle hop, then erase the record.
+                AgentTaskState nextState = AgentTaskState::UNSPECIFIED;
+                ApplyAgentTransitionLocked(record, &AgentTaskStateBase::HandleCreatorDied, nextState);
+                it = tasks_.erase(it);
                 removedCount++;
             } else {
                 ++it;
@@ -781,8 +848,8 @@ void TaskManagerService::RemoveSubmittedTasksByCreatorInner(pid_t pid, int32_t u
         }
     }
     if (removedCount > 0) {
-        TAG_LOGI(AAFwkTag::APPMGR, "creator process died handled, uid: %{public}d, pid: %{public}d, "
-            "submitted tasks removed: %{public}zu", uid, pid, removedCount);
+        TAG_LOGI(AAFwkTag::APPMGR, "submitted records reclaimed by creator death, uid: %{public}d, "
+            "pid: %{public}d, count: %{public}zu", uid, pid, removedCount);
     }
 }
 
@@ -792,7 +859,7 @@ void TaskManagerService::FinishTasksByCreatorInner(pid_t pid, int32_t uid)
     {
         std::lock_guard<ffrt::mutex> lock(tasksMutex_);
         for (const auto &item : tasks_) {
-            if (item.second.creatorPid == pid && item.second.creatorUid == uid) {
+            if (item.second.creatorPid == pid && item.second.creatorUid == uid && IsActiveTask(item.second)) {
                 creatorTaskIds.push_back(item.first);
             }
         }
@@ -996,6 +1063,12 @@ bool TaskManagerService::PrecheckTaskForA2A(const std::string &taskId, uint32_t 
         TAG_LOGE(AAFwkTag::APPMGR, "A2A precheck task not found, taskId: %{public}s", taskId.c_str());
         return false;
     }
+    // A2A attribution targets an active task: a SUBMITTED agent ticket is not
+    // scheduled yet and must stay invisible to this precheck.
+    if (!IsActiveTask(it->second)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "A2A precheck task not active, taskId: %{public}s", taskId.c_str());
+        return false;
+    }
     const TaskRecord &record = it->second;
     if (record.creatorTokenId != callerTokenId) {
         TAG_LOGE(AAFwkTag::APPMGR,
@@ -1078,6 +1151,12 @@ int32_t TaskManagerService::RegisterManagedProcessInner(const std::string &taskI
             TAG_LOGW(AAFwkTag::APPMGR, "task not found, taskId: %{public}s", taskId.c_str());
             return ERR_TASK_NOT_FOUND;
         }
+        // The attribution channels serve active tasks only: an agent ticket still
+        // in SUBMITTED carries no attribution (activation is what schedules it).
+        if (it->second.fromAgentApi && !IsActiveTask(it->second)) {
+            TAG_LOGW(AAFwkTag::APPMGR, "task not active, taskId: %{public}s", taskId.c_str());
+            return ERR_TASK_NOT_FOUND;
+        }
         if (it->second.attributions.size() >= TASK_MAX_ATTRIBUTIONS_PER_TASK) {
             TAG_LOGW(AAFwkTag::APPMGR, "too many attributions, taskId: %{public}s, count: %{public}zu",
                 taskId.c_str(), it->second.attributions.size());
@@ -1117,6 +1196,11 @@ int32_t TaskManagerService::UnregisterManagedProcessInner(const std::string &tas
         auto it = tasks_.find(taskId);
         if (it == tasks_.end()) {
             TAG_LOGW(AAFwkTag::APPMGR, "task not found, taskId: %{public}s", taskId.c_str());
+            return ERR_TASK_NOT_FOUND;
+        }
+        // See RegisterManagedProcessInner: only an active task carries attributions.
+        if (it->second.fromAgentApi && !IsActiveTask(it->second)) {
+            TAG_LOGW(AAFwkTag::APPMGR, "task not active, taskId: %{public}s", taskId.c_str());
             return ERR_TASK_NOT_FOUND;
         }
         auto attrIt = it->second.attributions.find(attributionId);
@@ -1194,6 +1278,11 @@ int32_t TaskManagerService::UpdateTaskAttributionForAbility(const std::string &t
     auto taskIt = tasks_.find(taskId);
     if (taskIt == tasks_.end()) {
         TAG_LOGW(AAFwkTag::APPMGR, "task not found, taskId: %{public}s", taskId.c_str());
+        return ERR_TASK_NOT_FOUND;
+    }
+    // See RegisterManagedProcessInner: only an active task carries attributions.
+    if (taskIt->second.fromAgentApi && !IsActiveTask(taskIt->second)) {
+        TAG_LOGW(AAFwkTag::APPMGR, "task not active, taskId: %{public}s", taskId.c_str());
         return ERR_TASK_NOT_FOUND;
     }
     auto attributionIt = taskIt->second.attributions.find(attributionId);
@@ -1299,15 +1388,17 @@ std::string TaskManagerService::DumpActiveTasks(const std::string &taskId)
     if (!taskId.empty()) {
         // Exact-id filter: only the task whose id equals the text is dumped.
         auto it = tasks_.find(taskId);
-        if (it == tasks_.end()) {
+        if (it == tasks_.end() || !IsActiveTask(it->second)) {
             TAG_LOGW(AAFwkTag::APPMGR, "task not found, taskId: %{public}s", taskId.c_str());
             return "TaskManager task not found, taskId: " + taskId + "\n";
         }
         return "TaskManager matched tasks: total=1\n" + FormatTaskRecord(it->second, now);
     }
-    std::string result = "TaskManager active tasks: total=" + std::to_string(tasks_.size()) + "\n";
+    std::string result = "TaskManager active tasks: total=" + std::to_string(ActiveTaskCountLocked()) + "\n";
     for (const auto &item : tasks_) {
-        result += FormatTaskRecord(item.second, now);
+        if (IsActiveTask(item.second)) {
+            result += FormatTaskRecord(item.second, now);
+        }
     }
     return result;
 }
@@ -1362,7 +1453,7 @@ TaskManagerService::TaskCallerInfo TaskManagerService::GetCallerInfo()
     return caller;
 }
 
-bool TaskManagerService::CheckParam(const std::string &taskId)
+bool TaskManagerService::IsTaskIdLengthValid(const std::string &taskId)
 {
     return taskId.size() >= TASK_ID_MIN_LEN && taskId.size() <= TASK_ID_MAX_LEN;
 }
@@ -1381,6 +1472,70 @@ int32_t TaskManagerService::GetTimeoutSeconds() const
         return TASK_DEFAULT_TIMEOUT_SECONDS;
     }
     return seconds;
+}
+
+uint32_t TaskManagerService::GetMaxTasksPerApp() const
+{
+    int32_t value = OHOS::system::GetIntParameter<int32_t>(TASK_MAX_TASKS_PER_APP_PARAM,
+        static_cast<int32_t>(TASK_DEFAULT_MAX_TASKS_PER_APP));
+    return value > 0 ? static_cast<uint32_t>(value) : TASK_DEFAULT_MAX_TASKS_PER_APP;
+}
+
+uint32_t TaskManagerService::GetMaxTasksGlobal() const
+{
+    int32_t value = OHOS::system::GetIntParameter<int32_t>(TASK_MAX_TASKS_GLOBAL_PARAM,
+        static_cast<int32_t>(TASK_DEFAULT_MAX_TASKS_GLOBAL));
+    return value > 0 ? static_cast<uint32_t>(value) : TASK_DEFAULT_MAX_TASKS_GLOBAL;
+}
+
+void TaskManagerService::ChangeTaskCountLocked(int32_t uid, int32_t delta)
+{
+    int32_t count = static_cast<int32_t>(taskCountByUid_[uid]) + delta;
+    if (count > 0) {
+        taskCountByUid_[uid] = static_cast<uint32_t>(count);
+    } else {
+        taskCountByUid_.erase(uid);
+    }
+}
+
+bool TaskManagerService::ArmTimeoutTimerLocked(TaskRecord &record)
+{
+    record.timeoutCtx = StartTimeoutTimer(record.taskId, record.deadlineMillis);
+    if (record.timeoutCtx == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "start timeout timer failed, localId: %{public}s", record.taskId.c_str());
+        return false;
+    }
+    return true;
+}
+
+size_t TaskManagerService::ActiveTaskCountLocked()
+{
+    size_t count = 0;
+    for (const auto &item : tasks_) {
+        if (IsActiveTask(item.second)) {
+            count++;
+        }
+    }
+    return count;
+}
+
+int32_t TaskManagerService::ApplyAgentTransitionLocked(TaskRecord &record, AgentTaskHandler handler,
+    AgentTaskState &nextState)
+{
+    const AgentTaskState from = record.state->GetState();
+    int32_t ret = (record.state->*handler)(record, *this, nextState);
+    if (ret != ERR_OK) {
+        // ERR_TASK_STATE_INVALID is an illegal transition; any other failure
+        // (timer arm failed) has already rolled the flip back.
+        TAG_LOGW(AAFwkTag::APPMGR, "agent task transition not applied, taskId: %{private}s, "
+            "from: %{public}u, err: %{public}d", record.taskId.c_str(),
+            static_cast<uint32_t>(from), ret);
+        return ret;
+    }
+    TAG_LOGI(AAFwkTag::APPMGR, "agent task transition applied, taskId: %{private}s, "
+        "from: %{public}u, to: %{public}u", record.taskId.c_str(),
+        static_cast<uint32_t>(from), static_cast<uint32_t>(nextState));
+    return ERR_OK;
 }
 }  // namespace AppExecFwk
 }  // namespace OHOS

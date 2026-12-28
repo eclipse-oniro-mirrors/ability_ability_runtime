@@ -138,6 +138,7 @@ constexpr const char* ALLOW_LAUNCH_SERVICE_ON_NON_DUAL_MODE_DEVICE_PARAM =
     "const.sys.appms.allow_launch_service_on_non_dual_mode_device";
 constexpr const char* SECURE_STATE = "const.secure";
 constexpr const char* DEBUGGABLE_STATE = "const.debuggable";
+constexpr const char* SUPPORT_AGENT_TASK_PARAM = "const.abilityms.support_agent_task";
 
 bool IsDaemonDeviceSupported()
 {
@@ -147,6 +148,11 @@ bool IsDaemonDeviceSupported()
     auto mainMode = system::GetParameter(LAUNCH_SERVICE_MAIN_MODE_PARAM, "");
     return (mainMode == "0" || mainMode == "1") &&
         system::GetBoolParameter(LAUNCH_SERVICE_PC_MODE_PARAM, false);
+}
+
+bool IsSupportAgentTask()
+{
+    return system::GetBoolParameter(SUPPORT_AGENT_TASK_PARAM, true);
 }
 
 bool VerifyRegisterDaemonPermission()
@@ -307,32 +313,44 @@ int32_t AppMgrService::StartTask(const std::string &taskId, const AppExecFwk::Ag
 int32_t AppMgrService::CreateAgentTask(const std::string &title, const std::string &description,
     std::string &localId)
 {
-    // if (!AAFwk::PermissionVerification::GetInstance()->VerifyCallingPermission(
-    //     AAFwk::PermissionConstants::PERMISSION_ACCESS_PUBLIC_AGENT_TASK)) {
-    //     TAG_LOGW(AAFwkTag::APPMGR, "caller lacks ACCESS_PUBLIC_AGENT_TASK, rejected");
-    //     return ERR_PERMISSION_DENIED;
-    // }
+    if (!IsSupportAgentTask()) {
+        TAG_LOGW(AAFwkTag::APPMGR, "agent task capability is disabled by ccm");
+        return AAFwk::ERR_CAPABILITY_NOT_SUPPORT;
+    }
     return TaskManagerService::GetInstance().CreateAgentTask(title, description, localId);
 }
 
 int32_t AppMgrService::StartAgentTask(const std::string &localId)
 {
-    // if (!AAFwk::PermissionVerification::GetInstance()->VerifyCallingPermission(
-    //     AAFwk::PermissionConstants::PERMISSION_ACCESS_PUBLIC_AGENT_TASK)) {
-    //     TAG_LOGW(AAFwkTag::APPMGR, "caller lacks ACCESS_PUBLIC_AGENT_TASK, rejected");
-    //     return ERR_PERMISSION_DENIED;
-    // }
+    if (!IsSupportAgentTask()) {
+        TAG_LOGW(AAFwkTag::APPMGR, "agent task capability is disabled by ccm");
+        return AAFwk::ERR_CAPABILITY_NOT_SUPPORT;
+    }
     return TaskManagerService::GetInstance().StartAgentTask(localId);
 }
 
 int32_t AppMgrService::FinishAgentTask(const std::string &localId, const std::string &reason)
 {
-    // if (!AAFwk::PermissionVerification::GetInstance()->VerifyCallingPermission(
-    //     AAFwk::PermissionConstants::PERMISSION_ACCESS_PUBLIC_AGENT_TASK)) {
-    //     TAG_LOGW(AAFwkTag::APPMGR, "caller lacks ACCESS_PUBLIC_AGENT_TASK, rejected");
-    //     return ERR_PERMISSION_DENIED;
-    // }
+    if (!IsSupportAgentTask()) {
+        TAG_LOGW(AAFwkTag::APPMGR, "agent task capability is disabled by ccm");
+        return AAFwk::ERR_CAPABILITY_NOT_SUPPORT;
+    }
     return TaskManagerService::GetInstance().FinishAgentTask(localId, reason);
+}
+
+int32_t AppMgrService::GetAgentTaskInfo(const std::string &localId, AppExecFwk::AgentTaskInfo &info)
+{
+    if (!appMgrServiceInner_->IsFoundationCall()) {
+        TAG_LOGW(AAFwkTag::APPMGR, "caller is not foundation process, rejected");
+        return ERR_PERMISSION_DENIED;
+    }
+    return TaskManagerService::GetInstance().GetAgentTaskInfo(localId, info);
+}
+
+int32_t AppMgrService::IsAgentTaskSupported(bool &supported)
+{
+    supported = IsSupportAgentTask();
+    return ERR_OK;
 }
 
 int32_t AppMgrService::FinishTask(const std::string &taskId)

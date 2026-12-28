@@ -26,14 +26,16 @@
 #include "ffrt.h"
 
 #include "i_task_state_callback.h"
+#include "task_mgr/agent_task_state_machine.h"
 #include "task_mgr/task_record.h"
 #include "appmgr/agent_task_options.h"
+#include "appmgr/agent_task_state_data.h"
 
 namespace OHOS {
 class ISystemAbilityStatusChange;
 namespace AppExecFwk {
-    
-class TaskManagerService {
+
+class TaskManagerService : public AgentTaskTransitionContext {
 public:
     static TaskManagerService &GetInstance();
 
@@ -42,11 +44,11 @@ public:
      *        so that it cannot be forged by parameters.
      */
     struct TaskCallerInfo {
-        int32_t uid = -1;            ///< uid of the calling app (app identity, shared by its processes)
-        pid_t pid = -1;              ///< pid of the calling process
-        uint32_t tokenId = 0;        ///< token id of the calling process
-        int32_t userId = -1;         ///< userId derived from the calling uid
-        std::string bundleName;      ///< bundle name of the calling app
+        int32_t uid = -1;        ///< uid of the calling app (app identity, shared by its processes)
+        pid_t pid = -1;          ///< pid of the calling process
+        uint32_t tokenId = 0;    ///< token id of the calling process
+        int32_t userId = -1;     ///< userId derived from the calling uid
+        std::string bundleName;  ///< bundle name of the calling app
     };
 
     /**
@@ -73,8 +75,8 @@ public:
 
     /**
      * @brief Activates the agent task with the specified local id: ownership-checked
-     *        against the SUBMITTED record, then delegated to StartTaskInner with
-     *        fromAgentApi=true; the record is consumed and restored on failure.
+     *        against the stored record, then the state flips to WORKING in place and
+     *        the priority and the timeout window are stamped onto the same record.
      * @param localId Indicates the task id returned by CreateAgentTask.
      * @return Returns ERR_OK on success; INVALID_PARAMETERS_ERR on invalid parameters;
      *         ERR_TASK_NOT_FOUND if the task does not exist or the caller is not the
@@ -94,6 +96,21 @@ public:
      *         the caller is not the creating process.
      */
     int32_t FinishAgentTask(const std::string &localId, const std::string &reason);
+
+    /**
+     * @brief Queries the live state of the agent task with the specified local id:
+     *        a read over the single task store; the state parameter is written only
+     *        on success. System-side callers
+     *        are served without a creator gate; tightening to the creator belongs
+     *        to a future public query surface.
+     * @param localId Indicates the task id returned by CreateAgentTask.
+     * @param info Indicates the queried task info (id, creator identity and state),
+     *        written only on success.
+     * @return Returns ERR_OK on success; INVALID_PARAMETERS_ERR on invalid parameters;
+     *         ERR_TASK_NOT_FOUND if the task is not live (never created or already
+     *         terminal, because a terminal record is erased on finish).
+     */
+    int32_t GetAgentTaskInfo(const std::string &localId, AgentTaskInfo &info);
 
     /**
      * @brief Finishes a task: validate, then clean up under the mutex; the pending timeout
@@ -188,7 +205,7 @@ public:
      *        unconditionally).
      */
     int32_t RegisterManagedProcessForCaller(const std::string &taskId, const AttributionRecord &attribution,
-        int32_t callerUid, AttributionId &attributionId);
+                                            int32_t callerUid, AttributionId &attributionId);
 
     /**
      * @brief Removes the attribution record with the given id from the task; the
@@ -214,8 +231,8 @@ public:
      *        unregister; 0 on failure.
      * @return Returns ERR_OK on success; others on failure.
      */
-    int32_t AttributeTaskForA2A(const std::string &taskId, uint32_t callerTokenId,
-        int32_t targetUid, pid_t targetPid, AttributionId &attributionId);
+    int32_t AttributeTaskForA2A(const std::string &taskId, uint32_t callerTokenId, int32_t targetUid, pid_t targetPid,
+                                AttributionId &attributionId);
 
     /**
      * @brief Wires the pid validator used by RegisterAttribution to reject pids
@@ -234,7 +251,7 @@ public:
      *        unconditionally).
      */
     int32_t UnregisterManagedProcessForCaller(const std::string &taskId, AttributionId attributionId,
-        int32_t callerUid);
+                                              int32_t callerUid);
 
     /**
      * @brief Wires the task state callback used to notify downstream owners of task
@@ -278,15 +295,15 @@ public:
      *         when the per-task attribution quota is exhausted; ERR_TASK_NOT_FOUND if the
      *         task does not exist or the ownership check fails.
      */
-    int32_t AttributeProcessForAbility(const std::string &taskId, int32_t callerUid, pid_t callerPid,
-        int32_t targetUid, pid_t targetPid, uint64_t displayId, AttributionId &attributionId);
+    int32_t AttributeProcessForAbility(const std::string &taskId, int32_t callerUid, pid_t callerPid, int32_t targetUid,
+                                       pid_t targetPid, uint64_t displayId, AttributionId &attributionId);
 
     /**
      * @brief Updates managed identity and display id in place without changing the handle.
      * Only records in the ABILITY/VIRTUAL_SCREEN_ABILITY family may be updated.
      */
-    int32_t UpdateTaskAttributionForAbility(const std::string &taskId, AttributionId attributionId,
-        int32_t targetUid, uint64_t displayId);
+    int32_t UpdateTaskAttributionForAbility(const std::string &taskId, AttributionId attributionId, int32_t targetUid,
+                                            uint64_t displayId);
 
     /**
      * @brief Dumps the snapshot of active tasks, taken under the mutex for consistency
@@ -311,7 +328,7 @@ public:
      *         unparsable texts.
      */
     int32_t DumpRegisterManagedProcess(const std::string &taskId, const std::string &pidText,
-        const std::string &toolText, std::string &result);
+                                       const std::string &toolText, std::string &result);
 
     /**
      * @brief Dump hook of the unregister channel: parses the dump texts and removes the
@@ -323,8 +340,7 @@ public:
      * @return Returns the result of UnregisterManagedProcess, or INVALID_PARAMETERS_ERR
      *         on an unparsable text.
      */
-    int32_t DumpUnregisterManagedProcess(const std::string &taskId, const std::string &idText,
-        std::string &result);
+    int32_t DumpUnregisterManagedProcess(const std::string &taskId, const std::string &idText, std::string &result);
 
 private:
     TaskManagerService();
@@ -356,8 +372,7 @@ private:
      * @return Returns ERR_OK on success or when no EL5 protection is needed; INNER_ERR
      *         when the unlock or the lock acquisition failed.
      */
-    int32_t PrepareEl5UserAccess(const TaskCallerInfo &caller, std::vector<uint8_t> &authToken,
-        bool &el5LockHeld);
+    int32_t PrepareEl5UserAccess(const TaskCallerInfo &caller, std::vector<uint8_t> &authToken, bool &el5LockHeld);
 
     /**
      * @brief Releases the EL5 key access lock acquired by PrepareEl5UserAccess. Called on
@@ -381,12 +396,10 @@ private:
      *        the system parameter window applies; otherwise [1, 86400]).
      * @param el5LockHeld Indicates the task already acquired the user's EL5 key access
      *        lock at start; recorded so the finish path releases exactly what was acquired.
-     * @param fromAgentApi True when the record is activated through the public agent
-     *        channel, tagging the TaskRecord for the agent-only finish path.
      * @return Returns ERR_OK on success; ERR_TASK_ALREADY_EXISTS if the task already exists.
      */
-    int32_t StartTaskInner(const TaskCallerInfo &caller, const std::string &taskId, int32_t priority,
-        int32_t timeout, bool el5LockHeld, bool fromAgentApi = false);
+    int32_t StartTaskInner(const TaskCallerInfo &caller, const std::string &taskId, int32_t priority, int32_t timeout,
+                           bool el5LockHeld);
 
     /**
      * @brief Single-exit cleanup for all three finish paths (caller finish / timeout /
@@ -412,8 +425,8 @@ private:
      * @return Returns ERR_OK on success; ERR_TASK_NOT_FOUND if the task does not exist, the
      *         deadline mismatches or the caller is not the creator process.
      */
-    int32_t FinishTaskInner(const std::string &taskId, TaskFinishReason reason, int32_t callerUid,
-        pid_t callerPid, int64_t expectedDeadline);
+    int32_t FinishTaskInner(const std::string &taskId, TaskFinishReason reason, int32_t callerUid, pid_t callerPid,
+                            int64_t expectedDeadline);
 
     /**
      * @brief Ends every task whose creator matches the (pid, uid) pair of the dead process.
@@ -422,14 +435,6 @@ private:
      *        processes and only the dead process's own tasks end.
      */
     void FinishTasksByCreatorInner(pid_t pid, int32_t uid);
-
-    /**
-     * @brief Removes every SUBMITTED record whose creator matches the (pid, uid)
-     *        pair of the dead process; locks tasksMutex_ internally.
-     * @param pid Indicates the pid of the dead creator process.
-     * @param uid Indicates the uid of the dead creator process.
-     */
-    void RemoveSubmittedTasksByCreatorInner(pid_t pid, int32_t uid);
 
     /**
      * @brief Removes a dead process from the managed set of every surviving task; locks
@@ -441,7 +446,7 @@ private:
     // Registers a dump attribution after validating the live managed process.
     // Production callers use RegisterManagedProcessForCaller.
     int32_t RegisterAttribution(const std::string &taskId, const AttributionRecord &attribution,
-        AttributionId &attributionId);
+                                AttributionId &attributionId);
 
     /**
      * @brief Removes every CLI attribution whose registrant stamp matches ownerUid;
@@ -465,7 +470,7 @@ private:
      *         reached.
      */
     int32_t RegisterManagedProcessInner(const std::string &taskId, const AttributionRecord &attribution,
-        AttributionId &attributionId);
+                                        AttributionId &attributionId);
 
     /**
      * @brief Removes the attribution record with the given id from the task; locks
@@ -524,7 +529,7 @@ private:
      * @param taskId Indicates the task id to check.
      * @return Returns true if the task id is valid; false otherwise.
      */
-    static bool CheckParam(const std::string &taskId);
+    static bool IsTaskIdLengthValid(const std::string &taskId);
 
     /**
      * @brief Gets the current wall-clock time in milliseconds.
@@ -539,6 +544,59 @@ private:
      * @return Returns the effective timeout in seconds.
      */
     int32_t GetTimeoutSeconds() const;
+
+    /**
+     * @brief Reads the per-app live-task ceiling (SUBMITTED + WORKING) from the system
+     *        parameter; a non-positive value falls back to the default.
+     * @return Returns the effective per-app ceiling.
+     */
+    uint32_t GetMaxTasksPerApp() const;
+
+    /**
+     * @brief Reads the global record-count ceiling for tasks_ from the system parameter;
+     *        a non-positive value falls back to the default.
+     * @return Returns the effective global ceiling.
+     */
+    uint32_t GetMaxTasksGlobal() const;
+
+    /**
+     * @brief Removes the SUBMITTED records of a dead creator process and returns
+     *        their per-uid quota slots; only the creating process may activate or
+     *        finish a submitted record, so those records are orphaned after death.
+     * @param pid Indicates the dead creator process.
+     * @param uid Indicates the uid of the dead creator process.
+     */
+    void RemoveSubmittedTasksByCreatorInner(pid_t pid, int32_t uid);
+
+    /**
+     * @brief Adjusts the per-uid live-task counter (SUBMITTED + WORKING) kept for the
+     *        per-app quota check; the caller must hold tasksMutex_.
+     * @param uid Indicates the creator uid whose counter changes.
+     * @param delta Indicates +1 on a successful insert and -1 on every terminal removal.
+     */
+    // AgentTaskTransitionContext impl: the state machine reaches the service's
+    // live-task counter and timeout timer through these; both run under tasksMutex_.
+    void ChangeTaskCountLocked(int32_t uid, int32_t delta) override;
+    bool ArmTimeoutTimerLocked(TaskRecord &record) override;
+
+    /**
+     * @brief Runs one lifecycle hop on the record's state object and emits the
+     *        unified transition log; the caller must hold tasksMutex_.
+     * @param record Indicates the live agent record receiving the hop.
+     * @param handler Indicates the state-machine hop to run.
+     * @param nextState Indicates the resulting state label, written only on success.
+     * @return Returns ERR_OK on success; the handler error otherwise, in which case
+     *         the caller keeps the current state.
+     */
+    int32_t ApplyAgentTransitionLocked(TaskRecord &record, AgentTaskHandler handler, AgentTaskState &nextState);
+
+    /**
+     * @brief Counts the records participating in the active set (systemapi records
+     *        plus WORKING agent records) for diagnostics; the caller must hold
+     *        tasksMutex_.
+     * @return Returns the number of active records in tasks_.
+     */
+    size_t ActiveTaskCountLocked();
 
     /**
      * @brief Checks the pid against the wired validator outside tasksMutex_; an
@@ -561,15 +619,16 @@ private:
     static std::atomic<AttributionId> attributionRecordId_;
     ffrt::mutex tasksMutex_;
     std::unordered_map<std::string, TaskRecord> tasks_;
-    // SUBMITTED store keyed by the generated localId.
-    std::unordered_map<std::string, SubmittedTaskRecord> submittedTasks_;
+    // Live-task count (SUBMITTED + WORKING) per creator uid for the O(1) per-app quota
+    // check; entries are erased when the count drops to zero; guarded by tasksMutex_.
+    std::unordered_map<int32_t, uint32_t> taskCountByUid_;
     std::function<bool(pid_t)> pidValidator_;
     sptr<ITaskStateCallback> taskStateCallback_;
     // ---- CLI owner death backstop ----
     // Set by the death signal, cleared by the resume signal (samgr OnAddSystemAbility);
     // read racily outside tasksMutex_ — a stale true only delays the next climgr-channel
     // registration until the resume signal, never a wrong sweep.
-    std::atomic<bool> cliOwnerDead_ { false };
+    std::atomic<bool> cliOwnerDead_ {false};
     // The samgr status listener held by the singleton (created in EnsureCliOwnerWatch
     // before the subscribe attempt): samgr keeps its own reference while subscribed and
     // this one keeps the stub alive for the process lifetime, so it never destructs

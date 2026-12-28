@@ -43,8 +43,11 @@ constexpr size_t TASK_REASON_MAX_LEN = 1024;
 constexpr int32_t TASK_DEFAULT_TIMEOUT_SECONDS = 600;
 constexpr const char *TASK_TIMEOUT_PARAM = "persist.sys.appms.taskmanager.task_timeout";
 
-// Safety ceiling on the number of simultaneously active tasks (memory and timer resources).
-constexpr size_t TASK_MAX_ACTIVE_TASKS = 10;
+// Default global ceiling on the total number of records in tasks_ (agent and systemapi
+// channels together), overridable via TASK_MAX_TASKS_GLOBAL_PARAM.
+constexpr uint32_t TASK_DEFAULT_MAX_TASKS_GLOBAL = 1000;
+constexpr const char *TASK_MAX_TASKS_GLOBAL_PARAM =
+    "const.sys.abilityms.limit_maximum_agent_tasks_of_per_device";
 
 // Safety ceiling on the managed attributions of one task.
 constexpr size_t TASK_MAX_ATTRIBUTIONS_PER_TASK = 1000;
@@ -61,18 +64,29 @@ constexpr int32_t AIMGR_SERVICE_UID = 3092;
 // on-device acceptance (samgr ListSystemAbilities shows 186).
 constexpr int32_t CLI_TOOL_MGR_SA_ID = 186;
 
-// Safety ceiling on the total number of SUBMITTED records; the per-app quota is
-// still deferred.
-constexpr size_t TASK_MAX_SUBMITTED_TOTAL = 1000;
+// Per-app ceiling on live agent tasks (SUBMITTED + WORKING together), overridable via
+// TASK_MAX_TASKS_PER_APP_PARAM. A record stays counted through activation; only a
+// terminal transition releases the slot.
+constexpr uint32_t TASK_DEFAULT_MAX_TASKS_PER_APP = 50;
+constexpr const char *TASK_MAX_TASKS_PER_APP_PARAM =
+    "const.sys.abilityms.limit_maximum_agent_tasks_of_per_app";
 
-// Valid agent task text (title/description): length-bounded, no control characters.
+// Valid agent task text (title/description/reason): at most maxLen Unicode code
+// points and no control characters. Code points are counted as UTF-8 lead bytes,
+// so CJK/emoji input is not penalized vs ASCII; the 4x byte backstop bounds
+// memory on continuation-byte floods and other garbage input.
 inline bool IsAgentTaskTextValid(const std::string &text, size_t maxLen)
 {
-    if (text.size() > maxLen) {
+    if (text.size() > maxLen * 4) { // no valid code point is wider than 4 bytes
         return false;
     }
-    for (char c : text) {
-        if (static_cast<unsigned char>(c) < 0x20 || c == static_cast<char>(0x7f)) {
+    size_t codePoints = 0;
+    for (char ch : text) {
+        auto c = static_cast<unsigned char>(ch);
+        if (c < 0x20 || c == 0x7f) {
+            return false;
+        }
+        if ((c & 0xC0) != 0x80 && ++codePoints > maxLen) {
             return false;
         }
     }
