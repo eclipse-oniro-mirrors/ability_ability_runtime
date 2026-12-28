@@ -2808,7 +2808,7 @@ int AbilityManagerStub::StartContinuationInner(MessageParcel &data, MessageParce
         return ERR_NULL_OBJECT;
     }
     SanitizeWantParams(*want);
-
+    want->AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
     sptr<IRemoteObject> abilityToken = data.ReadRemoteObject();
     if (abilityToken == nullptr) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "null abilityToken");
