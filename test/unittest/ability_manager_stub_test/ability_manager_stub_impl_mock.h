@@ -78,6 +78,8 @@ public:
     MOCK_METHOD2(AcquireShareData, int32_t(const int32_t &missionId, const sptr<IAcquireShareDataCallback> &shareData));
     MOCK_METHOD4(ShareDataDone, int32_t(const sptr<IRemoteObject> &token,
         const int32_t &resultCode, const int32_t &uniqueId, WantParams &wantParam));
+    MOCK_METHOD2(RequestDialogService, int32_t(const Want &want, const sptr<IRemoteObject> &callerToken));
+    MOCK_METHOD2(RestartApp, int32_t(const AAFwk::Want &want, bool isAppRecovery));
     MOCK_METHOD2(GetPidByCallStub, int32_t(const sptr<IRemoteObject> &, int32_t &));
 
     int InvokeSendRequest(uint32_t code, MessageParcel& data, MessageParcel& reply, MessageOption& option)
