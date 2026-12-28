@@ -41,7 +41,6 @@ constexpr size_t TASK_ID_MIN_LEN = 1;
 constexpr size_t TASK_ID_MAX_LEN = 256;
 constexpr size_t TASK_TITLE_MAX_LEN = 256;
 constexpr size_t TASK_DESCRIPTION_MAX_LEN = 1024;
-constexpr size_t TASK_REASON_MAX_LEN = 1024;
 constexpr size_t INDEX_ZERO = 0;
 constexpr size_t INDEX_ONE = 1;
 constexpr size_t INDEX_TWO = 2;
@@ -244,8 +243,8 @@ napi_value FinishAgentTask(napi_env env, napi_callback_info info)
     TAG_LOGD(AAFwkTag::JSNAPI, "called");
     HandleEscape handleEscape(env);
     // argc is in/out: the argv capacity in, the actual count out (as in GET_NAPI_INFO_AND_CALL).
-    size_t argc = ARGC_TWO;
-    napi_value argv[ARGC_TWO] = {nullptr, nullptr};
+    size_t argc = ARGC_ONE;
+    napi_value argv[ARGC_ONE] = {nullptr};
     napi_value jsThis = nullptr;
     napi_get_cb_info(env, info, &argc, argv, &jsThis, nullptr);
     auto *handle = UnwrapAgentTaskHandle(env, jsThis);
@@ -254,37 +253,18 @@ napi_value FinishAgentTask(napi_env env, napi_callback_info info)
         ThrowInvalidParamError(env, "finishAgentTask must be invoked on the AgentTask context");
         return handleEscape.Escape(CreateJsUndefined(env));
     }
-    std::string reason;
-    if (argc >= ARGC_ONE) {
-        napi_valuetype reasonType = napi_undefined;
-        napi_typeof(env, argv[INDEX_ZERO], &reasonType);
-        if (reasonType == napi_string) {
-            if (!ConvertTextFromJsValue(env, argv[INDEX_ZERO], reason) ||
-                !IsAgentTaskTextValid(reason, TASK_REASON_MAX_LEN)) {
-                TAG_LOGW(AAFwkTag::JSNAPI, "reason parse failed");
-                ThrowInvalidParamError(env, "reason must be a string of 0~1024 characters");
-                return handleEscape.Escape(CreateJsUndefined(env));
-            }
-        } else if (reasonType != napi_undefined && reasonType != napi_function) {
-            // A non-string first slot only makes sense as the callback; anything
-            // else violates the reason?: string contract.
-            TAG_LOGW(AAFwkTag::JSNAPI, "reason parse failed");
-            ThrowInvalidParamError(env, "reason must be a string of 0~1024 characters");
-            return handleEscape.Escape(CreateJsUndefined(env));
-        }
-    }
-    // callback is argv[1] with a reason, argv[0] without; the async-task helper
-    // falls back to a promise when the slot is not a function.
-    napi_value lastParam = (argc >= ARGC_TWO) ? argv[INDEX_ONE] : ((argc >= ARGC_ONE) ? argv[INDEX_ZERO] : nullptr);
+    // callback is argv[0]; the async-task helper falls back to a promise when the
+    // slot is not a function.
+    napi_value lastParam = (argc >= ARGC_ONE) ? argv[INDEX_ZERO] : nullptr;
     auto taskId = std::make_shared<std::string>(handle->localId);
     auto innerErrCode = std::make_shared<int32_t>(ERR_OK);
-    NapiAsyncTask::ExecuteCallback execute = [taskId, reason, innerErrCode]() {
+    NapiAsyncTask::ExecuteCallback execute = [taskId, innerErrCode]() {
         auto appMgrClient = DelayedSingleton<AppExecFwk::AppMgrClient>::GetInstance();
         if (appMgrClient == nullptr) {
             *innerErrCode = AAFwk::INNER_ERR;
             return;
         }
-        *innerErrCode = appMgrClient->FinishAgentTask(*taskId, reason);
+        *innerErrCode = appMgrClient->FinishAgentTask(*taskId);
     };
     NapiAsyncTask::CompleteCallback complete = [innerErrCode](napi_env env, NapiAsyncTask &task, int32_t status) {
         HandleScope handleScope(env);

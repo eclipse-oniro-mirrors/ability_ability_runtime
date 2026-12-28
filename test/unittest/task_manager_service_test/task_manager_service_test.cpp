@@ -1757,7 +1757,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_AgentTaskLifecycle_State_010
         std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
         EXPECT_EQ(service.tasks_.at(localId).state->GetState(), AgentTaskState::WORKING);
     }
-    EXPECT_EQ(service.FinishAgentTask(localId, "tms_life_done"), ERR_OK);
+    EXPECT_EQ(service.FinishAgentTask(localId), ERR_OK);
     {
         std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
         EXPECT_EQ(service.tasks_.count(localId), 0U);
@@ -1785,7 +1785,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_GetAgentTaskInfo_0100, TestS
     EXPECT_EQ(service.StartAgentTask(localId), ERR_OK);
     EXPECT_EQ(service.GetAgentTaskInfo(localId, info), ERR_OK);
     EXPECT_EQ(info.state, AgentTaskState::WORKING);
-    EXPECT_EQ(service.FinishAgentTask(localId, "tms_query_done"), ERR_OK);
+    EXPECT_EQ(service.FinishAgentTask(localId), ERR_OK);
     EXPECT_EQ(service.GetAgentTaskInfo(localId, info), AAFwk::ERR_TASK_NOT_FOUND);
 }
 
@@ -1840,7 +1840,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_CreateAgentTask_Normal_0100,
     // the creator's death reclaims the submitted record and frees the quota slot
     service.OnProcessDied(TEST_CREATOR_PID, TEST_CREATOR_UID);
     EXPECT_EQ(service.tasks_.count(localId), 0U);
-    EXPECT_EQ(service.FinishAgentTask(localId, ""), AAFwk::ERR_TASK_NOT_FOUND);
+    EXPECT_EQ(service.FinishAgentTask(localId), AAFwk::ERR_TASK_NOT_FOUND);
 }
 
 /**
@@ -1874,9 +1874,9 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_CreateAgentTask_ProcessDied_
     }
 
     // a reclaimed record is gone for good: a late finish misses it
-    EXPECT_EQ(service.FinishAgentTask(firstId, ""), AAFwk::ERR_TASK_NOT_FOUND);
+    EXPECT_EQ(service.FinishAgentTask(firstId), AAFwk::ERR_TASK_NOT_FOUND);
     SetTestCaller(TEST_OTHER_UID, TEST_OTHER_PID);
-    EXPECT_EQ(service.FinishAgentTask(otherId, ""), ERR_OK);
+    EXPECT_EQ(service.FinishAgentTask(otherId), ERR_OK);
     SetTestCaller(TEST_CREATOR_UID, TEST_CREATOR_PID);
     EXPECT_TRUE(service.tasks_.empty());
 }
@@ -1916,7 +1916,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_CreateAgentTask_Quota_0100, 
         EXPECT_EQ(countIt->second, service.GetMaxTasksPerApp());
     }
     // recovery: the app finishes one record and may submit again
-    EXPECT_EQ(service.FinishAgentTask(firstId, ""), ERR_OK);
+    EXPECT_EQ(service.FinishAgentTask(firstId), ERR_OK);
     EXPECT_EQ(service.CreateAgentTask("tms_quota_recover", "", rejected), ERR_OK);
     // cleanup: the creator's death reclaims the leftover records and their slots
     service.OnProcessDied(TEST_CREATOR_PID, TEST_CREATOR_UID);
@@ -1946,7 +1946,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_StartAgentTask_0100, TestSiz
         EXPECT_EQ(service.tasks_.at(localId).state->GetState(), AgentTaskState::WORKING);
         EXPECT_EQ(service.taskCountByUid_.at(TEST_CREATOR_UID), 1U);
     }
-    EXPECT_EQ(service.FinishAgentTask(localId, "tms_start_twice_done"), ERR_OK);
+    EXPECT_EQ(service.FinishAgentTask(localId), ERR_OK);
 }
 
 /**
@@ -1977,7 +1977,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_AgentTaskSubmittedInvisible_
     EXPECT_EQ(service.StartAgentTask(localId), ERR_OK);
     EXPECT_EQ(service.RegisterAttribution(localId, attribution, attributionId), ERR_OK);
     EXPECT_GT(attributionId, 0);
-    EXPECT_EQ(service.FinishAgentTask(localId, "tms_invisible_done"), ERR_OK);
+    EXPECT_EQ(service.FinishAgentTask(localId), ERR_OK);
 }
 
 /**
@@ -2009,7 +2009,7 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_AgentTaskTimeout_0100, TestS
         std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
         EXPECT_EQ(service.tasks_.count(localId), 0U);
     }
-    EXPECT_EQ(service.FinishAgentTask(localId, ""), AAFwk::ERR_TASK_NOT_FOUND);
+    EXPECT_EQ(service.FinishAgentTask(localId), AAFwk::ERR_TASK_NOT_FOUND);
 }
 
 /**
@@ -2045,8 +2045,8 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_StartAgentTask_0200, TestSiz
         std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
         EXPECT_EQ(service.taskCountByUid_.at(TEST_CREATOR_UID), 2U);
     }
-    EXPECT_EQ(service.FinishAgentTask(workingId, "tms_quota_release_done"), ERR_OK);
-    EXPECT_EQ(service.FinishAgentTask(submittedId, ""), ERR_OK);
+    EXPECT_EQ(service.FinishAgentTask(workingId), ERR_OK);
+    EXPECT_EQ(service.FinishAgentTask(submittedId), ERR_OK);
     EXPECT_TRUE(service.tasks_.empty());
 }
 
@@ -3210,7 +3210,7 @@ HWTEST_F(AppMgrServiceTaskTest, AppMgrServiceTask_GetAgentTaskInfo_0200, TestSiz
     EXPECT_EQ(info.creatorUid, TEST_CREATOR_UID);
     EXPECT_EQ(info.state, AgentTaskState::SUBMITTED);
     SetTestCaller(TEST_CREATOR_UID, TEST_CREATOR_PID);
-    EXPECT_EQ(service.FinishAgentTask(localId, ""), ERR_OK);
+    EXPECT_EQ(service.FinishAgentTask(localId), ERR_OK);
     IPCSkeleton::SetCallingUid(FOUNDATION_UID);
     EXPECT_EQ(appMgrService_->GetAgentTaskInfo(localId, info), AAFwk::ERR_TASK_NOT_FOUND);
 }

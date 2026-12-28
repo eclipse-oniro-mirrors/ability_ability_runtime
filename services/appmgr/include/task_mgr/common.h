@@ -32,11 +32,10 @@ constexpr int32_t TASK_PRIORITY_DEFAULT = TASK_PRIORITY_MEDIUM;
 constexpr size_t TASK_ID_MIN_LEN = 1;
 constexpr size_t TASK_ID_MAX_LEN = 256;
 
-// Input text limits of createAgentTask/finishAgentTask, in UTF-8 bytes; the NAPI layer
-// carries its own copy.
+// Input text limits of createAgentTask, in UTF-8 bytes; the NAPI layer carries its
+// own copy.
 constexpr size_t TASK_TITLE_MAX_LEN = 256;
 constexpr size_t TASK_DESCRIPTION_MAX_LEN = 1024;
-constexpr size_t TASK_REASON_MAX_LEN = 1024;
 
 // Task timeout is a system-wide inactivity window (no per-task input): the window opens
 // at task creation and restarts on every managed-process change.
@@ -71,7 +70,7 @@ constexpr uint32_t TASK_DEFAULT_MAX_TASKS_PER_APP = 50;
 constexpr const char *TASK_MAX_TASKS_PER_APP_PARAM =
     "const.sys.abilityms.limit_maximum_agent_tasks_of_per_app";
 
-// Valid agent task text (title/description/reason): at most maxLen Unicode code
+// Valid agent task text (title/description): at most maxLen Unicode code
 // points and no control characters. Code points are counted as UTF-8 lead bytes,
 // so CJK/emoji input is not penalized vs ASCII; the 4x byte backstop bounds
 // memory on continuation-byte floods and other garbage input.

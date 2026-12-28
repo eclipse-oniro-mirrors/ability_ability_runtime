@@ -3779,7 +3779,7 @@ int32_t AppMgrProxy::StartAgentTask(const std::string &localId)
     return reply.ReadInt32();
 }
 
-int32_t AppMgrProxy::FinishAgentTask(const std::string &localId, const std::string &reason)
+int32_t AppMgrProxy::FinishAgentTask(const std::string &localId)
 {
     MessageParcel data;
     MessageParcel reply;
@@ -3791,7 +3791,6 @@ int32_t AppMgrProxy::FinishAgentTask(const std::string &localId, const std::stri
     }
 
     PARCEL_UTIL_WRITE_RET_INT(data, String16, Str8ToStr16(localId));
-    PARCEL_UTIL_WRITE_RET_INT(data, String16, Str8ToStr16(reason));
     PARCEL_UTIL_SENDREQ_RET_INT(AppMgrInterfaceCode::FINISH_AGENT_TASK, data, reply, option);
     return reply.ReadInt32();
 }

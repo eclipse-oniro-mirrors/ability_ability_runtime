@@ -161,7 +161,7 @@ public:
     MOCK_METHOD3(CreateAgentTask, int32_t(const std::string &title, const std::string &description,
         std::string &localId));
     MOCK_METHOD1(StartAgentTask, int32_t(const std::string &localId));
-    MOCK_METHOD2(FinishAgentTask, int32_t(const std::string &localId, const std::string &reason));
+    MOCK_METHOD1(FinishAgentTask, int32_t(const std::string &localId));
     MOCK_METHOD2(GetAgentTaskInfo, int32_t(const std::string &localId, AppExecFwk::AgentTaskInfo &info));
     MOCK_METHOD1(IsAgentTaskSupported, int32_t(bool &supported));
     MOCK_METHOD5(RegisterManagedProcess,

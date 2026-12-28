@@ -2402,7 +2402,7 @@ int32_t AppMgrClient::StartAgentTask(const std::string &localId)
     return service->StartAgentTask(localId);
 }
 
-int32_t AppMgrClient::FinishAgentTask(const std::string &localId, const std::string &reason)
+int32_t AppMgrClient::FinishAgentTask(const std::string &localId)
 {
     if (mgrHolder_ == nullptr) {
         TAG_LOGE(AAFwkTag::APPMGR, "mgrHolder is nullptr.");
@@ -2413,7 +2413,7 @@ int32_t AppMgrClient::FinishAgentTask(const std::string &localId, const std::str
         TAG_LOGE(AAFwkTag::APPMGR, "Service is nullptr.");
         return AppMgrResultCode::ERROR_SERVICE_NOT_CONNECTED;
     }
-    return service->FinishAgentTask(localId, reason);
+    return service->FinishAgentTask(localId);
 }
 
 int32_t AppMgrClient::GetAgentTaskInfo(const std::string &localId, AppExecFwk::AgentTaskInfo &info)

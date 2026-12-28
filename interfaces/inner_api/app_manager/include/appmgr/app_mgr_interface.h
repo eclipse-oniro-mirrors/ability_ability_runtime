@@ -1526,14 +1526,12 @@ public:
     /**
      * @brief Finishes the agent task with the specified local id.
      * @param localId Indicates the task id returned by CreateAgentTask.
-     * @param reason Indicates the optional finish reason, at most 1024 bytes without
-     *        control characters.
      * @return Returns ERR_OK on success; INVALID_PARAMETERS_ERR on invalid parameters;
      *         ERR_CAPABILITY_NOT_SUPPORT when the const.abilityms.support_agent_task
      *         switch is off; ERR_TASK_NOT_FOUND if the task does not exist, is already
      *         terminal or the caller is not the creating process.
      */
-    virtual int32_t FinishAgentTask(const std::string &localId, const std::string &reason)
+    virtual int32_t FinishAgentTask(const std::string &localId)
     {
         return ERR_OK;
     }

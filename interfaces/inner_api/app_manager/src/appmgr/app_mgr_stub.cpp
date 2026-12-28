@@ -3174,8 +3174,7 @@ int32_t AppMgrStub::HandleFinishAgentTask(MessageParcel &data, MessageParcel &re
 {
     HITRACE_METER(HITRACE_TAG_APP);
     std::string localId = Str16ToStr8(data.ReadString16());
-    std::string reason = Str16ToStr8(data.ReadString16());
-    auto result = FinishAgentTask(localId, reason);
+    auto result = FinishAgentTask(localId);
     if (!reply.WriteInt32(result)) {
         TAG_LOGE(AAFwkTag::APPMGR, "write result fail");
         return ERR_APPEXECFWK_PARCEL_ERROR;

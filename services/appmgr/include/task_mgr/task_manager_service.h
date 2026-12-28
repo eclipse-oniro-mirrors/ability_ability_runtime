@@ -68,8 +68,9 @@ public:
      * @param description Indicates the optional description, at most 1024 bytes.
      * @param localId Indicates the generated local id handed back to the caller.
      * @return Returns ERR_OK on success; INVALID_PARAMETERS_ERR on invalid
-     *         parameters; ERR_TASK_SUBMITTED_EXCEEDED when the global submitted
-     *         task quota is exhausted; INNER_ERR on generation failure.
+     *         parameters; ERR_INVALID_OPERATION when the global record ceiling is
+     *         exhausted; ERR_TASK_SUBMITTED_EXCEEDED when the per-app live-task
+     *         quota is exhausted; INNER_ERR on generation failure.
      */
     int32_t CreateAgentTask(const std::string &title, const std::string &description, std::string &localId);
 
@@ -89,13 +90,11 @@ public:
      *        an activated one is delegated to FinishTaskInner; only the creating
      *        process may call.
      * @param localId Indicates the task id returned by CreateAgentTask.
-     * @param reason Indicates the optional finish reason, at most 1024 bytes without
-     *        control characters; consumed by the log line only.
      * @return Returns ERR_OK on success; INVALID_PARAMETERS_ERR on invalid parameters;
      *         ERR_TASK_NOT_FOUND if the task does not exist, is already terminal or
      *         the caller is not the creating process.
      */
-    int32_t FinishAgentTask(const std::string &localId, const std::string &reason);
+    int32_t FinishAgentTask(const std::string &localId);
 
     /**
      * @brief Queries the live state of the agent task with the specified local id:

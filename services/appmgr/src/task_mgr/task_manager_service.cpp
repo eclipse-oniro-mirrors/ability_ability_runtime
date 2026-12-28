@@ -456,13 +456,12 @@ int32_t TaskManagerService::StartAgentTask(const std::string &localId)
     return ERR_OK;
 }
 
-int32_t TaskManagerService::FinishAgentTask(const std::string &localId, const std::string &reason)
+int32_t TaskManagerService::FinishAgentTask(const std::string &localId)
 {
     HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
     TAG_LOGD(AAFwkTag::APPMGR, "called");
-    if (!IsTaskIdLengthValid(localId) || !IsAgentTaskTextValid(reason, TASK_REASON_MAX_LEN)) {
-        TAG_LOGW(AAFwkTag::APPMGR, "invalid param, localId size: %{public}zu, reason size: %{public}zu",
-            localId.size(), reason.size());
+    if (!IsTaskIdLengthValid(localId)) {
+        TAG_LOGW(AAFwkTag::APPMGR, "invalid param, localId size: %{public}zu", localId.size());
         return INVALID_PARAMETERS_ERR;
     }
     TaskCallerInfo caller = GetCallerInfo();
@@ -483,14 +482,13 @@ int32_t TaskManagerService::FinishAgentTask(const std::string &localId, const st
             AgentTaskState nextState = AgentTaskState::UNSPECIFIED;
             ApplyAgentTransitionLocked(it->second, &AgentTaskStateBase::HandleFinish, nextState);
             tasks_.erase(it);
-            TAG_LOGI(AAFwkTag::APPMGR, "agent task finished before activation, localId: %{private}s, "
-                "reason: %{public}s", localId.c_str(), reason.c_str());
+            TAG_LOGI(AAFwkTag::APPMGR, "agent task finished before activation, localId: %{private}s",
+                localId.c_str());
             return ERR_OK;
         }
     }
     // Lock discipline: FinishTaskInner locks internally; log outside the mutex.
-    TAG_LOGI(AAFwkTag::APPMGR, "agent task finishing, localId: %{private}s, reason: %{public}s",
-        localId.c_str(), reason.c_str());
+    TAG_LOGI(AAFwkTag::APPMGR, "agent task finishing, localId: %{private}s", localId.c_str());
     return FinishTaskInner(localId, TaskFinishReason::FINISHED_BY_CALLER, caller.uid, caller.pid,
         SKIP_DEADLINE_CHECK);
 }

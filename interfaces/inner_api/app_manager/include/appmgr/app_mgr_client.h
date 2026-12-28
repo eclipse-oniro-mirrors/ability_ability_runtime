@@ -1974,10 +1974,9 @@ public:
      * @brief Finishes the agent task with the specified local id; the caller must be
      *        the creating process.
      * @param localId Indicates the task id returned by CreateAgentTask.
-     * @param reason Indicates the optional finish reason, at most 1024 bytes.
      * @return Returns ERR_OK on success; others on failure.
      */
-    int32_t FinishAgentTask(const std::string &localId, const std::string &reason);
+    int32_t FinishAgentTask(const std::string &localId);
 
     /**
      * @brief Queries the live state of the agent task with the specified local id;

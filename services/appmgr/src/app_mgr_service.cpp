@@ -329,13 +329,13 @@ int32_t AppMgrService::StartAgentTask(const std::string &localId)
     return TaskManagerService::GetInstance().StartAgentTask(localId);
 }
 
-int32_t AppMgrService::FinishAgentTask(const std::string &localId, const std::string &reason)
+int32_t AppMgrService::FinishAgentTask(const std::string &localId)
 {
     if (!IsSupportAgentTask()) {
         TAG_LOGW(AAFwkTag::APPMGR, "agent task capability is disabled by ccm");
         return AAFwk::ERR_CAPABILITY_NOT_SUPPORT;
     }
-    return TaskManagerService::GetInstance().FinishAgentTask(localId, reason);
+    return TaskManagerService::GetInstance().FinishAgentTask(localId);
 }
 
 int32_t AppMgrService::GetAgentTaskInfo(const std::string &localId, AppExecFwk::AgentTaskInfo &info)
