@@ -2469,6 +2469,8 @@ void JsAbilityContext::ConfigurationUpdated(napi_env env, napi_value object,
         return;
     }
 
+    AbilityRuntime::HandleScope handleScope(env);
+
     if (!CheckTypeForNapiValue(env, object, napi_object)) {
         TAG_LOGE(AAFwkTag::CONTEXT, "get object failed");
         return;

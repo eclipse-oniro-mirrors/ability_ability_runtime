@@ -289,6 +289,8 @@ void UpdateAniContextConfig(napi_env env, const std::weak_ptr<AbilityRuntime::Ab
         return;
     }
 
+    AbilityRuntime::HandleScope handleScope(env);
+
     NativeReference *context = GetBindingContext(abilityContextWeakPtr);
     if (context == nullptr) {
         return;
