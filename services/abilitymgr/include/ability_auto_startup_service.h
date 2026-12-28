@@ -166,6 +166,7 @@ private:
     int32_t GetValidUserId(int32_t userId);
     bool GetBundleInfo(const std::string &bundleName, int32_t userId, int32_t appIndex,
         AppExecFwk::BundleInfo &bundleInfo);
+    bool GetAppIndexForUid(const std::string &bundleName, int32_t uid, int32_t &appIndex);
     bool GetAbilityData(const AutoStartupInfo &info, AutoStartupAbilityData &abilityData);
     bool IsTargetAbility(const AutoStartupInfo &info, const AppExecFwk::AbilityInfo &abilityInfo);
     bool IsTargetExtension(const AutoStartupInfo &info, const AppExecFwk::ExtensionAbilityInfo &extensionInfo);
