@@ -11246,7 +11246,6 @@ int32_t AppMgrServiceInner::StartChildProcessImpl(const std::shared_ptr<ChildPro
                 SubSpawnManager::GetInstance().AsyncCreateSubSpawn(
                     appRecord->GetUid(), appRecord->GetBundleName(), startMsg,
                     remoteClientManager_->GetSpawnClient());
-                TAG_LOGD(AAFwkTag::APPMGR, "subspawn not ready, fallback to nativespawn");
             }
         }
         ErrCode errCode = spawnClient->StartProcess(startMsg, pid);

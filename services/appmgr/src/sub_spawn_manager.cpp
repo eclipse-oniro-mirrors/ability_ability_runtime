@@ -47,24 +47,18 @@ bool SubSpawnManager::ShouldUseSubSpawn(int32_t childProcessType,
     bool isolationMode)
 {
     if (childProcessType != CHILD_PROCESS_TYPE_NATIVE_ARGS) {
-        TAG_LOGD(AAFwkTag::APPMGR, "ShouldUseSubSpawn: not native args child, type:%{public}d",
-            childProcessType);
         return false;
     }
     if (!IsSupportSubSpawn()) {
-        TAG_LOGD(AAFwkTag::APPMGR, "ShouldUseSubSpawn: device not support");
         return false;
     }
     if (preloadSoList.empty()) {
-        TAG_LOGD(AAFwkTag::APPMGR, "ShouldUseSubSpawn: preloadSoList empty");
         return false;
     }
     if (nativeLibraryPath.empty()) {
-        TAG_LOGD(AAFwkTag::APPMGR, "ShouldUseSubSpawn: nativeLibraryPath empty");
         return false;
     }
     if (!isolationMode) {
-        TAG_LOGD(AAFwkTag::APPMGR, "ShouldUseSubSpawn: not isolated mode");
         return false;
     }
     return true;
@@ -79,7 +73,6 @@ bool SubSpawnManager::IsSubSpawnReady(int32_t uid)
 
 std::string SubSpawnManager::QuerySocketNameByUid(int32_t uid)
 {
-    TAG_LOGD(AAFwkTag::APPMGR, "QuerySocketNameByUid uid:%{public}d", uid);
     char *socketName = GetSubSpawnSocketName(uid);
     if (socketName == nullptr) {
         TAG_LOGE(AAFwkTag::APPMGR, "GetSubSpawnSocketName returned null for uid:%{public}d", uid);
@@ -87,7 +80,6 @@ std::string SubSpawnManager::QuerySocketNameByUid(int32_t uid)
     }
     std::string result(socketName);
     free(socketName);
-    TAG_LOGD(AAFwkTag::APPMGR, "socketName: %{public}s", result.c_str());
     return result;
 }
 
@@ -127,8 +119,6 @@ bool SubSpawnManager::AddSubSpawnRecord(int32_t uid, const std::string &bundleNa
     std::lock_guard<std::mutex> lock(mutex_);
     auto it = subSpawnMap_.find(uid);
     if (it != subSpawnMap_.end() && (it->second->IsReady() || it->second->IsCreating())) {
-        TAG_LOGD(AAFwkTag::APPMGR, "subspawn already %{public}s, uid:%{public}d",
-            it->second->IsReady() ? "ready" : "creating", uid);
         return false;
     }
     auto record = SubSpawnRecord::CreateSubSpawnRecord(uid, bundleName);
@@ -247,18 +237,14 @@ pid_t SubSpawnManager::StartChildViaSubSpawn(int32_t uid, const AppSpawnStartMsg
         std::lock_guard<std::mutex> lock(mutex_);
         auto it = subSpawnMap_.find(uid);
         if (it == subSpawnMap_.end()) {
-            TAG_LOGD(AAFwkTag::APPMGR, "no ready subspawn record, uid:%{public}d", uid);
             return -1;
         }
         record = it->second;
         socketName = record->GetSocketName();
     }
     if (socketName.empty()) {
-        TAG_LOGD(AAFwkTag::APPMGR, "no ready subspawn for uid:%{public}d", uid);
         return -1;
     }
-    TAG_LOGD(AAFwkTag::APPMGR, "StartChildViaSubSpawn: connecting to subspawn socket: %{public}s",
-        socketName.c_str());
     AppSpawnClientHandle handle = record->GetForkHandle();
     if (handle == nullptr) {
         int32_t ret = AppSpawnClientInitSubspawn(socketName.c_str(), &handle);
@@ -288,9 +274,6 @@ pid_t SubSpawnManager::StartChildViaSubSpawn(int32_t uid, const AppSpawnStartMsg
     }
 
     AppSpawnResult result = {0};
-    TAG_LOGD(AAFwkTag::APPMGR, "StartChildViaSubSpawn: sending MSG_APP_SPAWN to subspawn");
-    TAG_LOGD(AAFwkTag::APPMGR, "fork msg: procName:%{public}s, uid:%{public}d, gid:%{public}d, fds:%{public}zu",
-        startMsg.procName.c_str(), startMsg.uid, startMsg.gid, startMsg.fds.size());
     ret = AppSpawnClientSendMsg(handle, reqHandle, &result);
     if (ret != 0 || result.pid <= 0) {
         TAG_LOGE(AAFwkTag::APPMGR, "subspawn fork child fail, errCode:%{public}d, ret:%{public}d, pid:%{public}d",
@@ -314,7 +297,6 @@ void SubSpawnManager::OnSubSpawnExited(pid_t subSpawnPid)
         std::lock_guard<std::mutex> lock(mutex_);
         auto pidIt = pidToRecordMap_.find(subSpawnPid);
         if (pidIt == pidToRecordMap_.end()) {
-            TAG_LOGD(AAFwkTag::APPMGR, "unknown subspawn pid:%{public}d", subSpawnPid);
             return;
         }
         record = pidIt->second;
@@ -365,8 +347,6 @@ void SubSpawnManager::OnChildProcessCreated(int32_t uid, pid_t childPid)
     if (it != subSpawnMap_.end() && it->second->IsReady()) {
         it->second->AddChildPid(childPid);
         CancelIdleTimer(it->second);
-        TAG_LOGD(AAFwkTag::APPMGR, "OnChildProcessCreated: uid:%{public}d, childPid:%{public}d, count:%{public}zu",
-            uid, childPid, it->second->GetChildProcessCount());
     }
 }
 
@@ -381,8 +361,6 @@ void SubSpawnManager::OnChildFallbackToNativeSpawn(int32_t uid, pid_t childPid)
     // keep the template from counting down while it runs.
     it->second->AddFallbackPid(childPid);
     CancelIdleTimer(it->second);
-    TAG_LOGD(AAFwkTag::APPMGR, "OnChildFallbackToNativeSpawn: uid:%{public}d, childPid:%{public}d, "
-        "fallbackCount:%{public}zu", uid, childPid, it->second->GetFallbackChildCount());
 }
 
 void SubSpawnManager::OnChildProcessExited(int32_t uid, pid_t childPid)
@@ -395,18 +373,12 @@ void SubSpawnManager::OnChildProcessExited(int32_t uid, pid_t childPid)
     const auto &record = it->second;
     if (record->IsReady()) {
         record->RemoveChildPid(childPid);
-        TAG_LOGD(AAFwkTag::APPMGR, "OnChildProcessExited: uid:%{public}d, childPid:%{public}d, count:%{public}zu",
-            uid, childPid, record->GetChildProcessCount());
     }
     // Fallback pids can be tracked while the record is still creating, so their
     // removal must not depend on the ready state.
-    if (record->RemoveFallbackPid(childPid)) {
-        TAG_LOGD(AAFwkTag::APPMGR, "OnChildProcessExited: fallback child gone, uid:%{public}d, "
-            "childPid:%{public}d, fallbackCount:%{public}zu", uid, childPid, record->GetFallbackChildCount());
-    }
+    record->RemoveFallbackPid(childPid);
     if (record->IsReady() && !record->HasChildProcesses() && !record->HasFallbackChildren()) {
         StartIdleTimer(record);
-        TAG_LOGD(AAFwkTag::APPMGR, "OnChildProcessExited: start idle timer, uid:%{public}d", uid);
     }
 }
 
@@ -420,7 +392,6 @@ void SubSpawnManager::KillSubSpawnForApp(int32_t uid)
         std::lock_guard<std::mutex> lock(mutex_);
         auto it = subSpawnMap_.find(uid);
         if (it == subSpawnMap_.end()) {
-            TAG_LOGD(AAFwkTag::APPMGR, "no subspawn record for uid:%{public}d", uid);
             return;
         }
         record = it->second;
@@ -481,14 +452,10 @@ void SubSpawnManager::HandleIdleTimeout(int32_t uid)
         std::lock_guard<std::mutex> lock(mutex_);
         auto it = subSpawnMap_.find(uid);
         if (it == subSpawnMap_.end()) {
-            TAG_LOGD(AAFwkTag::APPMGR, "HandleIdleTimeout: no record, uid:%{public}d", uid);
             return;
         }
         record = it->second;
         if (record->HasChildProcesses() || record->HasFallbackChildren() || !record->IsIdleTimerActive()) {
-            TAG_LOGD(AAFwkTag::APPMGR, "HandleIdleTimeout: skip, count:%{public}zu, fallbackCount:%{public}zu, "
-                "active:%{public}d", record->GetChildProcessCount(), record->GetFallbackChildCount(),
-                record->IsIdleTimerActive());
             return;
         }
         record->SetKillReason("idle timeout");
