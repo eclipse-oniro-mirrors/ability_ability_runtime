@@ -1985,7 +1985,7 @@ int AbilityManagerStub::StartUIExtensionAbilityInner(MessageParcel &data, Messag
         }
         // To ensure security, this attribute must be rewritten.
         extensionSessionInfo->uiExtensionUsage = UIExtensionUsage::MODAL;
-        SanitizeWantParams(extensionSessionInfo->want);
+        SanitizeWantParams(extensionSessionInfo->want, {SanitizeExemption::INSIGHT_INTENT});
         extensionSessionInfo->want.AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
     }
 
@@ -2007,7 +2007,7 @@ int AbilityManagerStub::StartUIExtensionAbilityEmbeddedInner(MessageParcel &data
         }
         // To ensure security, this attribute must be rewritten.
         extensionSessionInfo->uiExtensionUsage = UIExtensionUsage::EMBEDDED;
-        SanitizeWantParams(extensionSessionInfo->want);
+        SanitizeWantParams(extensionSessionInfo->want, {SanitizeExemption::INSIGHT_INTENT});
         extensionSessionInfo->want.AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
     }
 
@@ -2029,7 +2029,7 @@ int AbilityManagerStub::StartUIExtensionConstrainedEmbeddedInner(MessageParcel &
         }
         // To ensure security, this attribute must be rewritten.
         extensionSessionInfo->uiExtensionUsage = UIExtensionUsage::CONSTRAINED_EMBEDDED;
-        SanitizeWantParams(extensionSessionInfo->want);
+        SanitizeWantParams(extensionSessionInfo->want, {SanitizeExemption::INSIGHT_INTENT});
         extensionSessionInfo->want.AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
     }
 
@@ -2051,7 +2051,7 @@ int AbilityManagerStub::StartUIExtensionPreViewEmbeddedInner(MessageParcel &data
         }
         // To ensure security, this attribute must be rewritten.
         extensionSessionInfo->uiExtensionUsage = UIExtensionUsage::PRE_VIEW_EMBEDDED;
-        SanitizeWantParams(extensionSessionInfo->want);
+        SanitizeWantParams(extensionSessionInfo->want, {SanitizeExemption::INSIGHT_INTENT});
         extensionSessionInfo->want.AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
     }
 
