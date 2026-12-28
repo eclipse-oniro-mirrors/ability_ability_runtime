@@ -355,7 +355,8 @@ HWTEST_F(InsightIntentWillExecuteCallbackTest, Proxy_OnWillInsightIntentExecute_
     sptr<MockWillExecuteRemote> remote = new (std::nothrow) MockWillExecuteRemote();
     ASSERT_NE(remote, nullptr);
     auto info = MakeExecutionInfo();
-    remote->sendHandler_ = [&](uint32_t code, MessageParcel &data, MessageParcel &reply, MessageOption &) {
+    remote->sendHandler_ = [&](uint32_t code, MessageParcel &data, MessageParcel &reply,
+        MessageOption &) -> int32_t {
         EXPECT_EQ(code,
             WILL_EXECUTE_CALLBACK_CODE);
         EXPECT_EQ(data.ReadInterfaceToken(), AAFwk::IInsightIntentWillExecuteCallback::GetDescriptor());

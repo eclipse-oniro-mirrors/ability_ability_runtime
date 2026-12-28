@@ -277,7 +277,8 @@ HWTEST_F(WantAgentClientTest, GetWantSender_WithCallerToken_002, TestSize.Level1
 {
     auto info = MakeWantSenderInfo();
     sptr<IRemoteObject> callerToken = receiver_->AsObject();
-    remote_->sendHandler_ = [&](uint32_t code, MessageParcel &data, MessageParcel &reply, MessageOption &) {
+    remote_->sendHandler_ = [&](uint32_t code, MessageParcel &data, MessageParcel &reply,
+        MessageOption &) -> int32_t {
         EXPECT_EQ(code, static_cast<uint32_t>(AbilityManagerInterfaceCode::GET_PENDING_WANT_SENDER));
         EXPECT_EQ(data.ReadInterfaceToken(), IAbilityManager::GetDescriptor());
         std::unique_ptr<WantSenderInfo> received(data.ReadParcelable<WantSenderInfo>());
@@ -314,7 +315,8 @@ HWTEST_F(WantAgentClientTest, GetWantSender_WithCallerToken_002, TestSize.Level1
 HWTEST_F(WantAgentClientTest, GetWantSender_WithoutCallerToken_003, TestSize.Level1)
 {
     auto info = MakeWantSenderInfo();
-    remote_->sendHandler_ = [&](uint32_t code, MessageParcel &data, MessageParcel &reply, MessageOption &) {
+    remote_->sendHandler_ = [&](uint32_t code, MessageParcel &data, MessageParcel &reply,
+        MessageOption &) -> int32_t {
         EXPECT_EQ(data.ReadInterfaceToken(), IAbilityManager::GetDescriptor());
         std::unique_ptr<WantSenderInfo> received(data.ReadParcelable<WantSenderInfo>());
         EXPECT_NE(received, nullptr);
@@ -398,7 +400,8 @@ HWTEST_F(WantAgentClientTest, SendWantSender_Success_007, TestSize.Level1)
     auto senderInfo = MakeSenderInfo();
     SenderInfo replyInfo = MakeSenderInfo();
     replyInfo.code = TEST_RESULT_CODE;
-    remote_->sendHandler_ = [&](uint32_t code, MessageParcel &data, MessageParcel &reply, MessageOption &) {
+    remote_->sendHandler_ = [&](uint32_t code, MessageParcel &data, MessageParcel &reply,
+        MessageOption &) -> int32_t {
         EXPECT_EQ(code, static_cast<uint32_t>(AbilityManagerInterfaceCode::SEND_PENDING_WANT_SENDER));
         EXPECT_EQ(data.ReadInterfaceToken(), IAbilityManager::GetDescriptor());
         EXPECT_EQ(data.ReadRemoteObject(), sender_->AsObject());
@@ -508,7 +511,8 @@ HWTEST_F(WantAgentClientTest, SendWantSender_RequestFailure_011, TestSize.Level1
 HWTEST_F(WantAgentClientTest, SendLocalWantSender_Success_012, TestSize.Level1)
 {
     auto senderInfo = MakeSenderInfo();
-    remote_->sendHandler_ = [&](uint32_t code, MessageParcel &data, MessageParcel &reply, MessageOption &) {
+    remote_->sendHandler_ = [&](uint32_t code, MessageParcel &data, MessageParcel &reply,
+        MessageOption &) -> int32_t {
         EXPECT_EQ(code, static_cast<uint32_t>(AbilityManagerInterfaceCode::SEND_LOCAL_PENDING_WANT_SENDER));
         EXPECT_EQ(data.ReadInterfaceToken(), IAbilityManager::GetDescriptor());
         std::unique_ptr<SenderInfo> received(data.ReadParcelable<SenderInfo>());
@@ -584,7 +588,8 @@ HWTEST_F(WantAgentClientTest, CancelWantSender_InvalidParams_015, TestSize.Level
  */
 HWTEST_F(WantAgentClientTest, CancelWantSender_Success_016, TestSize.Level1)
 {
-    remote_->sendHandler_ = [&](uint32_t code, MessageParcel &data, MessageParcel &reply, MessageOption &) {
+    remote_->sendHandler_ = [&](uint32_t code, MessageParcel &data, MessageParcel &reply,
+        MessageOption &) -> int32_t {
         EXPECT_EQ(code, static_cast<uint32_t>(AbilityManagerInterfaceCode::CANCEL_PENDING_WANT_SENDER));
         EXPECT_EQ(data.ReadInterfaceToken(), IAbilityManager::GetDescriptor());
         EXPECT_EQ(data.ReadRemoteObject(), sender_->AsObject());
@@ -622,7 +627,8 @@ HWTEST_F(WantAgentClientTest, CancelWantSender_RequestFailure_017, TestSize.Leve
  */
 HWTEST_F(WantAgentClientTest, GetPendingWantFields_Success_018, TestSize.Level1)
 {
-    remote_->sendHandler_ = [&](uint32_t code, MessageParcel &data, MessageParcel &reply, MessageOption &) {
+    remote_->sendHandler_ = [&](uint32_t code, MessageParcel &data, MessageParcel &reply,
+        MessageOption &) -> int32_t {
         EXPECT_EQ(data.ReadInterfaceToken(), IAbilityManager::GetDescriptor());
         EXPECT_EQ(data.ReadRemoteObject(), sender_->AsObject());
         switch (code) {
@@ -779,7 +785,8 @@ HWTEST_F(WantAgentClientTest, CancelListener_NoAbilityManager_023, TestSize.Leve
 HWTEST_F(WantAgentClientTest, CancelListener_RegisterAndUnregister_024, TestSize.Level1)
 {
     std::vector<uint32_t> codes;
-    remote_->sendHandler_ = [&](uint32_t code, MessageParcel &data, MessageParcel &reply, MessageOption &) {
+    remote_->sendHandler_ = [&](uint32_t code, MessageParcel &data, MessageParcel &reply,
+        MessageOption &) -> int32_t {
         codes.emplace_back(code);
         EXPECT_EQ(data.ReadInterfaceToken(), IAbilityManager::GetDescriptor());
         EXPECT_EQ(data.ReadRemoteObject(), sender_->AsObject());
@@ -846,7 +853,8 @@ HWTEST_F(WantAgentClientTest, GetPendingRequestWant_Success_027, TestSize.Level1
 {
     std::shared_ptr<Want> want = std::make_shared<Want>();
     want->SetAction("action.in");
-    remote_->sendHandler_ = [&](uint32_t code, MessageParcel &data, MessageParcel &reply, MessageOption &) {
+    remote_->sendHandler_ = [&](uint32_t code, MessageParcel &data, MessageParcel &reply,
+        MessageOption &) -> int32_t {
         EXPECT_EQ(code, static_cast<uint32_t>(AbilityManagerInterfaceCode::GET_PENDING_REQUEST_WANT));
         EXPECT_EQ(data.ReadInterfaceToken(), IAbilityManager::GetDescriptor());
         EXPECT_EQ(data.ReadRemoteObject(), sender_->AsObject());
@@ -880,7 +888,8 @@ HWTEST_F(WantAgentClientTest, GetPendingRequestWant_FromProxy_Success_028, TestS
 {
     std::shared_ptr<Want> want = std::make_shared<Want>();
     want->SetAction("proxy.in");
-    remote_->sendHandler_ = [&](uint32_t code, MessageParcel &data, MessageParcel &reply, MessageOption &) {
+    remote_->sendHandler_ = [&](uint32_t code, MessageParcel &data, MessageParcel &reply,
+        MessageOption &) -> int32_t {
         EXPECT_EQ(code, static_cast<uint32_t>(AbilityManagerInterfaceCode::GET_PENDING_REQUEST_WANT_FROM_PROXY));
         EXPECT_EQ(data.ReadInterfaceToken(), IAbilityManager::GetDescriptor());
         EXPECT_EQ(data.ReadRemoteObject(), sender_->AsObject());
@@ -959,7 +968,8 @@ HWTEST_F(WantAgentClientTest, GetWantSenderInfo_Success_031, TestSize.Level1)
     info->bundleName = "request.bundle";
     WantSenderInfo replyInfo = MakeWantSenderInfo();
     replyInfo.bundleName = "reply.bundle";
-    remote_->sendHandler_ = [&](uint32_t code, MessageParcel &data, MessageParcel &reply, MessageOption &) {
+    remote_->sendHandler_ = [&](uint32_t code, MessageParcel &data, MessageParcel &reply,
+        MessageOption &) -> int32_t {
         EXPECT_EQ(code, static_cast<uint32_t>(AbilityManagerInterfaceCode::GET_PENDING_WANT_SENDER_INFO));
         EXPECT_EQ(data.ReadInterfaceToken(), IAbilityManager::GetDescriptor());
         EXPECT_EQ(data.ReadRemoteObject(), sender_->AsObject());
@@ -1012,7 +1022,8 @@ HWTEST_F(WantAgentClientTest, RegisterWantAgentHolder_ValidAndInvalid_033, TestS
     client_.RegisterWantAgentHolder(nullptr);
     EXPECT_EQ(remote_->sendCount_, 0);
 
-    remote_->sendHandler_ = [&](uint32_t code, MessageParcel &data, MessageParcel &reply, MessageOption &) {
+    remote_->sendHandler_ = [&](uint32_t code, MessageParcel &data, MessageParcel &reply,
+        MessageOption &) -> int32_t {
         EXPECT_EQ(code, static_cast<uint32_t>(AbilityManagerInterfaceCode::REGISTER_WANT_AGENT_HOLDER));
         EXPECT_EQ(data.ReadInterfaceToken(), IAbilityManager::GetDescriptor());
         EXPECT_EQ(data.ReadRemoteObject(), sender_->AsObject());
