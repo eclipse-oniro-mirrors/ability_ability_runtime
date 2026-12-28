@@ -28,6 +28,7 @@
 #include "insight_intent_execute_manager.h"
 #include "permission_verification.h"
 #include "process_options.h"
+#include "sanitize_want_params.h"
 #include "skill_execute_param.h"
 #include "status_bar_delegate_interface.h"
 #include <iterator>
@@ -55,75 +56,12 @@ constexpr int32_t MAX_WANT_LIST_SIZE = 4;
 constexpr const char* PICKER_ERMS_POLICY = "ability.params.picker.erms.policy";
 constexpr const char* REQUEST_TOKEN_KEY = "ohos.ability.params.request.token";
 constexpr const char* REQUEST_CALLBACK_KEY = "ohos.ability.params.request.callback";
-// UIExtension reserved keys: host/bind/launch metadata injected by the system.
-// Third-party callers must not be able to spoof them, so they are stripped for
-// any caller that is not a system ability / system app.
-constexpr const char* UI_EXTENSION_ROOT_HOST_TOKEN = "ohos.param.uiExtension.rootHostToken";
-constexpr const char* IS_PRELOAD_UIEXTENSION_ABILITY = "ability.want.params.is_preload_uiextension_ability";
-constexpr const char* UIEXTENSION_ABILITY_ID = "ability.want.params.uiExtensionAbilityId";
-constexpr const char* UIEXTENSION_BIND_ABILITY_ID = "ability.want.params.uiExtensionBindAbilityId";
-constexpr const char* UIEXTENSION_HOST_BUNDLE_NAME = "ability.want.params.uiExtensionHostBundleName";
-constexpr const char* UIEXTENSION_HOST_PID = "ability.want.params.uiExtensionHostPid";
-constexpr const char* UIEXTENSION_HOST_UID = "ability.want.params.uiExtensionHostUid";
-constexpr const char* UIEXTENSION_ROOT_HOST_PID = "ability.want.params.uiExtensionRootHostPid";
-constexpr const char* UI_EXTENSION_TRANSFER_ROOT_HOST_TOKEN = "ohos.ability.params.transferRootHostToken";
-constexpr const char* UI_EXTENSION_LAUNCH_TIMESTAMP_HIGH = "ohos.ability.params.uiExtensionLaunchTimestampHigh";
-constexpr const char* UI_EXTENSION_LAUNCH_TIMESTAMP_LOW = "ohos.ability.params.uiExtensionLaunchTimestampLow";
-constexpr const char* UI_EXTENSION_TARGET_USER_ID = "ohos.ability.params.uiExtensionTargetUserId";
-constexpr const char* UI_EXTENSION_NOTIFY_PROCESS_BIND = "ohos.uiextension.params.notifyProcessBind";
 } // namespace
 AbilityManagerStub::AbilityManagerStub()
 {}
 
 AbilityManagerStub::~AbilityManagerStub()
 {}
-
-void RemoveUIExtensionParams(Want &want)
-{
-    want.RemoveParam(UI_EXTENSION_ROOT_HOST_TOKEN);
-    want.RemoveParam(IS_PRELOAD_UIEXTENSION_ABILITY);
-    want.RemoveParam(UIEXTENSION_ABILITY_ID);
-    want.RemoveParam(UIEXTENSION_BIND_ABILITY_ID);
-    want.RemoveParam(UIEXTENSION_HOST_BUNDLE_NAME);
-    want.RemoveParam(UIEXTENSION_HOST_PID);
-    want.RemoveParam(UIEXTENSION_HOST_UID);
-    want.RemoveParam(UIEXTENSION_ROOT_HOST_PID);
-    want.RemoveParam(UI_EXTENSION_TRANSFER_ROOT_HOST_TOKEN);
-    want.RemoveParam(UI_EXTENSION_LAUNCH_TIMESTAMP_HIGH);
-    want.RemoveParam(UI_EXTENSION_LAUNCH_TIMESTAMP_LOW);
-    want.RemoveParam(UI_EXTENSION_TARGET_USER_ID);
-    want.RemoveParam(UI_EXTENSION_NOTIFY_PROCESS_BIND);
-}
-
-void AbilityManagerStub::SanitizeWantParams(Want &want)
-{
-    AppExecFwk::InsightIntentExecuteParam::RemoveInsightIntent(want);
-    AppExecFwk::SkillExecuteParam::RemoveSkillParam(want);
-    WantUtils::RemoveInvalidParam(want);
-    // Pass-through of non-standard scheme uri is only allowed for system apps
-    // and native processes. Third-party apps cannot set this flag, so the raw
-    // uri is cleared here as the final interception point on the server side.
-    if (want.GetBoolParam(Want::PARAM_SET_URI_WITH_ORIGIN_STRING, false)) {
-        if (!PermissionVerification::GetInstance()->IsSACall() &&
-            !PermissionVerification::GetInstance()->IsSystemAppCall()) {
-            want.RemoveParam(Want::PARAM_SET_URI_WITH_ORIGIN_STRING);
-            // Re-set the uri so that the Uri constructor re-runs scheme validation:
-            // non-standard scheme uri is cleared, valid uri is kept.
-            want.SetUri(want.GetUriString());
-            TAG_LOGI(AAFwkTag::ABILITYMGR, "third-party want uri pass-through blocked");
-        }
-    }
-
-    // Reserved want keys are only valid for system abilities / system apps and
-    // are stripped from third-party callers to prevent spoofing. Grouped by
-    // category below so the list stays easy to maintain.
-    if (!PermissionVerification::GetInstance()->JudgeCallerIsAllowedToUseSystemAPI()) {
-        TAG_LOGI(AAFwkTag::ABILITYMGR, "3rd want params removed");
-        WantUtils::Remove3rdInvalidParam(want);
-        // UIExtension host/bind/launch params.
-        RemoveUIExtensionParams(want);
-    }
-}
 
 int AbilityManagerStub::OnRemoteRequestInnerFirst(uint32_t code, MessageParcel &data,
     MessageParcel &reply, MessageOption &option)
@@ -1476,6 +1414,7 @@ int AbilityManagerStub::TerminateUIExtensionAbilityInner(MessageParcel &data, Me
         resultWant->AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
     }
     if (extensionSessionInfo != nullptr) {
+        SanitizeWantParams(extensionSessionInfo->want);
         extensionSessionInfo->want.AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
     }
     int32_t result = TerminateUIExtensionAbility(extensionSessionInfo, resultCode, resultWant);
@@ -1533,6 +1472,7 @@ int AbilityManagerStub::MinimizeUIExtensionAbilityInner(MessageParcel &data, Mes
         extensionSessionInfo = data.ReadParcelable<SessionInfo>();
     }
     if (extensionSessionInfo != nullptr) {
+        SanitizeWantParams(extensionSessionInfo->want);
         extensionSessionInfo->want.AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
     }
     auto fromUser = data.ReadBool();
@@ -1918,6 +1858,7 @@ int AbilityManagerStub::StartAbilityByUIContentSessionForOptionsInner(MessagePar
             TAG_LOGE(AAFwkTag::ABILITYMGR, "sessionInfo null");
             return ERR_INVALID_VALUE;
         }
+        SanitizeWantParams(sessionInfo->want);
     }
     int32_t userId = data.ReadInt32();
     int requestCode = data.ReadInt32();
@@ -2044,6 +1985,7 @@ int AbilityManagerStub::StartUIExtensionAbilityInner(MessageParcel &data, Messag
         }
         // To ensure security, this attribute must be rewritten.
         extensionSessionInfo->uiExtensionUsage = UIExtensionUsage::MODAL;
+        SanitizeWantParams(extensionSessionInfo->want);
         extensionSessionInfo->want.AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
     }
 
@@ -2065,6 +2007,7 @@ int AbilityManagerStub::StartUIExtensionAbilityEmbeddedInner(MessageParcel &data
         }
         // To ensure security, this attribute must be rewritten.
         extensionSessionInfo->uiExtensionUsage = UIExtensionUsage::EMBEDDED;
+        SanitizeWantParams(extensionSessionInfo->want);
         extensionSessionInfo->want.AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
     }
 
@@ -2086,6 +2029,7 @@ int AbilityManagerStub::StartUIExtensionConstrainedEmbeddedInner(MessageParcel &
         }
         // To ensure security, this attribute must be rewritten.
         extensionSessionInfo->uiExtensionUsage = UIExtensionUsage::CONSTRAINED_EMBEDDED;
+        SanitizeWantParams(extensionSessionInfo->want);
         extensionSessionInfo->want.AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
     }
 
@@ -2107,6 +2051,7 @@ int AbilityManagerStub::StartUIExtensionPreViewEmbeddedInner(MessageParcel &data
         }
         // To ensure security, this attribute must be rewritten.
         extensionSessionInfo->uiExtensionUsage = UIExtensionUsage::PRE_VIEW_EMBEDDED;
+        SanitizeWantParams(extensionSessionInfo->want);
         extensionSessionInfo->want.AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
     }
 
@@ -2287,6 +2232,7 @@ int AbilityManagerStub::ConnectUIExtensionAbilityInner(MessageParcel &data, Mess
         sessionInfo = data.ReadParcelable<SessionInfo>();
     }
     if (sessionInfo != nullptr) {
+        SanitizeWantParams(sessionInfo->want);
         sessionInfo->want.AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
     }
     int32_t userId = data.ReadInt32();
@@ -2747,6 +2693,7 @@ int AbilityManagerStub::GetWantSenderInfoInner(MessageParcel &data, MessageParce
     std::shared_ptr<WantSenderInfo> info(data.ReadParcelable<WantSenderInfo>());
     if (info != nullptr) {
         for (auto &wantsInfo : info->allWants) {
+            SanitizeWantParams(wantsInfo.want);
             wantsInfo.want.AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
         }
     }
@@ -4809,6 +4756,9 @@ int32_t AbilityManagerStub::ExecuteIntentInner(MessageParcel &data, MessageParce
         TAG_LOGE(AAFwkTag::ABILITYMGR, "param null");
         return ERR_INVALID_VALUE;
     }
+    if (param->insightIntentParam_ != nullptr) {
+        SanitizeWantParams(*param->insightIntentParam_, {SanitizeExemption::INSIGHT_INTENT});
+    }
     if (data.GetReadableBytes() > 0) {
         bool hasCallerAbilityToken = data.ReadBool();
         if (hasCallerAbilityToken) {
@@ -4855,6 +4805,7 @@ int32_t AbilityManagerStub::ExecuteIntentForDistributedInner(MessageParcel &data
         TAG_LOGE(AAFwkTag::ABILITYMGR, "want null");
         return ERR_INVALID_VALUE;
     }
+    SanitizeWantParams(*want, {SanitizeExemption::INSIGHT_INTENT});
 
     std::string srcDeviceId = data.ReadString();
     if (srcDeviceId.empty()) {
@@ -4886,6 +4837,7 @@ int32_t AbilityManagerStub::ExecuteIntentByFunctionCallInner(MessageParcel &data
         TAG_LOGE(AAFwkTag::ABILITYMGR, "param null");
         return ERR_INVALID_VALUE;
     }
+    SanitizeWantParams(param->wantParam, {SanitizeExemption::INSIGHT_INTENT});
     if (param->bundleName.empty()) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "bundleName empty");
         return ERR_INVALID_VALUE;
@@ -5172,6 +5124,7 @@ int32_t AbilityManagerStub::StartAbilityByInsightIntentInner(MessageParcel &data
         TAG_LOGE(AAFwkTag::ABILITYMGR, "want null");
         return ERR_INVALID_VALUE;
     }
+    SanitizeWantParams(*want, {SanitizeExemption::INSIGHT_INTENT});
     want->AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
 
     sptr<IRemoteObject> callerToken = nullptr;
@@ -6592,6 +6545,7 @@ int32_t AbilityManagerStub::ExecuteInAppSkillWithTokenIdInner(MessageParcel &dat
     } else {
         request.skillArgs = std::make_shared<AAFwk::WantParams>();
     }
+    SanitizeWantParams(*request.skillArgs, {SanitizeExemption::SKILL});
 
     sptr<ISkillExecuteCallback> callback = nullptr;
     bool hasCallback = data.ReadBool();

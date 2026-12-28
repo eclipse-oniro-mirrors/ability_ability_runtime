@@ -52,6 +52,7 @@ ohos_fuzztest("SkillExecuteParamFuzzTest") {
     "${ability_runtime_innerkits_path}/connectionobs_manager:connection_obs_manager",
     "${ability_runtime_native_path}/ability/native:abilitykit_native",
     "${ability_runtime_services_path}/abilitymgr:abilityms",
+    "${ability_runtime_services_path}/common:sanitize_want_params",
   ]
 
   external_deps = [

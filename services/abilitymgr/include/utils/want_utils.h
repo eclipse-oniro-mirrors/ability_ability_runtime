@@ -26,7 +26,7 @@
 namespace OHOS {
 namespace AAFwk {
 // Single source of truth for internal want markers shared between the
-// third-party strip logic (WantUtils::Remove3rdInvalidParam) and the
+// third-party strip logic (services/common sanitize_want_params) and the
 // service-side readers/writers of the same markers. The strip and the
 // read/write must match by exact string; keep them referencing these
 // constants so a single-side spelling drift cannot silently break the
@@ -89,22 +89,6 @@ public:
      * @return Flag if the targetType is App.
      */
     static bool IsNormalApp(uint32_t targetType);
-
-    /**
-     * RemoveInvalidParam, strip server-side-only parameters from the want that
-     * must be removed for all callers at the IPC stub boundary.
-     *
-     * @param want The want to clean in place.
-     */
-    static void RemoveInvalidParam(Want &want);
-
-    /**
-     * Remove3rdInvalidParam, strip system-only parameters from the want that
-     * must be removed for third-party (non-SystemAPI) callers.
-     *
-     * @param want The want to clean in place.
-     */
-    static void Remove3rdInvalidParam(Want &want);
 };
 }  // namespace AAFwk
 }  // namespace OHOS
