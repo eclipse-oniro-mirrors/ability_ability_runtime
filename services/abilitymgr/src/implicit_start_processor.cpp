@@ -499,7 +499,7 @@ int ImplicitStartProcessor::GenerateAbilityRequestByAction(int32_t userId, Abili
     auto abilityInfoFlag = AppExecFwk::AbilityInfoFlag::GET_ABILITY_INFO_DEFAULT
         | AppExecFwk::AbilityInfoFlag::GET_ABILITY_INFO_WITH_SKILL_URI
         | AppExecFwk::AbilityInfoFlag::GET_ABILITY_INFO_WITH_APPLICATION;
-    if (request.specifyTokenId != 0) {
+    if (request.specifyTokenId > 0) {
         // The start is performed on behalf of the application identified by specifyTokenId. The static
         // permission check of the second pass is not evaluated against that application, so the
         // candidates carry the fields checked by EraseUnauthorizedAppInfos instead.
@@ -790,7 +790,7 @@ int ImplicitStartProcessor::QueryBmsAppInfos(AbilityRequest &request, int32_t us
     auto abilityInfoFlag = AppExecFwk::AbilityInfoFlag::GET_ABILITY_INFO_DEFAULT
         | AppExecFwk::AbilityInfoFlag::GET_ABILITY_INFO_WITH_SKILL_URI
         | AppExecFwk::AbilityInfoFlag::GET_ABILITY_INFO_WITH_APPLICATION;
-    if (request.specifyTokenId != 0) {
+    if (request.specifyTokenId > 0) {
         // Same flags as GenerateAbilityRequestByAction: a start performed on behalf of another
         // application needs the candidates to carry the fields checked by EraseUnauthorizedAppInfos.
         abilityInfoFlag = static_cast<uint32_t>(abilityInfoFlag) |
@@ -1083,34 +1083,34 @@ void ImplicitStartProcessor::AddAbilityInfoToDialogInfos(const AddInfoParam &par
 void ImplicitStartProcessor::EraseUnauthorizedAppInfos(const AbilityRequest &request,
     std::vector<DialogAppInfo> &dialogAppInfos)
 {
-    // Only a start performed on behalf of another application (specifyTokenId != 0) is checked here. Otherwise
+    // Only a start performed on behalf of another application (specifyTokenId > 0) is checked here. Otherwise
     // the candidates carry no permissions/skills, and the checks are left to the second pass.
     if (request.specifyTokenId == 0 || dialogAppInfos.empty()) {
         return;
     }
     uint32_t tokenId = request.specifyTokenId;
-    bool isSaCall = PermissionVerification::GetInstance()->IsSACallByTokenId(tokenId);
-    bool isInvisibleStartAllowed = isSaCall ||
+    bool isSACall = PermissionVerification::GetInstance()->IsSACallByTokenId(tokenId);
+    bool isInvisibleStartAllowed = isSACall ||
         PermissionVerification::GetInstance()->VerifyCallingPermission(
             PermissionConstants::PERMISSION_START_INVISIBLE_ABILITY, tokenId);
     for (auto it = dialogAppInfos.begin(); it != dialogAppInfos.end();) {
         // SA and the application on whose behalf the start is performed may start anything they own.
-        if (isSaCall || it->accessTokenId == tokenId) {
+        if (isSACall || it->accessTokenId == tokenId) {
             ++it;
             continue;
         }
-        const char *reason = nullptr;
+        std::string reason;
         if (IsInvisibleAbilityDenied(*it, isInvisibleStartAllowed)) {
             reason = "ability is not exported";
         } else if (IsStaticCfgPermissionDenied(request.want, *it, tokenId)) {
             reason = "static permission denied";
         }
-        if (reason == nullptr) {
+        if (reason.empty()) {
             ++it;
             continue;
         }
         TAG_LOGW(AAFwkTag::ABILITYMGR, "Caller without permission, erase: %{public}s/%{public}s, %{public}s",
-            it->bundleName.c_str(), it->abilityName.c_str(), reason);
+            it->bundleName.c_str(), it->abilityName.c_str(), reason.c_str());
         it = dialogAppInfos.erase(it);
     }
 }
