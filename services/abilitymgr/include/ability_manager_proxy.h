@@ -279,6 +279,36 @@ public:
         int32_t userId = DEFAULT_INVAL_VALUE) override;
 
     /**
+     * Starts a new ability for result (startAbilityForResult family, dedicated for-result entry).
+     * The target user is resolved on the service side from the calling identity.
+     *
+     * @param want the want of the ability to start.
+     * @param callerToken caller ability token.
+     * @param requestCode the request code under which the result is reported.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    int StartAbilityForResult(
+        const Want &want,
+        const sptr<IRemoteObject> &callerToken,
+        int requestCode) override;
+
+    /**
+     * Starts a new ability for result with specific start options (dedicated for-result entry).
+     * The target user is resolved on the service side from the calling identity.
+     *
+     * @param want the want of the ability to start.
+     * @param startOptions Indicates the options used to start.
+     * @param callerToken caller ability token.
+     * @param requestCode the request code under which the result is reported.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    int StartAbilityForResult(
+        const Want &want,
+        const StartOptions &startOptions,
+        const sptr<IRemoteObject> &callerToken,
+        int requestCode) override;
+
+    /**
      * Start ui session ability with windowId and want.
      *
      * @param primaryWindowId the id of window.
@@ -858,6 +888,9 @@ public:
     virtual int GetPendingRequestWantFromProxy(const sptr<IWantSender> &target, std::shared_ptr<Want> &want) override;
 
     virtual int GetWantSenderInfo(const sptr<IWantSender> &target, std::shared_ptr<WantSenderInfo> &info) override;
+
+    virtual int GetWantSenderInfoFromProxy(const sptr<IWantSender> &target,
+        std::shared_ptr<WantSenderInfo> &info) override;
 
     virtual int GetAppMemorySize() override;
 
@@ -1893,7 +1926,7 @@ public:
         const sptr<ISkillExecuteCallback> &callback) override;
 
     virtual int32_t QuerySkillType(const std::string &bundleName, const std::string &moduleName,
-        const std::string &skillName, int32_t &skillType) override;
+        const std::string &skillName, int32_t userId, uint32_t callerTokenId, int32_t &skillType) override;
 
     virtual int32_t ExecuteSkillDone(const sptr<IRemoteObject> &token, const std::string &requestCode,
         int32_t resultCode, const AppExecFwk::SkillExecuteResult &result) override;

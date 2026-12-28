@@ -714,7 +714,9 @@ HWTEST_F(AbilityManagerStubSecondTest, OnRemoteRequestInnerEighteenth_0100, Test
         static_cast<uint32_t>(AbilityManagerInterfaceCode::RESTART_APP),
         static_cast<uint32_t>(AbilityManagerInterfaceCode::OPEN_ATOMIC_SERVICE),
         static_cast<uint32_t>(AbilityManagerInterfaceCode::IS_EMBEDDED_OPEN_ALLOWED),
-        static_cast<uint32_t>(AbilityManagerInterfaceCode::REQUEST_ASSERT_FAULT_DIALOG)
+        static_cast<uint32_t>(AbilityManagerInterfaceCode::REQUEST_ASSERT_FAULT_DIALOG),
+        static_cast<uint32_t>(AbilityManagerInterfaceCode::START_ABILITY_FOR_RESULT),
+        static_cast<uint32_t>(AbilityManagerInterfaceCode::START_ABILITY_FOR_RESULT_FOR_OPTIONS)
     };
 
     int i = 0;
@@ -1153,6 +1155,168 @@ HWTEST_F(AbilityManagerStubSecondTest, StartAbilityByOEExtInner_001, TestSize.Le
 }
 
 /**
+ * @tc.name: StartAbilityForResultInner_001
+ * @tc.desc: Test StartAbilityForResultInner with empty parcel
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerStubSecondTest, StartAbilityForResultInner_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "StartAbilityForResultInner_001 begin");
+
+    MessageParcel data;
+    MessageParcel reply;
+
+    auto ret = stub_->StartAbilityForResultInner(data, reply);
+    EXPECT_EQ(ret, ERR_INVALID_VALUE);
+
+    TAG_LOGI(AAFwkTag::TEST, "StartAbilityForResultInner_001 end");
+}
+
+/**
+ * @tc.name: StartAbilityForResultInner_002
+ * @tc.desc: Test StartAbilityForResultInner with valid want and callerToken
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerStubSecondTest, StartAbilityForResultInner_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "StartAbilityForResultInner_002 begin");
+
+    MessageParcel data;
+
+    Want want;
+    want.SetElementName("com.test.bundle", "com.test.TestAbility", "test");
+    EXPECT_TRUE(data.WriteParcelable(&want));
+    EXPECT_TRUE(data.WriteBool(true));
+    auto token = sptr<IRemoteObject>(new AbilityScheduler());
+    EXPECT_NE(token, nullptr);
+    EXPECT_TRUE(data.WriteRemoteObject(token));
+    EXPECT_TRUE(data.WriteInt32(12345));
+
+    MessageParcel reply;
+    sptr<IRemoteObject> capturedToken = nullptr;
+    int capturedRequestCode = -1;
+    EXPECT_CALL(*stub_, StartAbilityForResult(_, _, _))
+        .Times(1)
+        .WillOnce(DoAll(SaveArg<1>(&capturedToken), SaveArg<2>(&capturedRequestCode), Return(ERR_OK)));
+
+    auto ret = stub_->StartAbilityForResultInner(data, reply);
+    EXPECT_EQ(ret, NO_ERROR);
+    EXPECT_NE(capturedToken, nullptr);
+    EXPECT_EQ(capturedRequestCode, 12345);
+
+    TAG_LOGI(AAFwkTag::TEST, "StartAbilityForResultInner_002 end");
+}
+
+/**
+ * @tc.name: StartAbilityForResultInner_003
+ * @tc.desc: Test StartAbilityForResultInner with null callerToken flag
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerStubSecondTest, StartAbilityForResultInner_003, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "StartAbilityForResultInner_003 begin");
+
+    MessageParcel data;
+
+    Want want;
+    want.SetElementName("com.test.bundle", "com.test.TestAbility", "test");
+    EXPECT_TRUE(data.WriteParcelable(&want));
+    EXPECT_TRUE(data.WriteBool(false));
+    EXPECT_TRUE(data.WriteInt32(12345));
+
+    MessageParcel reply;
+    sptr<IRemoteObject> capturedToken = sptr<IRemoteObject>(new AbilityScheduler());
+    EXPECT_NE(capturedToken, nullptr);
+    EXPECT_CALL(*stub_, StartAbilityForResult(_, _, _))
+        .Times(1)
+        .WillOnce(DoAll(SaveArg<1>(&capturedToken), Return(ERR_OK)));
+
+    auto ret = stub_->StartAbilityForResultInner(data, reply);
+    EXPECT_EQ(ret, NO_ERROR);
+    EXPECT_EQ(capturedToken, nullptr);
+
+    TAG_LOGI(AAFwkTag::TEST, "StartAbilityForResultInner_003 end");
+}
+
+/**
+ * @tc.name: StartAbilityForResultForOptionsInner_001
+ * @tc.desc: Test StartAbilityForResultForOptionsInner with empty parcel
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerStubSecondTest, StartAbilityForResultForOptionsInner_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "StartAbilityForResultForOptionsInner_001 begin");
+
+    MessageParcel data;
+    MessageParcel reply;
+
+    auto ret = stub_->StartAbilityForResultForOptionsInner(data, reply);
+    EXPECT_EQ(ret, ERR_INVALID_VALUE);
+
+    TAG_LOGI(AAFwkTag::TEST, "StartAbilityForResultForOptionsInner_001 end");
+}
+
+/**
+ * @tc.name: StartAbilityForResultForOptionsInner_002
+ * @tc.desc: Test StartAbilityForResultForOptionsInner with missing startOptions
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerStubSecondTest, StartAbilityForResultForOptionsInner_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "StartAbilityForResultForOptionsInner_002 begin");
+
+    MessageParcel data;
+
+    Want want;
+    want.SetElementName("com.test.bundle", "com.test.TestAbility", "test");
+    EXPECT_TRUE(data.WriteParcelable(&want));
+
+    MessageParcel reply;
+
+    auto ret = stub_->StartAbilityForResultForOptionsInner(data, reply);
+    EXPECT_EQ(ret, ERR_INVALID_VALUE);
+
+    TAG_LOGI(AAFwkTag::TEST, "StartAbilityForResultForOptionsInner_002 end");
+}
+
+/**
+ * @tc.name: StartAbilityForResultForOptionsInner_003
+ * @tc.desc: Test StartAbilityForResultForOptionsInner with valid parameters
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerStubSecondTest, StartAbilityForResultForOptionsInner_003, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "StartAbilityForResultForOptionsInner_003 begin");
+
+    MessageParcel data;
+
+    Want want;
+    want.SetElementName("com.test.bundle", "com.test.TestAbility", "test");
+    EXPECT_TRUE(data.WriteParcelable(&want));
+    StartOptions startOptions;
+    EXPECT_TRUE(data.WriteParcelable(&startOptions));
+    EXPECT_TRUE(data.WriteBool(true));
+    auto token = sptr<IRemoteObject>(new AbilityScheduler());
+    EXPECT_NE(token, nullptr);
+    EXPECT_TRUE(data.WriteRemoteObject(token));
+    EXPECT_TRUE(data.WriteInt32(12345));
+
+    MessageParcel reply;
+    sptr<IRemoteObject> capturedToken = nullptr;
+    int capturedRequestCode = -1;
+    EXPECT_CALL(*stub_, StartAbilityForResult(_, _, _, _))
+        .Times(1)
+        .WillOnce(DoAll(SaveArg<2>(&capturedToken), SaveArg<3>(&capturedRequestCode), Return(ERR_OK)));
+
+    auto ret = stub_->StartAbilityForResultForOptionsInner(data, reply);
+    EXPECT_EQ(ret, NO_ERROR);
+    EXPECT_NE(capturedToken, nullptr);
+    EXPECT_EQ(capturedRequestCode, 12345);
+
+    TAG_LOGI(AAFwkTag::TEST, "StartAbilityForResultForOptionsInner_003 end");
+}
+
+/**
  * @tc.name: ExecuteSkillDoneWithTokenInner_001
  * @tc.desc: Test ExecuteSkillDoneWithTokenInner with null token
  * @tc.type: FUNC
@@ -1191,11 +1355,13 @@ HWTEST_F(AbilityManagerStubSecondTest, QuerySkillTypeInner_001, TestSize.Level1)
     data.WriteString16(Str8ToStr16("bundleName"));
     data.WriteString16(Str8ToStr16("moduleName"));
     data.WriteString16(Str8ToStr16("skillName"));
+    data.WriteInt32(101);
+    data.WriteUint32(1234);
 
     MessageParcel reply;
     MessageOption option;
 
-    EXPECT_CALL(*stub_, QuerySkillType(_, _, _, _))
+    EXPECT_CALL(*stub_, QuerySkillType(_, _, _, 101, 1234u, _))
         .Times(1)
         .WillOnce(Return(ERR_OK));
 
@@ -1205,6 +1371,36 @@ HWTEST_F(AbilityManagerStubSecondTest, QuerySkillTypeInner_001, TestSize.Level1)
     EXPECT_EQ(reply.ReadInt32(), ERR_OK);
 
     TAG_LOGI(AAFwkTag::TEST, "QuerySkillTypeInner_001 end");
+}
+
+/**
+ * @tc.name: QuerySkillTypeInner_002
+ * @tc.desc: Test QuerySkillTypeInner with legacy client packet without user tail fields
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerStubSecondTest, QuerySkillTypeInner_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "QuerySkillTypeInner_002 begin");
+
+    MessageParcel data;
+    WriteInterfaceToken(data);
+
+    data.WriteString16(Str8ToStr16("bundleName"));
+    data.WriteString16(Str8ToStr16("moduleName"));
+    data.WriteString16(Str8ToStr16("skillName"));
+
+    MessageParcel reply;
+    MessageOption option;
+    EXPECT_CALL(*stub_, QuerySkillType(_, _, _, INVALID_USER_ID, 0u, _))
+        .Times(1)
+        .WillOnce(Return(ERR_OK));
+
+    auto ret = stub_->OnRemoteRequest(
+        static_cast<uint32_t>(AbilityManagerInterfaceCode::QUERY_SKILL_TYPE), data, reply, option);
+    EXPECT_EQ(ret, NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), ERR_OK);
+
+    TAG_LOGI(AAFwkTag::TEST, "QuerySkillTypeInner_002 end");
 }
 
 /**

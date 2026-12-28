@@ -19,6 +19,7 @@
 
 #include "context.h"
 #include "ets_context_utils.h"
+#include "ets_native_reference.h"
 #include "mock_ani_env.h"
 
 using namespace testing::ext;
@@ -29,6 +30,18 @@ namespace OHOS::AbilityRuntime::ContextUtil {
 void BindParentProperty(ani_env *aniEnv, ani_class contextClass, ani_object contextObj,
     std::shared_ptr<Context> context);
 } // namespace OHOS::AbilityRuntime::ContextUtil
+
+namespace OHOS::AbilityRuntime {
+// UpdateResourceManager is a static method exported from ani_common; declare the
+// linkage locally to avoid pulling in ets_extension_context.h (and its transitive
+// include of extension_context.h) into this lightweight test target.
+class EtsExtensionContext {
+public:
+    static bool UpdateResourceManager(ani_env *env,
+        const std::shared_ptr<AppExecFwk::ETSNativeReference> &EtsContext,
+        const std::shared_ptr<Context> &context);
+};
+} // namespace OHOS::AbilityRuntime
 
 namespace OHOS::AbilityRuntime {
 namespace {
@@ -355,5 +368,46 @@ HWTEST_F(EtsContextUtilsTest, SwitchAreaValidParams0900, TestSize.Level1)
     // BindContextDir rebinds 9 directories: preferences/database/cache/files/temp
     // plus cloudFile/distributedFiles/bundleCode/resource in BindContextDirInner.
     EXPECT_EQ(env_.objectSetFieldByNameRefCalls, 9);
+}
+
+/**
+ * @tc.name: UpdateResourceManagerNullEnv1000
+ * @tc.desc: UpdateResourceManager returns false when env is null and must not touch the context.
+ */
+HWTEST_F(EtsContextUtilsTest, UpdateResourceManagerNullEnv1000, TestSize.Level1)
+{
+    EXPECT_FALSE(EtsExtensionContext::UpdateResourceManager(nullptr, nullptr, context_));
+    EXPECT_EQ(context_->resourceManagerAccess, 0);
+}
+
+/**
+ * @tc.name: UpdateResourceManagerNullEtsContext1100
+ * @tc.desc: UpdateResourceManager returns false when EtsContext is null and must not touch the context.
+ */
+HWTEST_F(EtsContextUtilsTest, UpdateResourceManagerNullEtsContext1100, TestSize.Level1)
+{
+    EXPECT_FALSE(EtsExtensionContext::UpdateResourceManager(&env_, nullptr, context_));
+    EXPECT_EQ(context_->resourceManagerAccess, 0);
+}
+
+/**
+ * @tc.name: UpdateResourceManagerNullContext1200
+ * @tc.desc: UpdateResourceManager returns false when context is null.
+ */
+HWTEST_F(EtsContextUtilsTest, UpdateResourceManagerNullContext1200, TestSize.Level1)
+{
+    auto etsRef = std::make_shared<AppExecFwk::ETSNativeReference>();
+    EXPECT_FALSE(EtsExtensionContext::UpdateResourceManager(&env_, etsRef, nullptr));
+}
+
+/**
+ * @tc.name: UpdateResourceManagerNullResourceManager1300
+ * @tc.desc: UpdateResourceManager returns false when the context has no resource manager.
+ */
+HWTEST_F(EtsContextUtilsTest, UpdateResourceManagerNullResourceManager1300, TestSize.Level1)
+{
+    auto etsRef = std::make_shared<AppExecFwk::ETSNativeReference>();
+    EXPECT_FALSE(EtsExtensionContext::UpdateResourceManager(&env_, etsRef, context_));
+    EXPECT_EQ(context_->resourceManagerAccess, 1);
 }
 } // namespace OHOS::AbilityRuntime

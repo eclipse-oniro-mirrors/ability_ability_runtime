@@ -1284,6 +1284,11 @@ napi_value JsWantAgent::OnNapiTriggerAsync(napi_env env, napi_callback_info info
         sptr<CompletedDispatcher> completedData;
         *retCode = WantAgentHelper::TriggerWantAgent(wantAgent, triggerObj, triggerInfo, completedData,
             inputContextPtr->GetToken());
+        if (*retCode == NO_ERROR && completedData != nullptr) {
+            // PerformReceive is oneway now; the snapshot fields may not be filled yet when the
+            // reply arrives, so wait (bounded) before copying them.
+            completedData->WaitForResultFilled(CompletedDispatcher::RESULT_FILL_WAIT_TIMEOUT_MS);
+        }
         *data = *reinterpret_cast<CompletedDispatcher*>(completedData.GetRefPtr());
     };
     NapiAsyncTask::CompleteCallback complete = [retCode, data](napi_env env, NapiAsyncTask& task, int32_t status) {

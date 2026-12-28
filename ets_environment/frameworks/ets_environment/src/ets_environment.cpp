@@ -33,7 +33,7 @@
 #include "ets/runtime/ets_namespace_manager.h"
 #include "ark_vm_api.h"
 #include "ets_ani_expo.h"
-#include "static_core/runtime/tooling/inspector/debugger_arkapi.h"
+#include "tooling/inspector/debugger_arkapi.h"
 #ifdef LIKELY
 #undef LIKELY
 #endif

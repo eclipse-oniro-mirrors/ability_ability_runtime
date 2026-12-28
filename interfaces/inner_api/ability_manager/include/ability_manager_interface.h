@@ -425,6 +425,44 @@ public:
     }
 
     /**
+     * Starts a new ability for result (startAbilityForResult family). Dedicated entry so the
+     * service side can positively identify for-result requests via the IPC method itself.
+     * The target user is resolved on the service side from the calling identity.
+     *
+     * @param want the want of the ability to start.
+     * @param callerToken caller ability token.
+     * @param requestCode the request code under which the result is reported.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    virtual int StartAbilityForResult(
+        const Want &want,
+        const sptr<IRemoteObject> &callerToken,
+        int requestCode)
+    {
+        return 0;
+    }
+
+    /**
+     * Starts a new ability for result with specific start options (startAbilityForResult family).
+     * Dedicated entry so the service side can positively identify for-result requests via the IPC method itself.
+     * The target user is resolved on the service side from the calling identity.
+     *
+     * @param want the want of the ability to start.
+     * @param startOptions Indicates the options used to start.
+     * @param callerToken caller ability token.
+     * @param requestCode the request code under which the result is reported.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    virtual int StartAbilityForResult(
+        const Want &want,
+        const StartOptions &startOptions,
+        const sptr<IRemoteObject> &callerToken,
+        int requestCode)
+    {
+        return 0;
+    }
+
+    /**
      * Start ui session ability with windowId and want.
      *
      * @param primaryWindowId the id of window.
@@ -1178,6 +1216,12 @@ public:
     }
 
     virtual int GetWantSenderInfo(const sptr<IWantSender> &target, std::shared_ptr<WantSenderInfo> &info) = 0;
+
+    virtual int GetWantSenderInfoFromProxy(const sptr<IWantSender> &target,
+        std::shared_ptr<WantSenderInfo> &info)
+    {
+        return 0;
+    }
 
     virtual int ContinueMission(const std::string &srcDeviceId, const std::string &dstDeviceId, int32_t missionId,
         const sptr<IRemoteObject> &callBack, AAFwk::WantParams &wantParams) = 0;
@@ -3122,11 +3166,13 @@ public:
      * @param bundleName The bundle name of the target application.
      * @param moduleName The module name of the target application.
      * @param skillName The skill name identifier.
+     * @param userId Target user id, INVALID_USER_ID for the caller's user.
+     * @param callerTokenId Original caller token id of the invoking app.
      * @param skillType Output the skill type.
      * @return Returns ERR_OK on success, others on failure.
      */
     virtual int32_t QuerySkillType(const std::string &bundleName, const std::string &moduleName,
-        const std::string &skillName, int32_t &skillType)
+        const std::string &skillName, int32_t userId, uint32_t callerTokenId, int32_t &skillType)
     {
         return ERR_OK;
     }

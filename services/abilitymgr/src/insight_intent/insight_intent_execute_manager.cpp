@@ -233,8 +233,11 @@ int32_t InsightIntentExecuteManager::AcquireExecuteRecord(uint64_t key, const sp
 {
     TAG_LOGD(AAFwkTag::INTENT, "called, key: %{public}" PRIu64 ", intentId: %{public}" PRIu64,
         key, param->insightIntentId_);
-    if (param->insightIntentId_ == 0) {
+    if (param->insightIntentId_ == 0 || execParam.isDistributed) {
         // Fresh record: AddRecord allocates a new id and stamps it into param->insightIntentId_.
+        // A distributed relay carries the SOURCE device's execute-record id inside the want
+        // (INSIGHT_INTENT_EXECUTE_PARAM_ID) that never exists in the local records_ map;
+        // allocating fresh here is what keeps the distributed relay route alive.
         InsightIntentExecuteRecordParam addParam;
         addParam.key = key;
         addParam.callerToken = callerToken;
@@ -922,7 +925,7 @@ int32_t InsightIntentExecuteManager::AddWantUirsAndFlagsFromParam(
 
 int32_t InsightIntentExecuteManager::UpdateFuncDecoratorParams(
     const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
-    const ExtractInsightIntentInfo &info, Want &want)
+    ExtractInsightIntentInfo &info, Want &want)
 {
     if (param->executeMode_ != AppExecFwk::ExecuteMode::UI_ABILITY_BACKGROUND) {
         TAG_LOGE(AAFwkTag::INTENT, "invalid execute mode %{public}d", param->executeMode_);
@@ -997,7 +1000,7 @@ std::string InsightIntentExecuteManager::GetMainElementName(const std::string &b
 
 int32_t InsightIntentExecuteManager::UpdatePageDecoratorParams(
     const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
-    const ExtractInsightIntentInfo &info, Want &want)
+    ExtractInsightIntentInfo &info, Want &want)
 {
     if (param->executeMode_ != AppExecFwk::ExecuteMode::UI_ABILITY_FOREGROUND) {
         TAG_LOGE(AAFwkTag::INTENT, "invalid execute mode %{public}d", param->executeMode_);
@@ -1033,7 +1036,7 @@ int32_t InsightIntentExecuteManager::UpdatePageDecoratorParams(
 
 int32_t InsightIntentExecuteManager::UpdateEntryDecoratorParams(
     const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
-    const ExtractInsightIntentInfo &info, Want &want)
+    ExtractInsightIntentInfo &info, Want &want)
 {
     TAG_LOGD(AAFwkTag::INTENT, "update entry params");
     std::string srcEntrance = info.decoratorFile;
@@ -1055,7 +1058,7 @@ int32_t InsightIntentExecuteManager::UpdateEntryDecoratorParams(
 
 int32_t InsightIntentExecuteManager::CheckAndUpdateDecoratorParams(
     const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
-    const AbilityRuntime::ExtractInsightIntentInfo &extractInfo,
+    AbilityRuntime::ExtractInsightIntentInfo &extractInfo,
     Want &want)
 {
     InsightIntentType type = InsightIntentType::DECOR_NONE;
@@ -1099,7 +1102,7 @@ int32_t InsightIntentExecuteManager::CheckAndUpdateDecoratorParams(
 int32_t InsightIntentExecuteManager::GenerateWant(
     const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
     const AbilityRuntime::ExtractInsightIntentGenericInfo &decoratorInfo,
-    const AbilityRuntime::ExtractInsightIntentInfo &extractInfo,
+    AbilityRuntime::ExtractInsightIntentInfo &extractInfo,
     Want &want)
 {
     if (param == nullptr) {
@@ -1610,6 +1613,12 @@ int32_t InsightIntentExecuteManager::CheckAndUpdateQueryEntityParam(uint64_t key
 
     if (callerToken == nullptr || param == nullptr) {
         TAG_LOGE(AAFwkTag::INTENT, "null callerToken or param");
+        return ERR_INVALID_VALUE;
+    }
+
+    const std::string &queryType = param->queryEntityParam_.queryType_;
+    if (queryType.compare("all") != 0 && queryType.compare("byProperty") != 0) {
+        TAG_LOGE(AAFwkTag::INTENT, "invalid queryType: %{public}s", queryType.c_str());
         return ERR_INVALID_VALUE;
     }
 

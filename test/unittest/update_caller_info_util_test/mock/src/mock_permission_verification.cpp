@@ -114,7 +114,7 @@ int PermissionVerification::JudgeInvisibleAndBackground(const VerificationInfo &
 }
 bool PermissionVerification::JudgeCallerIsAllowedToUseSystemAPI() const
 {
-    return true;
+    return MyFlag::judgeCallerAllowedSystemApiRet;
 }
 bool PermissionVerification::JudgeCallerIsAllowedToUseSystemAPIByTokenId(uint64_t specifiedFullTokenId) const
 {

@@ -255,6 +255,108 @@ HWTEST_F(AppExitReasonDataManagerTest, AppExitReasonDataManager_GetAppExitReason
 }
 
 /* *
+ * @tc.name: AppExitReasonDataManager_QueryAppExitReason_001
+ * @tc.desc: QueryAppExitReason with invalid value or unavailable kv store
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppExitReasonDataManagerTest, AppExitReasonDataManager_QueryAppExitReason_001, TestSize.Level1)
+{
+    AppExitReasonInfo info;
+    auto tempKv = DelayedSingleton<AppExitReasonDataManager>::GetInstance()->kvStorePtr_;
+    auto result = DelayedSingleton<AppExitReasonDataManager>::GetInstance()->QueryAppExitReason("", ACCESS_TOKEN_ID,
+        ABILITY_NAME, info);
+    EXPECT_EQ(result, ERR_INVALID_VALUE);
+    EXPECT_EQ(info.isSetReason, false);
+
+    result = DelayedSingleton<AppExitReasonDataManager>::GetInstance()->QueryAppExitReason(BUNDLE_NAME, 0,
+        ABILITY_NAME, info);
+    EXPECT_EQ(result, ERR_INVALID_VALUE);
+    EXPECT_EQ(info.isSetReason, false);
+
+    DelayedSingleton<AppExitReasonDataManager>::GetInstance()->kvStorePtr_ = nullptr;
+    auto &tempStoreId =
+        const_cast<DistributedKv::StoreId &>(DelayedSingleton<AppExitReasonDataManager>::GetInstance()->storeId_);
+    tempStoreId.storeId = "app_**exit_reason_infos";
+    result = DelayedSingleton<AppExitReasonDataManager>::GetInstance()->QueryAppExitReason(BUNDLE_NAME,
+        ACCESS_TOKEN_ID, ABILITY_NAME, info);
+    EXPECT_EQ(result, ERR_NO_INIT);
+    EXPECT_EQ(info.isSetReason, false);
+
+    tempStoreId.storeId = "app_exit_reason_infos";
+    DelayedSingleton<AppExitReasonDataManager>::GetInstance()->kvStorePtr_ = tempKv;
+}
+
+std::shared_ptr<MockSingleKvStore> MakeQueryKvStore(const std::vector<std::string> &abilityList)
+{
+    auto kvStore = std::make_shared<MockSingleKvStore>();
+    nlohmann::json exitReasonJson = nlohmann::json {
+        { JSON_KEY_REASON, AAFwk::REASON_RESOURCE_CONTROL },
+        { JSON_KEY_EXIT_MSG, "test kill" },
+        { "kill_msg", "" },
+        { "time_stamp", static_cast<int64_t>(1) },
+        { "ability_list", abilityList },
+    };
+    DistributedKv::Entry exitReasonEntry;
+    exitReasonEntry.key = std::to_string(ACCESS_TOKEN_ID);
+    exitReasonEntry.value = DistributedKv::Value(exitReasonJson.dump());
+    std::vector<DistributedKv::Entry> allEntries;
+    allEntries.push_back(exitReasonEntry);
+    EXPECT_CALL(*kvStore, GetEntries(_, _)).WillRepeatedly(
+        DoAll(SetArgReferee<1>(allEntries), Return(DistributedKv::Status::SUCCESS)));
+    return kvStore;
+}
+
+/* *
+ * @tc.name: AppExitReasonDataManager_QueryAppExitReason_002
+ * @tc.desc: QueryAppExitReason with matched ability, no kv store write happens
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppExitReasonDataManagerTest, AppExitReasonDataManager_QueryAppExitReason_002, TestSize.Level1)
+{
+    auto kvStore = MakeQueryKvStore({ ABILITY_NAME });
+    auto tempKv = DelayedSingleton<AppExitReasonDataManager>::GetInstance()->kvStorePtr_;
+    DelayedSingleton<AppExitReasonDataManager>::GetInstance()->kvStorePtr_ = kvStore;
+
+    AppExitReasonInfo info;
+    info.exitReason = {AAFwk::REASON_JS_ERROR, "Js Error."};
+    auto result = DelayedSingleton<AppExitReasonDataManager>::GetInstance()->QueryAppExitReason(BUNDLE_NAME,
+        ACCESS_TOKEN_ID, ABILITY_NAME, info);
+    EXPECT_EQ(result, ERR_OK);
+    EXPECT_EQ(info.isSetReason, true);
+    EXPECT_EQ(info.exitReason.reason, AAFwk::REASON_RESOURCE_CONTROL);
+    EXPECT_EQ(info.exitReason.exitMsg, "test kill");
+    EXPECT_EQ(info.timeStamp, 1);
+    // read only: no record rewrite and no time stamp refresh
+    EXPECT_EQ(kvStore->putCallTimes_, 0);
+
+    DelayedSingleton<AppExitReasonDataManager>::GetInstance()->kvStorePtr_ = tempKv;
+}
+
+/* *
+ * @tc.name: AppExitReasonDataManager_QueryAppExitReason_003
+ * @tc.desc: QueryAppExitReason with unmatched ability, reason is not set and no kv store write happens
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppExitReasonDataManagerTest, AppExitReasonDataManager_QueryAppExitReason_003, TestSize.Level1)
+{
+    auto kvStore = MakeQueryKvStore({ "OtherAbility" });
+    auto tempKv = DelayedSingleton<AppExitReasonDataManager>::GetInstance()->kvStorePtr_;
+    DelayedSingleton<AppExitReasonDataManager>::GetInstance()->kvStorePtr_ = kvStore;
+
+    AppExitReasonInfo info;
+    info.isSetReason = true;
+    info.exitReason = {AAFwk::REASON_JS_ERROR, "Js Error."};
+    auto result = DelayedSingleton<AppExitReasonDataManager>::GetInstance()->QueryAppExitReason(BUNDLE_NAME,
+        ACCESS_TOKEN_ID, ABILITY_NAME, info);
+    EXPECT_EQ(result, ERR_OK);
+    EXPECT_EQ(info.isSetReason, false);
+    // read only: no record rewrite and no record delete
+    EXPECT_EQ(kvStore->putCallTimes_, 0);
+
+    DelayedSingleton<AppExitReasonDataManager>::GetInstance()->kvStorePtr_ = tempKv;
+}
+
+/* *
  * @tc.name: AppExitReasonDataManager_ConvertReasonFromValue_001
  * @tc.desc: ConvertReasonFromValue
  * @tc.type: FUNC
@@ -575,8 +677,10 @@ HWTEST_F(AppExitReasonDataManagerTest, AppExitReasonDataManager_GetRecoverSessio
 {
     std::shared_ptr<MockSingleKvStore> kvStorePtr = std::make_shared<MockSingleKvStore>();
     nlohmann::json recoverInfoJson = nlohmann::json {
-        { "recover_info_list", { MODULE_NAME + ABILITY_NAME } },
-        { "session_id_list", { SESSION_ID, SESSION_ID + 1 } },
+        { "recover_info_list", {
+            { { "ability_name", MODULE_NAME + ABILITY_NAME }, { "session_id", SESSION_ID } },
+            { { "ability_name", MODULE_NAME + ABILITY_NAME + "2" }, { "session_id", SESSION_ID + 1 } },
+        } },
     };
     kvStorePtr->hasGetValue_ = true;
     kvStorePtr->getValue_ = DistributedKv::Value(recoverInfoJson.dump());
@@ -648,6 +752,34 @@ HWTEST_F(AppExitReasonDataManagerTest, AppExitReasonDataManager_GetRecoverSessio
     std::shared_ptr<MockSingleKvStore> kvStorePtr = std::make_shared<MockSingleKvStore>();
     kvStorePtr->hasGetValue_ = true;
     kvStorePtr->getValue_ = DistributedKv::Value("test_value");
+    kvStorePtr->Get_ = DistributedKv::Status::SUCCESS;
+    DelayedSingleton<AppExitReasonDataManager>::GetInstance()->kvStorePtr_ = kvStorePtr;
+
+    std::vector<int32_t> sessionIds;
+    auto result = DelayedSingleton<AppExitReasonDataManager>::GetInstance()->GetRecoverSessionIdsByTokenId(
+        ACCESS_TOKEN_ID, sessionIds);
+    EXPECT_EQ(result, ERR_OK);
+    EXPECT_TRUE(sessionIds.empty());
+    DelayedSingleton<AppExitReasonDataManager>::GetInstance()->kvStorePtr_ = nullptr;
+}
+
+/* *
+ * @tc.name: AppExitReasonDataManager_GetRecoverSessionIdsByTokenId_005
+ * @tc.desc: GetRecoverSessionIdsByTokenId when the record has an entry without the session id
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppExitReasonDataManagerTest, AppExitReasonDataManager_GetRecoverSessionIdsByTokenId_005,
+    TestSize.Level1)
+{
+    std::shared_ptr<MockSingleKvStore> kvStorePtr = std::make_shared<MockSingleKvStore>();
+    // Every entry of a record carries its own session id. An entry without it can not be used, so the whole
+    // record is treated as empty and no session id is returned.
+    nlohmann::json recoverInfoJson = nlohmann::json {
+        { "recover_info_list", { { { "ability_name", MODULE_NAME + ABILITY_NAME } },
+            { { "ability_name", MODULE_NAME + "other_ability" }, { "session_id", SESSION_ID + 1 } } } },
+    };
+    kvStorePtr->hasGetValue_ = true;
+    kvStorePtr->getValue_ = DistributedKv::Value(recoverInfoJson.dump());
     kvStorePtr->Get_ = DistributedKv::Status::SUCCESS;
     DelayedSingleton<AppExitReasonDataManager>::GetInstance()->kvStorePtr_ = kvStorePtr;
 

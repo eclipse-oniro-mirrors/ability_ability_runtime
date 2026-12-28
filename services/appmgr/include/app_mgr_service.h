@@ -29,6 +29,7 @@
 #include "app_mgr_constants.h"
 #include "app_mgr_service_event_handler.h"
 #include "app_mgr_service_inner.h"
+#include "isub_spawn_state_observer.h"
 #include "hyper_snap_error_record.h"
 #include "app_mgr_stub.h"
 #include "app_record_id.h"
@@ -905,6 +906,22 @@ public:
     int32_t UnregisterChildProcessStateObserver(const sptr<IChildProcessStateObserver> &observer) override;
 
     /**
+     * @brief register a subspawn state observer to receive created/died events.
+     * @param observer the subspawn state observer to receive notify.
+     *
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    int32_t RegisterSubSpawnStateObserver(const sptr<ISubSpawnStateObserver> &observer) override;
+
+    /**
+     * @brief unregister a subspawn state observer registered before.
+     * @param observer the subspawn state observer registered before.
+     *
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    int32_t UnregisterSubSpawnStateObserver(const sptr<ISubSpawnStateObserver> &observer) override;
+
+    /**
      * @brief update a render process state.
      * @param renderPid the pid of the render process to be updated.
      * @param state the new state value of the render process.
@@ -1147,6 +1164,7 @@ public:
     int32_t NotifyChildProcessState(int32_t pid, int32_t state) override;
 
 private:
+    static void IAMReadyParameterCallback(const char *key, const char *value, void *context);
     int32_t ScheduleLaunchServicesAfterIAMReady();
     /**
      * Init, Initialize application services.
@@ -1332,10 +1350,12 @@ private:
 
     void CancelDelayedExitTask(int32_t pid) override;
 
-    int32_t RegisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor) override;
-    int32_t UnregisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor) override;
-    int32_t StartDaemon(const AAFwk::LaunchServiceDescriptor &descriptor) override;
-    int32_t StopDaemon(const AAFwk::LaunchServiceDescriptor &descriptor) override;
+    bool IsDelayedProcessEnabled(int32_t pid) override;
+
+    int32_t RegisterDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor) override;
+    int32_t UnregisterDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor) override;
+    int32_t StartDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor) override;
+    int32_t StopDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor) override;
     int32_t GetLaunchServiceInformation(const AbilityRuntime::LaunchServiceDescriptor &descriptor,
         AbilityRuntime::LaunchServiceInformation &information) override;
     int32_t GetAllRegisteredInformation(
@@ -1347,7 +1367,7 @@ private:
     int32_t RegisterLaunchServiceObserver(const sptr<AbilityRuntime::ILaunchServiceObserver> &observer) override;
     int32_t UnregisterLaunchServiceObserver(const sptr<AbilityRuntime::ILaunchServiceObserver> &observer) override;
 
-    int32_t ConnectLaunchService(const AAFwk::LaunchServiceDescriptor &descriptor,
+    int32_t ConnectLaunchService(const AbilityRuntime::LaunchServiceDescriptor &descriptor,
         sptr<IRemoteObject> callback) override;
     int32_t DisconnectLaunchService(sptr<IRemoteObject> callback) override;
     int32_t PublishLaunchService(sptr<IRemoteObject> scheduler) override;

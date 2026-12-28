@@ -16,9 +16,13 @@
 #ifndef OHOS_ABILITY_RUNTIME_ETS_AUTO_FILL_EXTENSION_CONTEXT_H
 #define OHOS_ABILITY_RUNTIME_ETS_AUTO_FILL_EXTENSION_CONTEXT_H
 
+#include <memory>
+#include <mutex>
+
 #include "ani.h"
 #include "ability_connect_callback.h"
 #include "auto_fill_extension_context.h"
+#include "ets_native_reference.h"
 
 namespace OHOS {
 namespace AbilityRuntime {
@@ -62,18 +66,19 @@ public:
     {
         return connectionId_;
     }
-    void SetConnectionRef(ani_object connectOptionsObj);
+    void SetConnectionRef(ani_env *env, ani_object connectOptionsObj);
     void RemoveConnectionObject();
 
 private:
-    void HandleOnAbilityConnectDone(
-        const AppExecFwk::ElementName &element, const sptr<IRemoteObject> &remoteObject, int resultCode);
-    void HandleOnAbilityDisconnectDone(const AppExecFwk::ElementName &element, int resultCode);
-    void ReleaseObjectReference(ani_ref etsObjRef);
+    void HandleOnAbilityConnectDone(ani_env *env, const AppExecFwk::ElementName &element,
+        const sptr<IRemoteObject> &remoteObject);
+    void HandleOnAbilityDisconnectDone(ani_env *env, const AppExecFwk::ElementName &element);
+    std::shared_ptr<AppExecFwk::ETSNativeReference> GetConnectionRef();
 
     ani_vm *etsVm_ = nullptr;
     int64_t connectionId_ = -1;
-    ani_ref etsConnectionRef_ = nullptr;
+    std::mutex etsObjectLock_;
+    std::shared_ptr<AppExecFwk::ETSNativeReference> etsConnectionRef_;
 };
 
 struct EtsAutoFillExtensionConnectionKey {

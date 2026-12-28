@@ -687,6 +687,67 @@ int AbilityManagerProxy::StartAbilityForResultAsCaller(const Want &want, const S
     return reply.ReadInt32();
 }
 
+int AbilityManagerProxy::StartAbilityForResult(
+    const Want &want, const sptr<IRemoteObject> &callerToken, int requestCode)
+{
+    if (AppUtils::GetInstance().IsForbidStart()) {
+        TAG_LOGW(AAFwkTag::ABILITYMGR, "forbid start: %{public}s", want.GetElement().GetBundleName().c_str());
+        return INNER_ERR;
+    }
+    MessageParcel data;
+    if (!WriteInterfaceToken(data)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write token failed");
+        return INNER_ERR;
+    }
+    PROXY_WRITE_PARCEL_AND_RETURN_IF_FAIL(data, Parcelable, &want);
+    if (callerToken) {
+        PROXY_WRITE_PARCEL_AND_RETURN_IF_FAIL(data, Bool, true);
+        PROXY_WRITE_PARCEL_AND_RETURN_IF_FAIL(data, RemoteObject, callerToken);
+    } else {
+        PROXY_WRITE_PARCEL_AND_RETURN_IF_FAIL(data, Bool, false);
+    }
+    PROXY_WRITE_PARCEL_AND_RETURN_IF_FAIL(data, Int32, requestCode);
+    MessageParcel reply;
+    MessageOption option;
+    int error = SendRequest(AbilityManagerInterfaceCode::START_ABILITY_FOR_RESULT, data, reply, option);
+    if (error != NO_ERROR) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "request error:%{public}d", error);
+        return error;
+    }
+    return reply.ReadInt32();
+}
+
+int AbilityManagerProxy::StartAbilityForResult(const Want &want, const StartOptions &startOptions,
+    const sptr<IRemoteObject> &callerToken, int requestCode)
+{
+    if (AppUtils::GetInstance().IsForbidStart()) {
+        TAG_LOGW(AAFwkTag::ABILITYMGR, "forbid start: %{public}s", want.GetElement().GetBundleName().c_str());
+        return INNER_ERR;
+    }
+    MessageParcel data;
+    if (!WriteInterfaceToken(data)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write token failed");
+        return INNER_ERR;
+    }
+    PROXY_WRITE_PARCEL_AND_RETURN_IF_FAIL(data, Parcelable, &want);
+    PROXY_WRITE_PARCEL_AND_RETURN_IF_FAIL(data, Parcelable, &startOptions);
+    if (callerToken) {
+        PROXY_WRITE_PARCEL_AND_RETURN_IF_FAIL(data, Bool, true);
+        PROXY_WRITE_PARCEL_AND_RETURN_IF_FAIL(data, RemoteObject, callerToken);
+    } else {
+        PROXY_WRITE_PARCEL_AND_RETURN_IF_FAIL(data, Bool, false);
+    }
+    PROXY_WRITE_PARCEL_AND_RETURN_IF_FAIL(data, Int32, requestCode);
+    MessageParcel reply;
+    MessageOption option;
+    int error = SendRequest(AbilityManagerInterfaceCode::START_ABILITY_FOR_RESULT_FOR_OPTIONS, data, reply, option);
+    if (error != NO_ERROR) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "request error:%{public}d", error);
+        return error;
+    }
+    return reply.ReadInt32();
+}
+
 ErrCode AbilityManagerProxy::StartUIAbilitiesInSplitWindowMode(int32_t primaryWindowId,
     const AAFwk::Want &secondaryWant, sptr<IRemoteObject> callerToken)
 {
@@ -2924,6 +2985,33 @@ int AbilityManagerProxy::GetPendingRequestWantFromProxy(const sptr<IWantSender> 
     }
     want = std::move(wantInfo);
 
+    return NO_ERROR;
+}
+
+int AbilityManagerProxy::GetWantSenderInfoFromProxy(const sptr<IWantSender> &target,
+    std::shared_ptr<WantSenderInfo> &info)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option;
+    if (!WriteInterfaceToken(data)) {
+        return INNER_ERR;
+    }
+    if (target == nullptr || !data.WriteRemoteObject(target->AsObject())) {
+        TAG_LOGE(AAFwkTag::WANTAGENT, "target write fail");
+        return INNER_ERR;
+    }
+    auto error = SendRequest(AbilityManagerInterfaceCode::GET_WANT_SENDER_INFO_FROM_PROXY, data, reply, option);
+    if (error != NO_ERROR) {
+        TAG_LOGE(AAFwkTag::WANTAGENT, "request error:%{public}d", error);
+        return error;
+    }
+    std::unique_ptr<WantSenderInfo> wantSenderInfo(reply.ReadParcelable<WantSenderInfo>());
+    if (!wantSenderInfo) {
+        TAG_LOGE(AAFwkTag::WANTAGENT, "read wantSenderInfo fail");
+        return INNER_ERR;
+    }
+    info = std::move(wantSenderInfo);
     return NO_ERROR;
 }
 
@@ -8875,6 +8963,10 @@ int32_t AbilityManagerProxy::ExecuteInAppSkillWithTokenId(const AppExecFwk::Skil
         TAG_LOGE(AAFwkTag::ABILITYMGR, "write callerUid fail");
         return INNER_ERR;
     }
+    if (!data.WriteInt32(request.userId)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write userId fail");
+        return INNER_ERR;
+    }
     MessageParcel reply;
     MessageOption option;
     auto ret = SendRequest(AbilityManagerInterfaceCode::EXECUTE_IN_APP_SKILL_WITH_TOKEN_ID,
@@ -9043,7 +9135,7 @@ int32_t AbilityManagerProxy::UnregisterWillInsightIntentExecuteCallback()
 }
 
 int32_t AbilityManagerProxy::QuerySkillType(const std::string &bundleName, const std::string &moduleName,
-    const std::string &skillName, int32_t &skillType)
+    const std::string &skillName, int32_t userId, uint32_t callerTokenId, int32_t &skillType)
 {
     TAG_LOGD(AAFwkTag::ABILITYMGR, "query skill type proxy, bundleName:%{public}s", bundleName.c_str());
     MessageParcel data;
@@ -9056,6 +9148,10 @@ int32_t AbilityManagerProxy::QuerySkillType(const std::string &bundleName, const
         !data.WriteString16(Str8ToStr16(moduleName)) ||
         !data.WriteString16(Str8ToStr16(skillName))) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "write string params fail");
+        return INNER_ERR;
+    }
+    if (!data.WriteInt32(userId) || !data.WriteUint32(callerTokenId)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "write user params fail");
         return INNER_ERR;
     }
 

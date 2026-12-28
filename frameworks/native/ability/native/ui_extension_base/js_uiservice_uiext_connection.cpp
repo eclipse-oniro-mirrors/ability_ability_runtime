@@ -26,6 +26,8 @@
 namespace OHOS {
 namespace AbilityRuntime {
 constexpr size_t ARGC_ONE = 1;
+// Max count of send-data tasks scheduled but not completed yet, excess data is dropped.
+constexpr int32_t MAX_PENDING_TASK_COUNT = 200;
 
 namespace UIServiceConnection {
 static std::map<UIExtensionConnectionKey, sptr<JSUIServiceUIExtConnection>, key_compare> gUiServiceExtConnects;
@@ -208,6 +210,13 @@ napi_value JSUIServiceUIExtConnection::GetProxyObject()
 
 int32_t JSUIServiceUIExtConnection::OnSendData(OHOS::AAFwk::WantParams &data)
 {
+    if (pendingTaskCount_.fetch_add(1, std::memory_order_relaxed) >= MAX_PENDING_TASK_COUNT) {
+        pendingTaskCount_.fetch_sub(1, std::memory_order_relaxed);
+        TAG_LOGW(AAFwkTag::UISERVC_EXT, "pending task count exceeds %{public}d, drop send data",
+            MAX_PENDING_TASK_COUNT);
+        return static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_SERVICE_BUSY);
+    }
+
     wptr<JSUIServiceUIExtConnection> connection = this;
     std::unique_ptr<NapiAsyncTask::CompleteCallback> complete = std::make_unique<NapiAsyncTask::CompleteCallback>
         ([connection, wantParams = data](napi_env env, NapiAsyncTask &task, int32_t status) {
@@ -217,12 +226,16 @@ int32_t JSUIServiceUIExtConnection::OnSendData(OHOS::AAFwk::WantParams &data)
                 return;
             }
             connectionSptr->HandleOnSendData(wantParams);
+            connectionSptr->pendingTaskCount_.fetch_sub(1, std::memory_order_relaxed);
         });
 
     napi_ref callback = nullptr;
     std::unique_ptr<NapiAsyncTask::ExecuteCallback> execute = nullptr;
-    NapiAsyncTask::Schedule("JSUIServiceUIExtConnection::SendData",
-        env_, std::make_unique<NapiAsyncTask>(callback, std::move(execute), std::move(complete)));
+    if (!NapiAsyncTask::ScheduleWithResult("JSUIServiceUIExtConnection::SendData",
+        env_, std::make_unique<NapiAsyncTask>(callback, std::move(execute), std::move(complete)))) {
+        pendingTaskCount_.fetch_sub(1, std::memory_order_relaxed);
+        TAG_LOGW(AAFwkTag::UISERVC_EXT, "schedule send data task failed");
+    }
 
     return static_cast<int32_t>(AbilityErrorCode::ERROR_OK);
 }

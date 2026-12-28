@@ -32,6 +32,7 @@
 #include "call_record.h"
 #include "utils/start_ability_utils.h"
 #include "keep_alive_process_manager.h"
+#include "skill/skill_execute_manager.h"
 #include "user_controller/user_controller.h"
 
 using namespace testing;
@@ -2068,11 +2069,15 @@ HWTEST_F(AbilityManagerServiceFourteenthTest, StartSelfUIAbilityByAppContext_003
     auto abilityMs = std::make_shared<AbilityManagerService>();
     ASSERT_NE(abilityMs, nullptr);
     MyStatus::GetInstance().auIsSupportDelayedProcessExit_ = true;
+    MyStatus::GetInstance().mockEnableAppMgr_ = true;
+    MyStatus::GetInstance().mockDelayedExitEnabled_ = true;
     Want want;
     want.SetElementName("com.example.bundle", "MainAbility");
     auto result = abilityMs->StartSelfUIAbilityByAppContext(want);
     EXPECT_NE(result, ERR_OK);
     MyStatus::GetInstance().auIsSupportDelayedProcessExit_ = false;
+    MyStatus::GetInstance().mockEnableAppMgr_ = false;
+    MyStatus::GetInstance().mockDelayedExitEnabled_ = false;
     TAG_LOGI(AAFwkTag::TEST, "StartSelfUIAbilityByAppContext_003 end");
 }
 
@@ -2107,6 +2112,54 @@ HWTEST_F(AbilityManagerServiceFourteenthTest, StartAbilityDelayed_002, TestSize.
     auto result = abilityMs->StartAbilityDelayed(param);
     EXPECT_NE(result, ERR_OK);
     TAG_LOGI(AAFwkTag::TEST, "StartAbilityDelayed_002 end");
+}
+
+/**
+ * @tc.number: StartAbilityDelayed_004
+ * @tc.name: StartSelfUIAbilityByAppContext
+ * @tc.desc: Test the entry is rejected on the service side when delayed process exit is not pending
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, StartAbilityDelayed_004, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "StartAbilityDelayed_004 start");
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs, nullptr);
+    MyStatus::GetInstance().auIsSupportDelayedProcessExit_ = true;
+    MyStatus::GetInstance().mockEnableAppMgr_ = true;
+    MyStatus::GetInstance().mockDelayedExitEnabled_ = false;
+    Want want;
+    want.SetElementName("com.example.bundle", "MainAbility");
+    auto result = abilityMs->StartSelfUIAbilityByAppContext(want);
+    EXPECT_EQ(result, ERR_DELAYED_PROCESS_EXIT_NOT_PENDING);
+    MyStatus::GetInstance().auIsSupportDelayedProcessExit_ = false;
+    MyStatus::GetInstance().mockEnableAppMgr_ = false;
+    TAG_LOGI(AAFwkTag::TEST, "StartAbilityDelayed_004 end");
+}
+
+/**
+ * @tc.number: StartAbilityDelayed_003
+ * @tc.name: StartAbilityDelayed
+ * @tc.desc: Test delayedStartPids_ does not leak across calls: after each call the pid must be
+ *           removed, so a repeated call hits the original business error again instead of the
+ *           re-entry guard error ERR_DELAYED_PROCESS_EXIT_HAS_OTHER_UIABILITY
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, StartAbilityDelayed_003, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "StartAbilityDelayed_003 start");
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs, nullptr);
+    MyStatus::GetInstance().mockEnableAppMgr_ = true;
+    MyStatus::GetInstance().mockDelayedExitEnabled_ = true;
+    StartAbilityWrapParam param;
+    param.want.SetBundle("com.example.nonexistent");
+    auto first = abilityMs->StartAbilityDelayed(param);
+    auto second = abilityMs->StartAbilityDelayed(param);
+    EXPECT_NE(first, ERR_OK);
+    EXPECT_EQ(second, first);
+    EXPECT_NE(second, ERR_DELAYED_PROCESS_EXIT_HAS_OTHER_UIABILITY);
+    MyStatus::GetInstance().mockEnableAppMgr_ = false;
+    MyStatus::GetInstance().mockDelayedExitEnabled_ = false;
+    TAG_LOGI(AAFwkTag::TEST, "StartAbilityDelayed_003 end");
 }
 /**
  * @tc.number: StartAbilityByOEExt_001
@@ -2749,5 +2802,244 @@ HWTEST_F(AbilityManagerServiceFourteenthTest, ClassifyNeedRestartBundleInfos_001
     AbilityRuntime::UserController::GetInstance().ClearUserId(2);
     TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFourteenthTest ClassifyNeedRestartBundleInfos_001 end");
 }
+
+namespace {
+// Caller uid differing from the mocked IPCSkeleton calling uid (1) and from the target app uid,
+// so the caller is never treated as the same app.
+constexpr int32_t DIFFERENT_APP_CALLER_UID = 100;
+
+AbilityRequest MakeAppServiceExtensionRequest()
+{
+    AbilityRequest abilityRequest;
+    abilityRequest.abilityInfo.visible = true;
+    abilityRequest.abilityInfo.bundleName = "com.test.demo";
+    abilityRequest.abilityInfo.name = "AppServiceExtension";
+    abilityRequest.abilityInfo.type = AbilityType::EXTENSION;
+    abilityRequest.abilityInfo.extensionAbilityType = ExtensionAbilityType::APP_SERVICE;
+    abilityRequest.appInfo.bundleName = "com.test.demo";
+    abilityRequest.appInfo.accessTokenId = 1;
+    abilityRequest.uid = DIFFERENT_APP_CALLER_UID;
+    return abilityRequest;
+}
+} // namespace
+
+/*
+ * Feature: AbilityManagerService
+ * Name: CheckCallAppServiceExtensionPermission_001
+ * Function: CheckCallAppServiceExtensionPermission
+ * SubFunction: NA
+ * FunctionPoints: preliminary instrumentation for impact-scope collection - the
+ * SA caller blanket-pass is kept for compatibility even when the target app
+ * lacks PERMISSION_SUPPORT_APP_SERVICE_EXTENSION; such a launch is only
+ * reported through the existing START_ABILITY_OTHER_EXTENSION event (callee
+ * observable), and the final fix approach is decided from the data
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, CheckCallAppServiceExtensionPermission_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceFourteenthTest CheckCallAppServiceExtensionPermission_001 start");
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_NE(abilityMs_, nullptr);
+    auto &status = MyStatus::GetInstance();
+    status.permPermission_ = 0; // pass the service-extension caller check
+    status.permIsSACallByTokenId_ = 1;
+    status.atkVerifyAccessToken_ = -1; // target permission denied, bypass is exposed and reported
+    AbilityRequest abilityRequest = MakeAppServiceExtensionRequest();
+    EXPECT_EQ(abilityMs_->CheckCallAppServiceExtensionPermission(abilityRequest, nullptr, false), ERR_OK);
+    status.permIsSACallByTokenId_ = -1;
+    status.atkVerifyAccessToken_ = -1;
+    status.permPermission_ = 1;
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceFourteenthTest CheckCallAppServiceExtensionPermission_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Name: CheckCallAppServiceExtensionPermission_002
+ * Function: CheckCallAppServiceExtensionPermission
+ * SubFunction: NA
+ * FunctionPoints: SA caller is allowed when the target app holds
+ * PERMISSION_SUPPORT_APP_SERVICE_EXTENSION
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, CheckCallAppServiceExtensionPermission_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceFourteenthTest CheckCallAppServiceExtensionPermission_002 start");
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_NE(abilityMs_, nullptr);
+    auto &status = MyStatus::GetInstance();
+    status.permPermission_ = 0;
+    status.permIsSACallByTokenId_ = 1;
+    status.atkVerifyAccessToken_ = 0; // PERMISSION_GRANTED
+    AbilityRequest abilityRequest = MakeAppServiceExtensionRequest();
+    EXPECT_EQ(abilityMs_->CheckCallAppServiceExtensionPermission(abilityRequest, nullptr, false), ERR_OK);
+    status.permIsSACallByTokenId_ = -1;
+    status.atkVerifyAccessToken_ = -1;
+    status.permPermission_ = 1;
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceFourteenthTest CheckCallAppServiceExtensionPermission_002 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Name: CheckCallAppServiceExtensionPermission_003
+ * Function: CheckCallAppServiceExtensionPermission
+ * SubFunction: NA
+ * FunctionPoints: non-SA caller outside the appIdentifierAllowList is rejected on start
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, CheckCallAppServiceExtensionPermission_003, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceFourteenthTest CheckCallAppServiceExtensionPermission_003 start");
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_NE(abilityMs_, nullptr);
+    auto &status = MyStatus::GetInstance();
+    status.permPermission_ = 0;
+    status.permIsSACallByTokenId_ = 0;
+    status.atkVerifyAccessToken_ = 0;
+    AbilityRequest abilityRequest = MakeAppServiceExtensionRequest();
+    EXPECT_EQ(abilityMs_->CheckCallAppServiceExtensionPermission(abilityRequest, nullptr, false),
+        ERR_TARGET_NOT_IN_APP_IDENTIFIER_ALLOW_LIST);
+    status.permIsSACallByTokenId_ = -1;
+    status.atkVerifyAccessToken_ = -1;
+    status.permPermission_ = 1;
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceFourteenthTest CheckCallAppServiceExtensionPermission_003 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Name: CheckCallAppServiceExtensionPermission_004
+ * Function: CheckCallAppServiceExtensionPermission
+ * SubFunction: NA
+ * FunctionPoints: non-SA caller outside the appIdentifierAllowList gets
+ * ERR_TARGET_NOT_STARTED on connect
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, CheckCallAppServiceExtensionPermission_004, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceFourteenthTest CheckCallAppServiceExtensionPermission_004 start");
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_NE(abilityMs_, nullptr);
+    auto &status = MyStatus::GetInstance();
+    status.permPermission_ = 0;
+    status.permIsSACallByTokenId_ = 0;
+    status.atkVerifyAccessToken_ = 0;
+    AbilityRequest abilityRequest = MakeAppServiceExtensionRequest();
+    EXPECT_EQ(abilityMs_->CheckCallAppServiceExtensionPermission(abilityRequest, nullptr, true),
+        ERR_TARGET_NOT_STARTED);
+    status.permIsSACallByTokenId_ = -1;
+    status.atkVerifyAccessToken_ = -1;
+    status.permPermission_ = 1;
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceFourteenthTest CheckCallAppServiceExtensionPermission_004 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Name: CheckSkillCrossUserPermission_001
+ * Function: CheckSkillCrossUserPermission
+ * SubFunction: NA
+ * FunctionPoints: Skill cross-user permission gate and multi-user concurrency
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, CheckSkillCrossUserPermission_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceFourteenthTest CheckSkillCrossUserPermission_001 start");
+    auto skillMgr = DelayedSingleton<SkillExecuteManager>::GetInstance();
+    EXPECT_NE(skillMgr, nullptr);
+    auto &status = MyStatus::GetInstance();
+    auto &userController = AbilityRuntime::UserController::GetInstance();
+    // climgr runs as the aimgr SA (uid 3092).
+    constexpr int32_t climgrUid = 3092;
+    constexpr int32_t callerUser = 100;
+    constexpr int32_t targetUser = 101;
+    constexpr uint32_t callerToken = 1;
+    userController.ClearDisplayId(0);
+
+    // A direct (non-climgr) caller must not be able to pick the target user.
+    status.ipcGetCallingUid_ = 12345;
+    EXPECT_EQ(skillMgr->CheckSkillCrossUserPermission(targetUser, callerUser, callerToken),
+        CHECK_PERMISSION_FAILED);
+
+    status.ipcGetCallingUid_ = climgrUid;
+    // Targets that never need a cross-user permission: invalid, U0/U1 and the caller's own user.
+    EXPECT_EQ(skillMgr->CheckSkillCrossUserPermission(INVALID_USER_ID, callerUser, callerToken), ERR_OK);
+    EXPECT_EQ(skillMgr->CheckSkillCrossUserPermission(U0_USER_ID, callerUser, callerToken), ERR_OK);
+    EXPECT_EQ(skillMgr->CheckSkillCrossUserPermission(U1_USER_ID, callerUser, callerToken), ERR_OK);
+    EXPECT_EQ(skillMgr->CheckSkillCrossUserPermission(callerUser, callerUser, callerToken), ERR_OK);
+
+    // Cross user without INTERACT: denied even for a foreground target.
+    userController.SetForegroundUserId(targetUser, 0);
+    status.permPermission_ = 0;
+    EXPECT_EQ(skillMgr->CheckSkillCrossUserPermission(targetUser, callerUser, callerToken),
+        CHECK_PERMISSION_FAILED);
+
+    // Cross user with INTERACT but a background target: rejected by the concurrency policy.
+    status.permPermission_ = 1;
+    userController.ClearDisplayId(0);
+    userController.SetForegroundUserId(callerUser, 0);
+    EXPECT_EQ(skillMgr->CheckSkillCrossUserPermission(targetUser, callerUser, callerToken), ERR_CROSS_USER);
+
+    // Cross user with INTERACT and a foreground target: allowed.
+    userController.ClearDisplayId(0);
+    userController.SetForegroundUserId(targetUser, 0);
+    EXPECT_EQ(skillMgr->CheckSkillCrossUserPermission(targetUser, callerUser, callerToken), ERR_OK);
+
+    // A U0/U1 caller may target the foreground user without INTERACT.
+    status.permPermission_ = 0;
+    EXPECT_EQ(skillMgr->CheckSkillCrossUserPermission(targetUser, U0_USER_ID, callerToken), ERR_OK);
+
+    userController.ClearDisplayId(0);
+    status.permPermission_ = 1;
+    status.ipcGetCallingUid_ = 1;
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceFourteenthTest CheckSkillCrossUserPermission_001 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Name: ExecuteInAppSkillWithTokenId_UserId_001
+ * Function: ExecuteInAppSkillWithTokenId
+ * SubFunction: NA
+ * FunctionPoints: Target userId range validation and legacy fallback
+ */
+HWTEST_F(AbilityManagerServiceFourteenthTest, ExecuteInAppSkillWithTokenId_UserId_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceFourteenthTest ExecuteInAppSkillWithTokenId_UserId_001 start");
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    EXPECT_NE(abilityMs_, nullptr);
+    auto &status = MyStatus::GetInstance();
+    status.atkGetHapTokenInfo_ = 0;
+    status.atkHapTokenInfo_.userID = 100;
+    status.atkHapTokenInfo_.bundleName = "com.example.skill.host";
+    status.ipcGetCallingUid_ = 3092;
+
+    AppExecFwk::SkillExecuteRequest request;
+    request.callerTokenId = 1;
+    request.bundleName = "com.example.not.exist";
+    request.moduleName = "entry";
+    request.skillName = "demoSkill";
+
+    // Out-of-range target users are rejected before the skill query.
+    request.userId = -5;
+    EXPECT_EQ(abilityMs_->ExecuteInAppSkillWithTokenId(request, nullptr), ERR_INVALID_VALUE);
+    request.userId = BASE_USER_RANGE;
+    EXPECT_EQ(abilityMs_->ExecuteInAppSkillWithTokenId(request, nullptr), ERR_INVALID_VALUE);
+
+    // -1 keeps the legacy behavior and a valid same-user target passes the cross-user gate;
+    // both then fail on the unknown bundle.
+    request.userId = INVALID_USER_ID;
+    EXPECT_NE(abilityMs_->ExecuteInAppSkillWithTokenId(request, nullptr), ERR_OK);
+    request.userId = 100;
+    EXPECT_NE(abilityMs_->ExecuteInAppSkillWithTokenId(request, nullptr), ERR_OK);
+
+    status.atkGetHapTokenInfo_ = -1;
+    status.ipcGetCallingUid_ = 1;
+    TAG_LOGI(AAFwkTag::TEST,
+        "AbilityManagerServiceFourteenthTest ExecuteInAppSkillWithTokenId_UserId_001 end");
+}
+
 } // namespace AAFwk
 } // namespace OHOS

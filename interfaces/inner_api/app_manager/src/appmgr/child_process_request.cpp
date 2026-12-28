@@ -42,6 +42,8 @@ bool ChildProcessRequest::ReadFromParcel(Parcel &parcel)
     std::unique_ptr<ChildProcessOptions> optionsRead(parcel.ReadParcelable<ChildProcessOptions>());
     if (!optionsRead) {
         TAG_LOGE(AAFwkTag::APPMGR, "Read ChildProcessOptions failed.");
+        // 'args' already holds the fds read from the parcel, release them before failing.
+        args.CloseFds();
         return false;
     }
     options = *optionsRead;

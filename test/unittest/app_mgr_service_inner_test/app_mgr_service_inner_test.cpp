@@ -345,6 +345,10 @@ HWTEST_F(AppMgrServiceInnerTest, PointerDeviceWatchParameter_0300, TestSize.Leve
  */
 HWTEST_F(AppMgrServiceInnerTest, PointerDeviceUpdateConfig_0100, TestSize.Level1)
 {
+#ifdef __x86_64__
+    GTEST_SKIP() << "InitGlobalConfiguration depends on device environment (i18n data and"
+        " input.pointer.device parameter), not supported on x86_64";
+#else
     TAG_LOGI(AAFwkTag::TEST, "PointerDeviceUpdateConfig_0100 start");
 
     AAFwk::IsMockSaCall::IsMockSpecificSystemAbilityAccessPermission();
@@ -384,6 +388,7 @@ HWTEST_F(AppMgrServiceInnerTest, PointerDeviceUpdateConfig_0100, TestSize.Level1
     }
 
     TAG_LOGI(AAFwkTag::TEST, "PointerDeviceUpdateConfig_0100 end");
+#endif
 }
 
 /**
@@ -7347,6 +7352,10 @@ HWTEST_F(AppMgrServiceInnerTest, NotifyGamePrelaunchForeground_002, TestSize.Lev
  */
 HWTEST_F(AppMgrServiceInnerTest, UpdateConfigurationByUserIds_0001, TestSize.Level1)
 {
+#ifdef __x86_64__
+    GTEST_SKIP() << "UpdateConfigurationByUserIds depends on OsAccountManager query,"
+        " not supported on x86_64";
+#else
     TAG_LOGI(AAFwkTag::TEST, "UpdateConfigurationByUserIds_0001 start");
     auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
     EXPECT_NE(appMgrServiceInner, nullptr);
@@ -7356,6 +7365,7 @@ HWTEST_F(AppMgrServiceInnerTest, UpdateConfigurationByUserIds_0001, TestSize.Lev
     auto res = appMgrServiceInner->UpdateConfigurationByUserIds(changeConfig, userIds);
     EXPECT_EQ(res, ERR_OK);
     TAG_LOGI(AAFwkTag::TEST, "UpdateConfigurationByUserIds_0001 end");
+#endif
 }
 
 /**
@@ -7365,6 +7375,10 @@ HWTEST_F(AppMgrServiceInnerTest, UpdateConfigurationByUserIds_0001, TestSize.Lev
  */
 HWTEST_F(AppMgrServiceInnerTest, UpdateConfigurationByUserIds_0002, TestSize.Level1)
 {
+#ifdef __x86_64__
+    GTEST_SKIP() << "UpdateConfigurationByUserIds with empty userIds depends on foreground OsAccount query,"
+        " not supported on x86_64";
+#else
     TAG_LOGI(AAFwkTag::TEST, "UpdateConfigurationByUserIds_0002 start");
     auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
     EXPECT_NE(appMgrServiceInner, nullptr);
@@ -7374,6 +7388,7 @@ HWTEST_F(AppMgrServiceInnerTest, UpdateConfigurationByUserIds_0002, TestSize.Lev
     auto res = appMgrServiceInner->UpdateConfigurationByUserIds(changeConfig, userIds);
     EXPECT_EQ(res, ERR_OK);
     TAG_LOGI(AAFwkTag::TEST, "UpdateConfigurationByUserIds_0002 end");
+#endif
 }
 
 /**
@@ -8457,6 +8472,93 @@ HWTEST_F(AppMgrServiceInnerTest, SubmitAppFault_003, TestSize.Level1)
     EXPECT_EQ(faultData.ipcLatency, 0);
     AppfreezeManager::GetInstance()->CloseAppfreezeEvents();
     TAG_LOGI(AAFwkTag::TEST, "SubmitAppFault_003 end");
+}
+
+/**
+ * @tc.name: HandleFaultDisposition_004
+ * @tc.desc: Test HandleFaultDisposition with INPUTMETHOD THREAD_BLOCK_6S triggers kill path.
+ * @tc.type: FUNC
+ * @tc.Function: HandleFaultDisposition
+ * @tc.SubFunction: NA
+ * @tc.EnvConditions: NA
+ */
+HWTEST_F(AppMgrServiceInnerTest, HandleFaultDisposition_004, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "HandleFaultDisposition_004 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    ASSERT_NE(appMgrServiceInner, nullptr);
+    appMgrServiceInner->Init();
+    appMgrServiceInner->remoteClientManager_ = nullptr;
+    std::shared_ptr<ApplicationInfo> appInfo = std::make_shared<ApplicationInfo>();
+    auto appRecord = std::make_shared<AppRunningRecord>(appInfo, 200, "test_inputmethod_process");
+    ASSERT_NE(appRecord, nullptr);
+    appRecord->extensionType_ = ExtensionAbilityType::INPUTMETHOD;
+    FaultData faultData;
+    faultData.errorObject.name = AppFreezeType::THREAD_BLOCK_6S;
+    faultData.faultType = FaultDataType::APP_FREEZE;
+    faultData.isInForeground = false;
+    faultData.waitSaveState = false;
+    EXPECT_NO_FATAL_FAILURE(
+        appMgrServiceInner->HandleFaultDisposition(faultData, appRecord, false, false));
+    TAG_LOGI(AAFwkTag::TEST, "HandleFaultDisposition_004 end");
+}
+
+/**
+ * @tc.name: HandleFaultDisposition_005
+ * @tc.desc: Test HandleFaultDisposition with non-INPUTMETHOD background 6S does not trigger kill.
+ * @tc.type: FUNC
+ * @tc.Function: HandleFaultDisposition
+ * @tc.SubFunction: NA
+ * @tc.EnvConditions: NA
+ */
+HWTEST_F(AppMgrServiceInnerTest, HandleFaultDisposition_005, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "HandleFaultDisposition_005 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    ASSERT_NE(appMgrServiceInner, nullptr);
+    appMgrServiceInner->Init();
+    appMgrServiceInner->remoteClientManager_ = nullptr;
+    std::shared_ptr<ApplicationInfo> appInfo = std::make_shared<ApplicationInfo>();
+    auto appRecord = std::make_shared<AppRunningRecord>(appInfo, 201, "test_normal_ui_process");
+    ASSERT_NE(appRecord, nullptr);
+    appRecord->extensionType_ = ExtensionAbilityType::UNSPECIFIED;
+    FaultData faultData;
+    faultData.errorObject.name = AppFreezeType::THREAD_BLOCK_6S;
+    faultData.faultType = FaultDataType::APP_FREEZE;
+    faultData.isInForeground = false;
+    faultData.waitSaveState = false;
+    EXPECT_NO_FATAL_FAILURE(
+        appMgrServiceInner->HandleFaultDisposition(faultData, appRecord, false, false));
+    TAG_LOGI(AAFwkTag::TEST, "HandleFaultDisposition_005 end");
+}
+
+/**
+ * @tc.name: HandleFaultDisposition_006
+ * @tc.desc: Test HandleFaultDisposition with INPUTMETHOD but non-6S event does not trigger inputMethod kill.
+ * @tc.type: FUNC
+ * @tc.Function: HandleFaultDisposition
+ * @tc.SubFunction: NA
+ * @tc.EnvConditions: NA
+ */
+HWTEST_F(AppMgrServiceInnerTest, HandleFaultDisposition_006, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "HandleFaultDisposition_006 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    ASSERT_NE(appMgrServiceInner, nullptr);
+    appMgrServiceInner->Init();
+    appMgrServiceInner->remoteClientManager_ = nullptr;
+    std::shared_ptr<ApplicationInfo> appInfo = std::make_shared<ApplicationInfo>();
+    auto appRecord = std::make_shared<AppRunningRecord>(appInfo, 202, "test_inputmethod_3s_process");
+    ASSERT_NE(appRecord, nullptr);
+    appRecord->extensionType_ = ExtensionAbilityType::INPUTMETHOD;
+    FaultData faultData;
+    faultData.errorObject.name = AppFreezeType::THREAD_BLOCK_3S;
+    faultData.faultType = FaultDataType::APP_FREEZE;
+    faultData.isInForeground = false;
+    faultData.waitSaveState = false;
+    EXPECT_NO_FATAL_FAILURE(
+        appMgrServiceInner->HandleFaultDisposition(faultData, appRecord, false, false));
+    TAG_LOGI(AAFwkTag::TEST, "HandleFaultDisposition_006 end");
 }
 
 } // namespace AppExecFwk

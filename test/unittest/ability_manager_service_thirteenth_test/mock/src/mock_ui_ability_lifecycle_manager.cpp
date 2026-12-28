@@ -36,6 +36,11 @@ bool UIAbilityLifecycleManager::IsBundleStarting(pid_t pid)
     return false;
 }
 
+bool UIAbilityLifecycleManager::IsForegroundUIAbilityExistByPid(int32_t pid) const
+{
+    return false;
+}
+
 void UIAbilityLifecycleManager::HandleAppDataCleared(const std::string &bundleName, uint32_t accessTokenId)
 {
     auto &status = MyStatus::GetInstance();
@@ -272,6 +277,11 @@ int UIAbilityLifecycleManager::PrelaunchAbilityLocked(const AbilityRequest &abil
 
 bool UIAbilityLifecycleManager::IsAbilityStarted(const AbilityRequest &abilityRequest,
     std::shared_ptr<AbilityRecord> &targetRecord)
+{
+    return false;
+}
+
+bool UIAbilityLifecycleManager::HasStartedAbility(const AbilityRequest &abilityRequest)
 {
     return false;
 }

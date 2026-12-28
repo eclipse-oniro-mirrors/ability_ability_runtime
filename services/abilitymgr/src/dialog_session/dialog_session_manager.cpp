@@ -31,6 +31,7 @@
 #include "start_ability_context.h"
 #include "start_ability_utils.h"
 #include "string_wrapper.h"
+#include "utils/want_utils.h"
 #include "want.h"
 
 const std::string APP_LAUNCH_TRUSTLIST = "ohos.params.appLaunchTrustList";
@@ -39,7 +40,6 @@ namespace AAFwk {
 using OHOS::AppExecFwk::BundleInfo;
 namespace {
 constexpr const char* UIEXTENSION_MODAL_TYPE = "ability.want.params.modalType";
-constexpr const char* SUPPORT_CLOSE_ON_BLUR = "supportCloseOnBlur";
 constexpr const char* DIALOG_SESSION_ID = "dialogSessionId";
 constexpr const char* PICKER_ERMS_POLICY = "ability.params.picker.erms.policy";
 constexpr const char* ATOMIC_SERVICE_SHORT_LINK = "atomicServiceShortLink";

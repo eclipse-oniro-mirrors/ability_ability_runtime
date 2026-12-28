@@ -15,6 +15,8 @@
 
 #include "child_process_args.h"
 
+#include <unistd.h>
+
 #include "hilog_tag_wrapper.h"
 #include "message_parcel.h"
 #include "parcel_macro_base.h"
@@ -27,8 +29,9 @@ bool ChildProcessArgs::ReadFromParcel(Parcel &parcel)
     entryParams = Str16ToStr8(parcel.ReadString16());
 
     int32_t fdsSize = parcel.ReadInt32();
-    if (fdsSize > CHILD_PROCESS_ARGS_FDS_MAX_COUNT) {
-        TAG_LOGE(AAFwkTag::PROCESSMGR, "fds count must <= %{public}d.", CHILD_PROCESS_ARGS_FDS_MAX_COUNT);
+    if (fdsSize < 0 || fdsSize > CHILD_PROCESS_ARGS_FDS_MAX_COUNT) {
+        TAG_LOGE(AAFwkTag::PROCESSMGR, "invalid fds size:%{public}d, must in [0, %{public}d].",
+            fdsSize, CHILD_PROCESS_ARGS_FDS_MAX_COUNT);
         return false;
     }
     auto messageParcel = static_cast<MessageParcel*>(&parcel);
@@ -39,10 +42,21 @@ bool ChildProcessArgs::ReadFromParcel(Parcel &parcel)
     for (int32_t i = 0; i < fdsSize; i++) {
         std::string key = Str16ToStr8(parcel.ReadString16());
         if (!CheckFdKeyLength(key)) {
+            CloseFds();
             return false;
         }
         int32_t fd = messageParcel->ReadFileDescriptor();
-        fds.emplace(key, fd);
+        if (fd < 0) {
+            TAG_LOGE(AAFwkTag::APPMGR, "read fd failed, key:%{public}s", key.c_str());
+            CloseFds();
+            return false;
+        }
+        if (!fds.emplace(key, fd).second) {
+            TAG_LOGE(AAFwkTag::PROCESSMGR, "duplicated fd key:%{public}s", key.c_str());
+            close(fd);
+            CloseFds();
+            return false;
+        }
     }
     return true;
 }
@@ -111,6 +125,16 @@ bool ChildProcessArgs::CheckFdKeyLength(const std::string &key)
         return false;
     }
     return true;
+}
+
+void ChildProcessArgs::CloseFds()
+{
+    for (auto &item : fds) {
+        if (item.second >= 0) {
+            close(item.second);
+        }
+    }
+    fds.clear();
 }
 }  // namespace AppExecFwk
 }  // namespace OHOS

@@ -24,7 +24,8 @@
 #include "errors.h"
 #include "exec_options.h"
 #include "mock_app_mgr_service.h"
-#include "task_attribution_manager.h"
+#include "singleton.h"
+#include "task_attribution_util.h"
 #include "task_mgr/attribution_record.h"
 
 using namespace testing::ext;
@@ -108,7 +109,9 @@ public:
     static void TearDownTestCase(void) {}
     void SetUp() override
     {
-        TaskAttributionManager::GetInstance().ResetConnection();
+        // Drop the DelayedSingleton static reference so this case starts from a fresh client
+        // (no cached connection); all calls here are synchronous, nothing is in flight.
+        DelayedSingleton<AppExecFwk::AppMgrClient>::DestroyInstance();
         g_mockEndpoint = new MockAppMgrEndpoint();
     }
     void TearDown() override
@@ -118,29 +121,15 @@ public:
 };
 
 /**
- * @tc.name: GetInstance_0100
- * @tc.desc: The manager is a stateless process-wide singleton.
- * @tc.type: FUNC
- */
-HWTEST_F(TaskAttributionManagerTest, GetInstance_0100, TestSize.Level1)
-{
-    auto *first = &TaskAttributionManager::GetInstance();
-    auto *second = &TaskAttributionManager::GetInstance();
-    ASSERT_NE(first, nullptr);
-    ASSERT_NE(second, nullptr);
-    EXPECT_EQ(first, second);
-}
-
-/**
- * @tc.name: AttachProcess_0100
+ * @tc.name: RegisterCliTaskAttribution_0100
  * @tc.desc: A pass verdict attributes the process and forwards the CLI tool contract.
  * @tc.type: FUNC
  */
-HWTEST_F(TaskAttributionManagerTest, AttachProcess_0100, TestSize.Level1)
+HWTEST_F(TaskAttributionManagerTest, RegisterCliTaskAttribution_0100, TestSize.Level1)
 {
     int64_t attributionId = 0;
     g_mockEndpoint->registerRet = ERR_OK;
-    auto ret = TaskAttributionManager::GetInstance().AttachProcess("task_attach_0100", TEST_TOOL_PID,
+    auto ret = RegisterCliTaskAttribution("task_attach_0100", TEST_TOOL_PID,
         TEST_CALLER_UID, attributionId);
     EXPECT_EQ(ret, ERR_OK);
     EXPECT_EQ(g_mockEndpoint->registerCalls, 1);
@@ -151,96 +140,96 @@ HWTEST_F(TaskAttributionManagerTest, AttachProcess_0100, TestSize.Level1)
 }
 
 /**
- * @tc.name: AttachProcess_0200
+ * @tc.name: RegisterCliTaskAttribution_0200
  * @tc.desc: A spoofed caller uid is rejected by the server verdict: not attributed, no
  *           exception, the return value only tells the caller to log and continue.
  * @tc.type: FUNC
  */
-HWTEST_F(TaskAttributionManagerTest, AttachProcess_0200, TestSize.Level1)
+HWTEST_F(TaskAttributionManagerTest, RegisterCliTaskAttribution_0200, TestSize.Level1)
 {
     int64_t attributionId = 0;
     g_mockEndpoint->registerRet = AAFwk::ERR_TASK_NOT_FOUND;
-    auto ret = TaskAttributionManager::GetInstance().AttachProcess("task_attach_0200", TEST_TOOL_PID,
+    auto ret = RegisterCliTaskAttribution("task_attach_0200", TEST_TOOL_PID,
         TEST_OTHER_UID, attributionId);
     EXPECT_EQ(ret, AAFwk::ERR_TASK_NOT_FOUND);
     EXPECT_EQ(g_mockEndpoint->registerCalls, 1);
 }
 
 /**
- * @tc.name: AttachProcess_0300
+ * @tc.name: RegisterCliTaskAttribution_0300
  * @tc.desc: An unknown/finished task id is rejected the same way (not distinguished
  *           from the ownership mismatch, to prevent enumeration).
  * @tc.type: FUNC
  */
-HWTEST_F(TaskAttributionManagerTest, AttachProcess_0300, TestSize.Level1)
+HWTEST_F(TaskAttributionManagerTest, RegisterCliTaskAttribution_0300, TestSize.Level1)
 {
     int64_t attributionId = 0;
     g_mockEndpoint->registerRet = AAFwk::ERR_TASK_NOT_FOUND;
-    auto ret = TaskAttributionManager::GetInstance().AttachProcess("task_attach_0300", TEST_TOOL_PID,
+    auto ret = RegisterCliTaskAttribution("task_attach_0300", TEST_TOOL_PID,
         TEST_CALLER_UID, attributionId);
     EXPECT_EQ(ret, AAFwk::ERR_TASK_NOT_FOUND);
     EXPECT_EQ(g_mockEndpoint->registerCalls, 1);
 }
 
 /**
- * @tc.name: AttachProcess_0400
+ * @tc.name: RegisterCliTaskAttribution_0400
  * @tc.desc: Locally invalid parameters are rejected before any IPC: INVALID_PARAMETERS_ERR
  *           and the server is never reached.
  * @tc.type: FUNC
  */
-HWTEST_F(TaskAttributionManagerTest, AttachProcess_0400, TestSize.Level1)
+HWTEST_F(TaskAttributionManagerTest, RegisterCliTaskAttribution_0400, TestSize.Level1)
 {
     int64_t attributionId = 0;
     std::string tooLongTaskId(TRACE_ID_MAX_LEN + 1, 'a');
-    auto ret = TaskAttributionManager::GetInstance().AttachProcess(tooLongTaskId, TEST_TOOL_PID,
+    auto ret = RegisterCliTaskAttribution(tooLongTaskId, TEST_TOOL_PID,
         TEST_CALLER_UID, attributionId);
     EXPECT_EQ(ret, AAFwk::INVALID_PARAMETERS_ERR);
-    ret = TaskAttributionManager::GetInstance().AttachProcess("", TEST_TOOL_PID, TEST_CALLER_UID, attributionId);
+    ret = RegisterCliTaskAttribution("", TEST_TOOL_PID, TEST_CALLER_UID, attributionId);
     EXPECT_EQ(ret, AAFwk::INVALID_PARAMETERS_ERR);
-    ret = TaskAttributionManager::GetInstance().AttachProcess("task_attach_0400", -1, TEST_CALLER_UID, attributionId);
+    ret = RegisterCliTaskAttribution("task_attach_0400", -1, TEST_CALLER_UID, attributionId);
     EXPECT_EQ(ret, AAFwk::INVALID_PARAMETERS_ERR);
     EXPECT_EQ(g_mockEndpoint->registerCalls, 0);
 }
 
 /**
- * @tc.name: AttachProcess_0500
+ * @tc.name: RegisterCliTaskAttribution_0500
  * @tc.desc: A server-side INVALID_PARAMETERS_ERR verdict is passed through untouched.
  * @tc.type: FUNC
  */
-HWTEST_F(TaskAttributionManagerTest, AttachProcess_0500, TestSize.Level1)
+HWTEST_F(TaskAttributionManagerTest, RegisterCliTaskAttribution_0500, TestSize.Level1)
 {
     int64_t attributionId = 0;
     g_mockEndpoint->registerRet = AAFwk::INVALID_PARAMETERS_ERR;
-    auto ret = TaskAttributionManager::GetInstance().AttachProcess("task_attach_0500", TEST_TOOL_PID,
+    auto ret = RegisterCliTaskAttribution("task_attach_0500", TEST_TOOL_PID,
         TEST_CALLER_UID, attributionId);
     EXPECT_EQ(ret, AAFwk::INVALID_PARAMETERS_ERR);
     EXPECT_EQ(g_mockEndpoint->registerCalls, 1);
 }
 
 /**
- * @tc.name: AttachProcess_0600
+ * @tc.name: RegisterCliTaskAttribution_0600
  * @tc.desc: An unreachable appmgr means no attribution: INNER_ERR, the execution of the
  *           caller is unaffected (non-blocking).
  * @tc.type: FUNC
  */
-HWTEST_F(TaskAttributionManagerTest, AttachProcess_0600, TestSize.Level1)
+HWTEST_F(TaskAttributionManagerTest, RegisterCliTaskAttribution_0600, TestSize.Level1)
 {
     int64_t attributionId = 0;
     g_mockEndpoint = nullptr;
-    auto ret = TaskAttributionManager::GetInstance().AttachProcess("task_attach_0600", TEST_TOOL_PID,
+    auto ret = RegisterCliTaskAttribution("task_attach_0600", TEST_TOOL_PID,
         TEST_CALLER_UID, attributionId);
     EXPECT_EQ(ret, AAFwk::INNER_ERR);
 }
 
 /**
- * @tc.name: DetachProcess_0100
+ * @tc.name: UnregisterCliTaskAttribution_0100
  * @tc.desc: A successful detach removes the attributed pid.
  * @tc.type: FUNC
  */
-HWTEST_F(TaskAttributionManagerTest, DetachProcess_0100, TestSize.Level1)
+HWTEST_F(TaskAttributionManagerTest, UnregisterCliTaskAttribution_0100, TestSize.Level1)
 {
     g_mockEndpoint->unregisterRet = ERR_OK;
-    auto ret = TaskAttributionManager::GetInstance().DetachProcess("task_detach_0100", TEST_ATTRIBUTION_ID,
+    auto ret = UnregisterCliTaskAttribution("task_detach_0100", TEST_ATTRIBUTION_ID,
         TEST_CALLER_UID);
     EXPECT_EQ(ret, ERR_OK);
     EXPECT_EQ(g_mockEndpoint->unregisterCalls, 1);
@@ -250,29 +239,29 @@ HWTEST_F(TaskAttributionManagerTest, DetachProcess_0100, TestSize.Level1)
 }
 
 /**
- * @tc.name: DetachProcess_0200
+ * @tc.name: UnregisterCliTaskAttribution_0200
  * @tc.desc: No attribution (pid <= 0) is an idempotent no-op: ERR_OK and no IPC.
  * @tc.type: FUNC
  */
-HWTEST_F(TaskAttributionManagerTest, DetachProcess_0200, TestSize.Level1)
+HWTEST_F(TaskAttributionManagerTest, UnregisterCliTaskAttribution_0200, TestSize.Level1)
 {
-    auto ret = TaskAttributionManager::GetInstance().DetachProcess("task_detach_0200", -1, TEST_CALLER_UID);
+    auto ret = UnregisterCliTaskAttribution("task_detach_0200", -1, TEST_CALLER_UID);
     EXPECT_EQ(ret, ERR_OK);
-    ret = TaskAttributionManager::GetInstance().DetachProcess("", TEST_ATTRIBUTION_ID, TEST_CALLER_UID);
+    ret = UnregisterCliTaskAttribution("", TEST_ATTRIBUTION_ID, TEST_CALLER_UID);
     EXPECT_EQ(ret, ERR_OK);
     EXPECT_EQ(g_mockEndpoint->unregisterCalls, 0);
 }
 
 /**
- * @tc.name: DetachProcess_0300
+ * @tc.name: UnregisterCliTaskAttribution_0300
  * @tc.desc: A server rejection on detach (unknown task / already detached / not the
  *           owner) is only reported: the teardown path logs and continues.
  * @tc.type: FUNC
  */
-HWTEST_F(TaskAttributionManagerTest, DetachProcess_0300, TestSize.Level1)
+HWTEST_F(TaskAttributionManagerTest, UnregisterCliTaskAttribution_0300, TestSize.Level1)
 {
     g_mockEndpoint->unregisterRet = AAFwk::ERR_TASK_NOT_FOUND;
-    auto ret = TaskAttributionManager::GetInstance().DetachProcess("task_detach_0300", TEST_ATTRIBUTION_ID,
+    auto ret = UnregisterCliTaskAttribution("task_detach_0300", TEST_ATTRIBUTION_ID,
         TEST_CALLER_UID);
     EXPECT_EQ(ret, AAFwk::ERR_TASK_NOT_FOUND);
     EXPECT_EQ(g_mockEndpoint->unregisterCalls, 1);
@@ -280,21 +269,21 @@ HWTEST_F(TaskAttributionManagerTest, DetachProcess_0300, TestSize.Level1)
 
 
 /**
- * @tc.name: DetachProcess_0400
+ * @tc.name: UnregisterCliTaskAttribution_0400
  * @tc.desc: VM-5 (unit-level slice): repeated detach stays well-behaved — every
  *           call is forwarded, none throws or blocks, and the caller-side
  *           semantics never degrade (server-side idempotence absorbs the
  *           duplicate unregister; the teardown path only logs).
  * @tc.type: FUNC
  */
-HWTEST_F(TaskAttributionManagerTest, DetachProcess_0400, TestSize.Level1)
+HWTEST_F(TaskAttributionManagerTest, UnregisterCliTaskAttribution_0400, TestSize.Level1)
 {
     g_mockEndpoint->unregisterRet = ERR_OK;
-    auto first = TaskAttributionManager::GetInstance().DetachProcess("task_detach_0400",
+    auto first = UnregisterCliTaskAttribution("task_detach_0400",
         TEST_ATTRIBUTION_ID, TEST_CALLER_UID);
-    auto second = TaskAttributionManager::GetInstance().DetachProcess("task_detach_0400",
+    auto second = UnregisterCliTaskAttribution("task_detach_0400",
         TEST_ATTRIBUTION_ID, TEST_CALLER_UID);
-    auto third = TaskAttributionManager::GetInstance().DetachProcess("task_detach_0400",
+    auto third = UnregisterCliTaskAttribution("task_detach_0400",
         TEST_ATTRIBUTION_ID, TEST_CALLER_UID);
     EXPECT_EQ(first, ERR_OK);
     EXPECT_EQ(second, ERR_OK);
@@ -305,7 +294,7 @@ HWTEST_F(TaskAttributionManagerTest, DetachProcess_0400, TestSize.Level1)
     EXPECT_EQ(g_mockEndpoint->lastUnregisterCallerUid, TEST_CALLER_UID);
 
     g_mockEndpoint->unregisterRet = AAFwk::ERR_TASK_NOT_FOUND;
-    auto late = TaskAttributionManager::GetInstance().DetachProcess("task_detach_0400",
+    auto late = UnregisterCliTaskAttribution("task_detach_0400",
         TEST_ATTRIBUTION_ID, TEST_CALLER_UID);
     EXPECT_EQ(late, AAFwk::ERR_TASK_NOT_FOUND);
 }
@@ -325,65 +314,41 @@ HWTEST_F(TaskAttributionManagerTest, AttributionToolContract_0100, TestSize.Leve
 }
 
 /**
- * @tc.name: AttachProcess_ConnectionCached_0100
+ * @tc.name: RegisterCliTaskAttribution_ConnectionCached_0100
  * @tc.desc: The remote is cached after the first connect: a later call with no
  *           resolvable endpoint still reaches the cached one.
  * @tc.type: FUNC
  */
-HWTEST_F(TaskAttributionManagerTest, AttachProcess_ConnectionCached_0100, TestSize.Level1)
+HWTEST_F(TaskAttributionManagerTest, RegisterCliTaskAttribution_ConnectionCached_0100, TestSize.Level1)
 {
     int64_t attributionId = 0;
     g_mockEndpoint->registerRet = ERR_OK;
-    EXPECT_EQ(TaskAttributionManager::GetInstance().AttachProcess("task_cache_0100", TEST_TOOL_PID,
+    EXPECT_EQ(RegisterCliTaskAttribution("task_cache_0100", TEST_TOOL_PID,
         TEST_CALLER_UID, attributionId), ERR_OK);
 
     auto cachedEndpoint = g_mockEndpoint;
     g_mockEndpoint = nullptr;
-    EXPECT_EQ(TaskAttributionManager::GetInstance().AttachProcess("task_cache_0100_b", TEST_TOOL_PID,
+    EXPECT_EQ(RegisterCliTaskAttribution("task_cache_0100_b", TEST_TOOL_PID,
         TEST_CALLER_UID, attributionId), ERR_OK);
     EXPECT_EQ(cachedEndpoint->registerCalls, 2);
     EXPECT_EQ(cachedEndpoint->lastRegisterTaskId, "task_cache_0100_b");
 }
 
 /**
- * @tc.name: AttachProcess_ReconnectAfterReset_0100
- * @tc.desc: ResetConnection drops the cached remote: the next call resolves the
- *           new endpoint and the old one is untouched.
- * @tc.type: FUNC
- */
-HWTEST_F(TaskAttributionManagerTest, AttachProcess_ReconnectAfterReset_0100, TestSize.Level1)
-{
-    int64_t attributionId = 0;
-    g_mockEndpoint->registerRet = ERR_OK;
-    auto first = g_mockEndpoint;
-    EXPECT_EQ(TaskAttributionManager::GetInstance().AttachProcess("task_reconnect_0100", TEST_TOOL_PID,
-        TEST_CALLER_UID, attributionId), ERR_OK);
-    EXPECT_EQ(first->registerCalls, 1);
-
-    TaskAttributionManager::GetInstance().ResetConnection();
-    g_mockEndpoint = new MockAppMgrEndpoint();
-    EXPECT_EQ(TaskAttributionManager::GetInstance().AttachProcess("task_reconnect_0200", TEST_TOOL_PID,
-        TEST_CALLER_UID, attributionId), ERR_OK);
-    EXPECT_EQ(g_mockEndpoint->registerCalls, 1);
-    EXPECT_EQ(g_mockEndpoint->lastRegisterTaskId, "task_reconnect_0200");
-    EXPECT_EQ(first->registerCalls, 1);
-}
-
-/**
- * @tc.name: DetachProcess_ConnectionCached_0100
+ * @tc.name: UnregisterCliTaskAttribution_ConnectionCached_0100
  * @tc.desc: The detach path (ffrt worker side) shares the same cached connection.
  * @tc.type: FUNC
  */
-HWTEST_F(TaskAttributionManagerTest, DetachProcess_ConnectionCached_0100, TestSize.Level1)
+HWTEST_F(TaskAttributionManagerTest, UnregisterCliTaskAttribution_ConnectionCached_0100, TestSize.Level1)
 {
     int64_t attributionId = 0;
     g_mockEndpoint->registerRet = ERR_OK;
-    EXPECT_EQ(TaskAttributionManager::GetInstance().AttachProcess("task_detach_cache_0100", TEST_TOOL_PID,
+    EXPECT_EQ(RegisterCliTaskAttribution("task_detach_cache_0100", TEST_TOOL_PID,
         TEST_CALLER_UID, attributionId), ERR_OK);
 
     auto cachedEndpoint = g_mockEndpoint;
     g_mockEndpoint = nullptr;
-    EXPECT_EQ(TaskAttributionManager::GetInstance().DetachProcess("task_detach_cache_0100",
+    EXPECT_EQ(UnregisterCliTaskAttribution("task_detach_cache_0100",
         attributionId, TEST_CALLER_UID), ERR_OK);
     EXPECT_EQ(cachedEndpoint->unregisterCalls, 1);
     EXPECT_EQ(cachedEndpoint->lastUnregisterTaskId, "task_detach_cache_0100");

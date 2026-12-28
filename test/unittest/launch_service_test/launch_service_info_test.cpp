@@ -16,7 +16,6 @@
 #include <gtest/gtest.h>
 #include <memory>
 #include "launch_service_info.h"
-#include "daemon_service_info.h"
 
 using namespace testing::ext;
 
@@ -65,7 +64,7 @@ HWTEST_F(LaunchServiceInfoTest, StateDataMarshalling_001, TestSize.Level1)
 
 /**
  * @tc.name: DescriptorMarshalling_001
- * @tc.desc: Verify descriptor round trip preserves resolved default identity fields.
+ * @tc.desc: Verify descriptor round trip preserves the default caller user and app index.
  * @tc.type: FUNC
  */
 HWTEST_F(LaunchServiceInfoTest, DescriptorMarshalling_001, TestSize.Level1)
@@ -78,7 +77,7 @@ HWTEST_F(LaunchServiceInfoTest, DescriptorMarshalling_001, TestSize.Level1)
     EXPECT_EQ(result->bundleName, value.bundleName);
     EXPECT_EQ(result->moduleName, value.moduleName);
     EXPECT_EQ(result->serviceName, value.serviceName);
-    EXPECT_EQ(result->userId, 0);
+    EXPECT_EQ(result->userId, -1);
     EXPECT_EQ(result->appIndex, 0);
 }
 
@@ -121,7 +120,7 @@ HWTEST_F(LaunchServiceInfoTest, DescriptorMarshalling_003, TestSize.Level1)
             value.serviceName.clear();
         }
         if (field == 3) {
-            value.userId = -1;
+            value.userId = -2;
         }
         if (field == 4) {
             value.appIndex = -1;
@@ -274,14 +273,14 @@ HWTEST_F(LaunchServiceInfoTest, ProcessStateDataMarshalling_002, TestSize.Level1
  */
 HWTEST_F(LaunchServiceInfoTest, DaemonDescriptorIdentity_001, TestSize.Level1)
 {
-    AAFwk::LaunchServiceDescriptor descriptor {"bundle", "entry", "worker", -1, 0};
+    LaunchServiceDescriptor descriptor {"bundle", "entry", "worker", -1, 0};
     EXPECT_TRUE(descriptor.IsValid());
-    EXPECT_TRUE(AAFwk::LaunchServiceDescriptor::IsValidIdentity(std::string(512, 'b'), "m", "s", 0, 0));
-    EXPECT_FALSE(AAFwk::LaunchServiceDescriptor::IsValidIdentity(std::string(513, 'b'), "m", "s", 0, 0));
-    EXPECT_FALSE(AAFwk::LaunchServiceDescriptor::IsValidIdentity("b", "", "s", 0, 0));
-    EXPECT_FALSE(AAFwk::LaunchServiceDescriptor::IsValidIdentity("b", "m", "", 0, 0));
-    EXPECT_FALSE(AAFwk::LaunchServiceDescriptor::IsValidIdentity("b", "m", "s", -2, 0));
-    EXPECT_FALSE(AAFwk::LaunchServiceDescriptor::IsValidIdentity("b", "m", "s", 0, -1));
+    EXPECT_TRUE(LaunchServiceDescriptor(std::string(512, 'b'), "m", "s", 0, 0).IsValid());
+    EXPECT_FALSE(LaunchServiceDescriptor(std::string(513, 'b'), "m", "s", 0, 0).IsValid());
+    EXPECT_FALSE(LaunchServiceDescriptor("b", "", "s", 0, 0).IsValid());
+    EXPECT_FALSE(LaunchServiceDescriptor("b", "m", "", 0, 0).IsValid());
+    EXPECT_FALSE(LaunchServiceDescriptor("b", "m", "s", -2, 0).IsValid());
+    EXPECT_FALSE(LaunchServiceDescriptor("b", "m", "s", 0, -1).IsValid());
 }
 } // namespace AbilityRuntime
 } // namespace OHOS

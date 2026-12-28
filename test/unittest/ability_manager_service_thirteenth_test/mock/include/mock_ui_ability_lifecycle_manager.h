@@ -412,6 +412,8 @@ public:
 
     bool IsAbilityStarted(const AbilityRequest &abilityRequest, std::shared_ptr<AbilityRecord> &targetRecord);
 
+    bool HasStartedAbility(const AbilityRequest &abilityRequest);
+
     /**
      * @brief Update session info.
      * @param sessionInfos The vector of session info.
@@ -461,6 +463,8 @@ public:
     int32_t RevokeDelegator(sptr<IRemoteObject> token);
 
     bool IsBundleStarting(pid_t pid);
+
+    bool IsForegroundUIAbilityExistByPid(int32_t pid) const;
 
     void HandleAppDataCleared(const std::string &bundleName, uint32_t accessTokenId);
 

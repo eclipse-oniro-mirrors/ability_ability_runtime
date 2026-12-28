@@ -109,6 +109,7 @@ class WindowFocusChangedListener;
 class WindowVisibilityChangedListener;
 class PreloadManagerService;
 class StartOptionsUtils;
+class DisposedRuleInterceptor;
 
 /**
  * @class AbilityManagerService
@@ -430,6 +431,36 @@ public:
         const sptr<IRemoteObject> &callerToken,
         int requestCode = DEFAULT_INVAL_VALUE,
         int32_t userId = DEFAULT_INVAL_VALUE) override;
+
+    /**
+     * Starts a new ability for result (startAbilityForResult family).
+     * The target user is resolved on the service side from the calling identity.
+     *
+     * @param want the want of the ability to start.
+     * @param callerToken caller ability token.
+     * @param requestCode the request code under which the result is reported.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    int StartAbilityForResult(
+        const Want &want,
+        const sptr<IRemoteObject> &callerToken,
+        int requestCode) override;
+
+    /**
+     * Starts a new ability for result with specific start options (dedicated for-result entry).
+     * The target user is resolved on the service side from the calling identity.
+     *
+     * @param want the want of the ability to start.
+     * @param startOptions Indicates the options used to start.
+     * @param callerToken caller ability token.
+     * @param requestCode the request code under which the result is reported.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    int StartAbilityForResult(
+        const Want &want,
+        const StartOptions &startOptions,
+        const sptr<IRemoteObject> &callerToken,
+        int requestCode) override;
 
     /**
      * Start ui session ability with windowId and want.
@@ -1248,6 +1279,9 @@ public:
      */
     virtual int GetWantSenderInfo(const sptr<IWantSender> &target, std::shared_ptr<WantSenderInfo> &info) override;
 
+    virtual int GetWantSenderInfoFromProxy(const sptr<IWantSender> &target,
+        std::shared_ptr<WantSenderInfo> &info) override;
+
     /**
      * @brief Register the holder of a want sender for shared detection.
      * @param target The target want sender.
@@ -1569,7 +1603,8 @@ public:
         bool isImplicit = false,
         bool isCallByShortcut = false,
         bool isCallByDelayed = false,
-        bool passthroughDisplayId = false);
+        bool passthroughDisplayId = false,
+        bool isStartAbilityForResult = false);
 
     int ImplicitStartAbility(
         const Want &want,
@@ -2418,7 +2453,7 @@ public:
         sptr<IAbilityConnection> connect) override;
 
     int32_t QuerySkillType(const std::string &bundleName, const std::string &moduleName,
-        const std::string &skillName, int32_t &skillType) override;
+        const std::string &skillName, int32_t userId, uint32_t callerTokenId, int32_t &skillType) override;
 
     /**
      * @brief Open file by uri.
@@ -2707,7 +2742,8 @@ public:
 
     int StartUIAbilityForOptionWrap(const Want &want, const StartOptions &options, sptr<IRemoteObject> callerToken,
         bool isPendingWantCaller, int32_t userId, int requestCode, uint32_t callerTokenId = 0, bool isImplicit = false,
-        bool isCallByShortcut = false, bool isCallByDelayed = false, bool passthroughDisplayId = false);
+        bool isCallByShortcut = false, bool isCallByDelayed = false, bool passthroughDisplayId = false,
+        bool isStartAbilityForResult = false);
 
     /**
      * KillProcessForPermissionUpdate, call KillProcessForPermissionUpdate() through proxy object,
@@ -2891,6 +2927,19 @@ public:
     int StartAbilityWithRemoveIntentFlag(const StartAbilityWrapParam &param);
 
     std::shared_ptr<UIAbilityLifecycleManager> GetUIAbilityManagerByUserId(int32_t userId) const;
+
+    /**
+     * @brief Check whether the given process holds a foreground UIAbility.
+     *        SceneBoard mode queries the uid's UIAbilityLifecycleManager and checks only
+     *        records belonging to pid. In the MissionList mode the caller has no callerToken,
+     *        so it is simplified to the pre-hap-token dominate-screen result (false).
+     *        Lock ownership: UIAbilityLifecycleManager::IsForegroundUIAbilityExistByPid acquires
+     *        sessionLock_ internally; callers must NOT hold sessionLock_.
+     * @param pid The calling process id.
+     * @param uid The uid of the calling process, used to resolve the user's manager.
+     * @return true only when the process itself has a foreground UIAbility.
+     */
+    bool IsProcessHasForegroundAbility(int32_t pid, int32_t uid);
 
     std::shared_ptr<UIExtensionAbilityManager> GetUIExtensionAbilityManagerByUserId(int32_t userId);
 
@@ -3251,6 +3300,15 @@ private:
 
     int32_t ResolveEdmAppServiceCaller(AppExecFwk::ExtensionAbilityType extensionType,
         const IndirectCallerInfo *indirectCaller, bool &isEdmAppServiceProxy, std::string &callerBundleName);
+
+    // Returns ERR_OK if the connect request is bridged to the anco broker;
+    // returns ANCO_BRIDGE_SKIPPED if the default connect logic should proceed;
+    // otherwise returns an error code.
+    int32_t BridgeConnectToAncoBroker(const Want &want, const sptr<IAbilityConnection> &connect,
+        const AbilityRequest &abilityRequest, int32_t userId);
+
+    // Async: ask the anco broker to unbind the connection, result is reported via callback.
+    void UnbindFromAncoBroker(const sptr<IAbilityConnection> &connect);
 
     int32_t ConnectLocalAbility(
         const Want &want,
@@ -3700,6 +3758,16 @@ private:
     bool IsAbilityStarted(const AbilityRequest &abilityRequest, std::shared_ptr<AbilityRecord> &targetRecord,
         const int32_t oriValidUserId);
 
+    /**
+     * @brief Checks whether the target ability already exists, without refreshing call info.
+     *        Used by the BlockAllAppStart escape-hatch query only.
+     *
+     * @param abilityRequest The resolved ability request.
+     * @param oriValidUserId The valid user ID.
+     * @return true if the ability is already started; otherwise false.
+     */
+    bool HasStartedAbility(const AbilityRequest &abilityRequest, const int32_t oriValidUserId);
+
     void InitInterceptor();
     void InitBlockAllAppStartInterceptorCallbacks(const std::shared_ptr<BlockAllAppStartInterceptor>& interceptor);
     std::function<bool(int32_t)> MakeBlockAllEscapeCheck(const AbilityRequest &req);
@@ -3999,7 +4067,7 @@ private:
         const std::shared_ptr<InsightIntentExecuteParam> &param, const std::string &callerBundlename,
         bool ignoreAbilityName, const std::string &deviceId,
         const AbilityRuntime::ExtractInsightIntentGenericInfo &infos,
-        const AbilityRuntime::ExtractInsightIntentInfo &extractInfo);
+        AbilityRuntime::ExtractInsightIntentInfo &extractInfo);
     // Pre-flight checks for the distributed route: caller permission, flood control,
     // distributed-intent permission, and the no-cancellation-signal restriction. Runs
     // before the execute record is acquired so a failed attempt leaves no stale record.
@@ -4045,6 +4113,7 @@ private:
     sptr<IWindowManagerServiceHandler> wmsHandler_;
 #endif
     std::shared_ptr<AbilityInterceptorExecuter> interceptorExecuter_;
+    std::shared_ptr<DisposedRuleInterceptor> disposedRuleInterceptor_;
 
     AbilityRuntime::InsightIntentParamParser paramParser_;
 

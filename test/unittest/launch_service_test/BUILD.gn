@@ -36,6 +36,9 @@ ohos_unittest("launch_service_test") {
     "${ability_runtime_services_path}/appmgr/src/launch_service_connection_record.cpp",
     "${ability_runtime_services_path}/appmgr/src/launch_service_connect_manager.cpp",
     "${ability_runtime_services_path}/appmgr/src/launch_service_key.cpp",
+    "${ability_runtime_services_path}/appmgr/src/sub_spawn_state_observer_manager.cpp",
+    "${ability_runtime_innerkits_path}/app_manager/src/appmgr/sub_spawn_state_data.cpp",
+    "${ability_runtime_innerkits_path}/app_manager/src/appmgr/sub_spawn_state_observer_proxy.cpp",
     "${ability_runtime_services_path}/appmgr/src/launch_service_manager.cpp",
     "${ability_runtime_services_path}/appmgr/src/launch_service_observer_manager.cpp",
     "launch_service_info_test.cpp",
@@ -115,6 +118,7 @@ ohos_unittest("launch_service_service_test") {
   sources = [
     "${ability_runtime_services_path}/appmgr/src/app_mgr_service.cpp",
     "${ability_runtime_services_path}/appmgr/src/child_process_state_observer_manager.cpp",
+    "${ability_runtime_services_path}/appmgr/src/sub_spawn_state_observer_manager.cpp",
     "launch_service_service_test.cpp",
   ]
 
@@ -209,6 +213,9 @@ ohos_unittest("launch_service_pidfd_test") {
     "${ability_runtime_services_path}/appmgr/src/app_pidfd_manager.cpp",
     "${ability_runtime_services_path}/appmgr/src/sub_spawn_manager.cpp",
     "${ability_runtime_services_path}/appmgr/src/sub_spawn_record.cpp",
+    "${ability_runtime_services_path}/appmgr/src/sub_spawn_state_observer_manager.cpp",
+    "${ability_runtime_innerkits_path}/app_manager/src/appmgr/sub_spawn_state_data.cpp",
+    "${ability_runtime_innerkits_path}/app_manager/src/appmgr/sub_spawn_state_observer_proxy.cpp",
     "launch_service_pidfd_test.cpp",
   ]
 

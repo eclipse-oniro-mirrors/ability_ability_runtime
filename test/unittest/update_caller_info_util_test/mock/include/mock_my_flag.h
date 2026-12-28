@@ -20,6 +20,7 @@ namespace AAFwk {
 class MyFlag {
 public:
     static bool isSystemAppCallRet;
+    static bool judgeCallerAllowedSystemApiRet;
 };
 } // namespace AAFwk
 } // namespace OHOS

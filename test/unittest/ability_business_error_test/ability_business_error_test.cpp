@@ -186,7 +186,8 @@ HWTEST_F(AbilityBusinessErrorTest, GetErrorMsgByNativeError_0100, TestSize.Level
         "Maximum connections from the same caller have been reached. Please disconnect at least one agent extension "
         "beforehand.");
     EXPECT_EQ(GetErrorMsgByNativeError(ERR_PERMISSION_DENIED, innerErrMsg, "ohos.permission.TEST"),
-        "The application does not have permission to call the interface. permission:ohos.permission.TEST");
+        "Permission verification failed. The application does not have the permission required to call the API."
+        " permission:ohos.permission.TEST");
     EXPECT_EQ(GetErrorMsgByNativeError(static_cast<int32_t>(AbilityErrorCode::ERROR_CODE_INNER), innerErrMsg),
         innerErrMsg);
 }

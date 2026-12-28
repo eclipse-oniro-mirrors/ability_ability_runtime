@@ -75,6 +75,13 @@ public:
 
     /**
      *
+     * @brief Atomically process main-thread heartbeat reply matching probeSeq.
+     *
+     */
+    void HandleMainThreadAlive(int64_t probeSeq);
+
+    /**
+     *
      * @brief Get StopWatchdog flag.
      *
      */
@@ -110,6 +117,7 @@ public:
 
 private:
     void Timer();
+    void ProcessWaitReport();
     void ReportEvent();
     void SetMainThreadSample();
     float getRatioValue();
@@ -131,12 +139,16 @@ private:
     std::atomic_bool isBgWorkingThread_ = false;
     std::atomic_int backgroundReportCount_ = 0;
     std::atomic_int watchdogReportCount_ = 0;
-    std::atomic_int halfBckGroundCount_ = 0;
     std::mutex cvMutex_;
     std::condition_variable cvWatchdog_;
     static std::shared_ptr<EventHandler> appMainHandler_;
     int64_t lastWatchTime_ = 0;
     int64_t lastBackGroundWatchTime_ = 0;
+    int64_t postSwitchProbeStartSteadyTime_ = 0;
+    int32_t postSwitchMissCount_ = 0;
+    int64_t probeSeq_ = 0;
+    std::atomic<uint32_t> effectiveIntervalTime_{0};
+    bool needFullIntervalCheck_ = false;
     std::string bundleName_;
 };
 }  // namespace AppExecFwk

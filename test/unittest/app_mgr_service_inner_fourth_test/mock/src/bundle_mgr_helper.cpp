@@ -33,7 +33,7 @@ ErrCode BundleMgrHelper::GetUidByBundleName(
     return mockUid_;
 }
 
-bool BundleMgrHelper::GetHapModuleInfo(const AbilityInfo &abilityInfo, int32_t userId, HapModuleInfo &hapModuleInfo)
+ErrCode BundleMgrHelper::GetHapModuleInfo(const AbilityInfo &abilityInfo, int32_t userId, HapModuleInfo &hapModuleInfo)
 {
     return hapModuleInfo_;
 }
@@ -67,7 +67,7 @@ ErrCode BundleMgrHelper::GetDualModeBundleInfo(
     return ERR_OK;
 }
 
-bool BundleMgrHelper::hapModuleInfo_ = false;
+ErrCode BundleMgrHelper::hapModuleInfo_ = ERR_OK;
 bool BundleMgrHelper::dataGroupInfos_ = false;
 ErrCode BundleMgrHelper::getBundleInfoV9Result_ = ERR_OK;
 int32_t BundleMgrHelper::mockUid_ = 0;

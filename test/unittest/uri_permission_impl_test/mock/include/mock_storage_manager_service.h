@@ -61,16 +61,6 @@ public:
         return E_OK;
     }
 
-    virtual int32_t GetFreeSizeOfVolume(const std::string &volumeUuid, int64_t &freeSize) override
-    {
-        return E_OK;
-    }
-
-    virtual int32_t GetTotalSizeOfVolume(const std::string &volumeUuid, int64_t &totalSize) override
-    {
-        return E_OK;
-    }
-
     virtual int32_t SetDirEncryptionPolicy(uint32_t userId,
         const std::string &dirPath, uint32_t level) override
     {
@@ -79,6 +69,13 @@ public:
 
     virtual int32_t SetDirEncryptionPolicyWithKeyDesc(const std::string &dirPath, uint32_t level,
  	                                                  const std::string &keyDesc) override
+    {
+        return E_OK;
+    }
+
+    virtual int32_t DecryptEl5UserKey(uint32_t userId,
+                                      const std::vector<uint8_t> &token,
+                                      const std::vector<uint8_t> &secret) override
     {
         return E_OK;
     }
@@ -406,6 +403,16 @@ public:
     }
 
     virtual int32_t UMountUdmfClipFuse(int32_t userId, const std::string &path) override
+    {
+        return E_OK;
+    }
+
+    virtual int32_t CommonFuseMount(int32_t userId, const std::string &path, int32_t &fuseFd) override
+    {
+        return E_OK;
+    }
+
+    virtual int32_t CommonFuseUMount(int32_t userId, const std::string &path) override
     {
         return E_OK;
     }

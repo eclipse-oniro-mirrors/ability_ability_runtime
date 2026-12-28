@@ -32,6 +32,7 @@
 #include "app_utils.h"
 #include "application_state_filter.h"
 #include "child_process_state_observer_manager.h"
+#include "sub_spawn_state_observer_manager.h"
 #include "datetime_ex.h"
 #include "task_mgr/common.h"
 #include "fd_guard.h"
@@ -41,6 +42,7 @@
 #include "hitrace_meter.h"
 #include "in_process_call_wrapper.h"
 #include "ipc_skeleton.h"
+#include "parameter.h"
 #include "parameters.h"
 #include "perf_profile.h"
 #include "permission_constants.h"
@@ -78,11 +80,7 @@ constexpr size_t INDEX_TWO = 2;
 constexpr size_t INDEX_THREE = 3;
 constexpr size_t INDEX_FOUR = 4;
 const int32_t HIDUMPER_SERVICE_UID = 1212;
-// climgr (SA 186) runs in the aimgr process and is the sole allowed caller of the
-// attribution IPC face; uid 3092 per base/startup/init/services/etc/passwd:183 and
-// cli_tool_framework/etc/profile/aimgr.cfg — keep both in sync.
-const int32_t AIMGR_SERVICE_UID = 3092;
-// Foundation uid: AMS (SA 180) relays climgr-stamped attribution requests here.
+// Foundation uid: the ability manager (SA 180) relays climgr-stamped attribution requests here.
 const int32_t FOUNDATION_UID = 5523;
 constexpr int32_t RESOURCE_MANAGER_UID = 1096;
 constexpr const int INDEX_PID = 1;
@@ -99,9 +97,12 @@ constexpr int32_t HIPROFILER_UID = 3063;
 constexpr int32_t REPORT_TEMPLATE_PROCESS_READY_DELAY_TIME = 2000;
 constexpr int32_t LAUNCH_SERVICE_TASK_TIMEOUT_MS = 5000;
 constexpr int32_t MAX_APP_INDEX = 1000;
+constexpr const char *IAM_FRAMEWORK_READY = "bootevent.useriam.fwkready";
 constexpr const char *TASK_START_LAUNCH_SERVICES_AFTER_IAM = "StartLaunchServicesAfterIAM";
 
 namespace {
+std::mutex g_iamReadyServiceMutex;
+wptr<AppMgrService> g_iamReadyService;
 #define CHECK_CALLER_IS_SYSTEM_APP                                                             \
     if (!AAFwk::PermissionVerification::GetInstance()->JudgeCallerIsAllowedToUseSystemAPI()) { \
         TAG_LOGE(AAFwkTag::APPMGR, "can't use SA");    \
@@ -256,9 +257,17 @@ void AppMgrService::OnStart()
     if (!AddSystemAbilityListener(URI_PERMISSION_MGR_SERVICE_ID)) {
         TAG_LOGE(AAFwkTag::APPMGR, "failed to add upms listener");
     }
-    if (!AddSystemAbilityListener(SUBSYS_USERIAM_SYS_ABILITY_USERAUTH)) {
-        TAG_LOGE(AAFwkTag::APPMGR, "failed to add IAM listener");
+    {
+        std::lock_guard<std::mutex> lock(g_iamReadyServiceMutex);
+        g_iamReadyService = this;
     }
+    auto watchResult = WatchParameter(IAM_FRAMEWORK_READY, IAMReadyParameterCallback, nullptr);
+    if (watchResult != 0) {
+        TAG_LOGE(AAFwkTag::APPMGR, "failed to watch IAM ready parameter: %{public}d", watchResult);
+    }
+    // Read after subscribing so readiness before or during registration is not missed.
+    auto readyValue = system::GetParameter(IAM_FRAMEWORK_READY, "false");
+    IAMReadyParameterCallback(IAM_FRAMEWORK_READY, readyValue.c_str(), nullptr);
     TAG_LOGI(AAFwkTag::APPMGR, "start service success");
     PerfProfile::GetInstance().SetAmsLoadEndTime(GetTickCount());
     PerfProfile::GetInstance().Dump();
@@ -344,7 +353,7 @@ bool IsTaskIdSanitized(const std::string &taskId)
 
 bool IsTrustedAttributionCaller()
 {
-    // climgr stamps the creator uid itself; foundation (AMS) only relays it.
+    // climgr stamps the creator uid itself; foundation (the ability manager) only relays it.
     auto callingUid = IPCSkeleton::GetCallingUid();
     return callingUid == AIMGR_SERVICE_UID || callingUid == FOUNDATION_UID;
 }
@@ -368,6 +377,14 @@ int32_t AppMgrService::RegisterManagedProcess(const std::string &taskId, int32_t
     AttributionRecord attribution;
     attribution.pid = pid;
     attribution.tool = static_cast<AttributionTool>(tool);
+    // Stamp the registrant channel from the raw IPC caller: the single authoritative
+    // identity point of the attribution face (same trust source as the
+    // IsTrustedAttributionCaller gate above). climgr direct IPC stamps 3092; the ability manager
+    // skill relay arrives under IN_PROCESS_CALL (AppScheduler resets the binder identity
+    // to this process) and stamps 5523 — thread residue never leaks into the stamp.
+    // callerUid stays the task creator's uid — climgr self-reports it, the ability-manager relay
+    // forwards it; it is NOT the registrant.
+    attribution.ownerUid = IPCSkeleton::GetCallingUid();
     // Only direct climgr CLI uses creatorUid; foundation-relayed Skill resolves its target process uid.
     if (attribution.tool == AttributionTool::CLI && IPCSkeleton::GetCallingUid() == AIMGR_SERVICE_UID) {
         attribution.uid = callerUid;
@@ -783,6 +800,9 @@ int32_t AppMgrService::ClearUpApplicationData(const std::string &bundleName, int
     if (bundleMgrHelper == nullptr) {
         TAG_LOGE(AAFwkTag::APPMGR, "null bundleMgrHelper");
         return ERR_INVALID_OPERATION;
+    }
+    if (appCloneIndex == 0) {
+        bundleMgrHelper->GetDualModeBundleInfo(bundleName, userId, appCloneIndex);
     }
     int32_t callingUid = IPCSkeleton::GetCallingUid();
     bool isCheckDebugApp = false;
@@ -2043,12 +2063,6 @@ void AppMgrService::OnAddSystemAbility(int32_t systemAbilityId, const std::strin
         TAG_LOGE(AAFwkTag::APPMGR, "not ready");
         return;
     }
-    if (systemAbilityId == SUBSYS_USERIAM_SYS_ABILITY_USERAUTH) {
-        if (ScheduleLaunchServicesAfterIAMReady() != ERR_OK) {
-            TAG_LOGE(AAFwkTag::APPMGR, "failed to schedule launch services after IAM ready");
-        }
-        return;
-    }
     if (systemAbilityId == URI_PERMISSION_MGR_SERVICE_ID) {
         AAFwk::UriPermissionManagerClient::GetInstance().SetUriPermServiceStarted();
     }
@@ -2379,6 +2393,40 @@ int32_t AppMgrService::UnregisterChildProcessStateObserver(const sptr<IChildProc
     }
     return DelayedSingleton<ChildProcessStateObserverManager>::GetInstance()->UnregisterChildProcessStateObserver(
         observer);
+}
+
+int32_t AppMgrService::RegisterSubSpawnStateObserver(const sptr<ISubSpawnStateObserver> &observer)
+{
+    if (!IsReady()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "not ready");
+        return ERR_INVALID_OPERATION;
+    }
+    if (!AAFwk::PermissionVerification::GetInstance()->IsSACall()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "caller is not system ability");
+        return ERR_PERMISSION_DENIED;
+    }
+    if (AAFwk::PermissionVerification::GetInstance()->VerifyAppStateObserverPermission() == ERR_PERMISSION_DENIED) {
+        TAG_LOGE(AAFwkTag::APPMGR, "verification failed");
+        return ERR_PERMISSION_DENIED;
+    }
+    return DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->RegisterSubSpawnStateObserver(observer);
+}
+
+int32_t AppMgrService::UnregisterSubSpawnStateObserver(const sptr<ISubSpawnStateObserver> &observer)
+{
+    if (!IsReady()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "not ready");
+        return ERR_INVALID_OPERATION;
+    }
+    if (!AAFwk::PermissionVerification::GetInstance()->IsSACall()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "caller is not system ability");
+        return ERR_PERMISSION_DENIED;
+    }
+    if (AAFwk::PermissionVerification::GetInstance()->VerifyAppStateObserverPermission() == ERR_PERMISSION_DENIED) {
+        TAG_LOGE(AAFwkTag::APPMGR, "verification failed");
+        return ERR_PERMISSION_DENIED;
+    }
+    return DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->UnregisterSubSpawnStateObserver(observer);
 }
 
 int32_t AppMgrService::UpdateRenderState(pid_t renderPid, int32_t state)
@@ -2931,6 +2979,20 @@ void AppMgrService::CancelDelayedExitTask(int32_t pid)
     appMgrServiceInner_->CancelDelayedExitTask(pid);
 }
 
+bool AppMgrService::IsDelayedProcessEnabled(int32_t pid)
+{
+    HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    if (!IsReady()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Service not ready");
+        return false;
+    }
+    if (!appMgrServiceInner_->IsFoundationCall()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Not foundation call.");
+        return false;
+    }
+    return appMgrServiceInner_->IsDelayedProcessEnabled(pid);
+}
+
 int32_t AppMgrService::RunLaunchServiceTask(
     const std::function<int32_t(const std::shared_ptr<AppMgrServiceInner> &)> &task)
 {
@@ -2964,7 +3026,7 @@ int32_t AppMgrService::RunLaunchServiceTask(
     return future.get();
 }
 
-int32_t AppMgrService::RegisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor)
+int32_t AppMgrService::RegisterDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor)
 {
     if (!IsDaemonDeviceSupported()) {
         return AAFwk::ERR_CAPABILITY_NOT_SUPPORT;
@@ -2982,7 +3044,7 @@ int32_t AppMgrService::RegisterDaemon(const AAFwk::LaunchServiceDescriptor &desc
         [descriptor, callerUid](const auto &inner) { return inner->RegisterDaemon(descriptor, callerUid); });
 }
 
-int32_t AppMgrService::UnregisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor)
+int32_t AppMgrService::UnregisterDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor)
 {
     if (!IsDaemonDeviceSupported()) {
         return AAFwk::ERR_CAPABILITY_NOT_SUPPORT;
@@ -3000,7 +3062,7 @@ int32_t AppMgrService::UnregisterDaemon(const AAFwk::LaunchServiceDescriptor &de
         [descriptor, callerUid](const auto &inner) { return inner->UnregisterDaemon(descriptor, callerUid); });
 }
 
-int32_t AppMgrService::StartDaemon(const AAFwk::LaunchServiceDescriptor &descriptor)
+int32_t AppMgrService::StartDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor)
 {
     if (!IsDaemonDeviceSupported()) {
         return AAFwk::ERR_CAPABILITY_NOT_SUPPORT;
@@ -3020,7 +3082,7 @@ int32_t AppMgrService::StartDaemon(const AAFwk::LaunchServiceDescriptor &descrip
         [descriptor, callerUid](const auto &inner) { return inner->StartDaemon(descriptor, callerUid); });
 }
 
-int32_t AppMgrService::StopDaemon(const AAFwk::LaunchServiceDescriptor &descriptor)
+int32_t AppMgrService::StopDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor)
 {
     if (!IsDaemonDeviceSupported()) {
         return AAFwk::ERR_CAPABILITY_NOT_SUPPORT;
@@ -3140,6 +3202,28 @@ int32_t AppMgrService::SetLaunchServicesEnabled(const std::string &bundleName, i
     return handle ? ERR_OK : AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
 }
 
+void AppMgrService::IAMReadyParameterCallback(const char *key, const char *value, void *context)
+{
+    if (!IsDaemonDeviceSupported()) {
+        return;
+    }
+    if (key == nullptr || value == nullptr ||
+        std::string(key) != IAM_FRAMEWORK_READY || std::string(value) != "true") {
+        return;
+    }
+    sptr<AppMgrService> service;
+    {
+        std::lock_guard<std::mutex> lock(g_iamReadyServiceMutex);
+        service = g_iamReadyService.promote();
+    }
+    if (service == nullptr) {
+        return;
+    }
+    if (service->ScheduleLaunchServicesAfterIAMReady() != ERR_OK) {
+        TAG_LOGE(AAFwkTag::APPMGR, "failed to schedule launch services after IAM ready");
+    }
+}
+
 int32_t AppMgrService::ScheduleLaunchServicesAfterIAMReady()
 {
     if (!IsReady()) {
@@ -3153,7 +3237,13 @@ int32_t AppMgrService::ScheduleLaunchServicesAfterIAMReady()
     if (launchHandler == nullptr) {
         return AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
     }
-    auto task = [inner = appMgrServiceInner_]() { inner->StartLaunchServicesAfterBoot(); };
+    auto task = [inner = appMgrServiceInner_]() {
+        inner->StartLaunchServicesAfterBoot();
+        auto result = RemoveParameterWatcher(IAM_FRAMEWORK_READY, IAMReadyParameterCallback, nullptr);
+        if (result != 0) {
+            TAG_LOGE(AAFwkTag::APPMGR, "failed to remove IAM ready parameter watcher: %{public}d", result);
+        }
+    };
     auto handle = launchHandler->SubmitTask(task,
         AAFwk::TaskAttribute{
             .taskName_ = TASK_START_LAUNCH_SERVICES_AFTER_IAM, .taskQos_ = AAFwk::TaskQoS::USER_INTERACTIVE});
@@ -3200,7 +3290,7 @@ int32_t AppMgrService::UnregisterLaunchServiceObserver(const sptr<AbilityRuntime
 }
 
 int32_t AppMgrService::ConnectLaunchService(
-    const AAFwk::LaunchServiceDescriptor &descriptor, sptr<IRemoteObject> callback)
+    const AbilityRuntime::LaunchServiceDescriptor &descriptor, sptr<IRemoteObject> callback)
 {
     if (!IsDaemonDeviceSupported()) {
         return AAFwk::ERR_CAPABILITY_NOT_SUPPORT;

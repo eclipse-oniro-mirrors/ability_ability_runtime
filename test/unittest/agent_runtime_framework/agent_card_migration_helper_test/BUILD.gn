@@ -31,6 +31,7 @@ ohos_unittest("agent_card_migration_helper_test") {
   ]
 
   include_dirs = [
+    "mock/include",
     "${ability_runtime_services_path}/abilitymgr/include",
     "${ability_runtime_services_path}/common/include",
     "${ability_runtime_innerkits_path}/ability_manager/include",
@@ -42,7 +43,6 @@ ohos_unittest("agent_card_migration_helper_test") {
     "googletest:gtest_main",
     "hilog:libhilog",
     "json:nlohmann_json_static",
-    "kv_store:distributeddata_inner",
   ]
 
   cflags_cc = []

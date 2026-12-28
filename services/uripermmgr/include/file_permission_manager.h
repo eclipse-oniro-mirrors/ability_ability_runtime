@@ -17,9 +17,9 @@
 #define OHOS_AAFWK_FILE_PERMISSION_MANAGER
 
 #include <deque>
-#include <mutex>
 #include <string>
 #include <vector>
+#include "dll_wrapper.h"
 #include "tokenid_permission.h"
 #include "uri.h"
 
@@ -41,18 +41,6 @@ typedef enum OperationMode {
     WRITE_MODE = 1 << 1,
 } OperationMode;
 
-class DllWrapper {
-public:
-    DllWrapper() = default;
-    ~DllWrapper();
-    bool InitDlSymbol(const char* name, const char* funcName);
-    CheckUriFunc GetFunc();
-private:
-    void* handle_ = nullptr;
-    CheckUriFunc func_ = nullptr;
-    std::mutex funcLock_;
-};
-
 class FilePermissionManager {
 public:
     static std::vector<bool> CheckUriPersistentPermission(std::vector<Uri> &uriVec, uint32_t callerTokenId,
@@ -63,7 +51,7 @@ public:
 private:
     static bool CheckDocsUriPermission(TokenIdPermission &tokenPermission, const std::string &path);
 
-    static DllWrapper& GetDllWrapper();
+    static DllWrapper<CheckUriFunc>& GetDllWrapper();
 };
 }  // namespace AAFwk
 }  // namespace OHOS

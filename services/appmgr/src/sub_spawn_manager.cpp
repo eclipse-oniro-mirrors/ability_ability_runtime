@@ -20,6 +20,7 @@
 #include "app_pidfd_manager.h"
 #include "appspawn.h"
 #include "child_process_info.h"
+#include "sub_spawn_state_observer_manager.h"
 #include "ffrt_inner.h"
 #include "hilog_tag_wrapper.h"
 #include "task_handler_wrap.h"
@@ -185,7 +186,7 @@ void SubSpawnManager::AsyncCreateSubSpawn(int32_t uid,
         return;
     }
 
-    ffrt::submit([uid, startMsg, spawnClient]() mutable {
+    ffrt::submit([uid, bundleName, startMsg, spawnClient]() mutable {
         pid_t subSpawnPid = SubSpawnManager::GetInstance().DoCreateSubSpawn(
             uid, std::move(startMsg), spawnClient);
         if (subSpawnPid <= 0) {
@@ -220,6 +221,10 @@ void SubSpawnManager::AsyncCreateSubSpawn(int32_t uid,
         if (!SubSpawnManager::GetInstance().MarkRecordReady(uid, subSpawnPid, pidfd, socketName)) {
             AppPidFdManager::GetInstance().KillWatchedProcess(subSpawnPid, pidfd);
             SubSpawnManager::GetInstance().HandleCreateFailure(uid, subSpawnPid, "terminated during create");
+            return;
+        }
+
+        if (!GetInstance().NotifySubSpawnCreated(uid, subSpawnPid, bundleName)) {
             return;
         }
 
@@ -321,9 +326,36 @@ void SubSpawnManager::OnSubSpawnExited(pid_t subSpawnPid)
         CancelIdleTimer(record);
         pidToRecordMap_.erase(pidIt);
         subSpawnMap_.erase(uid);
+        NotifySubSpawnDiedLocked(record, subSpawnPid);
     }
     TAG_LOGI(AAFwkTag::APPMGR, "subspawn exited, pid:%{public}d, uid:%{public}d, killReason:%{public}s",
         subSpawnPid, uid, killReason.c_str());
+}
+
+bool SubSpawnManager::NotifySubSpawnCreated(int32_t uid, pid_t subSpawnPid, const std::string &bundleName)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    // The lookup and the created submission share one critical section: a concurrent
+    // died path either runs before this section (record erased, died sent alone) or
+    // after it (died queued behind the created dispatch task).
+    auto it = subSpawnMap_.find(uid);
+    if (it == subSpawnMap_.end()) {
+        TAG_LOGW(AAFwkTag::APPMGR, "record removed before created notify, skip notify, pid:%{public}d",
+            subSpawnPid);
+        return false;
+    }
+    DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->OnSubSpawnProcessCreated(
+        subSpawnPid, bundleName, uid);
+    return true;
+}
+
+void SubSpawnManager::NotifySubSpawnDiedLocked(const std::shared_ptr<SubSpawnRecord> &record, pid_t subSpawnPid)
+{
+    // mutex_ must be held by the caller: the died submission and the record erasure
+    // share one critical section, so a died is never submitted before the created of
+    // the same record; died without a paired created is possible and tolerated.
+    DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->OnSubSpawnProcessDied(
+        subSpawnPid, record->GetBundleName(), record->GetUid());
 }
 
 void SubSpawnManager::OnChildProcessCreated(int32_t uid, pid_t childPid)
@@ -399,6 +431,7 @@ void SubSpawnManager::KillSubSpawnForApp(int32_t uid)
         killReason = record->GetKillReason();
         pidToRecordMap_.erase(subSpawnPid);
         subSpawnMap_.erase(it);
+        NotifySubSpawnDiedLocked(record, subSpawnPid);
     }
 
     if (pidfd >= 0) {
@@ -465,6 +498,7 @@ void SubSpawnManager::HandleIdleTimeout(int32_t uid)
         killReason = record->GetKillReason();
         pidToRecordMap_.erase(subSpawnPid);
         subSpawnMap_.erase(it);
+        NotifySubSpawnDiedLocked(record, subSpawnPid);
     }
 
     if (pidfd >= 0) {

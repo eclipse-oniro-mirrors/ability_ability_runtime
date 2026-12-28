@@ -30,6 +30,7 @@ ohos_unittest("agent_manager_service_test") {
     "mock/src/bundle_mgr_client.cpp",
     "mock/src/mock_ability_manager_client.cpp",
     "mock/src/mock_agent_card_mgr.cpp",
+    "mock/src/mock_agent_card_db_mgr.cpp",
     "mock/src/mock_ipc_skeleton.cpp",
     "mock/src/mock_app_mgr_client.cpp",
     "mock/src/mock_bundle_mgr_helper.cpp",

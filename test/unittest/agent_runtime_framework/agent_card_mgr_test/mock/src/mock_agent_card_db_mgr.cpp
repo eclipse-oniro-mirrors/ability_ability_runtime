@@ -96,5 +96,21 @@ int32_t AgentCardDbMgr::QueryAllData(std::vector<StoredAgentCardEntry> &cards)
     }
     return MyFlag::retQueryAllData;
 }
+
+namespace {
+// Tracks the migration flag shared by the IsMigrationCompleted/MarkMigrationCompleted
+// stubs so a Mark call is observable by a later Is call, matching the real semantics.
+bool g_migrationCompleted = false;
+}
+
+bool AgentCardDbMgr::IsMigrationCompleted()
+{
+    return g_migrationCompleted;
+}
+
+void AgentCardDbMgr::MarkMigrationCompleted()
+{
+    g_migrationCompleted = true;
+}
 }  // namespace AgentRuntime
 }  // namespace OHOS

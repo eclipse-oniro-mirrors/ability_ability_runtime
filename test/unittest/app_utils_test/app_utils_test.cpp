@@ -328,16 +328,34 @@ HWTEST_F(AppUtilsTest, AppUtilsTest_1400, TestSize.Level2)
 HWTEST_F(AppUtilsTest, AppUtilsTest_1500, TestSize.Level2)
 {
     TAG_LOGI(AAFwkTag::TEST, "AppUtilsTest_1500 called.");
-    bool isSupportMultiInstance = AAFwk::AppUtils::GetInstance().IsSupportMultiInstance();
+    auto &appUtils = AAFwk::AppUtils::GetInstance();
+    bool oldMultiLoaded = appUtils.isSupportMultiInstance_.isLoaded;
+    bool oldMultiValue = appUtils.isSupportMultiInstance_.value;
+    bool oldSwitchLoaded = appUtils.isSupportWindowPcModeSwitch_.isLoaded;
+    bool oldSwitchValue = appUtils.isSupportWindowPcModeSwitch_.value;
     std::string deviceType = OHOS::system::GetDeviceType();
     TAG_LOGI(AAFwkTag::TEST, "current deviceType is %{public}s", deviceType.c_str());
+    // Control the cached fields explicitly so the assertion is decoupled from
+    // the device's current form (pc mode or not).
+    appUtils.isSupportMultiInstance_.isLoaded = true;
     if (deviceType == "default") {
-        EXPECT_TRUE(isSupportMultiInstance == false);
+        appUtils.isSupportMultiInstance_.value = false;
+        EXPECT_FALSE(appUtils.IsSupportMultiInstance());
     } else if (deviceType == "phone") {
-        EXPECT_TRUE(isSupportMultiInstance == false);
+        appUtils.isSupportMultiInstance_.value = false;
+        EXPECT_FALSE(appUtils.IsSupportMultiInstance());
     } else if (deviceType == "2in1") {
-        EXPECT_TRUE(isSupportMultiInstance == true);
+        appUtils.isSupportMultiInstance_.value = true;
+        appUtils.isSupportWindowPcModeSwitch_.isLoaded = true;
+        appUtils.isSupportWindowPcModeSwitch_.value = false;
+        EXPECT_TRUE(appUtils.IsSupportMultiInstance());
+        appUtils.isSupportWindowPcModeSwitch_.value = true;
+        EXPECT_EQ(appUtils.IsSupportMultiInstance(), appUtils.IsPcMode());
     }
+    appUtils.isSupportMultiInstance_.isLoaded = oldMultiLoaded;
+    appUtils.isSupportMultiInstance_.value = oldMultiValue;
+    appUtils.isSupportWindowPcModeSwitch_.isLoaded = oldSwitchLoaded;
+    appUtils.isSupportWindowPcModeSwitch_.value = oldSwitchValue;
 }
 
 /**
@@ -1370,6 +1388,163 @@ HWTEST_F(AppUtilsTest, GetTimeoutUnitTimeRatio_RescueMode_0400, TestSize.Level2)
     appUtils.isRescueMode_.isLoaded = true;
     appUtils.isRescueMode_.value = true;
     EXPECT_EQ(appUtils.GetTimeoutUnitTimeRatio(), 7);
+}
+
+/**
+ * @tc.number: IsSupportWindowPcModeSwitch_0100
+ * @tc.desc: Test IsSupportWindowPcModeSwitch loads the parameter and marks it loaded
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppUtilsTest, IsSupportWindowPcModeSwitch_0100, TestSize.Level2)
+{
+    TAG_LOGI(AAFwkTag::TEST, "IsSupportWindowPcModeSwitch_0100 called.");
+    auto &appUtils = AAFwk::AppUtils::GetInstance();
+    bool oldLoaded = appUtils.isSupportWindowPcModeSwitch_.isLoaded;
+    bool oldValue = appUtils.isSupportWindowPcModeSwitch_.value;
+    appUtils.isSupportWindowPcModeSwitch_.isLoaded = false;
+    bool result = appUtils.IsSupportWindowPcModeSwitch();
+    EXPECT_EQ(result, OHOS::system::GetBoolParameter("const.window.support_window_pcmode_switch", false));
+    EXPECT_TRUE(appUtils.isSupportWindowPcModeSwitch_.isLoaded);
+    appUtils.isSupportWindowPcModeSwitch_.isLoaded = oldLoaded;
+    appUtils.isSupportWindowPcModeSwitch_.value = oldValue;
+}
+
+/**
+ * @tc.number: IsSupportWindowPcModeSwitch_0200
+ * @tc.desc: Test IsSupportWindowPcModeSwitch returns the cached value without reload
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppUtilsTest, IsSupportWindowPcModeSwitch_0200, TestSize.Level2)
+{
+    TAG_LOGI(AAFwkTag::TEST, "IsSupportWindowPcModeSwitch_0200 called.");
+    auto &appUtils = AAFwk::AppUtils::GetInstance();
+    bool oldLoaded = appUtils.isSupportWindowPcModeSwitch_.isLoaded;
+    bool oldValue = appUtils.isSupportWindowPcModeSwitch_.value;
+    appUtils.isSupportWindowPcModeSwitch_.isLoaded = true;
+    appUtils.isSupportWindowPcModeSwitch_.value = true;
+    EXPECT_TRUE(appUtils.IsSupportWindowPcModeSwitch());
+    appUtils.isSupportWindowPcModeSwitch_.isLoaded = oldLoaded;
+    appUtils.isSupportWindowPcModeSwitch_.value = oldValue;
+}
+
+/**
+ * @tc.number: IsPcMode_0100
+ * @tc.desc: Test IsPcMode reads the parameter on each call
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppUtilsTest, IsPcMode_0100, TestSize.Level2)
+{
+    TAG_LOGI(AAFwkTag::TEST, "IsPcMode_0100 called.");
+    auto &appUtils = AAFwk::AppUtils::GetInstance();
+    EXPECT_EQ(appUtils.IsPcMode(), OHOS::system::GetBoolParameter("persist.sceneboard.ispcmode", false));
+}
+
+/**
+ * @tc.number: IsPcModeSatisfied_0100
+ * @tc.desc: Test IsPcModeSatisfied returns true when pc mode switch is not supported
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppUtilsTest, IsPcModeSatisfied_0100, TestSize.Level2)
+{
+    TAG_LOGI(AAFwkTag::TEST, "IsPcModeSatisfied_0100 called.");
+    auto &appUtils = AAFwk::AppUtils::GetInstance();
+    bool oldLoaded = appUtils.isSupportWindowPcModeSwitch_.isLoaded;
+    bool oldValue = appUtils.isSupportWindowPcModeSwitch_.value;
+    appUtils.isSupportWindowPcModeSwitch_.isLoaded = true;
+    appUtils.isSupportWindowPcModeSwitch_.value = false;
+    EXPECT_TRUE(appUtils.IsPcModeSatisfied());
+    appUtils.isSupportWindowPcModeSwitch_.isLoaded = oldLoaded;
+    appUtils.isSupportWindowPcModeSwitch_.value = oldValue;
+}
+
+/**
+ * @tc.number: IsPcModeSatisfied_0200
+ * @tc.desc: Test IsPcModeSatisfied returns pc mode state when pc mode switch is supported
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppUtilsTest, IsPcModeSatisfied_0200, TestSize.Level2)
+{
+    TAG_LOGI(AAFwkTag::TEST, "IsPcModeSatisfied_0200 called.");
+    auto &appUtils = AAFwk::AppUtils::GetInstance();
+    bool oldLoaded = appUtils.isSupportWindowPcModeSwitch_.isLoaded;
+    bool oldValue = appUtils.isSupportWindowPcModeSwitch_.value;
+    appUtils.isSupportWindowPcModeSwitch_.isLoaded = true;
+    appUtils.isSupportWindowPcModeSwitch_.value = true;
+    EXPECT_EQ(appUtils.IsPcModeSatisfied(), appUtils.IsPcMode());
+    appUtils.isSupportWindowPcModeSwitch_.isLoaded = oldLoaded;
+    appUtils.isSupportWindowPcModeSwitch_.value = oldValue;
+}
+
+/**
+ * @tc.number: IsSupportMultiInstance_Combined_0100
+ * @tc.desc: Test IsSupportMultiInstance takes effect when switch enabled and pc mode not required
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppUtilsTest, IsSupportMultiInstance_Combined_0100, TestSize.Level2)
+{
+    TAG_LOGI(AAFwkTag::TEST, "IsSupportMultiInstance_Combined_0100 called.");
+    auto &appUtils = AAFwk::AppUtils::GetInstance();
+    bool oldMultiLoaded = appUtils.isSupportMultiInstance_.isLoaded;
+    bool oldMultiValue = appUtils.isSupportMultiInstance_.value;
+    bool oldSwitchLoaded = appUtils.isSupportWindowPcModeSwitch_.isLoaded;
+    bool oldSwitchValue = appUtils.isSupportWindowPcModeSwitch_.value;
+    appUtils.isSupportMultiInstance_.isLoaded = true;
+    appUtils.isSupportMultiInstance_.value = true;
+    appUtils.isSupportWindowPcModeSwitch_.isLoaded = true;
+    appUtils.isSupportWindowPcModeSwitch_.value = false;
+    EXPECT_TRUE(appUtils.IsSupportMultiInstance());
+    appUtils.isSupportMultiInstance_.isLoaded = oldMultiLoaded;
+    appUtils.isSupportMultiInstance_.value = oldMultiValue;
+    appUtils.isSupportWindowPcModeSwitch_.isLoaded = oldSwitchLoaded;
+    appUtils.isSupportWindowPcModeSwitch_.value = oldSwitchValue;
+}
+
+/**
+ * @tc.number: IsSupportMultiInstance_Combined_0200
+ * @tc.desc: Test IsSupportMultiInstance requires pc mode when pc mode switch is supported
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppUtilsTest, IsSupportMultiInstance_Combined_0200, TestSize.Level2)
+{
+    TAG_LOGI(AAFwkTag::TEST, "IsSupportMultiInstance_Combined_0200 called.");
+    auto &appUtils = AAFwk::AppUtils::GetInstance();
+    bool oldMultiLoaded = appUtils.isSupportMultiInstance_.isLoaded;
+    bool oldMultiValue = appUtils.isSupportMultiInstance_.value;
+    bool oldSwitchLoaded = appUtils.isSupportWindowPcModeSwitch_.isLoaded;
+    bool oldSwitchValue = appUtils.isSupportWindowPcModeSwitch_.value;
+    appUtils.isSupportMultiInstance_.isLoaded = true;
+    appUtils.isSupportMultiInstance_.value = true;
+    appUtils.isSupportWindowPcModeSwitch_.isLoaded = true;
+    appUtils.isSupportWindowPcModeSwitch_.value = true;
+    EXPECT_EQ(appUtils.IsSupportMultiInstance(), appUtils.IsPcMode());
+    appUtils.isSupportMultiInstance_.isLoaded = oldMultiLoaded;
+    appUtils.isSupportMultiInstance_.value = oldMultiValue;
+    appUtils.isSupportWindowPcModeSwitch_.isLoaded = oldSwitchLoaded;
+    appUtils.isSupportWindowPcModeSwitch_.value = oldSwitchValue;
+}
+
+/**
+ * @tc.number: IsSupportMultiInstance_Combined_0300
+ * @tc.desc: Test IsSupportMultiInstance is disabled when switch is disabled
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppUtilsTest, IsSupportMultiInstance_Combined_0300, TestSize.Level2)
+{
+    TAG_LOGI(AAFwkTag::TEST, "IsSupportMultiInstance_Combined_0300 called.");
+    auto &appUtils = AAFwk::AppUtils::GetInstance();
+    bool oldMultiLoaded = appUtils.isSupportMultiInstance_.isLoaded;
+    bool oldMultiValue = appUtils.isSupportMultiInstance_.value;
+    bool oldSwitchLoaded = appUtils.isSupportWindowPcModeSwitch_.isLoaded;
+    bool oldSwitchValue = appUtils.isSupportWindowPcModeSwitch_.value;
+    appUtils.isSupportMultiInstance_.isLoaded = true;
+    appUtils.isSupportMultiInstance_.value = false;
+    appUtils.isSupportWindowPcModeSwitch_.isLoaded = true;
+    appUtils.isSupportWindowPcModeSwitch_.value = true;
+    EXPECT_FALSE(appUtils.IsSupportMultiInstance());
+    appUtils.isSupportMultiInstance_.isLoaded = oldMultiLoaded;
+    appUtils.isSupportMultiInstance_.value = oldMultiValue;
+    appUtils.isSupportWindowPcModeSwitch_.isLoaded = oldSwitchLoaded;
+    appUtils.isSupportWindowPcModeSwitch_.value = oldSwitchValue;
 }
 
 }  // namespace AbilityRuntime

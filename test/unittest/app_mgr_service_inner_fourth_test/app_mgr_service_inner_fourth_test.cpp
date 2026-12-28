@@ -221,10 +221,11 @@ HWTEST_F(AppMgrServiceInnerFourthTest, CreatNewStartMsg_0100, TestSize.Level1)
     EXPECT_EQ(res, ERR_NO_INIT);
 
     appMgrServiceInner->remoteClientManager_ = std::make_shared<RemoteClientManager>();
+    BundleMgrHelper::hapModuleInfo_ = ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
     res = appMgrServiceInner->CreatNewStartMsg(want, abilityInfo, applicationInfo_, "processName", msg);
     EXPECT_EQ(res, ERR_NO_INIT);
 
-    BundleMgrHelper::hapModuleInfo_ = true;
+    BundleMgrHelper::hapModuleInfo_ = ERR_OK;
     res = appMgrServiceInner->CreatNewStartMsg(want, abilityInfo, applicationInfo_, "processName", msg);
     EXPECT_EQ(res, ERR_OK);
     TAG_LOGI(AAFwkTag::TEST, "CreatNewStartMsg_0100 end");

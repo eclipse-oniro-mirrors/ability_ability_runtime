@@ -5131,7 +5131,6 @@ HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_StartSelfUIAbilityInCurrentP
 {
     MessageParcel data;
     MessageParcel reply;
-    ASSERT_TRUE(data.WriteInterfaceToken(AbilityManagerStub::GetDescriptor()));
     Want want;
     ASSERT_TRUE(data.WriteParcelable(&want));
     std::string specifiedFlag = "testFlag";
@@ -5879,7 +5878,6 @@ HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_StartSelfUIAbilityWithTokenI
 {
     MessageParcel data;
     MessageParcel reply;
-    ASSERT_TRUE(data.WriteInterfaceToken(AbilityManagerStub::GetDescriptor()));
     Want want;
     ASSERT_TRUE(data.WriteParcelable(&want));
     ASSERT_TRUE(data.WriteBool(true));
@@ -5918,7 +5916,6 @@ HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_StartSelfUIAbilityWithStartO
 {
     MessageParcel data;
     MessageParcel reply;
-    ASSERT_TRUE(data.WriteInterfaceToken(AbilityManagerStub::GetDescriptor()));
     Want want;
     ASSERT_TRUE(data.WriteParcelable(&want));
     StartOptions startOptions;
@@ -5978,7 +5975,6 @@ HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_StartSelfUIAbilityByAppConte
 {
     MessageParcel data;
     MessageParcel reply;
-    ASSERT_TRUE(data.WriteInterfaceToken(AbilityManagerStub::GetDescriptor()));
     Want want;
     ASSERT_TRUE(data.WriteParcelable(&want));
     auto result = stub_->StartSelfUIAbilityByAppContextInner(data, reply);
@@ -6470,6 +6466,60 @@ HWTEST_F(AbilityManagerStubTest, SanitizeWantParams_SA_KeepsFlag, TestSize.Level
 }
 
 /*
+ * Feature: AbilityManagerStub
+ * Function: SanitizeWantParams
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerStub SanitizeWantParams
+ * EnvConditions: caller sets internal auto-startup markers
+ * CaseDescription: Verify hiddenStartAutoStartup and PARAM_APP_AUTO_STARTUP_LAUNCH_REASON
+ *                  are stripped at the IPC boundary regardless of caller identity;
+ *                  the legitimate flows survive the round trip via the requestId-keyed
+ *                  snapshot restored by the default callback handler
+ */
+HWTEST_F(AbilityManagerStubTest, SanitizeWantParams_StripsHiddenStartMarker, TestSize.Level1)
+{
+    uint64_t originalToken = GetSelfTokenID();
+    SetSelfTokenID(0);
+
+    constexpr const char* hiddenStartAutoStartupParam = "ohos.param.hiddenStartAutoStartup";
+    Want want;
+    want.SetParam(hiddenStartAutoStartupParam, true);
+    want.SetParam(Want::PARAM_APP_AUTO_STARTUP_LAUNCH_REASON, true);
+
+    stub_->SanitizeWantParamsForTest(want);
+
+    EXPECT_FALSE(want.HasParameter(hiddenStartAutoStartupParam));
+    EXPECT_FALSE(want.HasParameter(Want::PARAM_APP_AUTO_STARTUP_LAUNCH_REASON));
+
+    SetSelfTokenID(originalToken);
+}
+
+/*
+ * Feature: AbilityManagerStub
+ * Function: SanitizeWantParams
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerStub relay callback entries
+ * EnvConditions: relayed-back want carries internal auto-startup markers
+ * CaseDescription: Verify the relay callback entries apply the same sanitization as every
+ *                  other entry: hiddenStartAutoStartup
+ *                  and PARAM_APP_AUTO_STARTUP_LAUNCH_REASON are stripped because the
+ *                  window-returned want is never trusted; legitimate markers are re-injected
+ *                  only from the requestId-keyed snapshot
+ */
+HWTEST_F(AbilityManagerStubTest, SanitizeWantParams_RelayEntry_StripsHiddenStartMarker, TestSize.Level1)
+{
+    constexpr const char* hiddenStartAutoStartupParam = "ohos.param.hiddenStartAutoStartup";
+    Want want;
+    want.SetParam(hiddenStartAutoStartupParam, true);
+    want.SetParam(Want::PARAM_APP_AUTO_STARTUP_LAUNCH_REASON, true);
+
+    stub_->SanitizeWantParamsForTest(want);
+
+    EXPECT_FALSE(want.HasParameter(hiddenStartAutoStartupParam));
+    EXPECT_FALSE(want.HasParameter(Want::PARAM_APP_AUTO_STARTUP_LAUNCH_REASON));
+}
+
+/*
  * Feature: AbilityManagerService
  * Function: SanitizeWantParams
  * SubFunction: NA
@@ -6569,6 +6619,260 @@ HWTEST_F(AbilityManagerStubTest, SanitizeWantParams_SA_KeepsWindowParams, TestSi
     EXPECT_TRUE(want.HasParameter("ohos.multiwindow.sourceAbilityName"));
 
     SetSelfTokenID(originalToken);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: SanitizeWantParams
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerStub SanitizeWantParams
+ * EnvConditions: third-party caller sets specifyTokenId in want params
+ * CaseDescription: Verify specifyTokenId param is stripped and unrelated params survive
+ */
+HWTEST_F(AbilityManagerStubTest, SanitizeWantParams_ThirdParty_StripsSpecifyTokenId, TestSize.Level1)
+{
+    uint64_t originalToken = GetSelfTokenID();
+    SetSelfTokenID(0);
+
+    Want want;
+    want.SetParam("specifyTokenId", 5);
+    want.SetParam("customParam", std::string("value"));
+
+    stub_->SanitizeWantParamsForTest(want);
+
+    EXPECT_FALSE(want.HasParameter("specifyTokenId"));
+    EXPECT_EQ(want.GetIntParam("specifyTokenId", 0), 0);
+    EXPECT_EQ(want.GetStringParam("customParam"), "value");
+
+    SetSelfTokenID(originalToken);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: SanitizeWantParams
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerStub SanitizeWantParams
+ * EnvConditions: SA caller sets specifyTokenId in want params
+ * CaseDescription: Verify specifyTokenId param is stripped even for SA caller
+ */
+HWTEST_F(AbilityManagerStubTest, SanitizeWantParams_SA_StripsSpecifyTokenId, TestSize.Level1)
+{
+    uint64_t originalToken = GetSelfTokenID();
+    const char *perms[] = { "ohos.permission.INTERACT_ACROSS_LOCAL_ACCOUNTS" };
+    NativeTokenInfoParams infoInstance = {
+        .dcapsNum = 0,
+        .permsNum = 1,
+        .aclsNum = 0,
+        .dcaps = nullptr,
+        .perms = perms,
+        .acls = nullptr,
+        .aplStr = "system_core",
+    };
+    infoInstance.processName = "ability_manager_stub_test";
+    uint64_t nativeToken = GetAccessTokenId(&infoInstance);
+    SetSelfTokenID(nativeToken);
+    Security::AccessToken::AccessTokenKit::ReloadNativeTokenInfo();
+
+    Want want;
+    want.SetParam("specifyTokenId", 5);
+    want.SetParam("ohos.multiwindow.suggestionSource", 1);
+
+    stub_->SanitizeWantParamsForTest(want);
+
+    EXPECT_FALSE(want.HasParameter("specifyTokenId"));
+    EXPECT_EQ(want.GetIntParam("specifyTokenId", 0), 0);
+    EXPECT_TRUE(want.HasParameter("ohos.multiwindow.suggestionSource"));
+
+    SetSelfTokenID(originalToken);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: SanitizeWantParams
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerStub SanitizeWantParams
+ * EnvConditions: caller sets the aa start-with-wait observer id
+ * CaseDescription: Verify the aa start-with-wait observer id is stripped
+ *                  regardless of caller identity (third-party token here);
+ *                  it is injected service-side by RegisterObserver after the
+ *                  IPC boundary
+ */
+HWTEST_F(AbilityManagerStubTest, SanitizeWantParams_StripsStartWithWaitKey_ThirdParty, TestSize.Level1)
+{
+    uint64_t originalToken = GetSelfTokenID();
+    SetSelfTokenID(0);
+
+    Want want;
+    want.SetParam(Want::START_ABILITY_WITH_WAIT_OBSERVER_ID_KEY, 3);
+    want.SetParam("queryWantFromErms", true);
+
+    stub_->SanitizeWantParamsForTest(want);
+
+    EXPECT_FALSE(want.HasParameter(Want::START_ABILITY_WITH_WAIT_OBSERVER_ID_KEY));
+    // Internal markers are third-party-only bucket; stripped here as well.
+    EXPECT_FALSE(want.HasParameter("queryWantFromErms"));
+
+    SetSelfTokenID(originalToken);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: SanitizeWantParams
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerStub SanitizeWantParams
+ * EnvConditions: SA caller sets the aa start-with-wait observer id
+ * CaseDescription: Verify the aa start-with-wait observer id is stripped even
+ *                  for SA caller, while internal markers are kept for
+ *                  system callers (third-party-only bucket)
+ */
+HWTEST_F(AbilityManagerStubTest, SanitizeWantParams_StripsStartWithWaitKey_SA, TestSize.Level1)
+{
+    uint64_t originalToken = GetSelfTokenID();
+    const char *perms[] = { "ohos.permission.INTERACT_ACROSS_LOCAL_ACCOUNTS" };
+    NativeTokenInfoParams infoInstance = {
+        .dcapsNum = 0,
+        .permsNum = 1,
+        .aclsNum = 0,
+        .dcaps = nullptr,
+        .perms = perms,
+        .acls = nullptr,
+        .aplStr = "system_core",
+    };
+    infoInstance.processName = "ability_manager_stub_test";
+    uint64_t nativeToken = GetAccessTokenId(&infoInstance);
+    SetSelfTokenID(nativeToken);
+    Security::AccessToken::AccessTokenKit::ReloadNativeTokenInfo();
+
+    Want want;
+    want.SetParam(Want::START_ABILITY_WITH_WAIT_OBSERVER_ID_KEY, 3);
+    want.SetParam("queryWantFromErms", true);
+    want.SetParam("send_to_erms_embedded", 1);
+    want.SetParam("send_to_erms_targetLinkFeature", std::string("feature"));
+    want.SetParam("send_to_erms_targetLinkType", 1);
+
+    stub_->SanitizeWantParamsForTest(want);
+
+    EXPECT_FALSE(want.HasParameter(Want::START_ABILITY_WITH_WAIT_OBSERVER_ID_KEY));
+    EXPECT_TRUE(want.HasParameter("queryWantFromErms"));
+    EXPECT_TRUE(want.HasParameter("send_to_erms_embedded"));
+    EXPECT_TRUE(want.HasParameter("send_to_erms_targetLinkFeature"));
+    EXPECT_TRUE(want.HasParameter("send_to_erms_targetLinkType"));
+
+    SetSelfTokenID(originalToken);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: SanitizeWantParams
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerStub SanitizeWantParams
+ * EnvConditions: third-party caller sets scene correlation / dialog session params
+ * CaseDescription: Verify scene request ids, assert-fault session id (both spelling
+ *                  variants), supportCloseOnBlur and atomic-service share router
+ *                  are stripped for non-system-API caller
+ */
+HWTEST_F(AbilityManagerStubTest, SanitizeWantParams_ThirdParty_StripsSceneSessionParams, TestSize.Level1)
+{
+    uint64_t originalToken = GetSelfTokenID();
+    SetSelfTokenID(0);
+
+    Want want;
+    want.SetParam(Want::PARAM_RESV_APP_REQUEST_ID, 100);
+    want.SetParam(Want::PARAM_RESV_SCB_REQUEST_ID, 200);
+    want.SetParam(Want::PARAM_ASSERT_FAULT_SESSION_ID, std::string("12345"));
+    want.SetParam("supportCloseOnBlur", true);
+    want.SetParam(Want::ATOMIC_SERVICE_SHARE_ROUTER, std::string("router"));
+
+    stub_->SanitizeWantParamsForTest(want);
+
+    EXPECT_FALSE(want.HasParameter(Want::PARAM_RESV_APP_REQUEST_ID));
+    EXPECT_FALSE(want.HasParameter(Want::PARAM_RESV_SCB_REQUEST_ID));
+    EXPECT_FALSE(want.HasParameter(Want::PARAM_ASSERT_FAULT_SESSION_ID));
+    EXPECT_FALSE(want.HasParameter("supportCloseOnBlur"));
+    EXPECT_FALSE(want.HasParameter(Want::ATOMIC_SERVICE_SHARE_ROUTER));
+
+    SetSelfTokenID(originalToken);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: SanitizeWantParams
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerStub SanitizeWantParams
+ * EnvConditions: SA caller sets scene correlation / dialog session params
+ * CaseDescription: Verify SA caller keeps the scene request ids, assert-fault
+ *                  session id, supportCloseOnBlur and share router: the dialog
+ *                  want round-trips through scene-board IPC entries and the values
+ *                  are re-injected service-side afterwards
+ */
+HWTEST_F(AbilityManagerStubTest, SanitizeWantParams_SA_KeepsSceneSessionParams, TestSize.Level1)
+{
+    uint64_t originalToken = GetSelfTokenID();
+    const char *perms[] = { "ohos.permission.INTERACT_ACROSS_LOCAL_ACCOUNTS" };
+    NativeTokenInfoParams infoInstance = {
+        .dcapsNum = 0,
+        .permsNum = 1,
+        .aclsNum = 0,
+        .dcaps = nullptr,
+        .perms = perms,
+        .acls = nullptr,
+        .aplStr = "system_core",
+    };
+    infoInstance.processName = "ability_manager_stub_test";
+    uint64_t nativeToken = GetAccessTokenId(&infoInstance);
+    SetSelfTokenID(nativeToken);
+    Security::AccessToken::AccessTokenKit::ReloadNativeTokenInfo();
+
+    Want want;
+    want.SetParam(Want::PARAM_RESV_APP_REQUEST_ID, 100);
+    want.SetParam(Want::PARAM_RESV_SCB_REQUEST_ID, 200);
+    want.SetParam(Want::PARAM_ASSERT_FAULT_SESSION_ID, std::string("12345"));
+    want.SetParam("supportCloseOnBlur", true);
+    want.SetParam(Want::ATOMIC_SERVICE_SHARE_ROUTER, std::string("router"));
+
+    stub_->SanitizeWantParamsForTest(want);
+
+    EXPECT_TRUE(want.HasParameter(Want::PARAM_RESV_APP_REQUEST_ID));
+    EXPECT_TRUE(want.HasParameter(Want::PARAM_RESV_SCB_REQUEST_ID));
+    EXPECT_TRUE(want.HasParameter(Want::PARAM_ASSERT_FAULT_SESSION_ID));
+    EXPECT_TRUE(want.HasParameter("supportCloseOnBlur"));
+    EXPECT_TRUE(want.HasParameter(Want::ATOMIC_SERVICE_SHARE_ROUTER));
+
+    SetSelfTokenID(originalToken);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartAbilityInnerSpecifyTokenId
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerStub SanitizeWantParams
+ * EnvConditions: caller sets specifyTokenId both in want params and the dedicated parcel field
+ * CaseDescription: Verify the want param is stripped while the trusted dedicated field is kept
+ */
+HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_StartAbilityInnerSpecifyTokenId_StubSanitize_0100, TestSize.Level1)
+{
+    const uint32_t trustedTokenId = 56789;
+    MessageParcel data;
+    MessageParcel reply;
+
+    Want want;
+    want.SetElementName("", "com.test.bundle", "MainAbility", "entry");
+    want.SetParam("specifyTokenId", 12345);
+    ASSERT_TRUE(data.WriteParcelable(&want));
+    ASSERT_TRUE(data.WriteBool(false));
+    ASSERT_TRUE(data.WriteInt32(trustedTokenId));
+    ASSERT_TRUE(data.WriteInt32(USER_ID));
+    ASSERT_TRUE(data.WriteInt32(0));
+
+    Want capturedWant;
+    EXPECT_CALL(*stub_, StartAbilityWithSpecifyTokenId(_, _, trustedTokenId, USER_ID, _))
+        .Times(1)
+        .WillOnce(DoAll(SaveArg<0>(&capturedWant), Return(ERR_OK)));
+    auto res = stub_->StartAbilityInnerSpecifyTokenId(data, reply);
+    EXPECT_EQ(res, NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), ERR_OK);
+    EXPECT_FALSE(capturedWant.HasParameter("specifyTokenId"));
+    EXPECT_EQ(capturedWant.GetIntParam("specifyTokenId", 0), 0);
 }
 
 HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_SendWantSenderInner_StubSanitize_0100, TestSize.Level1)
@@ -7004,8 +7308,57 @@ HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_ExecuteInAppSkillWithTokenId
     EXPECT_EQ(captured.toolCallId, "");
     EXPECT_EQ(captured.taskId, "");
     EXPECT_EQ(captured.callerUid, -1);
+    EXPECT_EQ(captured.userId, -1);
     ASSERT_NE(captured.skillArgs, nullptr);
     EXPECT_EQ(captured.skillArgs->GetStringParam("key0"), "value0");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: OnRemoteRequest
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerStub ExecuteInAppSkillWithTokenIdInner
+ * EnvConditions: code is EXECUTE_IN_APP_SKILL_WITH_TOKEN_ID, newer climgr appends the userId tail
+ * CaseDescription: Verify userId is parsed from the appended tail field without disturbing the
+ *                  wire positions of the preceding fields
+ */
+HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_ExecuteInAppSkillWithTokenId_UserId_0100,
+    TestSize.Level1)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option;
+    const uint32_t callerTokenId = 3200006;
+
+    WriteInterfaceToken(data);
+    data.WriteUint32(callerTokenId);
+    data.WriteString16(Str8ToStr16("com.example.skill"));
+    data.WriteString16(Str8ToStr16("entry"));
+    data.WriteString16(Str8ToStr16("demoSkill"));
+    data.WriteString16(Str8ToStr16("ets/script.abc"));
+    data.WriteString16(Str8ToStr16("onExecute"));
+    AAFwk::WantParams skillArgs;
+    skillArgs.SetParam("key0", String::Box("value0"));
+    data.WriteParcelable(&skillArgs);
+    data.WriteBool(false);
+    data.WriteString16(Str8ToStr16("tc-20260804-0004"));
+    data.WriteString16(Str8ToStr16("task-skill-0003"));
+    data.WriteInt32(20000123);
+    data.WriteInt32(101);
+
+    AppExecFwk::SkillExecuteRequest captured;
+    EXPECT_CALL(*stub_, ExecuteInAppSkillWithTokenId(_, _))
+        .WillOnce(DoAll(SaveArg<0>(&captured), Return(ERR_OK)));
+    int res = stub_->OnRemoteRequest(
+        static_cast<uint32_t>(AbilityManagerInterfaceCode::EXECUTE_IN_APP_SKILL_WITH_TOKEN_ID),
+        data, reply, option);
+    EXPECT_EQ(res, NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), ERR_OK);
+    EXPECT_EQ(captured.callerUid, 20000123);
+    EXPECT_EQ(captured.userId, 101);
+    EXPECT_EQ(captured.toolCallId, "tc-20260804-0004");
+    EXPECT_EQ(captured.taskId, "task-skill-0003");
+    EXPECT_EQ(data.GetReadableBytes(), 0u);
 }
 
 /*

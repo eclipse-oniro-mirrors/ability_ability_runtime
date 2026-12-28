@@ -790,7 +790,7 @@ HWTEST_F(FilePermissionManagerTest, CheckFileManagerUriPermission_NoPermission_0
  */
 HWTEST_F(FilePermissionManagerTest, InitDlSymbol_001, TestSize.Level1)
 {
-    DllWrapper wrapper;
+    DllWrapper<CheckUriFunc> wrapper;
     const char* soName = "test.z.so";
     const char* funcName = "testFunc";
     bool ret = wrapper.InitDlSymbol(soName, funcName);
@@ -805,7 +805,7 @@ HWTEST_F(FilePermissionManagerTest, InitDlSymbol_001, TestSize.Level1)
  */
 HWTEST_F(FilePermissionManagerTest, InitDlSymbol_002, TestSize.Level1)
 {
-    DllWrapper wrapper;
+    DllWrapper<CheckUriFunc> wrapper;
     const char* soName = "libmission_list.z.so";
     const char* funcName = "testFunc";
     bool ret = wrapper.InitDlSymbol(soName, funcName);
@@ -820,7 +820,7 @@ HWTEST_F(FilePermissionManagerTest, InitDlSymbol_002, TestSize.Level1)
  */
 HWTEST_F(FilePermissionManagerTest, InitDlSymbol_003, TestSize.Level1)
 {
-    DllWrapper wrapper;
+    DllWrapper<CheckUriFunc> wrapper;
     const char* soName = nullptr;
     const char* funcName = "testFunc";
     bool ret = wrapper.InitDlSymbol(soName, funcName);
@@ -835,7 +835,7 @@ HWTEST_F(FilePermissionManagerTest, InitDlSymbol_003, TestSize.Level1)
  */
 HWTEST_F(FilePermissionManagerTest, GetFunc_001, TestSize.Level1)
 {
-    DllWrapper wrapper;
+    DllWrapper<CheckUriFunc> wrapper;
     auto ret = wrapper.GetFunc();
     EXPECT_EQ(ret, nullptr);
 }

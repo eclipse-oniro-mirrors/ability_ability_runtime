@@ -1,0 +1,139 @@
+# Copyright (c) 2026 Huawei Device Co., Ltd.
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+#####################hydra-fuzz###################
+import("//build/config/features.gni")
+import("//build/ohos.gni")
+import("//build/test.gni")
+import("//foundation/ability/ability_runtime/ability_runtime.gni")
+module_output_path = "ability_runtime/appmgr"
+
+##############################fuzztest##########################################
+ohos_fuzztest("AppQueryHelperFuzzTest") {
+  module_out_path = module_output_path
+
+  cflags_cc = []
+  fuzz_config_file = "${ability_runtime_test_path}/fuzztest/appqueryhelper_fuzzer"
+  include_dirs = [
+    "${ability_runtime_path}/interfaces/kits/native/appkit/ability_bundle_manager_helper",
+    "${ability_runtime_innerkits_path}/app_manager/include/appmgr",
+    "${ability_runtime_services_path}/abilitymgr/include/utils",
+    "${ability_runtime_services_path}/abilitymgr/include",
+    "${ability_runtime_services_path}/appmgr/include",
+    "${ability_runtime_services_path}/common/include",
+    "${ability_runtime_test_path}/fuzztest/common",
+  ]
+  cflags = [
+    "-g",
+    "-O0",
+    "-Wno-unused-variable",
+    "-fno-omit-frame-pointer",
+  ]
+  sources = [
+    "${ability_runtime_services_path}/appmgr/src/app_query_helper.cpp",
+    "${ability_runtime_services_path}/appmgr/src/cache_process_manager.cpp",
+    "${ability_runtime_services_path}/appmgr/src/exit_resident_process_manager.cpp",
+    "${ability_runtime_services_path}/appmgr/src/killing_process_manager.cpp",
+    "${ability_runtime_services_path}/appmgr/src/multi_user_config_mgr.cpp",
+    "appqueryhelper_fuzzer.cpp",
+  ]
+  if (ability_runtime_child_process) {
+    sources += [
+      "${ability_runtime_services_path}/appmgr/src/child_process_record.cpp",
+    ]
+  }
+
+  configs = [ "${ability_runtime_services_path}/appmgr:appmgr_config" ]
+
+  cflags = []
+  if (target_cpu == "arm") {
+    cflags += [ "-DBINDER_IPC_32BIT" ]
+  }
+
+  deps = [
+    "${ability_runtime_innerkits_path}/ability_manager",
+    "${ability_runtime_innerkits_path}/ability_manager:process_options",
+    "${ability_runtime_innerkits_path}/app_manager",
+    "${ability_runtime_innerkits_path}/deps_wrapper:ability_deps_wrapper",
+    "${ability_runtime_native_path}/appkit:appkit_manager_helper",
+    "${ability_runtime_path}/utils/global/common:runtime_utils",
+    "${ability_runtime_path}/utils/global/freeze:freeze_util",
+    "${ability_runtime_path}/utils/server/startup:startup_util",
+    "${ability_runtime_services_path}/appmgr:libappms",
+    "${ability_runtime_services_path}/common:app_util",
+    "${ability_runtime_services_path}/common:hisysevent_report",
+    "${ability_runtime_services_path}/common:perm_verification",
+    "${ability_runtime_services_path}/common:task_handler_wrap",
+    "${ability_runtime_services_path}/common:user_controller",
+  ]
+
+  external_deps = [
+    "ability_base:base",
+    "ability_base:configuration",
+    "ability_base:want",
+    "ability_base:zuri",
+    "access_token:libaccesstoken_sdk",
+    "appspawn:appspawn_client",
+    "asset:saf_agent_fence",
+    "storage_service:storage_manager_sa_proxy",
+    "bundle_framework:appexecfwk_base",
+    "bundle_framework:appexecfwk_core",
+    "c_utils:utils",
+    "common_event_service:cesfwk_core",
+    "common_event_service:cesfwk_innerkits",
+    "eventhandler:libeventhandler",
+    "ffrt:libffrt",
+    "hicollie:libhicollie",
+    "hilog:libhilog",
+    "hisysevent:libhisysevent",
+    "hitrace:hitrace_meter",
+    "i18n:i18n_sa_client",
+    "init:libbeget_proxy",
+    "init:libbegetutil",
+    "ipc:ipc_core",
+    "ipc:ipc_single",
+    "json:nlohmann_json_static",
+    "kv_store:distributeddata_inner",
+    "kv_store:distributeddata_mgr",
+    "memmgr:memmgrclient",
+    "memory_utils:libmeminfo",
+    "os_account:libaccountkits",
+    "os_account:os_account_innerkits",
+    "qos_manager:concurrent_task_client",
+    "resource_schedule_service:ressched_client",
+    "safwk:system_ability_fwk",
+    "samgr:samgr_proxy",
+    "user_auth_framework:userauth_client",
+    "window_manager:session_manager_lite",
+  ]
+
+  if (product_name != "ohcore") {
+    external_deps += [ "netmanager_base:net_conn_manager_if" ]
+  }
+
+  defines = []
+  if (ability_runtime_child_process) {
+    defines += [ "SUPPORT_CHILD_PROCESS" ]
+  }
+}
+
+###############################################################################
+group("fuzztest") {
+  testonly = true
+  deps = []
+  deps += [
+    # deps file
+    ":AppQueryHelperFuzzTest",
+  ]
+}
+###############################################################################

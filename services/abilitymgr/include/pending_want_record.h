@@ -78,10 +78,10 @@ private:
     std::list<sptr<IWantReceiver>> mCancelCallbacks_ = {};
     int32_t callerUid_ = 0;
     int32_t publisherUid_ = 0;
+    std::atomic<bool> canceled_ = false;
     int32_t creatorPid_ = 0;
     bool isShared_ = false;
     bool isThirdParty_ = false;
-    std::atomic<bool> canceled_ = false;
     ffrt::mutex lock_ = {};
     std::mutex mCancelCallbacksMutex_;
     mutable std::mutex sharedMutex_;

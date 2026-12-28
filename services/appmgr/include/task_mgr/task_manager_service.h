@@ -21,6 +21,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 #include "ffrt.h"
 
@@ -29,6 +30,7 @@
 #include "appmgr/agent_task_options.h"
 
 namespace OHOS {
+class ISystemAbilityStatusChange;
 namespace AppExecFwk {
     
 class TaskManagerService {
@@ -114,6 +116,33 @@ public:
     void RegisterScheduleListeners();
 
     /**
+     * @brief Lazily subscribes the CLI-owner death watch: a samgr status listener on
+     *        SA 186 (climgr, hosted in the aimgr process). One-shot wiring with
+     *        retry-on-failure, mirroring RegisterScheduleListeners — a failed
+     *        subscription is retried on the next climgr registration. samgr
+     *        unsubscribes automatically when this process dies, so no manual
+     *        teardown exists or is needed.
+     */
+    void EnsureCliOwnerWatch();
+
+    /**
+     * @brief Handles the death of the climgr hosting process (aimgr): sweeps every
+     *        CLI attribution registered through the direct climgr channel
+     *        (ownerUid == AIMGR_SERVICE_UID) from all live tasks and releases their
+     *        schedule entries under the same mutex. Idempotent; callable from any
+     *        thread (the samgr callback arrives on a binder thread). The task records
+     *        themselves survive and keep their own timeout lifecycle — only the
+     *        attribution is cancelled.
+     */
+    void OnCliOwnerDied();
+
+    /**
+     * @brief Marks the CLI owner as alive again (SA 186 was loaded on demand);
+     *        re-enables registrations from the direct climgr channel.
+     */
+    void OnCliOwnerResumed();
+
+    /**
      * @brief Registers a process into the task owned by the caller (trusted in-process /
      *        uid-gated channels), skipping the pid-liveness check — the reporter holds
      *        first-hand liveness: climgr (the pid is its fork child) or SkillExecuteManager
@@ -196,6 +225,12 @@ public:
      * @brief Attributes a process through the startAbility-family channel with the target
      *        application uid and display id. The service derives ABILITY or
      *        VIRTUAL_SCREEN_ABILITY from displayId and does not persist displayId itself.
+     *        Liveness check plus creator-only ownership check (the caller uid must be
+     *        the creator uid; a managed member carrying the key is not a trusted reporter).
+     *        The caller identity is the IPC-proven one captured by the ability manager
+     *        convergence point (never Want-supplied by the caller). A spoofed or replayed
+     *        taskId is not trusted: no attribution happens and a security log is recorded,
+     *        while the startup itself proceeds unaffected.
      * @param taskId Indicates the attribution key carried by the reserved Want parameter.
      * @param callerUid Indicates the IPC-proven uid of the startAbility caller.
      * @param callerPid Indicates the IPC-proven pid of the startAbility caller.
@@ -272,6 +307,35 @@ private:
     bool PrecheckTaskForA2A(const std::string &taskId, uint32_t callerTokenId);
 
     /**
+     * @brief Prepares the EL5 user-key protection of the starting task: unlocks (decrypts)
+     *        the caller user's EL5 key with the SAF fence token and acquires the user's
+     *        EL5 key access lock (the lock is only taken for a decrypted key, so the
+     *        acquire strictly follows the decrypt). The fence token bytes are wiped right
+     *        after the decrypt regardless of its outcome. Skipped (with el5LockHeld left
+     *        false) when the caller is not a real account user or the fence returned no
+     *        token. Cross-SA work happens inside, so the caller must not hold locks
+     *        (OH-7 lock rule).
+     * @param caller Indicates the captured caller identity.
+     * @param authToken Indicates the SAF fence token bytes; wiped before return.
+     * @param el5LockHeld Indicates whether the EL5 key access lock was acquired.
+     * @return Returns ERR_OK on success or when no EL5 protection is needed; INNER_ERR
+     *         when the unlock or the lock acquisition failed.
+     */
+    int32_t PrepareEl5UserAccess(const TaskCallerInfo &caller, std::vector<uint8_t> &authToken,
+        bool &el5LockHeld);
+
+    /**
+     * @brief Releases the EL5 key access lock acquired by PrepareEl5UserAccess. Called on
+     *        the rollback path when the task could not be started, and on every finish
+     *        path of a task that holds the lock (caller finish / timeout / creator death
+     *        all reach it through FinishTaskInner). The underlying release is asynchronous
+     *        fire-and-forget, so only the request acceptance is observed here and the real
+     *        outcome reaches the log through the el5 result receiver.
+     * @param userId Indicates the OS account id whose lock is released.
+     */
+    void ReleaseEl5UserAccess(int32_t userId);
+
+    /**
      * @brief Creates the task record and starts its timeout timer; locks tasksMutex_
      *        internally. The priority is the level judged by TaskPriorityJudge for the
      *        creating caller (no longer passed in by the caller).
@@ -280,10 +344,12 @@ private:
      * @param priority Indicates the judged task level.
      * @param timeout Indicates the optional task window in seconds (0 means unspecified,
      *        the system parameter window applies; otherwise [1, 86400]).
+     * @param el5LockHeld Indicates the task already acquired the user's EL5 key access
+     *        lock at start; recorded so the finish path releases exactly what was acquired.
      * @return Returns ERR_OK on success; ERR_TASK_ALREADY_EXISTS if the task already exists.
      */
     int32_t StartTaskInner(const TaskCallerInfo &caller, const std::string &taskId, int32_t priority,
-        int32_t timeout);
+        int32_t timeout, bool el5LockHeld);
 
     /**
      * @brief Single-exit cleanup for all three finish paths (caller finish / timeout /
@@ -331,6 +397,15 @@ private:
     // Production callers use RegisterManagedProcessForCaller.
     int32_t RegisterAttribution(const std::string &taskId, const AttributionRecord &attribution,
         AttributionId &attributionId);
+
+    /**
+     * @brief Removes every CLI attribution whose registrant stamp matches ownerUid;
+     *        locks tasksMutex_ internally and releases the schedule entries under the
+     *        same mutex (same discipline as RemoveManagedProcessFromAllTasksInner and
+     *        UnregisterManagedProcessInner).
+     * @param ownerUid Indicates the registrant uid stamped at the trusted gate.
+     */
+    void RemoveCliAttributionsByOwnerInner(int32_t ownerUid);
 
     /**
      * @brief Attributes an entity into the task and restarts its inactivity timeout
@@ -443,6 +518,16 @@ private:
     std::unordered_map<std::string, TaskRecord> tasks_;
     std::function<bool(pid_t)> pidValidator_;
     sptr<ITaskStateCallback> taskStateCallback_;
+    // ---- CLI owner death backstop ----
+    // Set by the death signal, cleared by the resume signal (samgr OnAddSystemAbility);
+    // read racily outside tasksMutex_ — a stale true only delays the next climgr-channel
+    // registration until the resume signal, never a wrong sweep.
+    std::atomic<bool> cliOwnerDead_ { false };
+    // The samgr status listener held by the singleton (created in EnsureCliOwnerWatch
+    // before the subscribe attempt): samgr keeps its own reference while subscribed and
+    // this one keeps the stub alive for the process lifetime, so it never destructs
+    // mid-callback and the samgr-side idempotency key (the listener object) is stable.
+    sptr<ISystemAbilityStatusChange> cliOwnerListener_;
 };
 }  // namespace AppExecFwk
 }  // namespace OHOS

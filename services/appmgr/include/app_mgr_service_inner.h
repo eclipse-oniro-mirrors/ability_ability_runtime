@@ -64,7 +64,6 @@
 #endif // SUPPORT_CHILD_PROCESS
 #include "configuration_policy.h"
 #include "cpp/mutex.h"
-#include "daemon_service_info.h"
 #include "event_report.h"
 #include "exit_resident_process_manager.h"
 #include "fault_data.h"
@@ -1977,12 +1976,14 @@ public:
 
     int32_t EnableDelayedProcessExit(int32_t pid, bool enabled);
     
+    bool IsDelayedProcessEnabled(int32_t pid);
+
     void CancelDelayedExitTask(int32_t pid);
 
-    int32_t RegisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor, int32_t callerUid);
-    int32_t UnregisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor, int32_t callerUid);
-    int32_t StartDaemon(const AAFwk::LaunchServiceDescriptor &descriptor, int32_t callerUid);
-    int32_t StopDaemon(const AAFwk::LaunchServiceDescriptor &descriptor, int32_t callerUid);
+    int32_t RegisterDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor, int32_t callerUid);
+    int32_t UnregisterDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor, int32_t callerUid);
+    int32_t StartDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor, int32_t callerUid);
+    int32_t StopDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor, int32_t callerUid);
     int32_t GetLaunchServiceInformation(const AbilityRuntime::LaunchServiceDescriptor &descriptor,
         AbilityRuntime::LaunchServiceInformation &information, int32_t callerUid);
     int32_t GetAllRegisteredInformation(
@@ -1996,7 +1997,7 @@ public:
         const sptr<AbilityRuntime::ILaunchServiceObserver> &observer, int32_t callerUid);
     int32_t UnregisterLaunchServiceObserver(const sptr<AbilityRuntime::ILaunchServiceObserver> &observer);
 
-    int32_t ConnectLaunchService(const AAFwk::LaunchServiceDescriptor &descriptor,
+    int32_t ConnectLaunchService(const AbilityRuntime::LaunchServiceDescriptor &descriptor,
         sptr<IRemoteObject> callback, int32_t callerUid);
     int32_t DisconnectLaunchService(sptr<IRemoteObject> callback, int32_t callerUid);
     int32_t PublishLaunchService(sptr<IRemoteObject> scheduler, int32_t callerPid);
@@ -2144,6 +2145,7 @@ private:
     std::string GenerateNewProcessName(const AppExecFwk::AbilityInfo &abilityInfo, int32_t requestId);
 
     bool CheckIsolationMode(const HapModuleInfo &hapModuleInfo) const;
+    bool CheckProcessIsolateOnStart(const HapModuleInfo &hapModuleInfo) const;
 
     bool IsMainProcess(const std::shared_ptr<ApplicationInfo> &appInfo, const std::string &processName) const;
 
@@ -2612,6 +2614,7 @@ private:
     void CheckCleanAbilityByLowMem(const std::shared_ptr<AppRunningRecord> &appRecord,
         const std::shared_ptr<AbilityRunningRecord> &abilityRecord, const AbilityState state);
     void KillProcessesByLowMem();
+    void KillClearMissionTerminatingAppRecord(const int32_t uid);
     static void HandleMemoryPoolPrepareCallback(const char *key, const char *value, void *context);
     bool IsLowMem() const;
     int32_t GetPidsByAccessTokenId(const uint32_t accessTokenId, std::vector<pid_t> &pids);
@@ -2727,7 +2730,7 @@ private:
         std::shared_ptr<ApplicationInfo> appInfo, sptr<IRemoteObject> token, const std::string& callerKey,
         int32_t appIndex, const std::string& processName, const std::string& instanceKey,
         const std::string& specifiedProcessFlag, const std::string& customProcessFlag,
-        std::shared_ptr<AppRunningRecord>& appRecord, bool isPrelaunch);
+        std::shared_ptr<AppRunningRecord>& appRecord, AppExecFwk::PreloadMode preloadMode);
 
     void SnapshotStartReport(int32_t uid, const std::string &bundleName, const std::string &appVersionName,
         int32_t result, const std::string &reason);

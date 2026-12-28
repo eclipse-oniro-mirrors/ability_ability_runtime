@@ -242,8 +242,9 @@ bool AppPreloader::GetBundleAndHapInfo(const std::string &bundleName, int32_t us
         return false;
     }
 
-    if (!IN_PROCESS_CALL(bundleMgrHelper->GetHapModuleInfo(abilityInfo, userId, hapModuleInfo))) {
-        TAG_LOGE(AAFwkTag::APPMGR, "GetHapModuleInfo failed");
+    ErrCode hapRet = IN_PROCESS_CALL(bundleMgrHelper->GetHapModuleInfo(abilityInfo, userId, hapModuleInfo));
+    if (hapRet != ERR_OK) {
+        TAG_LOGE(AAFwkTag::APPMGR, "GetHapModuleInfo failed, err = %{public}d", hapRet);
         return false;
     }
     return true;

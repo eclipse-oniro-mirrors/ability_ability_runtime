@@ -17,8 +17,13 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 
 #include "ability_manager_client.h"
+#ifdef SUPPORT_SCREEN
+#include "scene_board_judgement.h"
+#include "session_manager_lite.h"
+#endif
 #include "securec.h"
 
 using namespace OHOS::AAFwk;
@@ -27,6 +32,12 @@ using namespace OHOS::AppExecFwk;
 namespace OHOS {
 namespace {
 constexpr size_t U32_AT_SIZE = 4;
+#ifdef SUPPORT_SCREEN
+void UnregisterWmsRecoverListenerAtExit()
+{
+    Rosen::SessionManagerLite::GetInstance().UnregisterWMSConnectionChangedListener();
+}
+#endif
 }
 uint32_t GetU32Data(const char* ptr)
 {
@@ -41,11 +52,14 @@ bool DoSomethingInterestingWithMyAPI(const char* data, size_t size)
     }
 
     int32_t missionId = static_cast<int32_t>(GetU32Data(data));
-    if (abilitymgr->CleanMission(missionId) != 0) {
-        return false;
+    int32_t err = abilitymgr->CleanMission(missionId);
+#ifdef SUPPORT_SCREEN
+    if (Rosen::SceneBoardJudgement::IsSceneBoardEnabled()) {
+        static bool registered = (std::atexit(UnregisterWmsRecoverListenerAtExit) == 0);
+        (void)registered;
     }
-
-    return true;
+#endif
+    return err == 0;
 }
 }
 

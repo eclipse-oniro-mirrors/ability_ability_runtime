@@ -130,7 +130,7 @@ int32_t PendingWantRecord::ExecuteOperation(
     int32_t res = NO_ERROR;
     int32_t userId = key_->GetUserId();
     if (userId <= 0 || userId > AccountSA::Constants::MAX_USER_ID) {
-        // Normalize invalid userId value to unspecified (-1).
+        // Normalize invalid userId values to unspecified (-1).
         userId = -1;
     }
     switch (key_->GetType()) {

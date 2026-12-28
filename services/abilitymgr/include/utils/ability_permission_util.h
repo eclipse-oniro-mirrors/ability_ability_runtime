@@ -84,7 +84,9 @@ public:
     int32_t GetClosestHapTokenId(uint32_t tokenId, uint32_t &hapTokenId);
 
     /**
-     * IsDominateScreen, check dominate screen.
+     * IsDominateScreen, check dominate screen. An app process is exempt only when it holds a
+     * foreground UIAbility; a non-app process (or one unresolved by AppMs) is exempt when its
+     * token resolves to a hap token.
      *
      * @param want The want.
      * @param isPendingWantCaller Flag of whether it is the pending want caller.

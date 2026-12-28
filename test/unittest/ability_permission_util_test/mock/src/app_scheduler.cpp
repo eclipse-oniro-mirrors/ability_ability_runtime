@@ -15,6 +15,8 @@
 
 #include "app_scheduler.h"
 
+#include "mock_my_flag.h"
+
 namespace OHOS {
 namespace AAFwk {
 AppScheduler::AppScheduler()
@@ -26,6 +28,11 @@ AppScheduler::~AppScheduler()
 void AppScheduler::GetRunningProcessInfoByPid(const pid_t pid, OHOS::AppExecFwk::RunningProcessInfo &info) const
 {
     info.isTestProcess = true;
+    if (MyFlag::mockProcessPid_ != 0) {
+        info.pid_ = MyFlag::mockProcessPid_;
+        info.uid_ = MyFlag::mockProcessUid_;
+        info.processName_ = "mockProcess";
+    }
 }
 }  // namespace AAFwk
 }  // namespace OHOS

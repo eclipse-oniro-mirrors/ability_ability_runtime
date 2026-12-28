@@ -62,6 +62,7 @@ void UserLaunchServiceImpl::GetLaunchServiceInfo(int32_t, const std::optional<La
     const std::shared_ptr<LaunchServiceListCallback> &callback)
 {
     auto &mock = LaunchServiceIAMMock::Instance();
+    ++mock.infoCalls;
     if (callback != nullptr) {
         callback->OnResult(mock.result, mock.records);
     }

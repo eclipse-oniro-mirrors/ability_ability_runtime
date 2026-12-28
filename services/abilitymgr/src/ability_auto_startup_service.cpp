@@ -40,9 +40,6 @@
 namespace OHOS {
 namespace AbilityRuntime {
 using namespace OHOS::AAFwk;
-namespace {
-constexpr const char* HIDDEN_START_AUTOSTARTUP = "hiddenStartAutoStartup";
-}
 
 AbilityAutoStartupService::AbilityAutoStartupService() {}
 
@@ -735,7 +732,7 @@ int32_t AbilityAutoStartupService::HiddenStartAutoStartupApp(AAFwk::Want &want, 
     StartOptions options;
     options.processOptions = std::make_shared<ProcessOptions>();
     options.processOptions->startupVisibility = StartupVisibility::STARTUP_HIDE;
-    want.SetParam(HIDDEN_START_AUTOSTARTUP, true);
+    want.SetParam(ServerConstant::HIDDEN_START_AUTOSTARTUP, true);
 
     return IN_PROCESS_CALL(DelayedSingleton<AbilityManagerService>::GetInstance()->StartAbility(want,
         options, nullptr, userId, DEFAULT_INVAL_VALUE));

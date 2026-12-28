@@ -1412,6 +1412,37 @@ HWTEST_F(AbilityManagerClientBranchTest, StartAbilityByCall_002, TestSize.Level1
 }
 
 /**
+ * @tc.name: AbilityManagerClient_StartAbilityForResult_0100
+ * @tc.desc: StartAbilityForResult
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerClientBranchTest, StartAbilityForResult_0100, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "StartAbilityForResult_0100 start";
+    Want want;
+    sptr<IRemoteObject> callerToken = nullptr;
+    int requestCode = 1;
+    EXPECT_EQ(client_->StartAbilityForResult(want, callerToken, requestCode), ERR_OK);
+    GTEST_LOG_(INFO) << "StartAbilityForResult_0100 end";
+}
+
+/**
+ * @tc.name: AbilityManagerClient_StartAbilityForResult_0200
+ * @tc.desc: StartAbilityForResult with StartOptions
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerClientBranchTest, StartAbilityForResult_0200, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "StartAbilityForResult_0200 start";
+    Want want;
+    StartOptions startOptions;
+    sptr<IRemoteObject> callerToken = nullptr;
+    int requestCode = 1;
+    EXPECT_EQ(client_->StartAbilityForResult(want, startOptions, callerToken, requestCode), ERR_OK);
+    GTEST_LOG_(INFO) << "StartAbilityForResult_0200 end";
+}
+
+/**
  * @tc.name: AbilityManagerClient_StartUIAbilityBySCB_0100
  * @tc.desc: StartUIAbilityBySCB
  * @tc.type: FUNC

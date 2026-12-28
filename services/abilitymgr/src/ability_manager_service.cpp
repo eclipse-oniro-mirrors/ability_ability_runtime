@@ -144,6 +144,7 @@
 #include "utils/dump_utils.h"
 #include "utils/update_caller_info_util.h"
 #include "utils/modal_system_dialog_util.h"
+#include "utils/broker_update_want_utils.h"
 #include "utils/want_utils.h"
 #include "utils/window_options_utils.h"
 #include "utils/udmf_utils.h"
@@ -265,6 +266,7 @@ constexpr const char* BUNDLE_NAME_DIALOG = "com.ohos.amsdialog";
 constexpr const char* STR_PHONE = "phone";
 constexpr const char* PARAM_RESV_ANCO_CALLER_UID = "ohos.anco.param.callerUid";
 constexpr const char* PARAM_RESV_ANCO_CALLER_BUNDLENAME = "ohos.anco.param.callerBundleName";
+constexpr const char* PARAM_RESV_ANCO_CALLER_SIGNINFO = "ohos.anco.param.callerSignInfo";
 constexpr const char* PARAM_RESV_ANCO_IS_NEED_UPDATE_NAME = "ohos.anco.param.isNeedUpdateName";
 // Distributed continued session Id
 constexpr const char* DMS_CONTINUED_SESSION_ID = "ohos.dms.continueSessionId";
@@ -290,7 +292,6 @@ constexpr const char* FOUNDATION_PROCESS_NAME = "foundation";
 constexpr const char* RSS_PROCESS_NAME = "resource_schedule_service";
 constexpr const char* IS_PRELOAD_UIEXTENSION_ABILITY = "ability.want.params.is_preload_uiextension_ability";
 constexpr const char* UIEXTENSION_MODAL_TYPE = "ability.want.params.modalType";
-constexpr const char* SUPPORT_CLOSE_ON_BLUR = "supportCloseOnBlur";
 constexpr const char* ATOMIC_SERVICE_PREFIX = "com.atomicservice.";
 constexpr const char* PARAM_SPECIFIED_PROCESS_FLAG = "ohosSpecifiedProcessFlag";
 #ifdef MEMMGR_OVERRIDE_ENABLE
@@ -403,6 +404,36 @@ bool IsFoundationCall()
     return callingUid == FOUNDATION_UID || callingUid == SUBFOUNDATION_UID;
 }
 
+// Preliminary instrumentation for impact-scope collection, NOT the final fix: report
+// launches that a non-SA caller would be rejected for (capability unsupported / target
+// permission missing). The final fix approach is decided from the collected data.
+void ReportAppServiceExtensionSaBypass(const AbilityRequest &abilityRequest)
+{
+    int32_t errCode = ERR_OK;
+    if (!AppUtils::GetInstance().IsSupportAppServiceExtension()) {
+        errCode = ERR_CAPABILITY_NOT_SUPPORT;
+    } else if (!PermissionVerification::GetInstance()->VerifyPermissionByTokenId(
+        abilityRequest.appInfo.accessTokenId, PermissionConstants::PERMISSION_SUPPORT_APP_SERVICE_EXTENSION) &&
+        !PermissionVerification::GetInstance()->VerifyPermissionByTokenId(abilityRequest.appInfo.accessTokenId,
+        PermissionConstants::PERMISSION_SUPPORT_APP_SERVICE_EXTENSION_ADVANCED)) {
+        errCode = TARGET_ABILITY_NOT_SERVICE;
+    }
+    if (errCode == ERR_OK) {
+        return;
+    }
+    int32_t callerUid = static_cast<int32_t>(IPCSkeleton::GetCallingUid());
+    TAG_LOGW(AAFwkTag::SERVICE_EXT, "SA caller bypasses AppServiceExtension check, bundle: %{public}s, "
+        "ability: %{public}s, errCode: %{public}d, callerUid: %{public}d",
+        abilityRequest.abilityInfo.bundleName.c_str(), abilityRequest.abilityInfo.name.c_str(), errCode,
+        callerUid);
+    EventInfo eventInfo;
+    eventInfo.bundleName = abilityRequest.abilityInfo.bundleName + "/" + std::to_string(callerUid);
+    eventInfo.moduleName = "SaBypass";
+    eventInfo.abilityName = abilityRequest.abilityInfo.name;
+    eventInfo.extensionType = static_cast<int32_t>(abilityRequest.abilityInfo.extensionAbilityType);
+    EventReport::SendStartAbilityOtherExtensionEvent(EventName::START_ABILITY_OTHER_EXTENSION, eventInfo);
+}
+
 } // namespace
 
 using namespace std::chrono;
@@ -469,6 +500,7 @@ constexpr const char* LIFE_CYCLE_PRELOAD = "preload";
 constexpr uint32_t TARGET_TYPE_INIT = 100;
 constexpr int64_t USER_SWITCH_TIMEOUT = 3 * 1000; // 3s
 constexpr const char* SUPPORT_LINKAGE_SCENE = "const.window.supportLinkageScene";
+constexpr const char* IS_OVERSEA = "const.cust.is_oversea";
 constexpr const char* KEY_SPECIFIED_FLAG = "com.ohos.param.specifiedFlag";
 constexpr const char* KEY_SKIP_ABILITY_STAGE_LIFECYCLE = "ohos.ability.param.skipAbilityStageLifecycle";
 constexpr int32_t ATOMIC_URL = 1;
@@ -614,7 +646,8 @@ void AbilityManagerService::InitInterceptor()
     interceptorExecuter_->AddInterceptor("CrowdTest", std::make_shared<CrowdTestInterceptor>());
     interceptorExecuter_->AddInterceptor("Control", std::make_shared<ControlInterceptor>());
     interceptorExecuter_->AddInterceptor("ExtensionControl", std::make_shared<ExtensionControlInterceptor>());
-    interceptorExecuter_->AddInterceptor("DisposedRule", std::make_shared<DisposedRuleInterceptor>(taskHandler_));
+    disposedRuleInterceptor_ = std::make_shared<DisposedRuleInterceptor>(taskHandler_);
+    interceptorExecuter_->AddInterceptor("DisposedRule", disposedRuleInterceptor_);
     interceptorExecuter_->AddInterceptor("EcologicalRule", std::make_shared<EcologicalRuleInterceptor>());
 }
 
@@ -634,8 +667,10 @@ std::function<bool(int32_t)> AbilityManagerService::MakeBlockAllEscapeCheck(cons
 {
     auto self = shared_from_this();
     return [self, &req](int32_t userId) -> bool {
-        std::shared_ptr<AbilityRecord> targetRecord;
-        return self->IsAbilityStarted(req, targetRecord, userId);
+        // Existence check only: must not go through IsAbilityStarted, which refreshes
+        // call info (AddCallerRecord / SetLaunchReason / mission state) as a side effect.
+        // Call info is refreshed later by the managers when the start actually proceeds.
+        return self->HasStartedAbility(req, userId);
     };
 }
 
@@ -1571,6 +1606,8 @@ int AbilityManagerService::StartAbilityInner(StartAbilityWrapParam &param)
         param.want.RemoveParam(WINDOW_PARAMS_SOURCE_ABILITYNAME);
     }
     int32_t oriValidUserId = GetValidUserId(param.userId);
+    // BrokerPendingWant consult only for startAbilityForResult requests
+    BrokerUpdateWantUtils::ProcessBrokerPendingWant(param.want, param.isStartAbilityForResult, oriValidUserId);
 #ifdef ENABLE_CLONE_FOR_ACCOUNT
     if ((param.callerToken == nullptr || !CheckIfOperateRemote(param.want)) &&
         !AbilityUtil::IsStartFreeInstall(param.want) && !AbilityRuntime::StartupUtil::IsStartPlugin(param.want)) {
@@ -1945,8 +1982,8 @@ int AbilityManagerService::StartAbilityInner(StartAbilityWrapParam &param)
                 interceptorExecuter_->DoProcess(interceptorParam);
             param.startAbilityCtx.SyncFrom(interceptorParam.startAbilityCtx);
             newWant = interceptorParam.want;
-            bool isReplaceWantExist = newWant.GetBoolParam("queryWantFromErms", false);
-            newWant.RemoveParam("queryWantFromErms");
+            bool isReplaceWantExist = newWant.GetBoolParam(QUERY_WANT_FROM_ERMS, false);
+            newWant.RemoveParam(QUERY_WANT_FROM_ERMS);
             if (result != ERR_OK && !isReplaceWantExist) {
                 TAG_LOGE(AAFwkTag::ABILITYMGR, "doProcess failed or replaceWant absent");
                 AbilityEventUtil::SendStartAbilityErrorEvent(*eventInfo, result, "doProcess failed or replaceWant absent");
@@ -2300,7 +2337,7 @@ int AbilityManagerService::PreStartFreeInstall(const Want &want, sptr<IRemoteObj
     if (freeInstallManager_ == nullptr) {
         return ERR_NULL_FREE_INSTALL_MANAGER;
     }
-    (const_cast<Want &>(want)).RemoveParam("send_to_erms_embedded");
+    (const_cast<Want &>(want)).RemoveParam(SEND_TO_ERMS_EMBEDDED);
     localWant = want;
     if (!localWant.GetDeviceIdRef().empty()) {
         localWant.SetDeviceId("");
@@ -2450,7 +2487,7 @@ int AbilityManagerService::StartAbilityDetails(const Want &want, const AbilitySt
                 "can not start remote free install");
             return ERR_INVALID_VALUE;
         }
-        (const_cast<Want &>(want)).RemoveParam("send_to_erms_embedded");
+        (const_cast<Want &>(want)).RemoveParam(SEND_TO_ERMS_EMBEDDED);
         Want localWant = want;
         UpdateCallerInfoUtil::GetInstance().UpdateCallerInfo(localWant, callerToken);
         auto param = std::make_shared<FreeInstallParams>();
@@ -2630,7 +2667,7 @@ int AbilityManagerService::ImplicitStartAbility(const Want &want, const StartOpt
 int AbilityManagerService::StartUIAbilityForOptionWrap(const Want &want, const StartOptions &options,
     sptr<IRemoteObject> callerToken, bool isPendingWantCaller, int32_t userId,
     int requestCode, uint32_t callerTokenId, bool isImplicit,
-    bool isCallByShortcut, bool isCallByDelayed, bool passthroughDisplayId)
+    bool isCallByShortcut, bool isCallByDelayed, bool passthroughDisplayId, bool isStartAbilityForResult)
 {
     if (AppUtils::GetInstance().IsForbidStart()) {
         TAG_LOGW(AAFwkTag::ABILITYMGR, "forbid start: %{public}s", want.GetBundleNameRef().c_str());
@@ -2643,7 +2680,7 @@ int AbilityManagerService::StartUIAbilityForOptionWrap(const Want &want, const S
         return ret;
     }
     return StartAbilityForOptionInner(want, options, callerToken, isPendingWantCaller, userId, requestCode, false,
-        callerTokenId, isImplicit, isCallByShortcut, isCallByDelayed, passthroughDisplayId);
+        callerTokenId, isImplicit, isCallByShortcut, isCallByDelayed, passthroughDisplayId, isStartAbilityForResult);
 }
 
 int AbilityManagerService::StartAbilityAsCaller(const Want &want, const StartOptions &startOptions,
@@ -2721,10 +2758,42 @@ int AbilityManagerService::StartAbilityForResultAsCaller(const Want &want, const
     return StartAbilityForOptionInner(newWant, startOptions, callerToken, false, userId, requestCode, true);
 }
 
+int AbilityManagerService::StartAbilityForResult(
+    const Want &want, const sptr<IRemoteObject> &callerToken, int requestCode)
+{
+    TAG_LOGD(AAFwkTag::ABILITYMGR, "StartAbilityForResult called");
+    StartAbilityWrapParam param = {
+        .want = want,
+        .callerToken = callerToken,
+        .requestCode = requestCode,
+        .isStartAbilityForResult = true,
+    };
+    param.removeInsightIntentFlag = true;
+    return StartAbilityWithRemoveIntentFlag(param);
+}
+
+int AbilityManagerService::StartAbilityForResult(const Want &want, const StartOptions &startOptions,
+    const sptr<IRemoteObject> &callerToken, int requestCode)
+{
+    TAG_LOGD(AAFwkTag::ABILITYMGR, "StartAbilityForResult with startOptions called");
+    if (AppUtils::GetInstance().IsForbidStart()) {
+        TAG_LOGW(AAFwkTag::ABILITYMGR, "forbid start: %{public}s", want.GetBundleNameRef().c_str());
+        return INNER_ERR;
+    }
+    XCOLLIE_TIMER_LESS_IGNORE(__PRETTY_FUNCTION__, !want.GetDeviceIdRef().empty());
+    HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    AbilityUtil::RemoveShowModeKey(const_cast<Want &>(want));
+#ifdef SUPPORT_SCREEN
+    DmsUtil::GetInstance().UpdateFlagForCollaboration(want);
+#endif
+    return StartUIAbilityForOptionWrap(want, startOptions, callerToken, false, DEFAULT_INVAL_VALUE, requestCode, 0,
+        false, false, false, false, true);
+}
+
 int AbilityManagerService::StartAbilityForOptionInner(const Want &want, const StartOptions &startOptions,
     const sptr<IRemoteObject> &callerToken, bool isPendingWantCaller, int32_t userId, int requestCode,
     bool isStartAsCaller, uint32_t specifyTokenId, bool isImplicit, bool isCallByShortcut, bool isCallByDelayed,
-    bool passthroughDisplayId)
+    bool passthroughDisplayId, bool isStartAbilityForResult)
 {
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
     StartAbilityContext ctx;
@@ -2742,6 +2811,8 @@ int AbilityManagerService::StartAbilityForOptionInner(const Want &want, const St
         }
     }
     int32_t oriValidUserId = GetValidUserId(userId);
+    // BrokerPendingWant consult only for startAbilityForResult requests.
+    BrokerUpdateWantUtils::ProcessBrokerPendingWant(const_cast<Want &>(want), isStartAbilityForResult, oriValidUserId);
     // prevent the app from dominating the screen
     if (callerToken == nullptr && !IsCallerSceneBoard() && !isCallByShortcut &&
         AbilityPermissionUtil::GetInstance().IsDominateScreen(want, isPendingWantCaller) && !isCallByDelayed) {
@@ -2872,7 +2943,7 @@ int AbilityManagerService::StartAbilityForOptionInner(const Want &want, const St
             AbilityEventUtil::SendStartAbilityErrorEvent(*eventInfo, ERR_INVALID_VALUE, "not allow remote free install");
             return ERR_INVALID_VALUE;
         }
-        (const_cast<Want &>(want)).RemoveParam("send_to_erms_embedded");
+        (const_cast<Want &>(want)).RemoveParam(SEND_TO_ERMS_EMBEDDED);
         Want localWant = want;
         if (!isStartAsCaller) {
             TAG_LOGD(AAFwkTag::ABILITYMGR, "do not start as caller, UpdateCallerInfo");
@@ -3091,8 +3162,8 @@ int AbilityManagerService::StartAbilityForOptionInner(const Want &want, const St
         interceptorExecuter_->DoProcess(interceptorParam);
     ctx.SyncFrom(interceptorParam.startAbilityCtx);
     newWant = interceptorParam.want;
-    bool isReplaceWantExist = newWant.GetBoolParam("queryWantFromErms", false);
-    newWant.RemoveParam("queryWantFromErms");
+    bool isReplaceWantExist = newWant.GetBoolParam(QUERY_WANT_FROM_ERMS, false);
+    newWant.RemoveParam(QUERY_WANT_FROM_ERMS);
     if (result != ERR_OK && !isReplaceWantExist) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "doProcess failed or replaceWant absent");
         AbilityEventUtil::SendStartAbilityErrorEvent(*eventInfo, result, "doProcess failed or replaceWant absent");
@@ -3127,16 +3198,17 @@ int AbilityManagerService::StartAbilityForOptionInner(const Want &want, const St
     if (Rosen::SceneBoardJudgement::IsSceneBoardEnabled()) {
         abilityRequest.userId = oriValidUserId;
         abilityRequest.want.SetParam(ServerConstant::IS_CALL_BY_SCB, false);
-        abilityRequest.processOptions = startOptions.processOptions;
-        if (IPCSkeleton::GetCallingTokenID() == abilityRequest.appInfo.accessTokenId ||
-            AbilityPermissionUtil::GetInstance().IsStartSelfUIAbility()) {
-            abilityRequest.startWindowOption = startOptions.startWindowOption;
+        // processOptions / supportWindowModes are carried by abilityRequest.startOptions directly.
+        if (IPCSkeleton::GetCallingTokenID() != abilityRequest.appInfo.accessTokenId &&
+            !AbilityPermissionUtil::GetInstance().IsStartSelfUIAbility()) {
+            // Only the target app itself may customize its start window.
+            abilityRequest.startOptions.startWindowOption = nullptr;
         }
-        abilityRequest.supportWindowModes = startOptions.supportWindowModes_;
         auto abilityRecord = Token::GetAbilityRecordByToken(callerToken);
         std::string callerBundleName = abilityRecord ? abilityRecord->GetAbilityInfo().bundleName : "";
-        if (abilityRequest.want.GetBundleNameRef() == callerBundleName) {
-            abilityRequest.hideStartWindow = startOptions.GetHideStartWindow();
+        if (abilityRequest.want.GetBundleNameRef() != callerBundleName) {
+            // Only a same-bundle caller may hide the start window.
+            abilityRequest.startOptions.SetHideStartWindow(false);
         }
         auto uiAbilityManager = GetUIAbilityManagerByUserId(oriValidUserId);
         CHECK_POINTER_AND_RETURN(uiAbilityManager, ERR_NULL_UI_ABILITY_MANAGER);
@@ -3144,6 +3216,11 @@ int AbilityManagerService::StartAbilityForOptionInner(const Want &want, const St
         AbilityEventUtil::SendStartAbilityErrorEvent(*eventInfo, result, "NotifySCBToStartUIAbility failed");
         return AbilityErrorUtil::ConvertToOriginErrorCode(result);
     }
+    // The StartOptions-derived fields were never populated outside scene board mode; keep that behavior.
+    abilityRequest.startOptions.processOptions = nullptr;
+    abilityRequest.startOptions.startWindowOption = nullptr;
+    abilityRequest.startOptions.supportWindowModes_.clear();
+    abilityRequest.startOptions.SetHideStartWindow(false);
     auto missionListManager = GetMissionListManagerByUserId(oriValidUserId);
     if (missionListManager == nullptr) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "missionListManager null userId=%{public}d, errror:%{public}d",
@@ -3227,8 +3304,8 @@ int32_t AbilityManagerService::StartUIAbilitiesInSplitWindowModeHandleWant(const
         return result;
     }
     Want newWant = abilityRequest.want;
-    bool isReplaceWantExist = newWant.GetBoolParam("queryWantFromErms", false);
-    newWant.RemoveParam("queryWantFromErms");
+    bool isReplaceWantExist = newWant.GetBoolParam(QUERY_WANT_FROM_ERMS, false);
+    newWant.RemoveParam(QUERY_WANT_FROM_ERMS);
     auto callerTokenId = IPCSkeleton::GetCallingTokenID();
     const auto &abilityInfo = abilityRequest.abilityInfo;
     RemoveUnauthorizedLaunchReasonMessage(secondaryWant, abilityRequest, callerTokenId);
@@ -3468,8 +3545,8 @@ int32_t AbilityManagerService::StartUIAbilitiesHandleWant(const Want &want, sptr
     }
 
     Want newWant = abilityRequest.want;
-    bool isReplaceWantExist = newWant.GetBoolParam("queryWantFromErms", false);
-    newWant.RemoveParam("queryWantFromErms");
+    bool isReplaceWantExist = newWant.GetBoolParam(QUERY_WANT_FROM_ERMS, false);
+    newWant.RemoveParam(QUERY_WANT_FROM_ERMS);
 
     auto callerTokenId = IPCSkeleton::GetCallingTokenID();
     RemoveUnauthorizedLaunchReasonMessage(want, abilityRequest, callerTokenId);
@@ -3787,9 +3864,10 @@ int AbilityManagerService::StartUIAbilityBySCB(sptr<SessionInfo> sessionInfo, Ab
         CHECK_POINTER_AND_RETURN(uiAbilityManager, ERR_INVALID_VALUE);
         if (uiAbilityManager->GetUIAbilityRecordBySessionInfo(sessionInfo) == nullptr) {
             TAG_LOGI(AAFwkTag::ABILITYMGR, "first time open");
-            // Stale pre-start session with no free-install task: no stash, so the
-            // window-returned task key is not consumed (anti-replay by design).
+            // Stale pre-start session with no free-install task: drop the task key and
+            // the boundary stash (anti-replay by design, nothing is consumed as-is).
             sessionInfo->want.RemoveParam(Want::PARAM_RESV_AGENT_TASK_ID);
+            uiAbilityManager->RemoveAbilitySessionInfo(sessionInfo->requestId);
             return StartUIAbilityByPreInstallInner(sessionInfo, 0, params, isColdStart);
         }
         return StartUIAbilityBySCBDefault(sessionInfo, params, isColdStart);
@@ -3849,7 +3927,10 @@ int AbilityManagerService::StartUIAbilityBySCBDefault(sptr<SessionInfo> sessionI
         hasCachedInfo = uiAbilityManager->GetAbilitySessionInfo(sessionInfo->requestId, abilitySessionInfo);
         uiAbilityManager->RemoveAbilitySessionInfo(sessionInfo->requestId);
     }
-    // Restore cached caller info to want so SCB-returned IPC values don't override the originals.
+    // Restore cached caller info and snapshot-stamped markers to want so the
+    // window-returned IPC values don't override the originals (RestoreCallerInfoToWant
+    // re-injects the internal auto-startup markers from the snapshot only; no stash
+    // means no markers, same as the task key above).
     if (hasCachedInfo) {
         UpdateCallerInfoUtil::GetInstance().RestoreCallerInfoToWant(sessionInfo->want, abilitySessionInfo);
     } else {
@@ -3875,7 +3956,7 @@ int AbilityManagerService::StartUIAbilityBySCBDefault(sptr<SessionInfo> sessionI
         sessionInfo->callerToken);
     AbilityRequest abilityRequest;
     abilityRequest.sandboxCloneParams = sandboxCloneParams;
-    abilityRequest.processOptions = sessionInfo->processOptions;
+    abilityRequest.startOptions.processOptions = sessionInfo->processOptions;
     auto result = GenerateAbilityRequest(sessionInfo->want, requestCode, abilityRequest,
         sessionInfo->callerToken, currentUserId, ctx);
     if (result != ERR_OK) {
@@ -3936,8 +4017,8 @@ int AbilityManagerService::StartUIAbilityBySCBDefault(sptr<SessionInfo> sessionI
             interceptorExecuter_->DoProcess(interceptorParam);
         ctx.SyncFrom(interceptorParam.startAbilityCtx);
         newWant = interceptorParam.want;
-        bool isReplaceWantExist = newWant.GetBoolParam("queryWantFromErms", false);
-        newWant.RemoveParam("queryWantFromErms");
+        bool isReplaceWantExist = newWant.GetBoolParam(QUERY_WANT_FROM_ERMS, false);
+        newWant.RemoveParam(QUERY_WANT_FROM_ERMS);
         if (result != ERR_OK) {
             if (!isReplaceWantExist) {
                 TAG_LOGE(AAFwkTag::ABILITYMGR, "doProcess failed or replaceWant absent");
@@ -3946,6 +4027,20 @@ int AbilityManagerService::StartUIAbilityBySCBDefault(sptr<SessionInfo> sessionI
                 return result;
             }
             return DialogSessionManager::GetInstance().HandleErmsResultBySCB(abilityRequest, newWant);
+        }
+    } else if (sessionInfo->requestId == -1) {
+        TAG_LOGD(AAFwkTag::ABILITYMGR, "disposedRuleInterceptor_ called");
+        AbilityInterceptorParam interceptorParam = InterceptorParamBuilder(abilityRequest.want, requestCode,
+            currentUserId).WithUI(true).Visible(true).CallerToken(sessionInfo->callerToken)
+            .AbilityInfo(std::make_shared<AppExecFwk::AbilityInfo>(abilityInfo))
+            .Context<AbilityInterceptorParam::DisposedCtx>({appIndex, nullptr}).Build();
+        int result = disposedRuleInterceptor_ == nullptr ? ERR_INVALID_VALUE :
+            disposedRuleInterceptor_->DoProcess(interceptorParam);
+        if (result != ERR_OK) {
+            TAG_LOGE(AAFwkTag::ABILITYMGR, "disposedRuleInterceptor_ doProcess failed");
+            AbilityEventUtil::SendStartAbilityErrorEvent(*eventInfo, result,
+                "disposedRuleInterceptor_ doProcess failed", true);
+            return result;
         }
     }
 
@@ -4335,9 +4430,11 @@ int32_t AbilityManagerService::KillBundleWithReason(
         TAG_LOGE(AAFwkTag::ABILITYMGR, "no kill alive process");
         return KILL_PROCESS_KEEP_ALIVE;
     }
-    appExitReasonHelper_->AddBundleExitReason(bundleName, userId, appIndex, exitReason, callerPid);
+    // Use the correct appIndex
+    appExitReasonHelper_->AddBundleExitReason(bundleName, userId, bundleInfo.appIndex, exitReason, callerPid);
 
-    return DelayedSingleton<AppScheduler>::GetInstance()->KillApplicationWithUserId(bundleName, userId, appIndex);
+    return DelayedSingleton<AppScheduler>::GetInstance()
+        ->KillApplicationWithUserId(bundleName, userId, bundleInfo.appIndex);
 }
 
 int32_t AbilityManagerService::RecordAppWithReason(
@@ -4830,11 +4927,13 @@ int AbilityManagerService::PreloadUIExtensionAbilityInner(
     const auto &abilityInfo = abilityRequest.abilityInfo;
     abilityRequest.moduleProcess = "";
     AppExecFwk::HapModuleInfo hapModuleInfo;
-    if (DelayedSingleton<AppExecFwk::BundleMgrHelper>::GetInstance()->GetHapModuleInfo(
-        abilityRequest.abilityInfo, hapModuleInfo) &&
-        abilityRequest.abilityInfo.process == hapModuleInfo.process) {
+    ErrCode hapRet = DelayedSingleton<AppExecFwk::BundleMgrHelper>::GetInstance()->GetHapModuleInfo(
+        abilityRequest.abilityInfo, hapModuleInfo);
+    if (hapRet == ERR_OK && abilityRequest.abilityInfo.process == hapModuleInfo.process) {
         TAG_LOGD(AAFwkTag::UI_EXT, "hapModule process: %{public}s", hapModuleInfo.process.c_str());
         abilityRequest.moduleProcess = hapModuleInfo.process;
+    } else if (hapRet != ERR_OK) {
+        TAG_LOGW(AAFwkTag::UI_EXT, "GetHapModuleInfo failed, err = %{public}d", hapRet);
     }
     auto res = JudgeAbilityVisibleControl(abilityInfo);
     if (res != ERR_OK) {
@@ -5490,7 +5589,7 @@ int AbilityManagerService::StartUIExtensionAbility(const sptr<SessionInfo> &exte
             }
             extensionSessionInfo->want.SetElementName(bundleInfo.name, bundleInfo.abilityInfos.begin()->name);
         }
-        extensionSessionInfo->want.SetParam("send_to_erms_embedded", 1);
+        extensionSessionInfo->want.SetParam(SEND_TO_ERMS_EMBEDDED, 1);
     }
     std::string extensionTypeStr = extensionSessionInfo->want.GetStringParam(UIEXTENSION_TYPE_KEY);
     AppExecFwk::ExtensionAbilityType extensionType = extensionTypeStr.empty() ?
@@ -5593,11 +5692,13 @@ int AbilityManagerService::StartUIExtensionAbility(const sptr<SessionInfo> &exte
 
     abilityRequest.moduleProcess = "";
     AppExecFwk::HapModuleInfo hapModuleInfo;
-    if (DelayedSingleton<AppExecFwk::BundleMgrHelper>::GetInstance()->GetHapModuleInfo(
-        abilityRequest.abilityInfo, hapModuleInfo) &&
-        abilityRequest.abilityInfo.process == hapModuleInfo.process) {
+    ErrCode hapRet = DelayedSingleton<AppExecFwk::BundleMgrHelper>::GetInstance()->GetHapModuleInfo(
+        abilityRequest.abilityInfo, hapModuleInfo);
+    if (hapRet == ERR_OK && abilityRequest.abilityInfo.process == hapModuleInfo.process) {
         TAG_LOGD(AAFwkTag::UI_EXT, "hapModule process: %{public}s", hapModuleInfo.process.c_str());
         abilityRequest.moduleProcess = hapModuleInfo.process;
+    } else if (hapRet != ERR_OK) {
+        TAG_LOGW(AAFwkTag::UI_EXT, "GetHapModuleInfo failed, err = %{public}d", hapRet);
     }
 
     abilityRequest.userId = validUserId;
@@ -6914,6 +7015,50 @@ int32_t AbilityManagerService::ResolveEdmAppServiceCaller(AppExecFwk::ExtensionA
     return ERR_OK;
 }
 
+int32_t AbilityManagerService::BridgeConnectToAncoBroker(const Want &want,
+    const sptr<IAbilityConnection> &connect, const AbilityRequest &abilityRequest, int32_t userId)
+{
+    if (!system::GetBoolParameter(IS_OVERSEA, false)) {
+        TAG_LOGD(AAFwkTag::SERVICE_EXT, "not oversea device, skip broker bridging");
+        return ANCO_BRIDGE_SKIPPED;
+    }
+    int32_t collaboratorType = GetCollaboratorType(abilityRequest.abilityInfo.applicationInfo.codePath);
+    if (collaboratorType == 0) {
+        return ANCO_BRIDGE_SKIPPED;
+    }
+    if (CheckIfOperateRemote(want)) {
+        TAG_LOGD(AAFwkTag::SERVICE_EXT,
+            "remote specified, skip broker bridging and fallback to dms logic, type %{public}d",
+            collaboratorType);
+        return ANCO_BRIDGE_SKIPPED;
+    }
+
+    auto collaborator = GetCollaborator(collaboratorType);
+    if (!collaborator) {
+        TAG_LOGE(AAFwkTag::SERVICE_EXT, "collaborator not registered for type %{public}d", collaboratorType);
+        return ERR_INVALID_OPERATION;
+    }
+    AncoCallerInfo callerInfo;
+    callerInfo.callerPid = abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_PID,
+        IPCSkeleton::GetCallingPid());
+    callerInfo.callerUid = abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_UID,
+        IPCSkeleton::GetCallingUid());
+    callerInfo.targetUserId = userId;
+    callerInfo.callerPackageName = abilityRequest.want.GetStringParam(Want::PARAM_RESV_CALLER_BUNDLE_NAME);
+    callerInfo.isSysApp = PermissionVerification::GetInstance()->IsSystemAppCallByTokenId(
+        static_cast<uint32_t>(abilityRequest.want.GetIntParam(Want::PARAM_RESV_CALLER_TOKEN,
+        static_cast<int32_t>(IPCSkeleton::GetCallingTokenID()))));
+    callerInfo.timeout = ANCO_BIND_TIMEOUT_SECONDS * AppUtils::GetInstance().GetTimeoutUnitTimeRatio();
+    int32_t bindRet = collaborator->BindAncoService(abilityRequest.want, connect->AsObject(), callerInfo);
+    if (bindRet != ERR_OK) {
+        TAG_LOGE(AAFwkTag::SERVICE_EXT, "collaborator BindAncoService failed, type %{public}d, ret %{public}d",
+            collaboratorType, bindRet);
+        return INNER_ERR;
+    }
+    TAG_LOGI(AAFwkTag::SERVICE_EXT, "connect bridged to broker, type %{public}d", collaboratorType);
+    return ERR_OK;
+}
+
 int32_t AbilityManagerService::ConnectLocalAbility(const Want &want, const int32_t userId,
     const sptr<IAbilityConnection> &connect, const sptr<IRemoteObject> &callerToken,
     AppExecFwk::ExtensionAbilityType extensionType, const sptr<SessionInfo> &sessionInfo,
@@ -6957,6 +7102,11 @@ int32_t AbilityManagerService::ConnectLocalAbility(const Want &want, const int32
         TAG_LOGE(AAFwkTag::SERVICE_EXT, "generate request error");
         return result;
     }
+    const auto &abilityInfo = abilityRequest.abilityInfo;
+    int32_t bridgeRet = BridgeConnectToAncoBroker(want, connect, abilityRequest, userId);
+    if (bridgeRet != ANCO_BRIDGE_SKIPPED) {
+        return bridgeRet;
+    }
     ErrCode agentResult = AgentAbilityUtil::CheckConnectAgentResolvedTarget(extensionType, abilityRequest.abilityInfo);
     if (agentResult != ERR_OK) {
         return agentResult;
@@ -6972,7 +7122,6 @@ int32_t AbilityManagerService::ConnectLocalAbility(const Want &want, const int32
         return result;
     }
 
-    const auto &abilityInfo = abilityRequest.abilityInfo;
     StartAbilityUtils::SetStartAbilityInfo(ctx, abilityInfo);
     if (abilityInfo.isStageBasedModel) {
         if (isEdmAppServiceProxy &&
@@ -7161,6 +7310,23 @@ int AbilityManagerService::ConnectRemoteAbility(Want &want, const sptr<IRemoteOb
     return dmsClient.ConnectRemoteAbility(want, connect);
 }
 
+void AbilityManagerService::UnbindFromAncoBroker(const sptr<IAbilityConnection> &connect)
+{
+    if (!system::GetBoolParameter(IS_OVERSEA, false)) {
+        TAG_LOGD(AAFwkTag::ABILITYMGR, "not oversea device, skip UnBindAncoService");
+        return;
+    }
+    for (int32_t collaboratorType : {CollaboratorType::RESERVE_TYPE, CollaboratorType::OTHERS_TYPE}) {
+        auto collaborator = GetCollaborator(collaboratorType);
+        if (!collaborator) {
+            continue;
+        }
+        int32_t unbindRet = collaborator->UnBindAncoService(connect->AsObject());
+        TAG_LOGI(AAFwkTag::ABILITYMGR, "collaborator(%{public}d) UnBindAncoService ret %{public}d",
+            collaboratorType, unbindRet);
+    }
+}
+
 int AbilityManagerService::DisconnectLocalAbility(const sptr<IAbilityConnection> &connect)
 {
     TAG_LOGD(AAFwkTag::ABILITYMGR, "called");
@@ -7172,6 +7338,8 @@ int AbilityManagerService::DisconnectLocalAbility(const sptr<IAbilityConnection>
     if (ret == ERR_OK || ret == ERR_NO_INIT) {
         return ret;
     }
+
+    UnbindFromAncoBroker(connect);
 
     auto commonManagers = GetCommonExtensionManagers();
     for (auto &item : commonManagers) {
@@ -7622,7 +7790,8 @@ int32_t AbilityManagerService::ProcessSandboxCloneLaunch(const Want &want,
 sptr<IWantSender> AbilityManagerService::GetWantSenderByUserId(const WantSenderInfo &wantSenderInfo,
     const sptr<IRemoteObject> &callerToken, int32_t uid, int32_t callerUid, int32_t callerUserId)
 {
-    bool isSpecifyUserId = wantSenderInfo.userId > 0;
+    // The only caller (GetWantSender) guarantees wantSenderInfo.userId > 0, so
+    // no branch for an unspecified userId is needed here.
     std::string bundleName = wantSenderInfo.allWants.empty() ? "" :
         wantSenderInfo.allWants.back().want.GetBundleNameRef();
     bool isSACall = AAFwk::PermissionVerification::GetInstance()->IsSACall();
@@ -7633,23 +7802,11 @@ sptr<IWantSender> AbilityManagerService::GetWantSenderByUserId(const WantSenderI
     auto bms = AbilityUtil::GetBundleManagerHelper();
     bms->GetDualModeBundleInfo(bundleName, userId, appIndex);
     if (isSACall || callerUserId == U0_USER_ID) {
-        if (isSpecifyUserId) {
-            userId = wantSenderInfo.userId;
-            appIndex = wantSenderInfo.appIndex;
-            appUid = (uid >= 0) ? uid : GetUidByCloneBundleInfo(bundleName, callerUid, userId, appIndex);
-        } else if (uid >= 0) {
-            if (AppExecFwk::OsAccountManagerWrapper::
-                GetOsAccountLocalIdFromUid(callerUid, userId) != 0) {
-                TAG_LOGE(AAFwkTag::WANTAGENT, "getOsAccountLocalIdFromUid failed uid=%{public}d", callerUid);
-                return nullptr;
-            }
-            appUid = uid;
-        } else {
-            userId = callerUserId;
-            appUid = GetUidByCloneBundleInfo(bundleName, callerUid, userId, appIndex);
-        }
+        userId = wantSenderInfo.userId;
+        appIndex = wantSenderInfo.appIndex;
+        appUid = (uid >= 0) ? uid : GetUidByCloneBundleInfo(bundleName, callerUid, userId, appIndex);
     } else if (isSystemApp) {
-        userId = isSpecifyUserId ? wantSenderInfo.userId : callerUserId;
+        userId = wantSenderInfo.userId;
         appUid = GetUidByCloneBundleInfo(bundleName, callerUid, userId, appIndex);
     } else {
         userId = callerUserId;
@@ -7731,7 +7888,10 @@ sptr<IWantSender> AbilityManagerService::GetWantSender(
 
     TAG_LOGI(AAFwkTag::WANTAGENT, "%{public}s#%{public}d, isSystemApp: %{public}d, "
         "userId: %{public}d", wantSenderInfo.bundleName.c_str(), appIndex, isSystemApp, userId);
-    int32_t publisherUid = (uid >= 0 && appUid >= 0) ? appUid : callerUid;
+    int32_t publisherUid = callerUid;
+    if (isSpecifyUidBySa && uid >= 0) {
+        publisherUid = uid;
+    }
     return pendingWantManager->GetWantSender(
         callerUid, appUid, isSystemApp, wantSenderInfo, callerToken, appIndex, publisherUid);
 }
@@ -7992,11 +8152,6 @@ void AbilityManagerService::RegisterCancelListener(const sptr<IWantSender> &send
     const sptr<IWantReceiver> &receiver)
 {
     TAG_LOGI(AAFwkTag::WANTAGENT, "register cancel listener");
-    if (!PermissionVerification::GetInstance()->IsSACall() &&
-        !PermissionVerification::GetInstance()->IsSystemAppCall()) {
-        TAG_LOGE(AAFwkTag::WANTAGENT, "not sa call or system app");
-        return;
-    }
     auto pendingWantManager = GetCurrentPendingWantManager();
     CHECK_POINTER(pendingWantManager);
     CHECK_POINTER(sender);
@@ -8008,11 +8163,6 @@ void AbilityManagerService::UnregisterCancelListener(
     const sptr<IWantSender> &sender, const sptr<IWantReceiver> &receiver)
 {
     TAG_LOGI(AAFwkTag::WANTAGENT, "unregister cancel listener");
-    if (!PermissionVerification::GetInstance()->IsSACall() &&
-        !PermissionVerification::GetInstance()->IsSystemAppCall()) {
-        TAG_LOGE(AAFwkTag::WANTAGENT, "not sa call or system app");
-        return;
-    }
     auto pendingWantManager = GetCurrentPendingWantManager();
     CHECK_POINTER(pendingWantManager);
     CHECK_POINTER(sender);
@@ -9595,6 +9745,8 @@ int AbilityManagerService::GenerateAbilityRequest(const Want &want, int requestC
         if (!StartAbilityUtils::IsCallFromAncoShellOrBroker(callerToken, ctx)) {
             localWant.RemoveParam(PARAM_RESV_ANCO_CALLER_UID);
             localWant.RemoveParam(PARAM_RESV_ANCO_CALLER_BUNDLENAME);
+            // callerSignInfo is only trusted the anco shell/broker.
+            localWant.RemoveParam(PARAM_RESV_ANCO_CALLER_SIGNINFO);
             localWant.RemoveParam(PARAM_RESV_ANCO_IS_NEED_UPDATE_NAME);
             localWant.SetParam(Want::PARAM_RESV_CALLER_TOKEN, static_cast<int32_t>(IPCSkeleton::GetCallingTokenID()));
             localWant.SetParam(Want::PARAM_RESV_CALLER_UID, IPCSkeleton::GetCallingUid());
@@ -9614,8 +9766,12 @@ int AbilityManagerService::GenerateAbilityRequest(const Want &want, int requestC
     bool isSkipLifecycleDisabled = false;
     if (request.abilityInfo.applicationInfo.allowMultiProcess) {
         AppExecFwk::HapModuleInfo hapModuleInfo;
-        isSkipLifecycleDisabled = DelayedSingleton<AppExecFwk::BundleMgrHelper>::GetInstance()->GetHapModuleInfo(
-            request.abilityInfo, hapModuleInfo) && request.abilityInfo.process == hapModuleInfo.process;
+        ErrCode hapRet = DelayedSingleton<AppExecFwk::BundleMgrHelper>::GetInstance()->GetHapModuleInfo(
+            request.abilityInfo, hapModuleInfo);
+        if (hapRet != ERR_OK) {
+            TAG_LOGW(AAFwkTag::ABILITYMGR, "GetHapModuleInfo failed, err = %{public}d", hapRet);
+        }
+        isSkipLifecycleDisabled = (hapRet == ERR_OK) && request.abilityInfo.process == hapModuleInfo.process;
     }
     if (request.abilityInfo.extensionAbilityType == AppExecFwk::ExtensionAbilityType::BACKUP &&
         !isSkipLifecycleDisabled) {
@@ -10718,8 +10874,8 @@ void AbilityManagerService::KillDirectBootApps(int32_t userId)
     }
     std::set<std::pair<std::string, int32_t>> handledApps;
     for (const auto &info : infoList) {
-        if (!info.isDirectBoot || info.bundleName.empty() || info.appCloneIndex < 0 ||
-            info.appCloneIndex > AbilityRuntime::GlobalConstant::MAX_APP_CLONE_INDEX) {
+        // Note the appindex processing here
+        if (!info.isDirectBoot || info.bundleName.empty() || !GlobalConstant::IsValidAppIndex(info.appCloneIndex)) {
             continue;
         }
         if (!handledApps.emplace(info.bundleName, info.appCloneIndex).second) {
@@ -10795,7 +10951,8 @@ void AbilityManagerService::StartAutoStartupApps(std::queue<AutoStartupInfo> inf
     Want want;
     want.SetElement(element);
     want.SetParam(Want::PARAM_APP_AUTO_STARTUP_LAUNCH_REASON, true);
-    if (info.appCloneIndex >= 0 && info.appCloneIndex <= AbilityRuntime::GlobalConstant::MAX_APP_CLONE_INDEX) {
+    // Note the appindex processing here
+    if (GlobalConstant::IsValidAppIndex(info.appCloneIndex)) {
         want.SetParam(Want::PARAM_APP_CLONE_INDEX_KEY, info.appCloneIndex);
     }
     int32_t result = ERR_OK;
@@ -11044,6 +11201,41 @@ int AbilityManagerService::GetWantSenderInfo(const sptr<IWantSender> &target, st
     CHECK_POINTER_AND_RETURN(target, ERR_INVALID_VALUE);
     CHECK_POINTER_AND_RETURN(info, ERR_INVALID_VALUE);
     return pendingWantManager->GetWantSenderInfo(target, info);
+}
+
+int AbilityManagerService::GetWantSenderInfoFromProxy(const sptr<IWantSender> &target,
+    std::shared_ptr<WantSenderInfo> &info)
+{
+    HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    TAG_LOGD(AAFwkTag::WANTAGENT, "Get want sender info from proxy.");
+    XCOLLIE_TIMER_DEFAULT(__PRETTY_FUNCTION__);
+    CHECK_POINTER_AND_RETURN(target, ERR_INVALID_VALUE);
+    sptr<IRemoteObject> obj = target->AsObject();
+    if (!obj || obj->IsProxyObject()) {
+        TAG_LOGE(AAFwkTag::WANTAGENT, "obj null or proxy obj");
+        return ERR_INVALID_VALUE;
+    }
+    CHECK_POINTER_AND_RETURN(info, ERR_INVALID_VALUE);
+    // only allow ans use this inner interface
+    int32_t callingUid = IPCSkeleton::GetCallingUid();
+    if (callingUid != SUBFOUNDATION_UID) {
+        TAG_LOGE(AAFwkTag::WANTAGENT, "caller uid %{public}d is not notification service", callingUid);
+        return CHECK_PERMISSION_FAILED;
+    }
+    sptr<PendingWantRecord> record = static_cast<PendingWantRecord*>(target.GetRefPtr());
+    CHECK_POINTER_AND_RETURN(record, ERR_INVALID_VALUE);
+    int32_t userId = -1;
+    if (record->GetKey() != nullptr) {
+        userId = record->GetKey()->GetUserId();
+    }
+    std::shared_ptr<PendingWantManager> pendingWantManager;
+    if (userId > 0 && userId <= AccountSA::Constants::MAX_USER_ID) {
+        pendingWantManager = GetPendingWantManagerByUserId(userId);
+    } else {
+        pendingWantManager = GetCurrentPendingWantManager();
+    }
+    CHECK_POINTER_AND_RETURN(pendingWantManager, ERR_INVALID_VALUE);
+    return pendingWantManager->GetWantSenderInfoFromProxy(target, info);
 }
 
 void AbilityManagerService::RegisterWantAgentHolder(const sptr<IWantSender> &target)
@@ -11469,8 +11661,8 @@ int32_t AbilityManagerService::ExecutePrelaunchInterceptors(AbilityRequest &abil
     int32_t result = interceptorExecuter_ == nullptr ? ERR_NULL_INTERCEPTOR_EXECUTER :
         interceptorExecuter_->DoProcess(interceptorParam);
     // Strip the ERMS redirect marker so it never leaks into the dispatched request.
-    bool isReplaceWantExist = abilityRequest.want.GetBoolParam("queryWantFromErms", false);
-    abilityRequest.want.RemoveParam("queryWantFromErms");
+    bool isReplaceWantExist = abilityRequest.want.GetBoolParam(QUERY_WANT_FROM_ERMS, false);
+    abilityRequest.want.RemoveParam(QUERY_WANT_FROM_ERMS);
     if (result == ERR_OK) {
         return ERR_OK;
     }
@@ -11752,9 +11944,6 @@ int AbilityManagerService::StopUser(int userId, const sptr<IUserCallback> &callb
     IN_PROCESS_CALL(RecordAppWithReasonByUserId(userId, exitReasonCompability));
 
     DelayedSingleton<AppScheduler>::GetInstance()->SetEnableStartProcessFlagByUserId(userId, false);
-    DelayedSingleton<AppScheduler>::GetInstance()->KillProcessesByUserId(userId,
-        system::GetBoolParameter(DEVELOPER_MODE_STATE, false), callback);
-
     if (!Rosen::SceneBoardJudgement::IsSceneBoardEnabled()) {
         auto missionListWrap = GetMissionListWrap();
         if (!missionListWrap) {
@@ -11764,10 +11953,11 @@ int AbilityManagerService::StopUser(int userId, const sptr<IUserCallback> &callb
         }
         missionListWrap->RemoveUserDir(userId);
     }
+    DelayedSingleton<AppScheduler>::GetInstance()->KillProcessesByUserId(userId,
+        system::GetBoolParameter(DEVELOPER_MODE_STATE, false), callback);
     ClearUserData(userId);
     AbilityRuntime::UserController::GetInstance().DeleteUserLockStatus(userId);
     AbilityRuntime::UserController::GetInstance().ClearUserId(userId);
-    callback->OnUserCmdDone(userId, ERR_OK);
     UpdateApplicationKeepAlive(userId);
     return ERR_OK;
 }
@@ -12890,6 +13080,9 @@ int32_t AbilityManagerService::CheckAndSubmitAutoStartupStatusBarTask(std::share
 
     auto task = abilityAutoStartupService_->CreateHiddenStartCheckTask(abilityRecord);
     auto taskName = "CheckStatusBar_" + std::to_string(abilityRecord->GetApplicationInfo().uid);
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "submit hidden-start status bar check task, %{public}s/%{public}s, "
+        "uid: %{public}d", abilityRecord->GetInfoBundleName().c_str(),
+        abilityRecord->GetInfoAbilityName().c_str(), abilityRecord->GetApplicationInfo().uid);
     taskHandler_->SubmitTask(task, taskName, CREATE_STATUS_BAR_TIMEOUT_MILLISECONDS);
     return ERR_OK;
 }
@@ -13979,6 +14172,8 @@ int32_t AbilityManagerService::CheckCallAppServiceExtensionPermission(const Abil
     uint32_t specifyTokenId = static_cast<uint32_t>(abilityRequest.specifiedFullTokenId);
     if (indirectCaller == nullptr &&
         AAFwk::PermissionVerification::GetInstance()->IsSACallByTokenId(specifyTokenId)) {
+        // Preliminary instrumentation for impact-scope collection, final fix decided from data.
+        ReportAppServiceExtensionSaBypass(abilityRequest);
         return ERR_OK;
     }
     if (!AppUtils::GetInstance().IsSupportAppServiceExtension()) {
@@ -14729,6 +14924,23 @@ int32_t AbilityManagerService::ResolveUnknownCallerBackgroundCall(pid_t callerPi
     TAG_LOGE(AAFwkTag::ABILITYMGR,
         "Caller has no resolvable parent/hap token and lacks background-start permission, REJECT.");
     return ERR_INVALID_VALUE;
+}
+
+bool AbilityManagerService::IsProcessHasForegroundAbility(int32_t pid, int32_t uid)
+{
+    HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    if (!Rosen::SceneBoardJudgement::IsSceneBoardEnabled()) {
+        // MissionList mode has no callerToken; keep the dominate-screen result before the
+        // hap-token exemption was introduced instead of querying MissionListManager.
+        TAG_LOGD(AAFwkTag::ABILITYMGR, "not scene board, no foreground ability exemption.");
+        return false;
+    }
+    auto uiAbilityManager = GetUIAbilityManagerByUid(uid);
+    if (uiAbilityManager == nullptr) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "uiAbilityManager is nullptr, uid: %{public}d", uid);
+        return false;
+    }
+    return uiAbilityManager->IsForegroundUIAbilityExistByPid(pid);
 }
 
 int32_t AbilityManagerService::SetBackgroundCall(const AppExecFwk::RunningProcessInfo &processInfo,
@@ -16621,7 +16833,7 @@ int32_t AbilityManagerService::ExecuteDistributedIntent(uint64_t key, const sptr
     const std::shared_ptr<InsightIntentExecuteParam> &param, const std::string &callerBundlename,
     bool ignoreAbilityName, const std::string &deviceId,
     const AbilityRuntime::ExtractInsightIntentGenericInfo &infos,
-    const AbilityRuntime::ExtractInsightIntentInfo &extractInfo)
+    AbilityRuntime::ExtractInsightIntentInfo &extractInfo)
 {
     ExecuteParam execParam;
     execParam.callerBundleName = callerBundlename;
@@ -16807,6 +17019,19 @@ bool AbilityManagerService::IsAbilityStarted(const AbilityRequest &abilityReques
     return missionListMgr->IsAbilityStarted(abilityRequest, targetRecord);
 }
 
+bool AbilityManagerService::HasStartedAbility(const AbilityRequest &abilityRequest, const int32_t oriValidUserId)
+{
+    if (Rosen::SceneBoardJudgement::IsSceneBoardEnabled()) {
+        auto uiAbilityManager = GetUIAbilityManagerByUserId(oriValidUserId);
+        CHECK_POINTER_AND_RETURN(uiAbilityManager, false);
+        return uiAbilityManager->HasStartedAbility(abilityRequest);
+    }
+
+    auto missionListMgr = GetMissionListManagerByUserId(oriValidUserId);
+    CHECK_POINTER_AND_RETURN(missionListMgr, false);
+    return missionListMgr->HasStartedAbility(abilityRequest);
+}
+
 int32_t AbilityManagerService::OnExecuteIntent(AbilityRequest &abilityRequest,
     std::shared_ptr<AbilityRecord> &targetRecord)
 {
@@ -16856,7 +17081,7 @@ int32_t AbilityManagerService::StartExtensionAbilityWithInsightIntent(const Want
     AppExecFwk::ExtensionAbilityType extensionType, int32_t userId)
 {
     TAG_LOGD(AAFwkTag::INTENT, "called");
-    return StartExtensionAbilityInner(want, nullptr, userId, extensionType, true);
+    return StartExtensionAbilityInner(want, nullptr, userId, extensionType, false);
 }
 
 void AbilityManagerService::GrantFileEntityUriPermission(const AbilityRequest &abilityRequest)
@@ -17001,6 +17226,18 @@ int32_t AbilityManagerService::ExecuteInAppSkillWithTokenId(const AppExecFwk::Sk
         return ERR_INVALID_VALUE;
     }
     int32_t userId = hapInfo.userID;
+    int32_t targetUserId = (request.userId >= 0) ? request.userId : userId;
+    if (request.userId < INVALID_USER_ID || request.userId >= BASE_USER_RANGE) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "invalid target userId:%{public}d", request.userId);
+        return ERR_INVALID_VALUE;
+    }
+    if (request.userId >= 0) {
+        ret = DelayedSingleton<SkillExecuteManager>::GetInstance()->CheckSkillCrossUserPermission(
+            targetUserId, userId, request.callerTokenId);
+        if (ret != ERR_OK) {
+            return ret;
+        }
+    }
     std::string callerBundleName = hapInfo.bundleName;
     // Forensic creator uid, honored only when climgr (aimgr uid) is the direct IPC caller;
     // otherwise degrades to -1, which skips the ownership check. HapTokenInfo.uid is not
@@ -17025,7 +17262,7 @@ int32_t AbilityManagerService::ExecuteInAppSkillWithTokenId(const AppExecFwk::Sk
     // 1. Query skill configuration from bundle framework
     AppExecFwk::SkillInfo skillInfo;
     ret = DelayedSingleton<SkillExecuteManager>::GetInstance()->QuerySkillInfo(
-        request.bundleName, request.moduleName, request.skillName, userId, skillInfo);
+        request.bundleName, request.moduleName, request.skillName, targetUserId, skillInfo);
     if (ret != ERR_OK) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "query skill info failed");
         return ret;
@@ -17048,7 +17285,7 @@ int32_t AbilityManagerService::ExecuteInAppSkillWithTokenId(const AppExecFwk::Sk
     Want want;
     AppExecFwk::ExtensionAbilityType targetType = AppExecFwk::ExtensionAbilityType::UNSPECIFIED;
     ret = DelayedSingleton<SkillExecuteManager>::GetInstance()->GenerateSkillWant(
-        skillInfo, want, userId, requestCode, targetType,
+        skillInfo, want, targetUserId, requestCode, targetType,
         request.scriptPath, request.functionName, request.skillArgs, request.toolCallId);
     if (ret != ERR_OK) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "generate skill want failed");
@@ -17059,9 +17296,9 @@ int32_t AbilityManagerService::ExecuteInAppSkillWithTokenId(const AppExecFwk::Sk
     // 5. Launch target based on type
     int32_t launchRet = ERR_OK;
     if (targetType == AppExecFwk::ExtensionAbilityType::SERVICE) {
-        launchRet = StartExtensionAbilityWithSkill(want, userId, request.callerTokenId);
+        launchRet = StartExtensionAbilityWithSkill(want, targetUserId, request.callerTokenId);
     } else {
-        launchRet = StartAbilityByCallWithSkill(want, nullptr, userId, request.callerTokenId);
+        launchRet = StartAbilityByCallWithSkill(want, nullptr, targetUserId, request.callerTokenId);
     }
     if (launchRet != ERR_OK) {
         DelayedSingleton<SkillExecuteManager>::GetInstance()->OnLaunchFailed(requestCode, launchRet);
@@ -17267,17 +17504,40 @@ int32_t AbilityManagerService::AttributeTaskForA2AReusedConnectionRecord(const W
 }
 
 int32_t AbilityManagerService::QuerySkillType(const std::string &bundleName, const std::string &moduleName,
-    const std::string &skillName, int32_t &skillType)
+    const std::string &skillName, int32_t userId, uint32_t callerTokenId, int32_t &skillType)
 {
-    TAG_LOGD(AAFwkTag::ABILITYMGR,
-        "query skill type, bundle:%{public}s module:%{public}s skill:%{public}s",
-        bundleName.c_str(), moduleName.c_str(), skillName.c_str());
+    TAG_LOGD(AAFwkTag::ABILITYMGR, "query skill type, bundle:%{public}s module:%{public}s userId:%{public}d",
+        bundleName.c_str(), moduleName.c_str(), userId);
+    if (userId < INVALID_USER_ID || userId >= BASE_USER_RANGE) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "invalid target userId:%{public}d", userId);
+        return ERR_INVALID_VALUE;
+    }
 
-    int32_t userId = IPCSkeleton::GetCallingUid() / BASE_USER_RANGE;
-    userId = (userId == 0) ? DEFAULT_USER_ID : userId;
+    int32_t queryUserId = userId;
+    if (IPCSkeleton::GetCallingUid() != AIMGR_SERVICE_UID) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "target user only honored for climgr, calling uid:%{public}d",
+            IPCSkeleton::GetCallingUid());
+        return CHECK_PERMISSION_FAILED;
+    }
+    Security::AccessToken::HapTokenInfo hapInfo;
+    auto tokenRet = Security::AccessToken::AccessTokenKit::GetHapTokenInfo(callerTokenId, hapInfo);
+    if (tokenRet != ERR_OK) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "failed to get hap token info for callerTokenId");
+        return ERR_INVALID_VALUE;
+    }
+    if (queryUserId == INVALID_USER_ID) {
+        queryUserId = hapInfo.userID;
+    } else if (queryUserId != hapInfo.userID) {
+        auto checkRet = DelayedSingleton<SkillExecuteManager>::GetInstance()->CheckSkillCrossUserPermission(
+            queryUserId, hapInfo.userID, callerTokenId);
+        if (checkRet != ERR_OK) {
+            return checkRet;
+        }
+    }
+
     AppExecFwk::SkillInfo skillInfo;
     auto ret = DelayedSingleton<SkillExecuteManager>::GetInstance()->QuerySkillInfo(
-        bundleName, moduleName, skillName, userId, skillInfo);
+        bundleName, moduleName, skillName, queryUserId, skillInfo);
     if (ret != ERR_OK) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "query skill info failed");
         return ret;
@@ -18273,7 +18533,7 @@ bool AbilityManagerService::IsEmbeddedOpenAllowed(sptr<IRemoteObject> callerToke
     std::string bundleName = ATOMIC_SERVICE_PREFIX + appId;
     Want want;
     want.SetBundle(bundleName);
-    want.SetParam("send_to_erms_embedded", 1);
+    want.SetParam(SEND_TO_ERMS_EMBEDDED, 1);
     UpdateCallerInfoUtil::GetInstance().UpdateCallerInfo(want, callerToken);
     int32_t callerUserId = AbilityRuntime::UserController::GetInstance().GetCallerUserId();
     int32_t ret = freeInstallManager_->StartFreeInstall(want, callerUserId, 0, callerToken);
@@ -18318,7 +18578,7 @@ int32_t AbilityManagerService::QueryAtomicServiceStartupRule(sptr<IRemoteObject>
 
     Want want;
     want.SetBundle(ATOMIC_SERVICE_PREFIX + appId);
-    want.SetParam("send_to_erms_embedded", 1);
+    want.SetParam(SEND_TO_ERMS_EMBEDDED, 1);
     UpdateCallerInfoUtil::GetInstance().UpdateCallerInfo(want, callerToken);
     auto userId = callerAbility->GetOwnerMissionUserId();
     int32_t ret = freeInstallManager_->StartFreeInstall(want, userId, 0, callerToken);
@@ -18916,16 +19176,17 @@ void AbilityManagerService::ProcessPreStartOptions(AbilityRequest &abilityReques
 
     const auto &startOptions = *taskInfo.startOptions;
     abilityRequest.startOptions = startOptions;
-    abilityRequest.processOptions = startOptions.processOptions;
-    if (IPCSkeleton::GetCallingTokenID() == taskInfo.accessTokenId ||
-        AbilityPermissionUtil::GetInstance().IsStartSelfUIAbility()) {
-        abilityRequest.startWindowOption = startOptions.startWindowOption;
+    // processOptions / supportWindowModes are carried by abilityRequest.startOptions directly.
+    if (IPCSkeleton::GetCallingTokenID() != taskInfo.accessTokenId &&
+        !AbilityPermissionUtil::GetInstance().IsStartSelfUIAbility()) {
+        // Only the target app itself may customize its start window.
+        abilityRequest.startOptions.startWindowOption = nullptr;
     }
-    abilityRequest.supportWindowModes = startOptions.supportWindowModes_;
     auto abilityRecord = Token::GetAbilityRecordByToken(taskInfo.callerToken);
     std::string callerBundleName = abilityRecord ? abilityRecord->GetAbilityInfo().bundleName : "";
-    if (abilityRequest.want.GetBundleNameRef() == callerBundleName) {
-        abilityRequest.hideStartWindow = startOptions.GetHideStartWindow();
+    if (abilityRequest.want.GetBundleNameRef() != callerBundleName) {
+        // Only a same-bundle caller may hide the start window.
+        abilityRequest.startOptions.SetHideStartWindow(false);
     }
     if (startOptions.GetDisplayID() == 0) {
         abilityRequest.want.SetParam(Want::PARAM_RESV_DISPLAY_ID, DisplayUtil::GetDefaultDisplayId());
@@ -19098,8 +19359,8 @@ int AbilityManagerService::StartUIAbilityByPreInstallInner(sptr<SessionInfo> ses
         interceptorExecuter_->DoProcess(interceptorParam);
     ctx.SyncFrom(interceptorParam.startAbilityCtx);
     newWant = interceptorParam.want;
-    bool isReplaceWantExist = newWant.GetBoolParam("queryWantFromErms", false);
-    newWant.RemoveParam("queryWantFromErms");
+    bool isReplaceWantExist = newWant.GetBoolParam(QUERY_WANT_FROM_ERMS, false);
+    newWant.RemoveParam(QUERY_WANT_FROM_ERMS);
     if (result != ERR_OK && !isReplaceWantExist) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "doProcess failed or replaceWant absent");
         return result;
@@ -19368,7 +19629,10 @@ ErrCode AbilityManagerService::OpenLinkInner(const Want& want, sptr<IRemoteObjec
     std::string callerBundleName = want.GetStringParam(Want::PARAM_RESV_CALLER_BUNDLE_NAME);
     Want convertedWant = want;
     TAG_LOGD(AAFwkTag::ABILITYMGR, "hideFailureTipDialog: %{public}d", hideFailureTipDialog);
-    if (!WantUtils::IsShortUrl(want) || ((!IS_FOUNDATION_CALL || callerBundleName.empty()) &&
+    constexpr const char *SUBFOUNDATION_PROCESS_NAME = "subfoundation";
+    bool isTrustedCaller = IS_FOUNDATION_CALL ||
+        PermissionVerification::GetInstance()->CheckSpecificSystemAbilityAccessPermission(SUBFOUNDATION_PROCESS_NAME);
+    if (!WantUtils::IsShortUrl(want) || ((!isTrustedCaller || callerBundleName.empty()) &&
         WantUtils::GetCallerBundleName(callerBundleName) != ERR_OK)) {
         TAG_LOGI(AAFwkTag::ABILITYMGR, "start ability by default");
         OPEN_LINK_START_ABILITY(want, callerToken, userId, requestCode, removeInsightIntentFlag,
@@ -19865,7 +20129,8 @@ int AbilityManagerService::StartAbilityDelayed(StartAbilityWrapParam &param)
     auto removeDelayedPid = [this, callingPid]() {
         std::lock_guard<ffrt::mutex> lock(delayedStartPidsLock_);
         delayedStartPids_.erase(callingPid);
-    };    
+    };
+
     std::vector<sptr<IRemoteObject>> tokens;
     IN_PROCESS_CALL_WITHOUT_RET(DelayedSingleton<AppScheduler>::GetInstance()->GetAbilityRecordsByProcessID(
         callingPid, tokens));
@@ -19882,9 +20147,7 @@ int AbilityManagerService::StartAbilityDelayed(StartAbilityWrapParam &param)
     }
 
     auto result = StartAbilityDelayedInner(param.want, processInfo, callingPid);
-    if (result != ERR_OK) {
-        removeDelayedPid();
-    }
+    removeDelayedPid();
     return result;
 }
 
@@ -19977,6 +20240,18 @@ int AbilityManagerService::StartSelfUIAbilityByAppContext(const Want &want)
         return START_UI_ABILITIES_NOT_SUPPORT_IMPLICIT_START;
     }
 #endif
+    auto callingPid = IPCSkeleton::GetCallingPid();
+    auto appMgr = AppMgrUtil::GetAppMgr();
+    if (appMgr == nullptr) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "appMgr is null, pid:%{public}d", callingPid);
+        return INNER_ERR;
+    }
+    bool isDelayedExitPending = false;
+    IN_PROCESS_CALL_WITHOUT_RET(isDelayedExitPending = appMgr->IsDelayedProcessEnabled(callingPid));
+    if (!isDelayedExitPending) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "delayed process exit is not pending, pid:%{public}d", callingPid);
+        return ERR_DELAYED_PROCESS_EXIT_NOT_PENDING;
+    }
     XCOLLIE_TIMER_LESS(__PRETTY_FUNCTION__);
     StartAbilityWrapParam param;
     param.want = want;
@@ -20799,6 +21074,10 @@ bool AbilityManagerService::IsAppCloneOrMultiInstance(const Want &want, const st
     int32_t callerIndex = callerRecord->GetAppIndex();
     if (targetAppIndex == -1) {
         targetAppIndex = callerIndex;
+    }
+    // Note the appindex processing here
+    if (GlobalConstant::IsPcTabletIndex(callerIndex) && callerIndex != targetAppIndex) {
+        targetAppIndex += GlobalConstant::PC_TABLET_INDEX;
     }
     if (callerIndex != targetAppIndex) {
         TAG_LOGD(AAFwkTag::ABILITYMGR, "app clone scene");

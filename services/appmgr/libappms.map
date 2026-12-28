@@ -35,6 +35,7 @@
       *TaskPriorityJudge*;
       *SystemLoadProvider*;
       *ProcessSchedule*;
+      *CryptoHelper*;
     };
   local:
     *;

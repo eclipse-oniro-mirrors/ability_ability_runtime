@@ -2007,7 +2007,7 @@ HWTEST_F(AppMgrServiceInnerNinthTest, StartSpecifiedProcess_0200, TestSize.Level
     AAFwk::MyStatus::GetInstance().getBundleManagerHelper_ = std::make_shared<BundleMgrHelper>();
     EXPECT_NE(appMgrServiceInner->remoteClientManager_->GetBundleManagerHelper(), nullptr);
     AAFwk::MyStatus::GetInstance().getBundleInfoV9_ = 0;
-    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = true;
+    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = ERR_OK;
     AAFwk::MyStatus::GetInstance().isLogoutUser_ = true;
     AAFwk::Want want;
     AppExecFwk::AbilityInfo abilityInfo;
@@ -2033,7 +2033,7 @@ HWTEST_F(AppMgrServiceInnerNinthTest, StartSpecifiedProcess_0300, TestSize.Level
     AAFwk::MyStatus::GetInstance().getBundleManagerHelper_ = std::make_shared<BundleMgrHelper>();
     EXPECT_NE(appMgrServiceInner->remoteClientManager_->GetBundleManagerHelper(), nullptr);
     AAFwk::MyStatus::GetInstance().getBundleInfoV9_ = 0;
-    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = true;
+    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = ERR_OK;
     AAFwk::MyStatus::GetInstance().isLogoutUser_ = false;
     AAFwk::MyStatus::GetInstance().masterProcessRunningRecord_ = nullptr;
     AAFwk::MyStatus::GetInstance().checkAppRunningCall_ = 0;
@@ -2069,7 +2069,7 @@ HWTEST_F(AppMgrServiceInnerNinthTest, StartSpecifiedProcess_0400, TestSize.Level
     AAFwk::MyStatus::GetInstance().getBundleManagerHelper_ = std::make_shared<BundleMgrHelper>();
     EXPECT_NE(appMgrServiceInner->remoteClientManager_->GetBundleManagerHelper(), nullptr);
     AAFwk::MyStatus::GetInstance().getBundleInfoV9_ = 0;
-    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = true;
+    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = ERR_OK;
     AAFwk::MyStatus::GetInstance().isLogoutUser_ = false;
     AAFwk::MyStatus::GetInstance().masterProcessRunningRecord_ = nullptr;
     AAFwk::MyStatus::GetInstance().checkAppRunningCall_ = 0;
@@ -2103,7 +2103,7 @@ HWTEST_F(AppMgrServiceInnerNinthTest, StartSpecifiedProcess_0500, TestSize.Level
     AAFwk::MyStatus::GetInstance().getBundleManagerHelper_ = std::make_shared<BundleMgrHelper>();
     EXPECT_NE(appMgrServiceInner->remoteClientManager_->GetBundleManagerHelper(), nullptr);
     AAFwk::MyStatus::GetInstance().getBundleInfoV9_ = 0;
-    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = true;
+    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = ERR_OK;
     AAFwk::MyStatus::GetInstance().isLogoutUser_ = false;
     AAFwk::MyStatus::GetInstance().v9BundleInfo_.name = "com.test.app";
     ApplicationInfo appInfo;
@@ -2152,7 +2152,7 @@ HWTEST_F(AppMgrServiceInnerNinthTest, StartSpecifiedProcess_0600, TestSize.Level
     AAFwk::MyStatus::GetInstance().getBundleManagerHelper_ = std::make_shared<BundleMgrHelper>();
     EXPECT_NE(appMgrServiceInner->remoteClientManager_->GetBundleManagerHelper(), nullptr);
     AAFwk::MyStatus::GetInstance().getBundleInfoV9_ = 0;
-    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = true;
+    AAFwk::MyStatus::GetInstance().getHapModuleInfo_ = ERR_OK;
     AAFwk::MyStatus::GetInstance().getSandboxHapModuleInfo_ = 0;
     AAFwk::MyStatus::GetInstance().isLogoutUser_ = false;
     AAFwk::MyStatus::GetInstance().masterProcessRunningRecord_ = nullptr;
@@ -2736,6 +2736,70 @@ HWTEST_F(AppMgrServiceInnerNinthTest, CancelDelayedExitTask_0400, TestSize.Level
 
     AAFwk::MyStatus::GetInstance().getAppRunningRecordByPid_ = nullptr;
     TAG_LOGI(AAFwkTag::TEST, "CancelDelayedExitTask_0400 end");
+}
+
+/**
+ * @tc.name: IsDelayedProcessEnabled_0100
+ * @tc.desc: Test IsDelayedProcessEnabled with null appRecord
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerNinthTest, IsDelayedProcessEnabled_0100, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "IsDelayedProcessEnabled_0100 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    ASSERT_NE(appMgrServiceInner, nullptr);
+    AAFwk::MyStatus::GetInstance().getAppRunningRecordByPid_ = nullptr;
+    EXPECT_FALSE(appMgrServiceInner->IsDelayedProcessEnabled(1234));
+    TAG_LOGI(AAFwkTag::TEST, "IsDelayedProcessEnabled_0100 end");
+}
+
+/**
+ * @tc.name: IsDelayedProcessEnabled_0200
+ * @tc.desc: Feature not enabled, not pending
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerNinthTest, IsDelayedProcessEnabled_0200, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "IsDelayedProcessEnabled_0200 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    ASSERT_NE(appMgrServiceInner, nullptr);
+
+    auto applicationInfo = std::make_shared<ApplicationInfo>();
+    applicationInfo->name = "test.app.name";
+    applicationInfo->bundleName = "test.bundle.name";
+    auto appRecord = std::make_shared<AppRunningRecord>(applicationInfo, 1, "test_process");
+    ASSERT_NE(appRecord, nullptr);
+    AAFwk::MyStatus::GetInstance().getAppRunningRecordByPid_ = appRecord;
+
+    EXPECT_FALSE(appMgrServiceInner->IsDelayedProcessEnabled(1234));
+
+    AAFwk::MyStatus::GetInstance().getAppRunningRecordByPid_ = nullptr;
+    TAG_LOGI(AAFwkTag::TEST, "IsDelayedProcessEnabled_0200 end");
+}
+
+/**
+ * @tc.name: IsDelayedProcessEnabled_0300
+ * @tc.desc: Feature enabled, is pending
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppMgrServiceInnerNinthTest, IsDelayedProcessEnabled_0300, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "IsDelayedProcessEnabled_0300 start");
+    auto appMgrServiceInner = std::make_shared<AppMgrServiceInner>();
+    ASSERT_NE(appMgrServiceInner, nullptr);
+
+    auto applicationInfo = std::make_shared<ApplicationInfo>();
+    applicationInfo->name = "test.app.name";
+    applicationInfo->bundleName = "test.bundle.name";
+    auto appRecord = std::make_shared<AppRunningRecord>(applicationInfo, 1, "test_process");
+    ASSERT_NE(appRecord, nullptr);
+    appRecord->EnableDelayedProcessExit(true);
+    AAFwk::MyStatus::GetInstance().getAppRunningRecordByPid_ = appRecord;
+
+    EXPECT_TRUE(appMgrServiceInner->IsDelayedProcessEnabled(1234));
+
+    AAFwk::MyStatus::GetInstance().getAppRunningRecordByPid_ = nullptr;
+    TAG_LOGI(AAFwkTag::TEST, "IsDelayedProcessEnabled_0300 end");
 }
 
 /**

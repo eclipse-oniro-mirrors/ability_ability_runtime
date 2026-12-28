@@ -40,17 +40,6 @@ template <typename Callable> int32_t InvokeAppMgr(Callable &&call)
     }
     return call(proxy);
 }
-
-AAFwk::LaunchServiceDescriptor ConvertDescriptor(const LaunchServiceDescriptor &descriptor)
-{
-    AAFwk::LaunchServiceDescriptor result;
-    result.bundleName = descriptor.bundleName;
-    result.moduleName = descriptor.moduleName;
-    result.serviceName = descriptor.serviceName;
-    result.userId = descriptor.userId;
-    result.appIndex = descriptor.appIndex;
-    return result;
-}
 } // namespace
 
 DaemonServiceManagerClient &DaemonServiceManagerClient::GetInstance()
@@ -61,26 +50,22 @@ DaemonServiceManagerClient &DaemonServiceManagerClient::GetInstance()
 
 int32_t DaemonServiceManagerClient::Register(const LaunchServiceDescriptor &descriptor)
 {
-    const auto appMgrDescriptor = ConvertDescriptor(descriptor);
-    return InvokeAppMgr([&appMgrDescriptor](const auto &proxy) { return proxy->RegisterDaemon(appMgrDescriptor); });
+    return InvokeAppMgr([&descriptor](const auto &proxy) { return proxy->RegisterDaemon(descriptor); });
 }
 
 int32_t DaemonServiceManagerClient::Unregister(const LaunchServiceDescriptor &descriptor)
 {
-    const auto appMgrDescriptor = ConvertDescriptor(descriptor);
-    return InvokeAppMgr([&appMgrDescriptor](const auto &proxy) { return proxy->UnregisterDaemon(appMgrDescriptor); });
+    return InvokeAppMgr([&descriptor](const auto &proxy) { return proxy->UnregisterDaemon(descriptor); });
 }
 
 int32_t DaemonServiceManagerClient::Start(const LaunchServiceDescriptor &descriptor)
 {
-    const auto appMgrDescriptor = ConvertDescriptor(descriptor);
-    return InvokeAppMgr([&appMgrDescriptor](const auto &proxy) { return proxy->StartDaemon(appMgrDescriptor); });
+    return InvokeAppMgr([&descriptor](const auto &proxy) { return proxy->StartDaemon(descriptor); });
 }
 
 int32_t DaemonServiceManagerClient::Stop(const LaunchServiceDescriptor &descriptor)
 {
-    const auto appMgrDescriptor = ConvertDescriptor(descriptor);
-    return InvokeAppMgr([&appMgrDescriptor](const auto &proxy) { return proxy->StopDaemon(appMgrDescriptor); });
+    return InvokeAppMgr([&descriptor](const auto &proxy) { return proxy->StopDaemon(descriptor); });
 }
 
 int32_t DaemonServiceManagerClient::GetInformation(
@@ -131,9 +116,8 @@ int32_t DaemonServiceManagerClient::UnregisterObserver(const sptr<ILaunchService
 int32_t DaemonServiceManagerClient::Connect(
     const LaunchServiceDescriptor &descriptor, sptr<IRemoteObject> callback)
 {
-    const auto appMgrDescriptor = ConvertDescriptor(descriptor);
-    return InvokeAppMgr([&appMgrDescriptor, &callback](const auto &proxy) {
-        return proxy->ConnectLaunchService(appMgrDescriptor, callback);
+    return InvokeAppMgr([&descriptor, &callback](const auto &proxy) {
+        return proxy->ConnectLaunchService(descriptor, callback);
     });
 }
 

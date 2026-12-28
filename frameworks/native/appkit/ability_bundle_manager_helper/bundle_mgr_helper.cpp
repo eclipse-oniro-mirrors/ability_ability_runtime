@@ -24,6 +24,7 @@
 #include "app_utils.h"
 #include "record_cost_time_util.h"
 #include "in_process_call_wrapper.h"
+#include <map>
 
 namespace OHOS {
 using AAFwk::RecordCostTimeUtil;
@@ -35,6 +36,26 @@ void SetAbilityProcessEmpty(AbilityInfo &abilityInfo)
         abilityInfo.process = "";
     }
 }
+
+// Mapping from GetHapModuleInfo error codes to readable messages.
+// Format: "<error description>, <developer troubleshooting guidance>"
+const std::map<ErrCode, std::string> HAP_MODULE_INFO_ERR_MSG_MAP = {
+    { ERR_BUNDLE_MANAGER_PERMISSION_DENIED,   "permission denied, please ensure GET_BUNDLE_INFO_PRIVILEGED "
+                                               "permission granted or bundle self-calling" },
+    { ERR_BUNDLE_MANAGER_PARAM_ERROR,         "invalid parameter, please check abilityInfo.bundleName and "
+                                               "abilityInfo.package are non-empty" },
+    { ERR_BUNDLE_MANAGER_INTERNAL_ERROR,      "bundle manager service internal error, Please try again later." },
+    { ERR_BUNDLE_MANAGER_INVALID_USER_ID,     "invalid user id, please check userId is valid and current "
+                                               "user exists" },
+    { ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST,    "bundle not exist, please check bundle is installed" },
+    { ERR_BUNDLE_MANAGER_BUNDLE_DISABLED,     "bundle disabled, please enable app in settings and do not retry" },
+    { ERR_BUNDLE_MANAGER_MODULE_NOT_EXIST,    "module not exist, please check abilityInfo.package matches an "
+                                               "installed module name" },
+    { ERR_APPEXECFWK_PARCEL_ERROR,            "ipc parcel error, please retry or check IPC stability" },
+    { ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR,  "bundle manager service internal error, Please try again later." },
+    { ERR_APPEXECFWK_NULL_PTR,                "bundle manager proxy null pointer, please retry later or check "
+                                               "service registry" },
+};
 }
 BundleMgrHelper::BundleMgrHelper() {}
 
@@ -366,17 +387,26 @@ bool BundleMgrHelper::GetBundleInfo(const std::string &bundleName, int32_t flags
     return bundleMgr->GetBundleInfo(bundleName, flags, bundleInfo, userId);
 }
 
-bool BundleMgrHelper::GetHapModuleInfo(const AbilityInfo &abilityInfo, HapModuleInfo &hapModuleInfo)
+ErrCode BundleMgrHelper::GetHapModuleInfo(const AbilityInfo &abilityInfo, HapModuleInfo &hapModuleInfo)
 {
     TAG_LOGD(AAFwkTag::BUNDLEMGRHELPER, "called");
     auto bundleMgr = Connect();
     if (bundleMgr == nullptr) {
         TAG_LOGE(AAFwkTag::BUNDLEMGRHELPER, "null bundleMgr");
-        return false;
+        return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
     }
 
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
     return bundleMgr->GetHapModuleInfo(abilityInfo, hapModuleInfo);
+}
+
+std::string BundleMgrHelper::GetHapModuleInfoErrMsg(ErrCode errCode)
+{
+    auto iter = HAP_MODULE_INFO_ERR_MSG_MAP.find(errCode);
+    if (iter != HAP_MODULE_INFO_ERR_MSG_MAP.end()) {
+        return iter->second;
+    }
+    return "unknown error, please check error code and bundle manager service logs";
 }
 
 ErrCode BundleMgrHelper::GetPluginHapModuleInfo(const std::string &hostBundleName, const std::string &pluginBundleName,
@@ -929,13 +959,13 @@ bool BundleMgrHelper::RegisterBundleEventCallback(const sptr<IBundleEventCallbac
     return bundleMgr->RegisterBundleEventCallback(bundleEventCallback);
 }
 
-bool BundleMgrHelper::GetHapModuleInfo(const AbilityInfo &abilityInfo, int32_t userId, HapModuleInfo &hapModuleInfo)
+ErrCode BundleMgrHelper::GetHapModuleInfo(const AbilityInfo &abilityInfo, int32_t userId, HapModuleInfo &hapModuleInfo)
 {
     TAG_LOGD(AAFwkTag::BUNDLEMGRHELPER, "called");
     auto bundleMgr = Connect();
     if (bundleMgr == nullptr) {
         TAG_LOGE(AAFwkTag::BUNDLEMGRHELPER, "null bundleMgr");
-        return false;
+        return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
     }
 
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);

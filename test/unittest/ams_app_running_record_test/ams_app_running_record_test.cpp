@@ -177,8 +177,8 @@ std::shared_ptr<AppRunningRecord> AmsAppRunningRecordTest::StartLoadAbility(cons
     const pid_t newPid) const
 {
     EXPECT_CALL(*mockBundleMgr, GetHapModuleInfo(testing::_, testing::_, testing::_))
-        .WillOnce(testing::Return(true))
-        .WillRepeatedly(testing::Return(true));
+        .WillOnce(testing::Return(ERR_OK))
+        .WillRepeatedly(testing::Return(ERR_OK));
     std::shared_ptr<MockAppSpawnClient> mockClientPtr = std::make_shared<MockAppSpawnClient>();
     service_->SetAppSpawnClient(mockClientPtr);
     EXPECT_CALL(*mockClientPtr, StartProcess(_, _)).Times(1).WillOnce(DoAll(SetArgReferee<1>(newPid), Return(ERR_OK)));
@@ -3232,6 +3232,33 @@ HWTEST_F(AmsAppRunningRecordTest, GetAbilitySize_001, TestSize.Level1)
     auto appInfo = std::make_shared<ApplicationInfo>();
     auto moduleRecord = std::make_shared<ModuleRunningRecord>(appInfo, nullptr);
     EXPECT_EQ(moduleRecord->GetAbilitySize(), 0);
+}
+
+/**
+ * @tc.name: IsNoAbilityLeft_001
+ * @tc.desc: verify that IsNoAbilityLeft uses new logic for non-user-test process.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AmsAppRunningRecordTest, IsNoAbilityLeft_001, TestSize.Level1)
+{
+    auto record = GetTestAppRunningRecord();
+    EXPECT_TRUE(record != nullptr);
+    EXPECT_FALSE(record->IsUserTestProcess());
+    EXPECT_TRUE(record->IsNoAbilityLeft());
+}
+
+/**
+ * @tc.name: IsNoAbilityLeft_002
+ * @tc.desc: verify that IsNoAbilityLeft uses old logic (module list empty) for user test process.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AmsAppRunningRecordTest, IsNoAbilityLeft_002, TestSize.Level1)
+{
+    auto record = GetTestAppRunningRecord();
+    EXPECT_TRUE(record != nullptr);
+    record->SetUserTestInfo(std::make_shared<UserTestRecord>());
+    EXPECT_TRUE(record->IsUserTestProcess());
+    EXPECT_TRUE(record->IsNoAbilityLeft());
 }
 
 /**

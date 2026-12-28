@@ -191,6 +191,7 @@ abilityms_files = [
   "src/utils/keep_alive_utils.cpp",
   "src/utils/main_element_utils.cpp",
   "src/utils/modal_system_dialog_util.cpp",
+  "src/utils/broker_update_want_utils.cpp",
   "src/utils/multi_app_utils.cpp",
   "src/utils/multi_instance_utils.cpp",
   "src/utils/oe_extension_utils.cpp",

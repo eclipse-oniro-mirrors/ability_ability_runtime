@@ -42,6 +42,7 @@ ohos_unittest("child_process_manager_test") {
 
   sources = [
     "${ability_runtime_test_path}/mock/services_appmgr_test/src/sys_mgr_client_mock.cpp",
+    "child_process_args_test.cpp",
     "child_process_manager_test.cpp",
     "child_process_test.cpp",
     "child_process_info_internal_test.cpp",

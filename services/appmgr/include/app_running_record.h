@@ -767,6 +767,7 @@ public:
 
     void SetUserTestInfo(const std::shared_ptr<UserTestRecord> &record);
     std::shared_ptr<UserTestRecord> GetUserTestInfo();
+    bool IsUserTestProcess() const;
 
     void SetProcessAndExtensionType(const std::shared_ptr<AbilityInfo> &abilityInfo, uint32_t extensionProcessMode = 0);
     void SetStartupTaskData(const AAFwk::Want &want);
@@ -1414,6 +1415,8 @@ private:
     void RemoveModuleRecord(const std::shared_ptr<ModuleRunningRecord> &record, bool isExtensionDebug = false);
     int32_t GetAddStageTimeout() const;
     void SetModuleLoaded(const std::string &moduleName) const;
+
+    bool IsNoAbilityLeft();
 
 private:
     class RemoteObjHash {

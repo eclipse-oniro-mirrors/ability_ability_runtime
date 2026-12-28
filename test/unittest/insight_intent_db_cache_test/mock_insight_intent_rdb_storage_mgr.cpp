@@ -74,6 +74,19 @@ void MockLoadConfigInsightIntentInfo(bool ret)
 {
     g_mockLoadConfigInsightIntentInfoRet = ret;
 }
+
+void ResetMock()
+{
+    g_mockDeleteStorageInsightIntentDataRet = true;
+    g_mockDeleteStorageInsightIntentByUserIdRet = true;
+    g_mockSaveStorageInsightIntentDataRet = true;
+    g_mockLoadInsightIntentInfoRet = true;
+    g_mockLoadInsightIntentInfoByNameRet = true;
+    g_mockLoadInsightIntentInfosRet = true;
+    g_mockLoadConfigInsightIntentInfoByNameRet = true;
+    g_mockLoadConfigInsightIntentInfosRet = true;
+    g_mockLoadConfigInsightIntentInfoRet = true;
+}
 }
 }
 

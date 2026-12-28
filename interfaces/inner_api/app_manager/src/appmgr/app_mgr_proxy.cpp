@@ -126,7 +126,7 @@ int32_t AppMgrProxy::MakeImage(const AAFwk::Want &want, int32_t userId,
 }
 
 namespace {
-bool WriteDaemonDescriptor(MessageParcel &data, const AAFwk::LaunchServiceDescriptor &descriptor)
+bool WriteDaemonDescriptor(MessageParcel &data, const AbilityRuntime::LaunchServiceDescriptor &descriptor)
 {
     return data.WriteString(descriptor.bundleName) && data.WriteString(descriptor.moduleName) &&
         data.WriteString(descriptor.serviceName) && data.WriteInt32(descriptor.userId) &&
@@ -2511,6 +2511,46 @@ int32_t AppMgrProxy::UnregisterChildProcessStateObserver(const sptr<IChildProces
     return reply.ReadInt32();
 }
 
+int32_t AppMgrProxy::RegisterSubSpawnStateObserver(const sptr<ISubSpawnStateObserver> &observer)
+{
+    TAG_LOGD(AAFwkTag::APPMGR, "called");
+    MessageParcel data;
+    if (!WriteInterfaceToken(data)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Write interface token failed.");
+        return ERR_INVALID_DATA;
+    }
+    if (observer == nullptr || !data.WriteRemoteObject(observer->AsObject())) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Observer is null or Write Remote failed.");
+        return ERR_FLATTEN_OBJECT;
+    }
+
+    MessageParcel reply;
+    MessageOption option;
+
+    PARCEL_UTIL_SENDREQ_RET_INT(AppMgrInterfaceCode::REGISTER_SUB_SPAWN_STATE_OBSERVER, data, reply, option);
+    return reply.ReadInt32();
+}
+
+int32_t AppMgrProxy::UnregisterSubSpawnStateObserver(const sptr<ISubSpawnStateObserver> &observer)
+{
+    TAG_LOGD(AAFwkTag::APPMGR, "called");
+    MessageParcel data;
+    if (!WriteInterfaceToken(data)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Write interface token failed.");
+        return ERR_INVALID_DATA;
+    }
+    if (observer == nullptr || !data.WriteRemoteObject(observer->AsObject())) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Observer is null or Write Remote failed.");
+        return ERR_FLATTEN_OBJECT;
+    }
+
+    MessageParcel reply;
+    MessageOption option;
+
+    PARCEL_UTIL_SENDREQ_RET_INT(AppMgrInterfaceCode::UNREGISTER_SUB_SPAWN_STATE_OBSERVER, data, reply, option);
+    return reply.ReadInt32();
+}
+
 int32_t AppMgrProxy::UpdateRenderState(pid_t renderPid, int32_t state)
 {
     TAG_LOGD(AAFwkTag::APPMGR, "called");
@@ -3417,8 +3457,28 @@ void AppMgrProxy::CancelDelayedExitTask(int32_t pid)
     PARCEL_UTIL_SENDREQ_NORET(AppMgrInterfaceCode::CANCEL_DELAYED_EXIT_TASK, data, reply, option);
 }
 
+bool AppMgrProxy::IsDelayedProcessEnabled(int32_t pid)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option(MessageOption::TF_SYNC);
+
+    if (!WriteInterfaceToken(data)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Write interface token failed.");
+        return false;
+    }
+
+    PARCEL_UTIL_WRITE_RET_BOOL(data, Int32, pid);
+    int32_t ret = SendRequest(AppMgrInterfaceCode::IS_DELAYED_PROCESS_ENABLED, data, reply, option);
+    if (ret != NO_ERROR) {
+        TAG_LOGE(AAFwkTag::APPMGR, "SendRequest is failed, error code: %{public}d", ret);
+        return false;
+    }
+    return reply.ReadBool();
+}
+
 int32_t AppMgrProxy::SendDaemonRequest(
-    AppMgrInterfaceCode code, const AAFwk::LaunchServiceDescriptor &descriptor, const char *operation)
+    AppMgrInterfaceCode code, const AbilityRuntime::LaunchServiceDescriptor &descriptor, const char *operation)
 {
     MessageParcel data;
     MessageParcel reply;
@@ -3435,22 +3495,22 @@ int32_t AppMgrProxy::SendDaemonRequest(
     return reply.ReadInt32();
 }
 
-int32_t AppMgrProxy::RegisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor)
+int32_t AppMgrProxy::RegisterDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor)
 {
     return SendDaemonRequest(AppMgrInterfaceCode::REGISTER_LAUNCH_SERVICE, descriptor, "register");
 }
 
-int32_t AppMgrProxy::UnregisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor)
+int32_t AppMgrProxy::UnregisterDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor)
 {
     return SendDaemonRequest(AppMgrInterfaceCode::UNREGISTER_LAUNCH_SERVICE, descriptor, "unregister");
 }
 
-int32_t AppMgrProxy::StartDaemon(const AAFwk::LaunchServiceDescriptor &descriptor)
+int32_t AppMgrProxy::StartDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor)
 {
     return SendDaemonRequest(AppMgrInterfaceCode::START_LAUNCH_SERVICE, descriptor, "start");
 }
 
-int32_t AppMgrProxy::StopDaemon(const AAFwk::LaunchServiceDescriptor &descriptor)
+int32_t AppMgrProxy::StopDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor)
 {
     return SendDaemonRequest(AppMgrInterfaceCode::STOP_LAUNCH_SERVICE, descriptor, "stop");
 }
@@ -3577,7 +3637,7 @@ int32_t AppMgrProxy::UnregisterLaunchServiceObserver(const sptr<AbilityRuntime::
 }
 
 int32_t AppMgrProxy::ConnectLaunchService(
-    const AAFwk::LaunchServiceDescriptor &descriptor, sptr<IRemoteObject> callback)
+    const AbilityRuntime::LaunchServiceDescriptor &descriptor, sptr<IRemoteObject> callback)
 {
     if (callback == nullptr) {
         return ERR_INVALID_VALUE;

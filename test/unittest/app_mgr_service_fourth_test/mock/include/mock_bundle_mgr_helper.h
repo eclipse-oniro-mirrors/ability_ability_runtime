@@ -45,7 +45,7 @@ public:
         const AbilityInfo& abilityInfo, int32_t appIndex, int32_t userId, HapModuleInfo& hapModuleInfo);
     bool GetBundleInfo(const std::string& bundleName, int32_t flags, BundleInfo& bundleInfo, int32_t userId);
     std::string GetAppIdByBundleName(const std::string& bundleName, const int32_t userId);
-    bool GetHapModuleInfo(const AbilityInfo& abilityInfo, HapModuleInfo& hapModuleInfo);
+    ErrCode GetHapModuleInfo(const AbilityInfo& abilityInfo, HapModuleInfo& hapModuleInfo);
     std::string GetAbilityLabel(const std::string& bundleName, const std::string& abilityName);
     std::string GetAppType(const std::string& bundleName);
     ErrCode GetBaseSharedBundleInfos(const std::string& bundleName,
@@ -93,7 +93,7 @@ public:
     bool RegisterBundleEventCallback(const sptr<IBundleEventCallback>& bundleEventCallback);
     bool GetBundleInfos(
         const BundleFlag flag, std::vector<BundleInfo>& bundleInfos, int32_t userId = Constants::UNSPECIFIED_USERID);
-    bool GetHapModuleInfo(const AbilityInfo& abilityInfo, int32_t userId, HapModuleInfo& hapModuleInfo);
+    ErrCode GetHapModuleInfo(const AbilityInfo& abilityInfo, int32_t userId, HapModuleInfo& hapModuleInfo);
     bool QueryAppGalleryBundleName(std::string& bundleName);
     ErrCode GetUidByBundleName(const std::string& bundleName, int32_t userId, int32_t appCloneIndex);
     ErrCode QueryExtensionAbilityInfosOnlyWithTypeName(const std::string& extensionTypeName, const uint32_t flag,

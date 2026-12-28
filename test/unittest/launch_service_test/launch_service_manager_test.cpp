@@ -104,70 +104,100 @@ HWTEST_F(LaunchServiceManagerTest, StartLaunchService_001, TestSize.Level1)
 
 /**
  * @tc.name: StartLaunchServiceLocked_001
- * @tc.desc: Verify missing or stale generations do not spawn a process.
+ * @tc.desc: Verify restart skips missing records and services without keepalive.
  * @tc.type: FUNC
  */
 HWTEST_F(LaunchServiceManagerTest, StartLaunchServiceLocked_001, TestSize.Level1)
 {
     LaunchService service;
-    EXPECT_EQ(manager_->StartLaunchServiceLocked(key_, service, 0, 1), ERR_OK);
+    auto task = std::make_shared<AAFwk::TaskHandle>();
+    EXPECT_EQ(manager_->StartLaunchServiceLocked(key_, service, task), ERR_OK);
     LaunchServiceManager::LaunchServiceRuntimeRecord record;
-    record.generation = 2;
-    record.service.keepAlive = true;
+    record.restartTask = task;
+    record.service.keepAlive = false;
     manager_->launchServiceRuntimeRecords_[key_] = record;
-    EXPECT_EQ(manager_->StartLaunchServiceLocked(key_, service, 0, 1), ERR_OK);
-    EXPECT_EQ(manager_->launchServiceRuntimeRecords_.at(key_).generation, 2);
+    EXPECT_EQ(manager_->StartLaunchServiceLocked(key_, service, task), ERR_OK);
+    EXPECT_FALSE(manager_->launchServiceRuntimeRecords_.at(key_).service.keepAlive);
+    auto &runtime = manager_->launchServiceRuntimeRecords_.at(key_);
+    runtime.service.keepAlive = true;
+    runtime.stopping = true;
+    EXPECT_EQ(manager_->StartLaunchServiceLocked(key_, service, task), ERR_OK);
+    EXPECT_TRUE(runtime.service.keepAlive);
+    EXPECT_TRUE(runtime.stopping);
+    EXPECT_EQ(UserIam::UserAuth::LaunchServiceIAMMock::Instance().infoCalls, 0);
 }
 
 /**
  * @tc.name: HandleLaunchServiceProcessDied_001
- * @tc.desc: Verify a non-keepalive service does not schedule a restart after exit.
+ * @tc.desc: Verify a non-keepalive service record is removed after exit.
  * @tc.type: FUNC
  */
 HWTEST_F(LaunchServiceManagerTest, HandleLaunchServiceProcessDied_001, TestSize.Level1)
 {
     LaunchServiceManager::LaunchServiceRuntimeRecord record;
     record.pid = 123;
-    record.generation = 1;
     record.service.keepAlive = false;
     manager_->launchServiceRuntimeRecords_[key_] = record;
     manager_->HandleLaunchServiceProcessDied(123);
-    EXPECT_EQ(manager_->launchServiceRuntimeRecords_.at(key_).pid, 0);
-    EXPECT_EQ(manager_->launchServiceRuntimeRecords_.at(key_).restartCount, 0);
+    EXPECT_EQ(manager_->launchServiceRuntimeRecords_.count(key_), 0);
+    manager_->HandleLaunchServiceProcessDied(123);
+    EXPECT_EQ(manager_->launchServiceRuntimeRecords_.count(key_), 0);
 }
 
 /**
  * @tc.name: HandleLaunchServiceProcessDied_002
- * @tc.desc: Verify repeated exit notifications increment the restart count only once.
+ * @tc.desc: Verify exit deduplication and immediate restart count reset after 120 seconds.
  * @tc.type: FUNC
  */
 HWTEST_F(LaunchServiceManagerTest, HandleLaunchServiceProcessDied_002, TestSize.Level1)
 {
     LaunchServiceManager::LaunchServiceRuntimeRecord record;
     record.pid = 123;
-    record.generation = 1;
     record.service.keepAlive = true;
     manager_->launchServiceRuntimeRecords_[key_] = record;
     manager_->HandleLaunchServiceProcessDied(123);
     manager_->HandleLaunchServiceProcessDied(123);
     EXPECT_EQ(manager_->launchServiceRuntimeRecords_.at(key_).pid, 0);
     EXPECT_EQ(manager_->launchServiceRuntimeRecords_.at(key_).restartCount, 1);
+
+    // Exhaust the immediate restarts, then replenish them after a stable run.
+    record.restartCount = 3;
+    record.startTime = std::chrono::steady_clock::now();
+    manager_->launchServiceRuntimeRecords_[key_] = record;
+    manager_->HandleLaunchServiceProcessDied(123);
+    EXPECT_EQ(manager_->launchServiceRuntimeRecords_.at(key_).restartCount, 3);
+
+    record.startTime = std::chrono::steady_clock::now() - std::chrono::seconds(120);
+    manager_->launchServiceRuntimeRecords_[key_] = record;
+    manager_->HandleLaunchServiceProcessDied(123);
+    EXPECT_EQ(manager_->launchServiceRuntimeRecords_.at(key_).restartCount, 1);
+    for (uint32_t expectedCount = 2; expectedCount <= 3; ++expectedCount) {
+        auto &runtime = manager_->launchServiceRuntimeRecords_.at(key_);
+        runtime.pid = 123;
+        runtime.startTime = std::chrono::steady_clock::now();
+        manager_->HandleLaunchServiceProcessDied(123);
+        EXPECT_EQ(manager_->launchServiceRuntimeRecords_.at(key_).restartCount, expectedCount);
+    }
 }
 
 /**
  * @tc.name: HandleLaunchServiceProcessDied_003
- * @tc.desc: Verify generation zero prevents a keepalive restart.
+ * @tc.desc: Verify an unknown PID leaves the keepalive record unchanged.
  * @tc.type: FUNC
  */
 HWTEST_F(LaunchServiceManagerTest, HandleLaunchServiceProcessDied_003, TestSize.Level1)
 {
     LaunchServiceManager::LaunchServiceRuntimeRecord record;
     record.pid = 123;
-    record.generation = 0;
     record.service.keepAlive = true;
     manager_->launchServiceRuntimeRecords_[key_] = record;
-    manager_->HandleLaunchServiceProcessDied(123);
+    manager_->HandleLaunchServiceProcessDied(456);
     EXPECT_EQ(manager_->launchServiceRuntimeRecords_.at(key_).restartCount, 0);
+    EXPECT_EQ(manager_->launchServiceRuntimeRecords_.at(key_).pid, 123);
+    manager_->launchServiceRuntimeRecords_.at(key_).stopping = true;
+    EXPECT_TRUE(manager_->launchServiceRuntimeRecords_.at(key_).service.keepAlive);
+    manager_->HandleLaunchServiceProcessDied(123);
+    EXPECT_EQ(manager_->launchServiceRuntimeRecords_.count(key_), 0u);
 }
 
 /**
@@ -179,7 +209,6 @@ HWTEST_F(LaunchServiceManagerTest, StopLaunchServices_001, TestSize.Level1)
 {
     LaunchServiceManager::LaunchServiceRuntimeRecord record;
     record.pid = 0;
-    record.generation = 1;
     manager_->launchServiceRuntimeRecords_[key_] = record;
     auto other = key_;
     other.appIndex = 1000;
@@ -191,50 +220,72 @@ HWTEST_F(LaunchServiceManagerTest, StopLaunchServices_001, TestSize.Level1)
 
 /**
  * @tc.name: StopLaunchService_001
- * @tc.desc: Verify a mismatched expected PID preserves the current process record.
+ * @tc.desc: Verify stopping a service without a running process removes its non-keepalive record.
  * @tc.type: FUNC
  */
 HWTEST_F(LaunchServiceManagerTest, StopLaunchService_001, TestSize.Level1)
 {
+    EXPECT_EQ(manager_->StopLaunchService(key_), AAFwk::ERR_LAUNCH_SERVICE_NOT_RUNNING);
     LaunchServiceManager::LaunchServiceRuntimeRecord record;
-    record.pid = 123;
+    record.pid = 0;
+    record.service.keepAlive = false;
     manager_->launchServiceRuntimeRecords_[key_] = record;
-    EXPECT_EQ(manager_->StopLaunchService(key_, 456), AAFwk::ERR_LAUNCH_SERVICE_NOT_RUNNING);
-    EXPECT_EQ(manager_->launchServiceRuntimeRecords_.at(key_).pid, 123);
+    EXPECT_EQ(manager_->StopLaunchService(key_), AAFwk::ERR_LAUNCH_SERVICE_NOT_RUNNING);
+    EXPECT_EQ(manager_->launchServiceRuntimeRecords_.count(key_), 0u);
 }
 /**
- * @tc.name: StopLaunchService_WithoutWatcher_001
- * @tc.desc: Explicit stop opens a temporary pidfd when no watcher is registered.
+ * @tc.name: StopLaunchService_WithPidfd_001
+ * @tc.desc: Explicit stop uses the pidfd stored in the runtime record and supports keepalive restart.
  * @tc.type: FUNC
  */
-HWTEST_F(LaunchServiceManagerTest, StopLaunchService_WithoutWatcher_001, TestSize.Level1)
+HWTEST_F(LaunchServiceManagerTest, StopLaunchService_WithPidfd_001, TestSize.Level1)
 {
-    const pid_t child = fork();
-    ASSERT_GE(child, 0);
-    if (child == 0) {
-        for (;;) {
-            pause();
+    auto &pidfdManager = AppPidFdManager::GetInstance();
+    for (bool keepAlive : {false, true}) {
+        for (bool allowRestart : {false, true}) {
+            const pid_t child = fork();
+            ASSERT_GE(child, 0);
+            if (child == 0) {
+                for (;;) {
+                    pause();
+                }
+            }
+            const int fd = static_cast<int>(syscall(SYS_pidfd_open, child, 0));
+            if (fd < 0) {
+                kill(child, SIGKILL);
+                while (waitpid(child, nullptr, 0) < 0 && errno == EINTR) {}
+                FAIL() << "pidfd_open failed for test child";
+            }
+            ASSERT_TRUE(pidfdManager.pidfdMap_.emplace(
+                child, AppPidFdManager::PidFdEntry{fd, child}).second);
+            auto &record = manager_->launchServiceRuntimeRecords_[key_];
+            record.pid = child;
+            record.pidfd = fd;
+            record.restartCount = 0;
+            record.stopping = false;
+            record.service.keepAlive = keepAlive;
+            EXPECT_EQ(manager_->StopLaunchService(key_, allowRestart), ERR_OK);
+            pollfd event {fd, POLLIN, 0};
+            const int result = poll(&event, 1, 3000);
+            EXPECT_EQ(result, 1);
+            EXPECT_NE(event.revents & POLLIN, 0);
+            if (result <= 0) {
+                kill(child, SIGKILL);
+            }
+            while (waitpid(child, nullptr, 0) < 0 && errno == EINTR) {}
+            pidfdManager.pidfdMap_.erase(child);
+            close(fd);
+            if (keepAlive && allowRestart) {
+                ASSERT_EQ(manager_->launchServiceRuntimeRecords_.count(key_), 1u);
+                EXPECT_EQ(manager_->launchServiceRuntimeRecords_.at(key_).pid, 0);
+                EXPECT_EQ(manager_->launchServiceRuntimeRecords_.at(key_).restartCount, 1);
+                manager_->HandleLaunchServiceProcessDied(child);
+                EXPECT_EQ(manager_->launchServiceRuntimeRecords_.at(key_).restartCount, 1);
+            } else {
+                EXPECT_EQ(manager_->launchServiceRuntimeRecords_.count(key_), 0u);
+            }
         }
     }
-    const int fd = static_cast<int>(syscall(SYS_pidfd_open, child, 0));
-    if (fd < 0) {
-        kill(child, SIGKILL);
-        while (waitpid(child, nullptr, 0) < 0 && errno == EINTR) {}
-        FAIL() << "pidfd_open failed for test child";
-    }
-    auto &record = manager_->launchServiceRuntimeRecords_[key_];
-    record.pid = child;
-    EXPECT_EQ(manager_->StopLaunchService(key_), ERR_OK);
-    pollfd event {fd, POLLIN, 0};
-    const int result = poll(&event, 1, 3000);
-    EXPECT_EQ(result, 1);
-    EXPECT_NE(event.revents & POLLIN, 0);
-    if (result <= 0) {
-        kill(child, SIGKILL);
-    }
-    while (waitpid(child, nullptr, 0) < 0 && errno == EINTR) {}
-    close(fd);
-    EXPECT_EQ(manager_->launchServiceRuntimeRecords_.count(key_), 0u);
 }
 
 /**
@@ -244,7 +295,7 @@ HWTEST_F(LaunchServiceManagerTest, StopLaunchService_WithoutWatcher_001, TestSiz
  */
 HWTEST_F(LaunchServiceManagerTest, RegisterDaemon_InvalidIdentity_001, TestSize.Level1)
 {
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     EXPECT_EQ(manager_->RegisterDaemon(descriptor, 20000000), ERR_INVALID_VALUE);
     descriptor.bundleName = "com.example.daemon";
     descriptor.moduleName = "entry";
@@ -260,7 +311,7 @@ HWTEST_F(LaunchServiceManagerTest, RegisterDaemon_InvalidIdentity_001, TestSize.
  */
 HWTEST_F(LaunchServiceManagerTest, UnregisterDaemon_InvalidIdentity_001, TestSize.Level1)
 {
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     EXPECT_EQ(manager_->UnregisterDaemon(descriptor, 20000000), ERR_INVALID_VALUE);
     descriptor.bundleName = "com.example.daemon";
     descriptor.moduleName = "entry";
@@ -276,7 +327,7 @@ HWTEST_F(LaunchServiceManagerTest, UnregisterDaemon_InvalidIdentity_001, TestSiz
  */
 HWTEST_F(LaunchServiceManagerTest, StartDaemon_InvalidIdentity_001, TestSize.Level1)
 {
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     EXPECT_EQ(manager_->StartDaemon(descriptor, 20000000), ERR_INVALID_VALUE);
     descriptor.bundleName = "com.example.daemon";
     descriptor.moduleName = "entry";
@@ -292,7 +343,7 @@ HWTEST_F(LaunchServiceManagerTest, StartDaemon_InvalidIdentity_001, TestSize.Lev
  */
 HWTEST_F(LaunchServiceManagerTest, StopDaemon_InvalidIdentity_001, TestSize.Level1)
 {
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     EXPECT_EQ(manager_->StopDaemon(descriptor, 20000000), ERR_INVALID_VALUE);
     descriptor.bundleName = "com.example.daemon";
     descriptor.moduleName = "entry";
@@ -325,7 +376,7 @@ HWTEST_F(LaunchServiceManagerTest, GetAllRegisteredInformation_IAM_001, TestSize
  */
 HWTEST_F(LaunchServiceManagerTest, SpawnDaemonProcess_NoOwner_001, TestSize.Level1)
 {
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     int32_t pid = 123;
     int32_t uid = 456;
     EXPECT_EQ(manager_->SpawnDaemonProcess(descriptor, pid, uid), AAFwk::ABILITY_SERVICE_NOT_CONNECTED);
@@ -355,7 +406,6 @@ HWTEST_F(LaunchServiceManagerTest, LaunchServiceKey_Identity_001, TestSize.Level
     EXPECT_FALSE(key_ == other);
     other = key_; ++other.appIndex;
     EXPECT_FALSE(key_ == other);
-    EXPECT_NE(manager_->GetLaunchServiceRestartTaskName(key_, 1), manager_->GetLaunchServiceRestartTaskName(key_, 2));
 }
 
 /**
@@ -387,11 +437,11 @@ HWTEST_F(LaunchServiceManagerTest, CreateLaunchServicesEnabledCompletion_Error_0
 HWTEST_F(LaunchServiceManagerTest, StartLaunchServices_EmptyIAM_001, TestSize.Level1)
 {
     auto &launchServiceMock = UserIam::UserAuth::LaunchServiceIAMMock::Instance();
-    manager_->StartLaunchServices(key_.bundleName, 100, 0, true);
+    manager_->StartLaunchServices(key_.bundleName, 100, 0);
     EXPECT_EQ(launchServiceMock.listCalls, 1);
     EXPECT_TRUE(manager_->launchServiceRuntimeRecords_.empty());
     launchServiceMock.result = UserIam::UserAuth::GENERAL_ERROR;
-    manager_->StartLaunchServices(key_.bundleName, 100, 0, false);
+    manager_->StartLaunchServices(key_.bundleName, 100, 0);
     EXPECT_EQ(launchServiceMock.listCalls, 2);
     EXPECT_TRUE(manager_->launchServiceRuntimeRecords_.empty());
 }
@@ -404,7 +454,7 @@ HWTEST_F(LaunchServiceManagerTest, StartLaunchServices_EmptyIAM_001, TestSize.Le
  */
 HWTEST_F(LaunchServiceManagerTest, RegisterDaemon_IAM_001, TestSize.Level1)
 {
-    AAFwk::LaunchServiceDescriptor descriptor {key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
+    AbilityRuntime::LaunchServiceDescriptor descriptor {key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
     auto &launchServiceMock = UserIam::UserAuth::LaunchServiceIAMMock::Instance();
     EXPECT_EQ(manager_->RegisterDaemon(descriptor, 20000001), ERR_OK);
     launchServiceMock.result = UserIam::UserAuth::REPLICATE_REGISTER;
@@ -423,7 +473,7 @@ HWTEST_F(LaunchServiceManagerTest, RegisterDaemon_IAM_001, TestSize.Level1)
  */
 HWTEST_F(LaunchServiceManagerTest, UnregisterDaemon_IAM_001, TestSize.Level1)
 {
-    AAFwk::LaunchServiceDescriptor descriptor {key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
+    AbilityRuntime::LaunchServiceDescriptor descriptor {key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
     auto &launchServiceMock = UserIam::UserAuth::LaunchServiceIAMMock::Instance();
     manager_->launchServiceRuntimeRecords_[key_].uid = 20000001;
     launchServiceMock.result = UserIam::UserAuth::NOT_ENROLLED;
@@ -442,7 +492,7 @@ HWTEST_F(LaunchServiceManagerTest, UnregisterDaemon_IAM_001, TestSize.Level1)
  */
 HWTEST_F(LaunchServiceManagerTest, StartStopDaemon_Developer_001, TestSize.Level1)
 {
-    AAFwk::LaunchServiceDescriptor descriptor {key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
+    AbilityRuntime::LaunchServiceDescriptor descriptor {key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
     auto &bundle = LaunchServiceBundleMock::Instance();
     bundle.developerId = "other";
     EXPECT_EQ(manager_->StartDaemon(descriptor, 20000001), AAFwk::ERR_LAUNCH_SERVICE_NOT_FOUND);
@@ -454,36 +504,34 @@ HWTEST_F(LaunchServiceManagerTest, StartStopDaemon_Developer_001, TestSize.Level
 }
 
 /**
- * @tc.name: CheckLaunchServiceStartLocked_IAM_001
+ * @tc.name: StartLaunchServiceLocked_IAM_001
  * @tc.desc: Missing, disabled, forbidden, and upgrading registrations cannot start.
  * @tc.type: FUNC
  */
-HWTEST_F(LaunchServiceManagerTest, CheckLaunchServiceStartLocked_IAM_001, TestSize.Level1)
+HWTEST_F(LaunchServiceManagerTest, StartLaunchServiceLocked_IAM_001, TestSize.Level1)
 {
     auto inner = std::make_shared<AppMgrServiceInner>();
     auto manager = std::make_shared<LaunchServiceManager>(inner);
-    AAFwk::LaunchServiceDescriptor descriptor;
+    LaunchService service;
     auto &launchServiceMock = UserIam::UserAuth::LaunchServiceIAMMock::Instance();
-    EXPECT_EQ(manager->CheckLaunchServiceStartLocked(key_, descriptor), AAFwk::ERR_LAUNCH_SERVICE_NOT_REGISTERED);
+    EXPECT_EQ(manager->StartLaunchServiceLocked(key_, service), AAFwk::ERR_LAUNCH_SERVICE_NOT_REGISTERED);
     UserIam::UserAuth::LaunchServiceFlatInfo record;
     record.uid = 20000001;
     record.serviceKey = {key_.serviceName, key_.moduleName};
     record.activeState = UserIam::UserAuth::LaunchServiceState::DEACTIVATE;
     launchServiceMock.records = {record};
-    EXPECT_EQ(manager->CheckLaunchServiceStartLocked(key_, descriptor), AAFwk::ERR_LAUNCH_SERVICE_DISABLED);
+    EXPECT_EQ(manager->StartLaunchServiceLocked(key_, service), AAFwk::ERR_LAUNCH_SERVICE_DISABLED);
     launchServiceMock.records[0].activeState = UserIam::UserAuth::LaunchServiceState::ACTIVATE;
     launchServiceMock.records[0].isForbidden = true;
-    EXPECT_EQ(manager->CheckLaunchServiceStartLocked(key_, descriptor), AAFwk::ERR_LAUNCH_SERVICE_DISABLED);
+    EXPECT_EQ(manager->StartLaunchServiceLocked(key_, service), AAFwk::ERR_LAUNCH_SERVICE_DISABLED);
     launchServiceMock.records[0].isForbidden = false;
-    EXPECT_EQ(manager->CheckLaunchServiceStartLocked(key_, descriptor), ERR_OK);
-    EXPECT_EQ(descriptor.bundleName, key_.bundleName);
     manager->upgradingLaunchServiceKeys_[record.uid] = {key_};
-    EXPECT_EQ(manager->CheckLaunchServiceStartLocked(key_, descriptor), AAFwk::ERR_UNINSTALLING_OR_UPGRADING_APP);
+    EXPECT_EQ(manager->StartLaunchServiceLocked(key_, service), AAFwk::ERR_UNINSTALLING_OR_UPGRADING_APP);
 }
 
 /**
  * @tc.name: StartLaunchServiceLocked_WatchedProcess_001
- * @tc.desc: A live watcher or non-ESRCH query error preserves the running record; no watcher retries spawn.
+ * @tc.desc: A live watcher with a matching pidfd preserves the running record without respawning.
  * @tc.type: FUNC
  */
 HWTEST_F(LaunchServiceManagerTest, StartLaunchServiceLocked_WatchedProcess_001, TestSize.Level1)
@@ -505,14 +553,13 @@ HWTEST_F(LaunchServiceManagerTest, StartLaunchServiceLocked_WatchedProcess_001, 
     LaunchService service;
     auto &record = manager->launchServiceRuntimeRecords_[key_];
     record.pid = pid;
-    record.generation = 7;
-    EXPECT_EQ(manager->StartLaunchServiceLocked(key_, service, 0, 0), ERR_OK);
+    record.pidfd = fd;
+    EXPECT_EQ(manager->StartLaunchServiceLocked(key_, service), ERR_OK);
     EXPECT_EQ(manager->launchServiceRuntimeRecords_.count(key_), 1u);
     if (manager->launchServiceRuntimeRecords_.count(key_) != 0) {
-        EXPECT_EQ(manager->launchServiceRuntimeRecords_.at(key_).generation, 7u);
+        EXPECT_EQ(manager->launchServiceRuntimeRecords_.at(key_).pid, pid);
     }
-    pidfdManager.pidfdMap_.at(pid).pidfd = -1;
-    EXPECT_EQ(manager->StartLaunchServiceLocked(key_, service, 0, 0), ERR_OK);
+    EXPECT_EQ(manager->StartLaunchServiceLocked(key_, service), ERR_OK);
     EXPECT_EQ(manager->launchServiceRuntimeRecords_.count(key_), 1u);
     if (manager->launchServiceRuntimeRecords_.count(key_) != 0) {
         EXPECT_EQ(manager->launchServiceRuntimeRecords_.at(key_).pid, pid);
@@ -520,7 +567,7 @@ HWTEST_F(LaunchServiceManagerTest, StartLaunchServiceLocked_WatchedProcess_001, 
     pidfdManager.pidfdMap_.erase(pid);
     EXPECT_EQ(close(fd), 0);
     // Missing bundle makes a new spawn fail deterministically, without spawning a real process.
-    EXPECT_EQ(manager->StartLaunchServiceLocked(key_, service, 0, 0), AAFwk::ERR_LAUNCH_SERVICE_NOT_FOUND);
+    EXPECT_EQ(manager->StartLaunchServiceLocked(key_, service), AAFwk::ERR_LAUNCH_SERVICE_NOT_FOUND);
     EXPECT_TRUE(manager->launchServiceRuntimeRecords_.empty());
 }
 
@@ -549,6 +596,11 @@ HWTEST_F(LaunchServiceManagerTest, GetInformation_IAM_001, TestSize.Level1)
     EXPECT_EQ(manager_->GetLaunchServiceInformation(descriptor, information, 20000001), ERR_OK);
     EXPECT_EQ(information.state, AbilityRuntime::LaunchServiceState::ENABLED);
     EXPECT_EQ(information.pid, 123);
+    descriptor.userId = -1;
+    ASSERT_EQ(manager_->GetLaunchServiceInformation(descriptor, information, 20000001), ERR_OK);
+    EXPECT_EQ(information.descriptor.userId, key_.userId);
+    EXPECT_EQ(information.pid, 123);
+    EXPECT_EQ(descriptor.userId, -1);
     launchServiceMock.records[0].activeState = UserIam::UserAuth::LaunchServiceState::DEACTIVATE;
     EXPECT_EQ(manager_->GetLaunchServiceInformation(descriptor, information, 20000001), ERR_OK);
     EXPECT_EQ(information.state, AbilityRuntime::LaunchServiceState::DISABLED);
@@ -679,7 +731,7 @@ HWTEST_F(LaunchServiceManagerTest, CleanupByUid_001, TestSize.Level1)
  */
 HWTEST_F(LaunchServiceManagerTest, UnregisterRemovedLaunchService_001, TestSize.Level1)
 {
-    AAFwk::LaunchServiceDescriptor descriptor {key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
+    AbilityRuntime::LaunchServiceDescriptor descriptor {key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
     auto &launchServiceMock = UserIam::UserAuth::LaunchServiceIAMMock::Instance();
     manager_->launchServiceRuntimeRecords_[key_].uid = 20000001;
     launchServiceMock.result = UserIam::UserAuth::GENERAL_ERROR;
@@ -740,7 +792,7 @@ HWTEST_F(LaunchServiceManagerTest, SpawnDaemonProcess_MissingBundle_001, TestSiz
 {
     auto inner = std::make_shared<AppMgrServiceInner>();
     auto manager = std::make_shared<LaunchServiceManager>(inner);
-    AAFwk::LaunchServiceDescriptor descriptor {key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
+    AbilityRuntime::LaunchServiceDescriptor descriptor {key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
     int32_t pid = 123;
     int32_t uid = 20000001;
     EXPECT_EQ(manager->SpawnDaemonProcess(descriptor, pid, uid), AAFwk::ERR_LAUNCH_SERVICE_NOT_FOUND);
@@ -758,7 +810,7 @@ HWTEST_F(LaunchServiceManagerTest, ObserverForwarding_001, TestSize.Level1)
     auto observer = sptr<ManagerRecordingObserver>::MakeSptr();
     ASSERT_EQ(manager_->RegisterLaunchServiceObserver(observer, 20000001), ERR_OK);
     ASSERT_EQ(manager_->RegisterLaunchServiceObserver(observer, 20000001), ERR_OK);
-    AAFwk::LaunchServiceDescriptor descriptor {key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
+    AbilityRuntime::LaunchServiceDescriptor descriptor {key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
     manager_->NotifyLaunchServiceStateChanged(descriptor, AbilityRuntime::LaunchServiceState::ENABLED);
     manager_->NotifyLaunchServiceProcessStateChanged(key_, 123, AbilityRuntime::LaunchServiceProcessState::CREATED);
     EXPECT_EQ(observer->statusCalls, 1);
@@ -861,26 +913,66 @@ HWTEST_F(LaunchServiceManagerTest, CleanupRemovedLaunchServices_001, TestSize.Le
 }
 
 /**
+ * @tc.name: RestartLaunchService_IndependentHandles
+ * @tc.desc: Services whose names formerly collided can cancel their delayed restarts independently.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceManagerTest, RestartLaunchService_IndependentHandles, TestSize.Level1)
+{
+    auto inner = std::make_shared<AppMgrServiceInner>();
+    auto handler = AAFwk::TaskHandlerWrap::CreateQueueHandler("launch_restart_test");
+    inner->SetLaunchServiceTaskHandler(handler);
+    auto manager = std::make_shared<LaunchServiceManager>(inner);
+    LaunchServiceKey first{key_.bundleName, "a_b", "c", 100, 0};
+    LaunchServiceKey second{key_.bundleName, "a", "b_c", 100, 0};
+    auto &records = manager->launchServiceRuntimeRecords_;
+    int32_t pid = 1000;
+    for (const auto &key : {first, second}) {
+        auto &record = records[key];
+        record.service.keepAlive = true;
+        record.restartCount = 3;
+        record.pid = ++pid;
+        manager->HandleLaunchServiceProcessDied(pid);
+    }
+    auto firstTask = records.at(first).restartTask;
+    auto secondTask = records.at(second).restartTask;
+    ASSERT_TRUE(firstTask && *firstTask);
+    ASSERT_TRUE(secondTask && *secondTask);
+    EXPECT_FALSE(firstTask->IsSame(*secondTask));
+    EXPECT_EQ(manager->StopLaunchService(first, false), AAFwk::ERR_LAUNCH_SERVICE_NOT_RUNNING);
+    EXPECT_FALSE(firstTask->Cancel());
+    EXPECT_TRUE(secondTask->Cancel());
+}
+
+/**
  * @tc.name: RestartLaunchService_001
- * @tc.desc: Stale generation, running PID, and disabled keepalive preserve the runtime record.
+ * @tc.desc: Missing records, running PID, and disabled keepalive do not trigger a restart.
  * @tc.type: FUNC
  */
 HWTEST_F(LaunchServiceManagerTest, RestartLaunchService_001, TestSize.Level1)
 {
-    manager_->RestartLaunchService(key_, 1);
+    auto task = std::make_shared<AAFwk::TaskHandle>();
+    manager_->StartLaunchServiceLocked(key_, {}, task);
     EXPECT_TRUE(manager_->launchServiceRuntimeRecords_.empty());
     auto &record = manager_->launchServiceRuntimeRecords_[key_];
-    record.generation = 2;
+    record.restartTask = task;
     record.pid = 123;
     record.service.keepAlive = true;
-    manager_->RestartLaunchService(key_, 0);
-    manager_->RestartLaunchService(key_, 1);
-    manager_->RestartLaunchService(key_, 2);
+    manager_->StartLaunchServiceLocked(key_, {}, task);
     EXPECT_EQ(record.pid, 123);
     record.pid = 0;
     record.service.keepAlive = false;
-    manager_->RestartLaunchService(key_, 2);
-    EXPECT_EQ(record.generation, 2);
+    manager_->StartLaunchServiceLocked(key_, {}, task);
+    EXPECT_EQ(record.pid, 0);
+    EXPECT_EQ(record.restartCount, 0);
+    record.service.keepAlive = true;
+    record.stopping = true;
+    manager_->StartLaunchServiceLocked(key_, {}, task);
+    record.stopping = false;
+    record.restartTask = std::make_shared<AAFwk::TaskHandle>();
+    EXPECT_EQ(manager_->StartLaunchServiceLocked(key_, {}, task), ERR_OK);
+    EXPECT_NE(record.restartTask, task);
+    EXPECT_TRUE(record.service.keepAlive);
     EXPECT_EQ(record.restartCount, 0);
 }
 namespace {
@@ -899,7 +991,7 @@ public:
  */
 HWTEST_F(LaunchServiceManagerTest, ConnectLaunchService_InvalidIdentity_001, TestSize.Level1)
 {
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     auto callback = sptr<ManagerConnectCallbackMock>::MakeSptr();
     ASSERT_NE(callback, nullptr);
     EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000), ERR_INVALID_VALUE);
@@ -920,7 +1012,7 @@ HWTEST_F(LaunchServiceManagerTest, ConnectLaunchService_InvalidIdentity_001, Tes
 HWTEST_F(LaunchServiceManagerTest, ConnectLaunchService_DeclarationFailed_001, TestSize.Level1)
 {
     auto &bundleMock = LaunchServiceBundleMock::Instance();
-    AAFwk::LaunchServiceDescriptor descriptor{key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
+    AbilityRuntime::LaunchServiceDescriptor descriptor{key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
     auto callback = sptr<ManagerConnectCallbackMock>::MakeSptr();
     ASSERT_NE(callback, nullptr);
     bundleMock.result = ERR_INVALID_VALUE;
@@ -942,7 +1034,7 @@ HWTEST_F(LaunchServiceManagerTest, ConnectLaunchService_DeveloperMismatch_001, T
     auto &bundleMock = LaunchServiceBundleMock::Instance();
     bundleMock.services.launchServices[0].provideIpcService = true;
     bundleMock.developerId = "other-developer";
-    AAFwk::LaunchServiceDescriptor descriptor{key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
+    AbilityRuntime::LaunchServiceDescriptor descriptor{key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
     auto callback = sptr<ManagerConnectCallbackMock>::MakeSptr();
     ASSERT_NE(callback, nullptr);
     EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000),
@@ -960,7 +1052,7 @@ HWTEST_F(LaunchServiceManagerTest, ConnectLaunchService_DeveloperMismatch_001, T
  */
 HWTEST_F(LaunchServiceManagerTest, ConnectLaunchService_IpcNotProvided_001, TestSize.Level1)
 {
-    AAFwk::LaunchServiceDescriptor descriptor{key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
+    AbilityRuntime::LaunchServiceDescriptor descriptor{key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
     auto callback = sptr<ManagerConnectCallbackMock>::MakeSptr();
     ASSERT_NE(callback, nullptr);
     EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000),
@@ -975,7 +1067,7 @@ HWTEST_F(LaunchServiceManagerTest, ConnectLaunchService_IpcNotProvided_001, Test
 HWTEST_F(LaunchServiceManagerTest, ConnectLaunchService_StartFailed_001, TestSize.Level1)
 {
     LaunchServiceBundleMock::Instance().services.launchServices[0].provideIpcService = true;
-    AAFwk::LaunchServiceDescriptor descriptor{key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
+    AbilityRuntime::LaunchServiceDescriptor descriptor{key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
     auto callback = sptr<ManagerConnectCallbackMock>::MakeSptr();
     ASSERT_NE(callback, nullptr);
     EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000),
@@ -997,10 +1089,10 @@ HWTEST_F(LaunchServiceManagerTest, ConnectLaunchService_Running_001, TestSize.Le
     ASSERT_TRUE(AppPidFdManager::GetInstance().AddWatcher(pid, PidFdType::LAUNCH_SERVICE));
     LaunchServiceManager::LaunchServiceRuntimeRecord record;
     record.pid = pid;
-    record.generation = 1;
+    record.pidfd = AppPidFdManager::GetInstance().GetWatchedPidFdUnsafe(pid);
     record.service.keepAlive = false;
     manager_->launchServiceRuntimeRecords_[key_] = record;
-    AAFwk::LaunchServiceDescriptor descriptor{key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
+    AbilityRuntime::LaunchServiceDescriptor descriptor{key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
     auto callback = sptr<ManagerConnectCallbackMock>::MakeSptr();
     ASSERT_NE(callback, nullptr);
     EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000), ERR_OK);
@@ -1034,7 +1126,6 @@ HWTEST_F(LaunchServiceManagerTest, PublishLaunchService_Guards_001, TestSize.Lev
     EXPECT_EQ(manager_->PublishLaunchService(scheduler, 123), AAFwk::ERR_LAUNCH_SERVICE_NOT_RUNNING);
     LaunchServiceManager::LaunchServiceRuntimeRecord record;
     record.pid = 123;
-    record.generation = 1;
     record.service.provideIpcService = false;
     manager_->launchServiceRuntimeRecords_[key_] = record;
     EXPECT_EQ(manager_->PublishLaunchService(scheduler, 123), AAFwk::ERR_LAUNCH_SERVICE_IPC_NOT_PROVIDED);
@@ -1051,7 +1142,6 @@ HWTEST_F(LaunchServiceManagerTest, PublishLaunchService_Success_001, TestSize.Le
     ASSERT_NE(scheduler, nullptr);
     LaunchServiceManager::LaunchServiceRuntimeRecord record;
     record.pid = 123;
-    record.generation = 1;
     record.service.provideIpcService = true;
     manager_->launchServiceRuntimeRecords_[key_] = record;
     EXPECT_EQ(manager_->PublishLaunchService(scheduler, 123), ERR_OK);
@@ -1080,11 +1170,10 @@ HWTEST_F(LaunchServiceManagerTest, OnLaunchServiceStubReady_001, TestSize.Level1
 
     LaunchServiceManager::LaunchServiceRuntimeRecord record;
     record.pid = 123;
-    record.generation = 1;
     record.service.provideIpcService = true;
     manager_->launchServiceRuntimeRecords_[key_] = record;
     auto &connectManager = LaunchServiceConnectManager::GetInstance();
-    AAFwk::LaunchServiceDescriptor descriptor{key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
+    AbilityRuntime::LaunchServiceDescriptor descriptor{key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
     auto callback = sptr<ManagerConnectCallbackMock>::MakeSptr();
     ASSERT_NE(callback, nullptr);
     ASSERT_EQ(connectManager.Connect(key_, descriptor, callback), ERR_OK);
@@ -1099,10 +1188,9 @@ HWTEST_F(LaunchServiceManagerTest, OnLaunchServiceStubReady_001, TestSize.Level1
     LaunchServiceKey rejectKey{key_.bundleName, key_.moduleName, "reject", 100, 0};
     LaunchServiceManager::LaunchServiceRuntimeRecord rejectRecord;
     rejectRecord.pid = 456;
-    rejectRecord.generation = 1;
     rejectRecord.service.provideIpcService = true;
     manager_->launchServiceRuntimeRecords_[rejectKey] = rejectRecord;
-    AAFwk::LaunchServiceDescriptor rejectDescriptor{key_.bundleName, key_.moduleName, "reject", 100, 0};
+    AbilityRuntime::LaunchServiceDescriptor rejectDescriptor{key_.bundleName, key_.moduleName, "reject", 100, 0};
     auto waiting = sptr<ManagerConnectCallbackMock>::MakeSptr();
     ASSERT_NE(waiting, nullptr);
     ASSERT_EQ(connectManager.Connect(rejectKey, rejectDescriptor, waiting), ERR_OK);
@@ -1136,11 +1224,10 @@ HWTEST_F(LaunchServiceManagerTest, HandleLaunchServiceProcessDied_RemovesConnect
 {
     LaunchServiceManager::LaunchServiceRuntimeRecord record;
     record.pid = 123;
-    record.generation = 1;
     record.service.keepAlive = false;
     manager_->launchServiceRuntimeRecords_[key_] = record;
     auto &connectManager = LaunchServiceConnectManager::GetInstance();
-    AAFwk::LaunchServiceDescriptor descriptor{key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
+    AbilityRuntime::LaunchServiceDescriptor descriptor{key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
     auto callback = sptr<ManagerConnectCallbackMock>::MakeSptr();
     ASSERT_NE(callback, nullptr);
     ASSERT_EQ(connectManager.Connect(key_, descriptor, callback), ERR_OK);

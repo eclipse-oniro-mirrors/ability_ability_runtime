@@ -82,7 +82,10 @@ napi_status JsRuntimeCommon::StartDebugMode(NativeEngine* nativeEngine, const st
     TAG_LOGI(AAFwkTag::JSRUNTIME, "mode:%{public}d, app:%{public}d, id:%{public}d",
         IsDebugMode(), IsDebugApp(), instanceId);
     std::string instanceName = threadName + "_" + std::to_string(instanceId);
-    bool isAddInstance = ConnectServerManager::Get().AddInstance(instanceId, instanceId, instanceName);
+    // Step 1: register the instance map entry first, WITHOUT notifying the IDE.
+    // Return value keeps AddInstance semantics: newly added AND IDE connected.
+    bool willNotify = ConnectServerManager::Get().StoreInstanceForDebug(instanceId, instanceId, instanceName);
+    bool isAddInstance = willNotify;
     if (IsNativeStart()) {
         TAG_LOGW(AAFwkTag::JSRUNTIME, "native start, skip addInstance");
         isAddInstance = false;
@@ -92,8 +95,23 @@ napi_status JsRuntimeCommon::StartDebugMode(NativeEngine* nativeEngine, const st
     };
     panda::JSNApi::DebugOption debugOption = {ARK_DEBUGGER_LIB_PATH, isAddInstance};
     auto vm = const_cast<EcmaVM*>(arkNativeEngine->GetEcmaVm());
+    // Step 2: initialize the debugger (AddJsDebuggerManager / library handle / ProtocolHandler)
+    // BEFORE the addInstance message leaves this process, so that an IDE connection triggered
+    // by that message always finds the debugger ready.
     ConnectServerManager::Get().StoreDebuggerInfo(
         instanceId, reinterpret_cast<void*>(vm), debugOption, postTask, IsDebugApp());
+    // Step 3: notify the IDE only after the debugger is ready. If the message could not be
+    // sent (e.g. IDE disconnected in the window, or connect server unavailable), downgrade
+    // the break flag so this thread will not wait forever in WaitForDebugger for an IDE
+    // that never learned about this instance.
+    if (willNotify) {
+        if (!ConnectServerManager::Get().NotifyInstanceAdded(instanceId, instanceId, instanceName)) {
+            debugOption.isDebugMode = false;
+        }
+    }
+    // Step 4: NotifyDebugMode is an idempotent re-registration; when isAddInstance is true it
+    // ends with WaitForDebugger, which blocks this thread until the IDE resumes it — safe
+    // because the addInstance message was already sent in step 3.
     panda::JSNApi::NotifyDebugMode(instanceId, vm, debugOption, instanceId, postTask, IsDebugApp());
     return napi_status::napi_ok;
 }

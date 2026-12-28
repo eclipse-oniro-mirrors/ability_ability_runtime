@@ -38,7 +38,7 @@ ErrCode BundleMgrHelper::GetBundleInfoV9(
     return AAFwk::MyStatus::GetInstance().getBundleInfoV9Flag_;
 }
 
-bool BundleMgrHelper::GetHapModuleInfo(const AbilityInfo& abilityInfo, int32_t userId, HapModuleInfo& hapModuleInfo)
+ErrCode BundleMgrHelper::GetHapModuleInfo(const AbilityInfo& abilityInfo, int32_t userId, HapModuleInfo& hapModuleInfo)
 {
     return AAFwk::MyStatus::GetInstance().isGetHapModuleInfo_;
 }

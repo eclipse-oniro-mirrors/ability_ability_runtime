@@ -20,6 +20,7 @@
 #include <iremote_stub.h>
 #include "ability_manager_interface.h"
 #include "sandbox_clone_params.h"
+#include "sanitize_want_params.h"
 #define private public
 #include "ability_manager_stub.h"
 #undef private
@@ -512,6 +513,10 @@ public:
     MOCK_METHOD2(GetUIExtensionRootHostInfoById, int32_t(int32_t abilityRecordId, UIExtensionHostInfo &hostInfo));
     MOCK_METHOD1(GetAutoStartupStatusForSelf, int32_t(bool &isAutoStartEnabled));
     MOCK_METHOD4(StartAbilityByOEExt, int32_t(const Want&, sptr<IRemoteObject>, int32_t, const std::string&));
+    MOCK_METHOD3(StartAbilityForResult, int(const Want& want, const sptr<IRemoteObject>& callerToken,
+        int requestCode));
+    MOCK_METHOD4(StartAbilityForResult, int(const Want& want, const StartOptions& startOptions,
+        const sptr<IRemoteObject>& callerToken, int requestCode));
     MOCK_METHOD1(StartSelf, int(sptr<IRemoteObject> token));
     MOCK_METHOD3(StartSelfUIAbilityInChildProcess, ErrCode(const Want&, const std::string&, sptr<IRemoteObject>));
     MOCK_METHOD4(StartAbilityForPrelaunch, int(const Want&, const int32_t, int32_t,
@@ -531,8 +536,8 @@ int32_t GetUserLockedBundleList(int32_t userId, std::unordered_set<std::string> 
         int32_t, const AppExecFwk::SkillExecuteResult &));
     MOCK_METHOD2(NotifySkillFunctionInvoked, int32_t(const sptr<IRemoteObject> &,
         const std::string &));
-    MOCK_METHOD4(QuerySkillType, int32_t(const std::string &, const std::string &,
-        const std::string &, int32_t &));
+    MOCK_METHOD6(QuerySkillType, int32_t(const std::string &, const std::string &,
+        const std::string &, int32_t, uint32_t, int32_t &));
     MOCK_METHOD5(BackToCallerAbilityWithResult, int(const sptr<IRemoteObject> &, int, const Want &, int64_t, bool));
 
     void SanitizeWantParamsForTest(Want &want)

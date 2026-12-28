@@ -34,6 +34,7 @@
 #include "session/host/include/session.h"
 #include "session_info.h"
 #include "global_constant.h"
+#include "server_constant.h"
 #include "startup_util.h"
 #define private public
 #define protected public
@@ -326,8 +327,8 @@ HWTEST_F(UIAbilityLifecycleManagerSecondTest, ProcessColdStartBranch_003, TestSi
 {
     auto uiAbilityLifecycleManager = std::make_unique<UIAbilityLifecycleManager>();
     AbilityRequest abilityRequest;
-    abilityRequest.processOptions = std::make_shared<ProcessOptions>();
-    abilityRequest.processOptions->isPreloadStart = true;
+    abilityRequest.startOptions.processOptions = std::make_shared<ProcessOptions>();
+    abilityRequest.startOptions.processOptions->isPreloadStart = true;
     bool isColdStart = false;
     auto abilityRecord = UIAbilityRecord::CreateAbilityRecord(abilityRequest);
     auto sessionInfo = sptr<SessionInfo>(new SessionInfo());
@@ -629,9 +630,9 @@ HWTEST_F(UIAbilityLifecycleManagerSecondTest, NotifySCBToRecoveryAfterIntercepti
 {
     auto mgr = std::make_unique<UIAbilityLifecycleManager>();
     AbilityRequest abilityRequest ={};
-    bool isNewProcessMode = abilityRequest.processOptions &&
-    ProcessOptions::IsNewProcessMode(abilityRequest.processOptions->processMode);
-    abilityRequest.processOptions = nullptr;
+    bool isNewProcessMode = abilityRequest.startOptions.processOptions &&
+    ProcessOptions::IsNewProcessMode(abilityRequest.startOptions.processOptions->processMode);
+    abilityRequest.startOptions.processOptions = nullptr;
     abilityRequest.abilityInfo.isolationProcess = true;
     abilityRequest.abilityInfo.type = AppExecFwk::AbilityType::PAGE;
     abilityRequest.abilityInfo.isStageBasedModel = true;
@@ -1233,6 +1234,16 @@ HWTEST_F(UIAbilityLifecycleManagerSecondTest, CacheAbilitySessionInfo_002, TestS
     abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_APP_ID, callerAppId);
     abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_APP_IDENTIFIER, callerAppIdentifier);
     abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_APP_CLONE_INDEX, callerAppCloneIndex);
+    // The snapshot source is the want actually sent: caller params live on sessionInfo->want.
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_TOKEN, static_cast<int32_t>(callerToken));
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_UID, callerUid);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_PID, callerPid);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_BUNDLE_NAME, callerBundleName);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_NATIVE_NAME, callerNativeName);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_ABILITY_NAME, callerAbilityName);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_APP_ID, callerAppId);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_APP_IDENTIFIER, callerAppIdentifier);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_APP_CLONE_INDEX, callerAppCloneIndex);
 
     mgr->CacheAbilitySessionInfo(sessionInfo, abilityRequest);
 
@@ -1297,6 +1308,17 @@ HWTEST_F(UIAbilityLifecycleManagerSecondTest, CacheAbilitySessionInfo_003, TestS
     abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_APP_ID, callerAppId);
     abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_APP_IDENTIFIER, callerAppIdentifier);
     abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_APP_CLONE_INDEX, callerAppCloneIndex);
+    // The snapshot source is the want actually sent: the want-carried caller params the
+    // restore side reads back live on sessionInfo->want; clone params come from the request.
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_TOKEN, static_cast<int32_t>(callerToken));
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_UID, callerUid);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_PID, callerPid);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_BUNDLE_NAME, callerBundleName);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_NATIVE_NAME, callerNativeName);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_ABILITY_NAME, callerAbilityName);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_APP_ID, callerAppId);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_APP_IDENTIFIER, callerAppIdentifier);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_APP_CLONE_INDEX, callerAppCloneIndex);
     mgr->CacheAbilitySessionInfo(sessionInfo, abilityRequest);
     EXPECT_EQ(sessionInfo->want.GetIntParam(AbilityRuntime::GlobalConstant::SANDBOX_CLONE_INDEX, -1), -1);
     AbilitySessionInfo info;
@@ -1335,6 +1357,10 @@ HWTEST_F(UIAbilityLifecycleManagerSecondTest, CacheAbilitySessionInfo_004, TestS
     abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_UID, callerUid);
     abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_PID, callerPid);
     abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_BUNDLE_NAME, callerBundleName);
+    // The snapshot source is the want actually sent: caller params live on sessionInfo->want.
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_UID, callerUid);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_PID, callerPid);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_BUNDLE_NAME, callerBundleName);
 
     mgr->CacheAbilitySessionInfo(sessionInfo, abilityRequest);
 
@@ -1345,6 +1371,94 @@ HWTEST_F(UIAbilityLifecycleManagerSecondTest, CacheAbilitySessionInfo_004, TestS
     EXPECT_EQ(info.callerUid, callerUid);
     EXPECT_EQ(info.callerPid, callerPid);
     EXPECT_EQ(info.callerBundleName, callerBundleName);
+    mgr->RemoveAbilitySessionInfo(sessionInfo->requestId);
+}
+
+/**
+ * @tc.name: UIAbilityLifecycleManager_CacheAbilitySessionInfo_0500
+ * @tc.desc: CacheAbilitySessionInfo caches the isCallBySCB flag (false) from the want.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerSecondTest, CacheAbilitySessionInfo_005, TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    sptr<SessionInfo> sessionInfo(new SessionInfo());
+    ASSERT_NE(sessionInfo, nullptr);
+    AbilityRequest abilityRequest;
+    abilityRequest.isWebSandBoxClone = false;
+    abilityRequest.want.SetParam(AbilityRuntime::ServerConstant::IS_CALL_BY_SCB, false);
+
+    mgr->CacheAbilitySessionInfo(sessionInfo, abilityRequest);
+
+    AbilitySessionInfo info;
+    EXPECT_TRUE(mgr->GetAbilitySessionInfo(sessionInfo->requestId, info));
+    EXPECT_FALSE(info.isCallByScb);
+    mgr->RemoveAbilitySessionInfo(sessionInfo->requestId);
+}
+
+/**
+ * @tc.name: UIAbilityLifecycleManager_CacheAbilitySessionInfo_0600
+ * @tc.desc: CacheAbilitySessionInfo caches the isCallBySCB flag (true) from the want,
+ *           and defaults to true when the want has no flag.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerSecondTest, CacheAbilitySessionInfo_006, TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    sptr<SessionInfo> flaggedSession(new SessionInfo());
+    ASSERT_NE(flaggedSession, nullptr);
+    AbilityRequest flaggedRequest;
+    flaggedRequest.isWebSandBoxClone = false;
+    flaggedRequest.want.SetParam(AbilityRuntime::ServerConstant::IS_CALL_BY_SCB, true);
+
+    mgr->CacheAbilitySessionInfo(flaggedSession, flaggedRequest);
+
+    AbilitySessionInfo info;
+    EXPECT_TRUE(mgr->GetAbilitySessionInfo(flaggedSession->requestId, info));
+    EXPECT_TRUE(info.isCallByScb);
+    mgr->RemoveAbilitySessionInfo(flaggedSession->requestId);
+
+    sptr<SessionInfo> unflaggedSession(new SessionInfo());
+    ASSERT_NE(unflaggedSession, nullptr);
+    AbilityRequest unflaggedRequest;
+    unflaggedRequest.isWebSandBoxClone = false;
+
+    mgr->CacheAbilitySessionInfo(unflaggedSession, unflaggedRequest);
+
+    EXPECT_TRUE(mgr->GetAbilitySessionInfo(unflaggedSession->requestId, info));
+    EXPECT_TRUE(info.isCallByScb);
+    mgr->RemoveAbilitySessionInfo(unflaggedSession->requestId);
+}
+
+/**
+ * @tc.name: UIAbilityLifecycleManager_CacheAbilitySessionInfo_0700
+ * @tc.desc: The snapshot source is the want actually sent: when the request want and the
+ *           sent want carry different caller params, the sent want's values win.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerSecondTest, CacheAbilitySessionInfo_007, TestSize.Level1)
+{
+    auto mgr = std::make_shared<UIAbilityLifecycleManager>();
+    sptr<SessionInfo> sessionInfo(new SessionInfo());
+    ASSERT_NE(sessionInfo, nullptr);
+    AbilityRequest abilityRequest;
+    abilityRequest.isWebSandBoxClone = false;
+    // The request want carries stale/empty caller params (e.g. the hook-delegated reuse
+    // path assembles the authoritative want on the session directly): the snapshot must
+    // be measured against the sent want, not the request want.
+    abilityRequest.want.SetParam(Want::PARAM_RESV_CALLER_BUNDLE_NAME, std::string("com.test.stale"));
+
+    const std::string sentCallerBundleName = "com.test.sent";
+    const int32_t sentCallerUid = 44444;
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_BUNDLE_NAME, sentCallerBundleName);
+    sessionInfo->want.SetParam(Want::PARAM_RESV_CALLER_UID, sentCallerUid);
+
+    mgr->CacheAbilitySessionInfo(sessionInfo, abilityRequest);
+
+    AbilitySessionInfo info;
+    EXPECT_TRUE(mgr->GetAbilitySessionInfo(sessionInfo->requestId, info));
+    EXPECT_EQ(info.callerBundleName, sentCallerBundleName);
+    EXPECT_EQ(info.callerUid, sentCallerUid);
     mgr->RemoveAbilitySessionInfo(sessionInfo->requestId);
 }
 
@@ -2381,7 +2495,7 @@ HWTEST_F(UIAbilityLifecycleManagerSecondTest, BuildStartSpecifiedParam_001, Test
 {
     AbilityRequest request;
     request.customProcess = "com.test.custom";
-    request.processOptions = nullptr;
+    request.startOptions.processOptions = nullptr;
 
     AbilityRuntime::StartSpecifiedParam param;
     UIAbilityLifecycleManager::BuildStartSpecifiedParam(request, 1001, param);
@@ -2401,9 +2515,9 @@ HWTEST_F(UIAbilityLifecycleManagerSecondTest, BuildStartSpecifiedParam_002, Test
 {
     AbilityRequest request;
     request.customProcess = "";
-    request.processOptions = std::make_shared<ProcessOptions>();
-    request.processOptions->processMode = ProcessMode::NEW_PROCESS_ATTACH_TO_PARENT;
-    request.processOptions->isPreloadStart = true;
+    request.startOptions.processOptions = std::make_shared<ProcessOptions>();
+    request.startOptions.processOptions->processMode = ProcessMode::NEW_PROCESS_ATTACH_TO_PARENT;
+    request.startOptions.processOptions->isPreloadStart = true;
 
     AbilityRuntime::StartSpecifiedParam param;
     UIAbilityLifecycleManager::BuildStartSpecifiedParam(request, 2002, param);
@@ -2422,9 +2536,9 @@ HWTEST_F(UIAbilityLifecycleManagerSecondTest, BuildStartSpecifiedParam_003, Test
 {
     AbilityRequest request;
     request.customProcess = "com.example.proc";
-    request.processOptions = std::make_shared<ProcessOptions>();
-    request.processOptions->processMode = ProcessMode::UNSPECIFIED;
-    request.processOptions->isPreloadStart = false;
+    request.startOptions.processOptions = std::make_shared<ProcessOptions>();
+    request.startOptions.processOptions->processMode = ProcessMode::UNSPECIFIED;
+    request.startOptions.processOptions->isPreloadStart = false;
 
     AbilityRuntime::StartSpecifiedParam param;
     UIAbilityLifecycleManager::BuildStartSpecifiedParam(request, 0, param);

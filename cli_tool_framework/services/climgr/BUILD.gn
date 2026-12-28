@@ -51,7 +51,7 @@ ohos_shared_library("climgr") {
     "src/process_manager.cpp",
     "src/proc_scanner.cpp",
     "src/session_record.cpp",
-    "src/task_attribution_manager.cpp",
+    "src/task_attribution_util.cpp",
     "src/tool_util.cpp",
     "../common/src/ccm_util.cpp",
     "../common/src/permission_util.cpp",

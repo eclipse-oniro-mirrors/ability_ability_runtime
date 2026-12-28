@@ -1,60 +1,80 @@
 {
   "name": "ohos-arkTSScript",
   "version": "1.0.0",
-  "description": "Run a specified function from an ArkTS script ABC file",
+  "description": "Execute a function provided by an app skill, optionally in a target user",
   "executablePath": "/system/bin/cli_tool/executable/ohos-arkTSScript",
   "requirePermissions": [],
-  
   "inputSchema": {
     "type": "object",
-    "description": "Tool input parameters",
+    "description": "Skill execution parameters",
     "properties": {
-      "help": {
-        "type": "boolean",
-        "description": "Display this help message",
-        "default": false
-      },
-      "abcPath": {
+      "bundleName": {
         "type": "string",
-        "description": "ABC file path"
+        "description": "Bundle name of the app that provides the skill. Provide it together with moduleName."
+      },
+      "moduleName": {
+        "type": "string",
+        "description": "Module name of the app that provides the skill. Required when bundleName is provided."
+      },
+      "skillName": {
+        "type": "string",
+        "description": "Name of the skill to execute. When bundleName and moduleName are both omitted, the skill is searched across all bundles by this name."
       },
       "scriptPath": {
         "type": "string",
-        "description": "Optional script file or class name"
+        "description": "Optional script path or class name passed to the skill"
       },
       "functionName": {
         "type": "string",
-        "description": "Function name to execute"
+        "description": "Optional function name to invoke inside the skill"
       },
       "args": {
         "type": "string",
-        "description": "JSON object string for function arguments, for example {\"arg0\":10,\"arg1\":20}"
+        "description": "Function arguments as a JSON object string, for example {\"arg0\":10,\"arg1\":20}"
+      },
+      "userId": {
+        "type": "integer",
+        "description": "Optional target user id; omit to execute in the caller's own user. Targeting another user requires ohos.permission.INTERACT_ACROSS_LOCAL_ACCOUNTS and a foreground/concurrent target user.",
+        "minimum": 0,
+        "maximum": 199999
       }
     },
     "required": [
-      "abcPath",
-      "functionName"
+      "skillName"
     ]
   },
   "outputSchema": {
     "type": "object",
+    "description": "Result payload of the skill execution session",
     "properties": {
-      "code": {
-        "type": "integer"
+      "exitCode": {
+        "type": "integer",
+        "description": "Skill result code; non-zero means failure. Omitted when the execution timed out."
       },
-      "result": {
-        "type": "object",
-        "properties": {}
+      "outputText": {
+        "type": "string",
+        "description": "Skill result serialized as text. Omitted when empty."
       },
-      "uri": {
-        "type": "string"
+      "errorText": {
+        "type": "string",
+        "description": "Error message when the skill execution fails. Omitted when empty."
       },
-      "flag": {
-        "type": "integer"
+      "signalNumber": {
+        "type": "integer",
+        "description": "Signal that terminated the execution. Omitted when zero."
+      },
+      "timeOut": {
+        "type": "boolean",
+        "description": "Whether the execution timed out"
+      },
+      "executionTime": {
+        "type": "integer",
+        "description": "Execution duration in milliseconds; the timeout value when timeOut is true"
       }
     },
     "required": [
-      "code"
+      "timeOut",
+      "executionTime"
     ]
   }
 }

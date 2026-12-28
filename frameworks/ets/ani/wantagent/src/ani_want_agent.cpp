@@ -22,6 +22,7 @@
 #include "ani_common_want.h"
 #include "ani_common_want_agent.h"
 #include "ani_enum_convert.h"
+#include "ani_task.h"
 #include "extension_context.h"
 #include "hilog_tag_wrapper.h"
 #include "start_options.h"
@@ -195,13 +196,23 @@ void TriggerCompleteCallBack::OnSendFinished(
             return;
         }
     }
-    if (!OnSendFinishedCallback(dataWorker)) {
+    // PerformReceive may arrive on an IPC worker thread (oneway) where GetEnv fails and
+    // invoking the VM is unsafe; deliver the callback on the JS main thread instead.
+    auto task = [dataWorker]() {
+        if (!OnSendFinishedCallback(dataWorker)) {
+            if (dataWorker->wantAgent != nullptr) {
+                delete dataWorker->wantAgent;
+                dataWorker->wantAgent = nullptr;
+            }
+        }
+        delete dataWorker;
+    };
+    if (AniTask::AniSendEvent(std::move(task)) != ANI_OK) {
+        TAG_LOGE(AAFwkTag::WANTAGENT, "AniSendEvent failed");
         if (dataWorker->wantAgent != nullptr) {
             delete dataWorker->wantAgent;
             dataWorker->wantAgent = nullptr;
         }
-    }
-    if (dataWorker != nullptr) {
         delete dataWorker;
         dataWorker = nullptr;
     }
@@ -877,6 +888,9 @@ void EtsWantAgent::OnTriggerAsync(
     auto retCode = WantAgentHelper::TriggerWantAgent(
         std::make_shared<WantAgent>(*pWantAgent), triggerObj, triggerInfo, completedData, inputContextPtr->GetToken());
     if (retCode == ERR_OK) {
+        // PerformReceive is oneway now; the snapshot fields may not be filled yet when the
+        // reply arrives, so wait (bounded) before reading them.
+        completedData->WaitForResultFilled(CompletedDispatcher::RESULT_FILL_WAIT_TIMEOUT_MS);
         AsyncCallback(env, call, nullptr, CreateEtsCompletedData(env, *completedData));
     } else {
         ani_object errorObj = EtsErrorUtil::CreateError(env, retCode, AbilityRuntimeErrorUtil::GetErrMessage(retCode));

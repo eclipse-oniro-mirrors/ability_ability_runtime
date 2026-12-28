@@ -296,7 +296,7 @@ ErrCode AbilityContextImpl::StartAbilityForResult(const AAFwk::Want& want, int r
 {
     TAG_LOGI(AAFwkTag::CONTEXT, "AMC, ForResult code:%{public}d", requestCode);
     resultCallbacks_.insert(make_pair(requestCode, std::move(task)));
-    ErrCode err = AAFwk::AbilityManagerClient::GetInstance()->StartAbility(want, token_, requestCode, -1);
+    ErrCode err = AAFwk::AbilityManagerClient::GetInstance()->StartAbilityForResult(want, token_, requestCode);
     if (err != ERR_OK && err != AAFwk::START_ABILITY_WAITING) {
         TAG_LOGE(AAFwkTag::CONTEXT, "ret=%{public}d", err);
         OnAbilityResultInner(requestCode, err, want);
@@ -322,7 +322,8 @@ ErrCode AbilityContextImpl::StartAbilityForResult(const AAFwk::Want& want, const
 {
     TAG_LOGD(AAFwkTag::CONTEXT, "called");
     resultCallbacks_.insert(make_pair(requestCode, std::move(task)));
-    ErrCode err = AAFwk::AbilityManagerClient::GetInstance()->StartAbility(want, startOptions, token_, requestCode);
+    ErrCode err = AAFwk::AbilityManagerClient::GetInstance()->StartAbilityForResult(
+        want, startOptions, token_, requestCode);
     if (err != ERR_OK && err != AAFwk::START_ABILITY_WAITING) {
         TAG_LOGE(AAFwkTag::CONTEXT, "ret=%{public}d", err);
         OnAbilityResultInner(requestCode, err, want);
@@ -468,7 +469,9 @@ ErrCode AbilityContextImpl::BackToCallerAbilityWithResult(const AAFwk::Want& wan
 {
     ErrCode err = AAFwk::AbilityManagerClient::GetInstance()->BackToCallerAbilityWithResult(
         token_, resultCode, want, requestCode, isBackToCallerApp);
-    TAG_LOGI(AAFwkTag::CONTEXT, "ret:%{public}d", err);
+    if (err != ERR_OK) {
+        TAG_LOGE(AAFwkTag::CONTEXT, "BackToCallerAbilityWithResult failed, ret=%{public}d", err);
+    }
     return err;
 }
 

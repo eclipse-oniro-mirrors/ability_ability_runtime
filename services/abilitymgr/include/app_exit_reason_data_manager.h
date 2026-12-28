@@ -29,6 +29,17 @@
 
 namespace OHOS {
 namespace AbilityRuntime {
+/**
+ * @brief Snapshot of a recorded app exit reason, filled by QueryAppExitReason.
+ */
+struct AppExitReasonInfo {
+    bool isSetReason = false;
+    AAFwk::ExitReason exitReason;
+    AppExecFwk::RunningProcessInfo processInfo;
+    int64_t timeStamp = 0;
+    bool withKillMsg = false;
+};
+
 class AppExitReasonDataManager : public DelayedSingleton<AppExitReasonDataManager> {
 public:
     AppExitReasonDataManager();
@@ -45,6 +56,21 @@ public:
     int32_t GetAppExitReason(const std::string &bundleName, uint32_t accessTokenId, const std::string &abilityName,
         bool &isSetReason, AAFwk::ExitReason &exitReason, AppExecFwk::RunningProcessInfo &processInfo,
         int64_t &time_stamp, bool &withKillMsg, bool cleanFlag = true);
+
+    /**
+     * @brief Read-only variant of GetAppExitReason: returns the recorded exit reason of the
+     *        given ability without any kv store write. Unlike GetAppExitReason (which rewrites
+     *        the record and refreshes its time stamp even when cleanFlag is false), this method
+     *        neither consumes the ability list entry, nor rewrites the record, nor increments
+     *        the database write count. Use it on paths that only need to inspect the reason
+     *        (e.g. death handling), where the record must stay intact for SetLastExitReason
+     *        to consume it on the next launch.
+     * @param info Output snapshot of the recorded exit reason; isSetReason is true only when
+     *             the ability is listed in the record.
+     * @return Returns ERR_OK if the query is done; returns error code otherwise.
+     */
+    int32_t QueryAppExitReason(const std::string &bundleName, uint32_t accessTokenId, const std::string &abilityName,
+        AppExitReasonInfo &info);
 
     int32_t DeleteAppExitReason(const std::string &bundleName, int32_t uid, int32_t appIndex);
 
@@ -112,12 +138,21 @@ private:
     void InnerDeleteSessionId(const int32_t sessionId);
     void InnerAddSessionId(const int32_t sessionId, uint32_t accessTokenId);
 
-    void UpdateAbilityRecoverInfo(uint32_t accessTokenId,
-        const std::vector<std::string> &recoverInfoList, const std::vector<int> &sessionIdList);
-    DistributedKv::Value ConvertAbilityRecoverInfoToValue(
-        const std::vector<std::string> &recoverInfoList, const std::vector<int> &sessionIdList);
-    void ConvertAbilityRecoverInfoFromValue(
-        const DistributedKv::Value &value, std::vector<std::string> &recoverInfoList, std::vector<int> &sessionIdList);
+    // One ability whose state can be recovered, paired with the session it belongs to.
+    struct AbilityRecoverInfo {
+        std::string abilityName;
+        int32_t sessionId = 0;
+    };
+
+    void UpdateAbilityRecoverInfo(uint32_t accessTokenId, const std::vector<AbilityRecoverInfo> &recoverInfoList);
+    DistributedKv::Value ConvertAbilityRecoverInfoToValue(const std::vector<AbilityRecoverInfo> &recoverInfoList);
+    void ConvertAbilityRecoverInfoFromValue(const DistributedKv::Value &value,
+        std::vector<AbilityRecoverInfo> &recoverInfoList);
+    bool ParseCurrentRecoverInfo(const nlohmann::json &infoListJson, std::vector<AbilityRecoverInfo> &infoList);
+    bool GetRecoverInfoRecord(uint32_t accessTokenId, std::vector<AbilityRecoverInfo> &recoverInfoList,
+        bool &recordExists);
+    int32_t UpdateRecordedSessionId(uint32_t accessTokenId, int32_t sessionId,
+        std::vector<AbilityRecoverInfo> &recoverInfoList, std::vector<AbilityRecoverInfo>::iterator pos);
     void InnerDeleteAbilityRecoverInfo(uint32_t accessTokenId);
     DistributedKv::Key GetAbilityRecoverInfoKey(uint32_t accessTokenId);
     DistributedKv::Value ConvertAppExitReasonInfoToValueOfExtensionName(

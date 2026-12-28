@@ -67,7 +67,7 @@ void MissionListenerProxy::OnMissionIconUpdated(int32_t missionId, const std::sh
 
     MessageParcel data;
     MessageParcel reply;
-    MessageOption option;
+    MessageOption option(MessageOption::TF_ASYNC);
 
     TAG_LOGD(AAFwkTag::ABILITYMGR, "mission_listener_proxy, OnMissionIconUpdated,missionId:%{public}d", missionId);
     if (!data.WriteInterfaceToken(IMissionListener::GetDescriptor())) {
@@ -112,7 +112,7 @@ void MissionListenerProxy::SendRequestCommon(int32_t missionId, IMissionListener
 {
     MessageParcel data;
     MessageParcel reply;
-    MessageOption option;
+    MessageOption option(MessageOption::TF_ASYNC);
 
     TAG_LOGD(AAFwkTag::ABILITYMGR, "mission_listener_proxy, sendrequest, cmd:%{public}d, missionId:%{public}d", cmd,
         missionId);

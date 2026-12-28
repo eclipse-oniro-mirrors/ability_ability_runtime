@@ -47,6 +47,7 @@ ohos_fuzztest("CleanMissionFuzzTest") {
     "ability_base:zuri",
     "c_utils:utils",
     "eventhandler:libeventhandler",
+    "hilog:libhilog",
     "ipc:ipc_core",
     "relational_store:native_dataability",
     "relational_store:native_rdb",
@@ -57,7 +58,9 @@ ohos_fuzztest("CleanMissionFuzzTest") {
     deps += []
     external_deps += [
       "i18n:intl_util",
+      "window_manager:libwsutils",
       "window_manager:libwm",
+      "window_manager:session_manager_lite",
     ]
   }
 }

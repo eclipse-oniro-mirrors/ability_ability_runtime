@@ -772,7 +772,6 @@ bool EtsUIExtensionBase::HandleSessionCreate(const AAFwk::Want &want, const sptr
         if (parentOption == nullptr) {
             return false;
         }
-        parentOption->SetWindowSceneId(sessionInfo->windowSceneId);
         TAG_LOGI(AAFwkTag::UI_EXT, "UpdateExtensionParent called, componentId: %{public}" PRIu64
             ", persistentId: %{public}d, hostWindowId: %{public}u, realHostWindowId: %{public}d",
             componentId, sessionInfo->persistentId, sessionInfo->hostWindowId, sessionInfo->realHostWindowId);
@@ -1008,6 +1007,10 @@ bool EtsUIExtensionBase::OnGetConfigurationStrategy(const sptr<AAFwk::SessionInf
     }
     if (!context_->ApplyBrandColorStrategy(strategy, sessionInfo->brandColorStr)) {
         TAG_LOGE(AAFwkTag::UI_EXT, "ApplyBrandColorStrategy failed");
+        return false;
+    }
+    if (!EtsExtensionContext::UpdateResourceManager(env, shellContextRef_, context_)) {
+        TAG_LOGE(AAFwkTag::UI_EXT, "UpdateResourceManager failed");
         return false;
     }
     return true;

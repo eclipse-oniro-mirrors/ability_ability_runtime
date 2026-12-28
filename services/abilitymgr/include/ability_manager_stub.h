@@ -76,12 +76,6 @@ public:
 
     virtual void RegisterWantAgentHolder(const sptr<IWantSender> &target) = 0;
 
-protected:
-    // Strip InsightIntent and Skill params from Want at IPC boundary.
-    // Use for ALL Want reads EXCEPT legal InsightIntent execution channels
-    // (ExecuteIntentForDistributedInner, StartAbilityByInsightIntentInner).
-    void SanitizeWantParams(Want &want);
-
 private:
     int TerminateAbilityInner(MessageParcel &data, MessageParcel &reply);
     int BackToCallerInner(MessageParcel &data, MessageParcel &reply);
@@ -162,6 +156,8 @@ private:
     int GetPendingRequestWantInner(MessageParcel &data, MessageParcel &reply);
     int GetPendingRequestWantFromProxyInner(MessageParcel &data, MessageParcel &reply);
     int GetWantSenderInfoInner(MessageParcel &data, MessageParcel &reply);
+
+    int GetWantSenderInfoFromProxyInner(MessageParcel &data, MessageParcel &reply);
     int RegisterWantAgentHolderInner(MessageParcel &data, MessageParcel &reply);
 
     int GetAppMemorySizeInner(MessageParcel &data, MessageParcel &reply);
@@ -345,6 +341,8 @@ private:
 
     int StartAbilityForResultAsCallerInner(MessageParcel &data, MessageParcel &reply);
     int StartAbilityForResultAsCallerForOptionsInner(MessageParcel &data, MessageParcel &reply);
+    int StartAbilityForResultInner(MessageParcel &data, MessageParcel &reply);
+    int StartAbilityForResultForOptionsInner(MessageParcel &data, MessageParcel &reply);
     int32_t StartUIAbilitiesInSplitWindowModeInner(MessageParcel &data, MessageParcel &reply);
     int32_t StartUIAbilitiesInner(MessageParcel &data, MessageParcel &reply);
     int32_t RecordAppWithReasonByUserIdInner(MessageParcel &data, MessageParcel &reply);

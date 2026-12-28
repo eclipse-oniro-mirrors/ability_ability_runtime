@@ -75,6 +75,10 @@ private:
     CallMapType callRecordMap_;
     mutable std::mutex callRecordMapLock_;
     RecipientMapType deathRecipientMap_;
+    // Protects deathRecipientMap_. Callers are serialized by the manager lock today
+    // (sessionLock_ / managerLock_), but the lock is kept so Add/Remove stay safe
+    // when invoked from other threads.
+    std::mutex deathRecipientMapLock_;
 
     DISALLOW_COPY_AND_MOVE(CallContainer);
 };

@@ -76,6 +76,20 @@ constexpr uint64_t APP_INPUT_BLOCK_TIME = 8000; // ms
 #ifdef APP_NO_RESPONSE_DIALOG
 constexpr int64_t MAIN_FREEZE_CALLBACK_INTERVAL = 60000; // ms
 #endif
+
+bool ResolveFaultForeground(const FaultData& faultData, bool isInForeground)
+{
+    if (faultData.errorObject.name == AppFreezeType::THREAD_BLOCK_3S ||
+        faultData.errorObject.name == AppFreezeType::THREAD_BLOCK_6S) {
+        if (faultData.appStatus == AppStatus::APP_STATUS_FOREGROUND) {
+            return true;
+        }
+        if (faultData.appStatus == AppStatus::APP_STATUS_BACKGROUND) {
+            return false;
+        }
+    }
+    return isInForeground;
+}
 }
 std::weak_ptr<EventHandler> AppfreezeInner::appMainHandler_;
 std::shared_ptr<AppfreezeInner> AppfreezeInner::instance_ = nullptr;
@@ -174,6 +188,12 @@ void AppfreezeInner::ResetMainFreezeCallback()
 #ifndef APP_NO_RESPONSE_DIALOG
     mainFreezeCallbackTime_ = std::chrono::steady_clock::time_point::min();
 #endif
+}
+
+void AppfreezeInner::ResetMainFreezeHalfDetectTime()
+{
+    std::lock_guard<std::mutex> lock(mainFreezeCallbackMutex_);
+    mainFreezeHalfDetectTime_ = 0;
 }
 
 bool AppfreezeInner::IsProcessDebug(int32_t pid, std::string bundleName)
@@ -511,7 +531,7 @@ std::string AppfreezeInner::GetMainStackDump(int32_t pid)
 void AppfreezeInner::ChangeFaultDateInfo(FaultData& faultData, const std::string& msgContent)
 {
     faultData.errorObject.message += msgContent;
-    faultData.isInForeground = GetAppInForeground();
+    faultData.isInForeground = ResolveFaultForeground(faultData, GetAppInForeground());
     faultData.faultType = FaultDataType::APP_FREEZE;
     faultData.notifyApp = false;
     faultData.waitSaveState = false;
@@ -624,7 +644,7 @@ void AppfreezeInner::AppfreezeHandleOverReportCount(bool isSixSecondEvent)
 void AppfreezeInner::EnableFreezeSample(FaultData& newFaultData)
 {
     std::string eventName = newFaultData.errorObject.name;
-    newFaultData.isInForeground = GetAppInForeground();
+    newFaultData.isInForeground = ResolveFaultForeground(newFaultData, GetAppInForeground());
     if (eventName == AppFreezeType::THREAD_BLOCK_3S || eventName == AppFreezeType::LIFECYCLE_HALF_TIMEOUT) {
         newFaultData.appfreezeInfo = OHOS::HiviewDFX::Watchdog::GetInstance().StartSample(HALF_DURATION, HALF_INTERVAL);
         TAG_LOGI(AAFwkTag::APPDFR, "start to sample freeze stack, eventName:%{public}s", eventName.c_str());
@@ -812,6 +832,7 @@ void AppfreezeInner::ThreadBlock(std::atomic_bool& isSixSecondEvent, uint64_t sc
     faultData.schedTime = schedTime;
     SetThreadBlockDetectTime(faultData, now);
     faultData.appStatus = isInBackground ? AppStatus::APP_STATUS_BACKGROUND : AppStatus::APP_STATUS_FOREGROUND;
+    faultData.isInForeground = !isInBackground;
     if (!IsHandleAppfreeze()) {
         return;
     }

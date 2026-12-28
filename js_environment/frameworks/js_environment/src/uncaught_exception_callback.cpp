@@ -437,7 +437,7 @@ std::string NapiUncaughtExceptionCallback::GetSubmitterStackLocal()
     int result = sbmitterStack(stackTrace, bufferSize);
     if (result == 0) {
         dlclose(handle);
-        return stackTrace;
+        return std::string(stackTrace);
     } else {
         TAG_LOGE(AAFwkTag::JSENV, "submitterStack interface failed, result: %{public}d", result);
         dlclose(handle);

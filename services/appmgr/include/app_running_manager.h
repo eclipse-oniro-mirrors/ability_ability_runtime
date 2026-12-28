@@ -20,6 +20,7 @@
 #include <mutex>
 #include <regex>
 #include <set>
+#include <vector>
 
 #include "ability_info.h"
 #include "app_debug_listener_interface.h"
@@ -500,6 +501,38 @@ public:
         int32_t uid, const std::string &instanceKey, const std::string &customProcessFlag);
     int32_t GetAllAbilityInfos(const int32_t pid, std::vector<AppExecFwk::AbilityStateData> &infos);
 
+    /**
+     * AddClearMissionTerminatingAppRecord, add the record id of an app record which starts
+     * terminating by clear mission.
+     *
+     * @param appRecord the app record to add.
+     */
+    void AddClearMissionTerminatingAppRecord(const std::shared_ptr<AppRunningRecord> &appRecord);
+
+    /**
+     * RemoveClearMissionTerminatingAppRecord, remove a record id from the clear mission
+     * terminating set.
+     *
+     * @param recordId the record id to remove.
+     */
+    void RemoveClearMissionTerminatingAppRecord(const int32_t recordId);
+
+    /**
+     * FetchClearMissionTerminatingAppRecordByUid, fetch and remove the app records with the same
+     * uid from the clear mission terminating set, record ids are mapped to app records by
+     * appRunningRecordMap_.
+     *
+     * @param uid the uid used to match the records.
+     * @return the matched app records.
+     */
+    std::vector<std::shared_ptr<AppRunningRecord>> FetchClearMissionTerminatingAppRecordByUid(const int32_t uid);
+
+    /**
+     * ClearAllClearMissionTerminatingAppRecords, clear all record ids from the clear mission
+     * terminating set.
+     */
+    void ClearAllClearMissionTerminatingAppRecords();
+
 private:
     std::shared_ptr<AbilityRunningRecord> GetAbilityRunningRecord(const int64_t eventId);
     bool isCollaboratorReserveType(const std::shared_ptr<AppRunningRecord> &appRecord);
@@ -516,6 +549,9 @@ private:
 private:
     std::mutex runningRecordMapMutex_;
     std::map<const int32_t, const std::shared_ptr<AppRunningRecord>> appRunningRecordMap_;
+
+    std::mutex clearMissionTerminatingAppRecordMutex_;
+    std::set<int32_t> clearMissionTerminatingAppRecord_;
 
     std::mutex uiExtensionMapLock_;
     std::map<int32_t, std::pair<pid_t, pid_t>> uiExtensionLauncherMap_;

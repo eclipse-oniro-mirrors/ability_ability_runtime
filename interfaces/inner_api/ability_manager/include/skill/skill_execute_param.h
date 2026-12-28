@@ -42,6 +42,9 @@ struct SkillExecuteRequest {
     // Forensic creator uid stamped by climgr; the ownership anchor (-1 = not provided,
     // registration is skipped — attribution records always carry their anchor).
     int32_t callerUid = -1;
+    // Target user id; -1 means not provided and AbilityManagerService resolves the caller
+    // from callerTokenId (legacy behavior).
+    int32_t userId = -1;
 };
 
 // Want parameter keys for skill execution

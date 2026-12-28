@@ -15,12 +15,37 @@
 
 #include "cj_ability_lifecycle_callback_impl.h"
 
+#include <vector>
+
 #include "cj_lambda.h"
 #include "hilog_tag_wrapper.h"
 
 namespace OHOS {
 namespace AbilityRuntime {
-int32_t CjAbilityLifecycleCallbackImpl::serialNumber_ = 0;
+namespace {
+constexpr size_t CJ_LIFECYCLE_FUNC_NUM = 22;
+
+template<typename FuncT, typename... Args>
+void DispatchSnapshot(const std::map<int32_t, std::function<FuncT>> &callbackMap,
+    std::mutex &mapMutex, Args... args)
+{
+    std::vector<std::function<FuncT>> callbacks;
+    {
+        std::lock_guard<std::mutex> lock(mapMutex);
+        callbacks.reserve(callbackMap.size());
+        for (const auto &entry : callbackMap) {
+            callbacks.push_back(entry.second);
+        }
+    }
+    for (const auto &callback : callbacks) {
+        if (!callback) {
+            TAG_LOGE(AAFwkTag::APPKIT, "Invalid cjCallback");
+            return;
+        }
+        callback(args...);
+    }
+}
+} // namespace
 
 void EmplaceAbilityFunc(int32_t callbackId, int64_t cFuncId, std::map<int32_t, std::function<void(int64_t)>> &cFuncMap)
 {
@@ -37,40 +62,37 @@ void EmplaceAbilityWindowStageFunc(int32_t callbackId, int64_t cFuncId,
 
 int32_t CjAbilityLifecycleCallbackImpl::Register(std::vector<int64_t> &cFuncIds, bool isSync)
 {
-    int32_t callbackId = serialNumber_;
-    if (serialNumber_ < INT32_MAX) {
-        serialNumber_++;
-    } else {
-        serialNumber_ = 0;
-    }
-    if (isSync) {
+    if (isSync || cFuncIds.size() != CJ_LIFECYCLE_FUNC_NUM) {
+        TAG_LOGE(AAFwkTag::APPKIT, "invalid params, isSync: %{public}d, size: %{public}zu",
+            static_cast<int32_t>(isSync), cFuncIds.size());
         return -1;
-    } else {
-        size_t i = 0;
-        EmplaceAbilityFunc(callbackId, cFuncIds[i++], onAbilityCreatecallbacks_);
-        EmplaceAbilityWindowStageFunc(callbackId, cFuncIds[i++], onWindowStageCreatecallbacks_);
-        EmplaceAbilityWindowStageFunc(callbackId, cFuncIds[i++], onWindowStageActivecallbacks_);
-        EmplaceAbilityWindowStageFunc(callbackId, cFuncIds[i++], onWindowStageInactivecallbacks_);
-        EmplaceAbilityWindowStageFunc(callbackId, cFuncIds[i++], onWindowStageDestroycallbacks_);
-        EmplaceAbilityFunc(callbackId, cFuncIds[i++], onAbilityDestroycallbacks_);
-        EmplaceAbilityFunc(callbackId, cFuncIds[i++], onAbilityForegroundcallbacks_);
-        EmplaceAbilityFunc(callbackId, cFuncIds[i++], onAbilityBackgroundcallbacks_);
-        EmplaceAbilityFunc(callbackId, cFuncIds[i++], onAbilityContinuecallbacks_);
-        // optional callbacks
-        EmplaceAbilityFunc(callbackId, cFuncIds[i++], onAbilityWillCreatecallbacks_);
-        EmplaceAbilityWindowStageFunc(callbackId, cFuncIds[i++], onWindowStageWillCreatecallbacks_);
-        EmplaceAbilityWindowStageFunc(callbackId, cFuncIds[i++], onWindowStageWillDestroycallbacks_);
-        EmplaceAbilityFunc(callbackId, cFuncIds[i++], onAbilityWillForegroundcallbacks_);
-        EmplaceAbilityFunc(callbackId, cFuncIds[i++], onAbilityWillDestroycallbacks_);
-        EmplaceAbilityFunc(callbackId, cFuncIds[i++], onAbilityWillBackgroundcallbacks_);
-        EmplaceAbilityFunc(callbackId, cFuncIds[i++], onWillNewWantcallbacks_);
-        EmplaceAbilityFunc(callbackId, cFuncIds[i++], onNewWantcallbacks_);
-        EmplaceAbilityFunc(callbackId, cFuncIds[i++], onAbilityWillContinuecallbacks_);
-        EmplaceAbilityWindowStageFunc(callbackId, cFuncIds[i++], onWindowStageWillRestorecallbacks_);
-        EmplaceAbilityWindowStageFunc(callbackId, cFuncIds[i++], onWindowStageRestorecallbacks_);
-        EmplaceAbilityFunc(callbackId, cFuncIds[i++], onAbilityWillSaveStatecallbacks_);
-        EmplaceAbilityFunc(callbackId, cFuncIds[i++], onAbilitySaveStatecallbacks_);
     }
+    int32_t callbackId = static_cast<int32_t>(serialNumber_.fetch_add(1) & 0x7FFFFFFFu);
+    std::lock_guard<std::mutex> lock(mapMutex_);
+    size_t i = 0;
+    EmplaceAbilityFunc(callbackId, cFuncIds[i++], onAbilityCreatecallbacks_);
+    EmplaceAbilityWindowStageFunc(callbackId, cFuncIds[i++], onWindowStageCreatecallbacks_);
+    EmplaceAbilityWindowStageFunc(callbackId, cFuncIds[i++], onWindowStageActivecallbacks_);
+    EmplaceAbilityWindowStageFunc(callbackId, cFuncIds[i++], onWindowStageInactivecallbacks_);
+    EmplaceAbilityWindowStageFunc(callbackId, cFuncIds[i++], onWindowStageDestroycallbacks_);
+    EmplaceAbilityFunc(callbackId, cFuncIds[i++], onAbilityDestroycallbacks_);
+    EmplaceAbilityFunc(callbackId, cFuncIds[i++], onAbilityForegroundcallbacks_);
+    EmplaceAbilityFunc(callbackId, cFuncIds[i++], onAbilityBackgroundcallbacks_);
+    EmplaceAbilityFunc(callbackId, cFuncIds[i++], onAbilityContinuecallbacks_);
+    // optional callbacks
+    EmplaceAbilityFunc(callbackId, cFuncIds[i++], onAbilityWillCreatecallbacks_);
+    EmplaceAbilityWindowStageFunc(callbackId, cFuncIds[i++], onWindowStageWillCreatecallbacks_);
+    EmplaceAbilityWindowStageFunc(callbackId, cFuncIds[i++], onWindowStageWillDestroycallbacks_);
+    EmplaceAbilityFunc(callbackId, cFuncIds[i++], onAbilityWillForegroundcallbacks_);
+    EmplaceAbilityFunc(callbackId, cFuncIds[i++], onAbilityWillDestroycallbacks_);
+    EmplaceAbilityFunc(callbackId, cFuncIds[i++], onAbilityWillBackgroundcallbacks_);
+    EmplaceAbilityFunc(callbackId, cFuncIds[i++], onWillNewWantcallbacks_);
+    EmplaceAbilityFunc(callbackId, cFuncIds[i++], onNewWantcallbacks_);
+    EmplaceAbilityFunc(callbackId, cFuncIds[i++], onAbilityWillContinuecallbacks_);
+    EmplaceAbilityWindowStageFunc(callbackId, cFuncIds[i++], onWindowStageWillRestorecallbacks_);
+    EmplaceAbilityWindowStageFunc(callbackId, cFuncIds[i++], onWindowStageRestorecallbacks_);
+    EmplaceAbilityFunc(callbackId, cFuncIds[i++], onAbilityWillSaveStatecallbacks_);
+    EmplaceAbilityFunc(callbackId, cFuncIds[i++], onAbilitySaveStatecallbacks_);
     return callbackId;
 }
 
@@ -80,8 +102,8 @@ bool CjAbilityLifecycleCallbackImpl::UnRegister(int32_t callbackId, bool isSync)
     if (isSync) {
         return false;
     }
-    auto it = onAbilityCreatecallbacks_.find(callbackId);
-    if (it == onAbilityCreatecallbacks_.end()) {
+    std::lock_guard<std::mutex> lock(mapMutex_);
+    if (onAbilityCreatecallbacks_.find(callbackId) == onAbilityCreatecallbacks_.end()) {
         TAG_LOGE(AAFwkTag::APPKIT, "callbackId: %{public}d is not in callbacks_", callbackId);
         return false;
     }
@@ -107,7 +129,24 @@ bool CjAbilityLifecycleCallbackImpl::UnRegister(int32_t callbackId, bool isSync)
     onWindowStageWillRestorecallbacks_.erase(callbackId);
     onWindowStageRestorecallbacks_.erase(callbackId);
     onAbilityWillSaveStatecallbacks_.erase(callbackId);
-    return onAbilitySaveStatecallbacks_.erase(callbackId) == 1;
+    onAbilitySaveStatecallbacks_.erase(callbackId);
+    return true;
+}
+
+bool CjAbilityLifecycleCallbackImpl::IsEmpty() const
+{
+    std::lock_guard<std::mutex> lock(mapMutex_);
+    return onAbilityCreatecallbacks_.empty() && onWindowStageCreatecallbacks_.empty() &&
+        onWindowStageActivecallbacks_.empty() && onWindowStageInactivecallbacks_.empty() &&
+        onWindowStageDestroycallbacks_.empty() && onAbilityDestroycallbacks_.empty() &&
+        onAbilityForegroundcallbacks_.empty() && onAbilityBackgroundcallbacks_.empty() &&
+        onAbilityContinuecallbacks_.empty() && onAbilityWillCreatecallbacks_.empty() &&
+        onWindowStageWillCreatecallbacks_.empty() && onWindowStageWillDestroycallbacks_.empty() &&
+        onAbilityWillForegroundcallbacks_.empty() && onAbilityWillDestroycallbacks_.empty() &&
+        onAbilityWillBackgroundcallbacks_.empty() && onWillNewWantcallbacks_.empty() &&
+        onNewWantcallbacks_.empty() && onAbilityWillContinuecallbacks_.empty() &&
+        onWindowStageWillRestorecallbacks_.empty() && onWindowStageRestorecallbacks_.empty() &&
+        onAbilityWillSaveStatecallbacks_.empty() && onAbilitySaveStatecallbacks_.empty();
 }
 
 void CjAbilityLifecycleCallbackImpl::OnAbilityCreate(const int64_t &ability)
@@ -117,13 +156,7 @@ void CjAbilityLifecycleCallbackImpl::OnAbilityCreate(const int64_t &ability)
         TAG_LOGE(AAFwkTag::APPKIT, "ability is nullptr");
         return;
     }
-    for (auto &callback : onAbilityCreatecallbacks_) {
-        if (!callback.second) {
-            TAG_LOGE(AAFwkTag::APPKIT, "Invalid cjCallback");
-            return;
-        }
-        callback.second(ability);
-    }
+    DispatchSnapshot(onAbilityCreatecallbacks_, mapMutex_, ability);
 }
 
 void CjAbilityLifecycleCallbackImpl::OnWindowStageCreate(const int64_t &ability, WindowStagePtr windowStage)
@@ -133,13 +166,7 @@ void CjAbilityLifecycleCallbackImpl::OnWindowStageCreate(const int64_t &ability,
         TAG_LOGE(AAFwkTag::APPKIT, "ability or windowStage is nullptr");
         return;
     }
-    for (auto &callback : onWindowStageCreatecallbacks_) {
-        if (!callback.second) {
-            TAG_LOGE(AAFwkTag::APPKIT, "Invalid cjCallback");
-            return;
-        }
-        callback.second(ability, windowStage);
-    }
+    DispatchSnapshot(onWindowStageCreatecallbacks_, mapMutex_, ability, windowStage);
 }
 
 void CjAbilityLifecycleCallbackImpl::OnWindowStageActive(const int64_t &ability, WindowStagePtr windowStage)
@@ -149,13 +176,7 @@ void CjAbilityLifecycleCallbackImpl::OnWindowStageActive(const int64_t &ability,
         TAG_LOGE(AAFwkTag::APPKIT, "ability or windowStage is nullptr");
         return;
     }
-    for (auto &callback : onWindowStageActivecallbacks_) {
-        if (!callback.second) {
-            TAG_LOGE(AAFwkTag::APPKIT, "Invalid cjCallback");
-            return;
-        }
-        callback.second(ability, windowStage);
-    }
+    DispatchSnapshot(onWindowStageActivecallbacks_, mapMutex_, ability, windowStage);
 }
 
 void CjAbilityLifecycleCallbackImpl::OnWindowStageInactive(const int64_t &ability, WindowStagePtr windowStage)
@@ -165,13 +186,7 @@ void CjAbilityLifecycleCallbackImpl::OnWindowStageInactive(const int64_t &abilit
         TAG_LOGE(AAFwkTag::APPKIT, "ability or windowStage is nullptr");
         return;
     }
-    for (auto &callback : onWindowStageInactivecallbacks_) {
-        if (!callback.second) {
-            TAG_LOGE(AAFwkTag::APPKIT, "Invalid cjCallback");
-            return;
-        }
-        callback.second(ability, windowStage);
-    }
+    DispatchSnapshot(onWindowStageInactivecallbacks_, mapMutex_, ability, windowStage);
 }
 
 void CjAbilityLifecycleCallbackImpl::OnWindowStageDestroy(const int64_t &ability, WindowStagePtr windowStage)
@@ -181,13 +196,7 @@ void CjAbilityLifecycleCallbackImpl::OnWindowStageDestroy(const int64_t &ability
         TAG_LOGE(AAFwkTag::APPKIT, "ability or windowStage is nullptr");
         return;
     }
-    for (auto &callback : onWindowStageDestroycallbacks_) {
-        if (!callback.second) {
-            TAG_LOGE(AAFwkTag::APPKIT, "Invalid cjCallback");
-            return;
-        }
-        callback.second(ability, windowStage);
-    }
+    DispatchSnapshot(onWindowStageDestroycallbacks_, mapMutex_, ability, windowStage);
 }
 
 void CjAbilityLifecycleCallbackImpl::OnAbilityDestroy(const int64_t &ability)
@@ -197,13 +206,7 @@ void CjAbilityLifecycleCallbackImpl::OnAbilityDestroy(const int64_t &ability)
         TAG_LOGE(AAFwkTag::APPKIT, "ability is nullptr");
         return;
     }
-    for (auto &callback : onAbilityDestroycallbacks_) {
-        if (!callback.second) {
-            TAG_LOGE(AAFwkTag::APPKIT, "Invalid cjCallback");
-            return;
-        }
-        callback.second(ability);
-    }
+    DispatchSnapshot(onAbilityDestroycallbacks_, mapMutex_, ability);
 }
 
 void CjAbilityLifecycleCallbackImpl::OnAbilityForeground(const int64_t &ability)
@@ -213,13 +216,7 @@ void CjAbilityLifecycleCallbackImpl::OnAbilityForeground(const int64_t &ability)
         TAG_LOGE(AAFwkTag::APPKIT, "ability is nullptr");
         return;
     }
-    for (auto &callback : onAbilityForegroundcallbacks_) {
-        if (!callback.second) {
-            TAG_LOGE(AAFwkTag::APPKIT, "Invalid cjCallback");
-            return;
-        }
-        callback.second(ability);
-    }
+    DispatchSnapshot(onAbilityForegroundcallbacks_, mapMutex_, ability);
 }
 
 void CjAbilityLifecycleCallbackImpl::OnAbilityBackground(const int64_t &ability)
@@ -229,13 +226,7 @@ void CjAbilityLifecycleCallbackImpl::OnAbilityBackground(const int64_t &ability)
         TAG_LOGE(AAFwkTag::APPKIT, "ability is nullptr");
         return;
     }
-    for (auto &callback : onAbilityBackgroundcallbacks_) {
-        if (!callback.second) {
-            TAG_LOGE(AAFwkTag::APPKIT, "Invalid cjCallback");
-            return;
-        }
-        callback.second(ability);
-    }
+    DispatchSnapshot(onAbilityBackgroundcallbacks_, mapMutex_, ability);
 }
 
 void CjAbilityLifecycleCallbackImpl::OnAbilityContinue(const int64_t &ability)
@@ -245,13 +236,7 @@ void CjAbilityLifecycleCallbackImpl::OnAbilityContinue(const int64_t &ability)
         TAG_LOGE(AAFwkTag::APPKIT, "ability is nullptr");
         return;
     }
-    for (auto &callback : onAbilityContinuecallbacks_) {
-        if (!callback.second) {
-            TAG_LOGE(AAFwkTag::APPKIT, "Invalid cjCallback");
-            return;
-        }
-        callback.second(ability);
-    }
+    DispatchSnapshot(onAbilityContinuecallbacks_, mapMutex_, ability);
 }
 
 // optional callbacks
@@ -262,13 +247,7 @@ void CjAbilityLifecycleCallbackImpl::OnAbilityWillCreate(const int64_t &ability)
         TAG_LOGE(AAFwkTag::APPKIT, "ability is nullptr");
         return;
     }
-    for (auto &callback : onAbilityWillCreatecallbacks_) {
-        if (!callback.second) {
-            TAG_LOGE(AAFwkTag::APPKIT, "Invalid cjCallback");
-            return;
-        }
-        callback.second(ability);
-    }
+    DispatchSnapshot(onAbilityWillCreatecallbacks_, mapMutex_, ability);
 }
 
 void CjAbilityLifecycleCallbackImpl::OnWindowStageWillCreate(const int64_t &ability, WindowStagePtr windowStage)
@@ -278,13 +257,7 @@ void CjAbilityLifecycleCallbackImpl::OnWindowStageWillCreate(const int64_t &abil
         TAG_LOGE(AAFwkTag::APPKIT, "ability or windowStage is nullptr");
         return;
     }
-    for (auto &callback : onWindowStageWillCreatecallbacks_) {
-        if (!callback.second) {
-            TAG_LOGE(AAFwkTag::APPKIT, "Invalid cjCallback");
-            return;
-        }
-        callback.second(ability, windowStage);
-    }
+    DispatchSnapshot(onWindowStageWillCreatecallbacks_, mapMutex_, ability, windowStage);
 }
 
 void CjAbilityLifecycleCallbackImpl::OnWindowStageWillDestroy(const int64_t &ability, WindowStagePtr windowStage)
@@ -294,13 +267,7 @@ void CjAbilityLifecycleCallbackImpl::OnWindowStageWillDestroy(const int64_t &abi
         TAG_LOGE(AAFwkTag::APPKIT, "ability or windowStage is nullptr");
         return;
     }
-    for (auto &callback : onWindowStageWillDestroycallbacks_) {
-        if (!callback.second) {
-            TAG_LOGE(AAFwkTag::APPKIT, "Invalid cjCallback");
-            return;
-        }
-        callback.second(ability, windowStage);
-    }
+    DispatchSnapshot(onWindowStageWillDestroycallbacks_, mapMutex_, ability, windowStage);
 }
 
 void CjAbilityLifecycleCallbackImpl::OnAbilityWillDestroy(const int64_t &ability)
@@ -310,13 +277,7 @@ void CjAbilityLifecycleCallbackImpl::OnAbilityWillDestroy(const int64_t &ability
         TAG_LOGE(AAFwkTag::APPKIT, "ability is nullptr");
         return;
     }
-    for (auto &callback : onAbilityWillDestroycallbacks_) {
-        if (!callback.second) {
-            TAG_LOGE(AAFwkTag::APPKIT, "Invalid cjCallback");
-            return;
-        }
-        callback.second(ability);
-    }
+    DispatchSnapshot(onAbilityWillDestroycallbacks_, mapMutex_, ability);
 }
 void CjAbilityLifecycleCallbackImpl::OnAbilityWillForeground(const int64_t &ability)
 {
@@ -325,13 +286,7 @@ void CjAbilityLifecycleCallbackImpl::OnAbilityWillForeground(const int64_t &abil
         TAG_LOGE(AAFwkTag::APPKIT, "ability is nullptr");
         return;
     }
-    for (auto &callback : onAbilityWillForegroundcallbacks_) {
-        if (!callback.second) {
-            TAG_LOGE(AAFwkTag::APPKIT, "Invalid cjCallback");
-            return;
-        }
-        callback.second(ability);
-    }
+    DispatchSnapshot(onAbilityWillForegroundcallbacks_, mapMutex_, ability);
 }
 void CjAbilityLifecycleCallbackImpl::OnAbilityWillBackground(const int64_t &ability)
 {
@@ -340,13 +295,7 @@ void CjAbilityLifecycleCallbackImpl::OnAbilityWillBackground(const int64_t &abil
         TAG_LOGE(AAFwkTag::APPKIT, "ability is nullptr");
         return;
     }
-    for (auto &callback : onAbilityWillBackgroundcallbacks_) {
-        if (!callback.second) {
-            TAG_LOGE(AAFwkTag::APPKIT, "Invalid cjCallback");
-            return;
-        }
-        callback.second(ability);
-    }
+    DispatchSnapshot(onAbilityWillBackgroundcallbacks_, mapMutex_, ability);
 }
 
 void CjAbilityLifecycleCallbackImpl::OnNewWant(const int64_t &ability)
@@ -356,13 +305,7 @@ void CjAbilityLifecycleCallbackImpl::OnNewWant(const int64_t &ability)
         TAG_LOGE(AAFwkTag::APPKIT, "ability is nullptr");
         return;
     }
-    for (auto &callback : onNewWantcallbacks_) {
-        if (!callback.second) {
-            TAG_LOGE(AAFwkTag::APPKIT, "Invalid cjCallback");
-            return;
-        }
-        callback.second(ability);
-    }
+    DispatchSnapshot(onNewWantcallbacks_, mapMutex_, ability);
 }
 
 void CjAbilityLifecycleCallbackImpl::OnWillNewWant(const int64_t &ability)
@@ -372,13 +315,7 @@ void CjAbilityLifecycleCallbackImpl::OnWillNewWant(const int64_t &ability)
         TAG_LOGE(AAFwkTag::APPKIT, "ability is nullptr");
         return;
     }
-    for (auto &callback : onWillNewWantcallbacks_) {
-        if (!callback.second) {
-            TAG_LOGE(AAFwkTag::APPKIT, "Invalid cjCallback");
-            return;
-        }
-        callback.second(ability);
-    }
+    DispatchSnapshot(onWillNewWantcallbacks_, mapMutex_, ability);
 }
 
 void CjAbilityLifecycleCallbackImpl::OnAbilityWillContinue(const int64_t &ability)
@@ -388,13 +325,7 @@ void CjAbilityLifecycleCallbackImpl::OnAbilityWillContinue(const int64_t &abilit
         TAG_LOGE(AAFwkTag::APPKIT, "ability is nullptr");
         return;
     }
-    for (auto &callback : onAbilityWillContinuecallbacks_) {
-        if (!callback.second) {
-            TAG_LOGE(AAFwkTag::APPKIT, "Invalid cjCallback");
-            return;
-        }
-        callback.second(ability);
-    }
+    DispatchSnapshot(onAbilityWillContinuecallbacks_, mapMutex_, ability);
 }
 
 void CjAbilityLifecycleCallbackImpl::OnWindowStageWillRestore(const int64_t &ability, WindowStagePtr windowStage)
@@ -404,13 +335,7 @@ void CjAbilityLifecycleCallbackImpl::OnWindowStageWillRestore(const int64_t &abi
         TAG_LOGE(AAFwkTag::APPKIT, "ability or windowStage is nullptr");
         return;
     }
-    for (auto &callback : onWindowStageWillRestorecallbacks_) {
-        if (!callback.second) {
-            TAG_LOGE(AAFwkTag::APPKIT, "Invalid cjCallback");
-            return;
-        }
-        callback.second(ability, windowStage);
-    }
+    DispatchSnapshot(onWindowStageWillRestorecallbacks_, mapMutex_, ability, windowStage);
 }
 
 void CjAbilityLifecycleCallbackImpl::OnWindowStageRestore(const int64_t &ability, WindowStagePtr windowStage)
@@ -420,13 +345,7 @@ void CjAbilityLifecycleCallbackImpl::OnWindowStageRestore(const int64_t &ability
         TAG_LOGE(AAFwkTag::APPKIT, "ability or windowStage is nullptr");
         return;
     }
-    for (auto &callback : onWindowStageRestorecallbacks_) {
-        if (!callback.second) {
-            TAG_LOGE(AAFwkTag::APPKIT, "Invalid cjCallback");
-            return;
-        }
-        callback.second(ability, windowStage);
-    }
+    DispatchSnapshot(onWindowStageRestorecallbacks_, mapMutex_, ability, windowStage);
 }
 
 void CjAbilityLifecycleCallbackImpl::OnAbilityWillSaveState(const int64_t &ability)
@@ -436,13 +355,7 @@ void CjAbilityLifecycleCallbackImpl::OnAbilityWillSaveState(const int64_t &abili
         TAG_LOGE(AAFwkTag::APPKIT, "ability is nullptr");
         return;
     }
-    for (auto &callback : onAbilityWillSaveStatecallbacks_) {
-        if (!callback.second) {
-            TAG_LOGE(AAFwkTag::APPKIT, "Invalid cjCallback");
-            return;
-        }
-        callback.second(ability);
-    }
+    DispatchSnapshot(onAbilityWillSaveStatecallbacks_, mapMutex_, ability);
 }
 
 void CjAbilityLifecycleCallbackImpl::OnAbilitySaveState(const int64_t &ability)
@@ -452,13 +365,7 @@ void CjAbilityLifecycleCallbackImpl::OnAbilitySaveState(const int64_t &ability)
         TAG_LOGE(AAFwkTag::APPKIT, "ability is nullptr");
         return;
     }
-    for (auto &callback : onAbilitySaveStatecallbacks_) {
-        if (!callback.second) {
-            TAG_LOGE(AAFwkTag::APPKIT, "Invalid cjCallback");
-            return;
-        }
-        callback.second(ability);
-    }
+    DispatchSnapshot(onAbilitySaveStatecallbacks_, mapMutex_, ability);
 }
 
 } // namespace AbilityRuntime

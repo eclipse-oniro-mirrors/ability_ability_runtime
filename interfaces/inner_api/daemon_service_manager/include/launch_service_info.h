@@ -35,10 +35,16 @@ enum class LaunchServiceProcessState : int32_t {
 };
 
 struct LaunchServiceDescriptor : public Parcelable {
+    LaunchServiceDescriptor() = default;
+    LaunchServiceDescriptor(const std::string &bundle, const std::string &module, const std::string &service,
+        int32_t user = -1, int32_t index = 0)
+        : bundleName(bundle), moduleName(module), serviceName(service), userId(user), appIndex(index)
+    {}
+
     std::string bundleName;
     std::string moduleName;
     std::string serviceName;
-    int32_t userId = 0;
+    int32_t userId = -1;
     int32_t appIndex = 0;
 
     bool ReadFromParcel(Parcel &parcel);

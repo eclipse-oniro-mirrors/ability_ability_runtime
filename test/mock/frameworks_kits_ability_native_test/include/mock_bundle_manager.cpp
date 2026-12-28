@@ -53,18 +53,18 @@ bool BundleMgrProxy::QueryAbilityInfo(const Want& want, AbilityInfo& abilityInfo
     return true;
 }
 
-bool BundleMgrProxy::GetHapModuleInfo(const AbilityInfo& abilityInfo, HapModuleInfo& hapModuleInfo)
+ErrCode BundleMgrProxy::GetHapModuleInfo(const AbilityInfo& abilityInfo, HapModuleInfo& hapModuleInfo)
 {
     GTEST_LOG_(INFO) << " BundleMgrProxy::GetHapModuleInfo";
     hapModuleInfo.name = abilityInfo.package;
-    return true;
+    return ERR_OK;
 }
 
-bool BundleMgrProxy::GetHapModuleInfo(const AbilityInfo& abilityInfo, int32_t userId, HapModuleInfo& hapModuleInfo)
+ErrCode BundleMgrProxy::GetHapModuleInfo(const AbilityInfo& abilityInfo, int32_t userId, HapModuleInfo& hapModuleInfo)
 {
     GTEST_LOG_(INFO) << " BundleMgrProxy::GetHapModuleInfo";
     hapModuleInfo.name = abilityInfo.package;
-    return true;
+    return ERR_OK;
 }
 
 sptr<IOverlayManager> BundleMgrProxy::GetOverlayManagerProxy()
@@ -125,17 +125,17 @@ bool BundleMgrService::QueryAbilityInfo(const Want& want, AbilityInfo& abilityIn
     return true;
 }
 
-bool BundleMgrService::GetHapModuleInfo(const AbilityInfo& abilityInfo, HapModuleInfo& hapModuleInfo)
+ErrCode BundleMgrService::GetHapModuleInfo(const AbilityInfo& abilityInfo, HapModuleInfo& hapModuleInfo)
 {
     GTEST_LOG_(INFO) << " BundleMgrService::GetHapModuleInfo";
     hapModuleInfo.name = abilityInfo.package;
-    return true;
+    return ERR_OK;
 }
-bool BundleMgrService::GetHapModuleInfo(const AbilityInfo& abilityInfo, int32_t userId, HapModuleInfo& hapModuleInfo)
+ErrCode BundleMgrService::GetHapModuleInfo(const AbilityInfo& abilityInfo, int32_t userId, HapModuleInfo& hapModuleInfo)
 {
     GTEST_LOG_(INFO) << " BundleMgrService::GetHapModuleInfo";
     hapModuleInfo.name = abilityInfo.package;
-    return true;
+    return ERR_OK;
 }
 
 sptr<IOverlayManager> BundleMgrService::GetOverlayManagerProxy()

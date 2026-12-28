@@ -182,6 +182,8 @@ private:
     int32_t HandleCheckIsKiaProcess(MessageParcel &data, MessageParcel &reply);
     int32_t HandleUnregisterRenderStateObserver(MessageParcel &data, MessageParcel &reply);
     int32_t HandleUnregisterChildProcessStateObserver(MessageParcel &data, MessageParcel &reply);
+    int32_t HandleRegisterSubSpawnStateObserver(MessageParcel &data, MessageParcel &reply);
+    int32_t HandleUnregisterSubSpawnStateObserver(MessageParcel &data, MessageParcel &reply);
     int32_t HandleUpdateRenderState(MessageParcel &data, MessageParcel &reply);
     int32_t HandleSignRestartAppFlag(MessageParcel &data, MessageParcel &reply);
     int32_t HandleSignRestartProcess(MessageParcel &data, MessageParcel &reply);
@@ -246,6 +248,7 @@ private:
     int32_t HandleNotifyChildProcessState(MessageParcel &data, MessageParcel &reply);
     int32_t HandleEnableDelayedProcessExit(MessageParcel &data, MessageParcel &reply);
     int32_t HandleCancelDelayedExitTask(MessageParcel &data, MessageParcel &reply);
+    int32_t HandleIsDelayedProcessEnabled(MessageParcel &data, MessageParcel &reply);
     int32_t HandleRegisterDaemon(MessageParcel &data, MessageParcel &reply);
     int32_t HandleUnregisterDaemon(MessageParcel &data, MessageParcel &reply);
     int32_t HandleStartDaemon(MessageParcel &data, MessageParcel &reply);

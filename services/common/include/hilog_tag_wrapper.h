@@ -299,9 +299,15 @@ static bool ConvertFileName(const std::string& fileBaseName, std::string& abbrFi
         abbrFileName = "FIOM";
     }  else if (fileBaseName == "free_install_manager") {
         abbrFileName = "FIM";
-    }  else if (fileBaseName == "insight_intent_execute_manager") {
+    } else if (fileBaseName == "insight_intent_execute_manager") {
         abbrFileName = "IIEM";
-    }  else if (fileBaseName == "ability_manager_stub") {
+    } else if (fileBaseName == "insight_intent_db_cache") {
+        abbrFileName = "IIDBC";
+    } else if (fileBaseName == "insight_intent_sys_event_receiver") {
+        abbrFileName = "IISER";
+    } else if (fileBaseName == "extract_insight_intent_profile") {
+        abbrFileName = "EIIP";
+    } else if (fileBaseName == "ability_manager_stub") {
         abbrFileName = "AMSTUB";
     }  else if (fileBaseName == "insight_intent_execute_callback_proxy") {
         abbrFileName = "IIECP";

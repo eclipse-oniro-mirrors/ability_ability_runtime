@@ -73,6 +73,7 @@ public:
     void SetAppfreezeApplication(const std::shared_ptr<OHOSApplication> &application);
     std::string GetProcessLifeCycle();
     void ResetMainFreezeCallback();
+    void ResetMainFreezeHalfDetectTime();
 
 private:
     static std::weak_ptr<EventHandler> appMainHandler_;

@@ -466,5 +466,82 @@ HWTEST_F(JsStartupConfigTest, JsInsightIntentEntryBuildResult_003, TestSize.Leve
     napi_value messageProp;
     EXPECT_NE(napi_get_named_property(jsRuntime->GetNapiEnv(), res, "message", &messageProp), napi_ok);
 }
+
+/*
+* Feature: JsInsightIntentEntry
+* Function: Init
+* SubFunction: config 属性读取抛异常（pending）时返回参数错误并保留原始异常
+*/
+HWTEST_F(JsStartupConfigTest, JsInsightIntentEntryInit_005, TestSize.Level1)
+{
+    auto jsRuntime = std::make_shared<JsRuntime>();
+    MyFlag::isGetNapiEnvNullptr_ = false;
+    panda::RuntimeOption pandaOption;
+    jsRuntime = std::make_shared<JsRuntime>();
+    jsRuntime->jsEnv_->Initialize(pandaOption, static_cast<void*>(this));
+    napi_env env = jsRuntime->GetNapiEnv();
+
+    // simulate the engine state after a throwing getter: pending exception set
+    auto jsStartupConfig = std::make_shared<JsStartupConfig>(env);
+    napi_value config = AppExecFwk::CreateJSObject(env);
+    napi_throw_error(env, nullptr, "getter throws");
+
+    EXPECT_EQ(jsStartupConfig->Init(config), ERR_STARTUP_INVALID_VALUE);
+
+    // the pending exception must be kept so the original error propagates to js
+    bool pending = false;
+    napi_is_exception_pending(env, &pending);
+    EXPECT_TRUE(pending);
+    napi_value exception = nullptr;
+    napi_get_and_clear_last_exception(env, &exception);
+}
+
+/*
+* Feature: JsInsightIntentEntry
+* Function: Init
+* SubFunction: 正常 config 解析不受影响
+*/
+HWTEST_F(JsStartupConfigTest, JsInsightIntentEntryInit_006, TestSize.Level1)
+{
+    auto jsRuntime = std::make_shared<JsRuntime>();
+    MyFlag::isGetNapiEnvNullptr_ = false;
+    panda::RuntimeOption pandaOption;
+    jsRuntime = std::make_shared<JsRuntime>();
+    jsRuntime->jsEnv_->Initialize(pandaOption, static_cast<void*>(this));
+    napi_env env = jsRuntime->GetNapiEnv();
+
+    auto jsStartupConfig = std::make_shared<JsStartupConfig>(env);
+    napi_value config = AppExecFwk::CreateJSObject(env);
+    napi_value value = nullptr;
+    napi_create_int32(env, 5000, &value);
+    napi_set_named_property(env, config, "timeoutMs", value);
+
+    EXPECT_EQ(jsStartupConfig->Init(config), ERR_OK);
+    EXPECT_EQ(jsStartupConfig->awaitTimeoutMs_, 5000);
+}
+
+/*
+* Feature: JsInsightIntentEntry
+* Function: Init
+* SubFunction: 属性类型不匹配（无异常）时既有宽松行为不变
+*/
+HWTEST_F(JsStartupConfigTest, JsInsightIntentEntryInit_007, TestSize.Level1)
+{
+    auto jsRuntime = std::make_shared<JsRuntime>();
+    MyFlag::isGetNapiEnvNullptr_ = false;
+    panda::RuntimeOption pandaOption;
+    jsRuntime = std::make_shared<JsRuntime>();
+    jsRuntime->jsEnv_->Initialize(pandaOption, static_cast<void*>(this));
+    napi_env env = jsRuntime->GetNapiEnv();
+
+    auto jsStartupConfig = std::make_shared<JsStartupConfig>(env);
+    napi_value config = AppExecFwk::CreateJSObject(env);
+    napi_value value = nullptr;
+    napi_create_string_utf8(env, "not-a-number", NAPI_AUTO_LENGTH, &value);
+    napi_set_named_property(env, config, "timeoutMs", value);
+
+    EXPECT_EQ(jsStartupConfig->Init(config), ERR_OK);
+    EXPECT_EQ(jsStartupConfig->awaitTimeoutMs_, DEFAULT_AWAIT_TIMEOUT_MS);
+}
 } // namespace AbilityRuntime
 } // namespace OHOS

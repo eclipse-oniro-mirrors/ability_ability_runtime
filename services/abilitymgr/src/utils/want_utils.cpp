@@ -105,5 +105,6 @@ bool WantUtils::IsNormalApp(uint32_t targetType)
 #endif
     return false;
 }
+
 }  // namespace AAFwk
 }  // namespace OHOS

@@ -1092,8 +1092,6 @@ enum {
     
     ERR_TOO_LARGE_APPINDEXES = 2098011,
 
-    ERR_FREQ_START_ABILITY = 2098012,
-
     ERR_CALLER_IS_KILLING = 2098013,
     
     ERR_NOTIFY_SCB_PENDING_ACTIVATION_FAILED = 2098014,
@@ -1147,6 +1145,11 @@ enum {
      * Result (2099202) for self redirection is not allowed.
      */
     ERR_SELF_REDIRECTION_DISALLOWED = 2099202,
+
+    /**
+     * Result (2099203) for ability start frequency limit exceeded.
+     */
+    ERR_FREQ_START_ABILITY = 2099203,
 
     /**
      * Result (2099210-2099410) Error code for agent runtime.

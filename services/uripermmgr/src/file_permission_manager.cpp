@@ -15,7 +15,6 @@
 
 #include "file_permission_manager.h"
 
-#include <dlfcn.h>
 #include <strings.h>
 
 #include "accesstoken_kit.h"
@@ -66,51 +65,9 @@ const std::string DOCUMENTS_PATH = "/storage/Users/currentUser/Documents";
 const std::string CURRENTUSER = "currentUser";
 const std::string BACKFLASH = "/";
 
-DllWrapper::~DllWrapper()
+DllWrapper<CheckUriFunc>& FilePermissionManager::GetDllWrapper()
 {
-    if (handle_ != nullptr) {
-        dlclose(handle_);
-    }
-    func_ = nullptr;
-}
-
-bool DllWrapper::InitDlSymbol(const char* name, const char* funcName)
-{
-    std::lock_guard<std::mutex> lock(funcLock_);
-    if (func_ != nullptr) {
-        TAG_LOGD(AAFwkTag::URIPERMMGR, "func is valid.");
-        return true;
-    }
-    if (handle_ == nullptr) {
-        if (name == nullptr) {
-            TAG_LOGE(AAFwkTag::URIPERMMGR, "dlopen failed: name is nullptr");
-            return false;
-        }
-        handle_ = dlopen(name, RTLD_NOW);
-        if (handle_ == nullptr) {
-            TAG_LOGE(AAFwkTag::URIPERMMGR, "dlopen failed %{public}s, %{public}s", name, dlerror());
-            return false;
-        }
-    }
-    func_ = reinterpret_cast<CheckUriFunc>(dlsym(handle_, funcName));
-    if (func_ == nullptr) {
-        TAG_LOGE(AAFwkTag::URIPERMMGR, "dlsym failed %{public}s, %{public}s", funcName, dlerror());
-        dlclose(handle_);
-        handle_ = nullptr;
-        return false;
-    }
-    return true;
-}
-
-CheckUriFunc DllWrapper::GetFunc()
-{
-    std::lock_guard<std::mutex> lock(funcLock_);
-    return func_;
-}
-
-DllWrapper& FilePermissionManager::GetDllWrapper()
-{
-    static DllWrapper dll;
+    static DllWrapper<CheckUriFunc> dll(AAFwkTag::URIPERMMGR);
     return dll;
 }
 

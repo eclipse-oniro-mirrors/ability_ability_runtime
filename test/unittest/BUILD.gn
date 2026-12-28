@@ -66,6 +66,7 @@ ohos_source_set("appmgr_test_source") {
     "${ability_runtime_innerkits_path}/app_manager",
     "${ability_runtime_path}/utils/global/freeze:freeze_util",
     "${ability_runtime_services_path}/common:app_util",
+    "${ability_runtime_services_path}/common:sanitize_want_params",
   ]
 
   external_deps = [
@@ -306,6 +307,7 @@ group("unittest") {
       "background_task_observer_test:unittest",
       "bindable_sub_thread_test:unittest",
       "block_all_app_start_interceptor_test:unittest",
+      "broker_update_want_utils_test:unittest",
       "bundle_mgr_helper_second_test:unittest",
       "bundle_mgr_helper_test:unittest",
       "bundle_mgr_helper_third_test:unittest",
@@ -477,6 +479,7 @@ group("unittest") {
       "modular_object_ability_connection_test:unittest",
       "modular_object_connect_test:unittest",
       "modular_object_connection_manager_test:unittest",
+      "modular_object_event_receiver_test:unittest",
       "modular_object_extension_ability_test:unittest",
       "modular_object_extension_context_capi_test:unittest",
       "modular_object_extension_context_impl_event_handler_test:unittest",
@@ -551,6 +554,7 @@ group("unittest") {
       "stop_user_callback_proxy_test:unittest",
       "stop_user_callback_stub_test:unittest",
       "sub_spawn_manager_test:unittest",
+      "sub_spawn_state_observer_manager_test:unittest",
       "sys_mgr_client_test:unittest",
       "system_ability_token_callback_stub_test:unittest",
       "task_data_persistence_mgr_test:unittest",

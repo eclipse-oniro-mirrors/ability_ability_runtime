@@ -14,12 +14,20 @@
  */
 
 #include <gtest/gtest.h>
-#include <vector>
-#include <string>
 
+#include <chrono>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "appexecfwk_errors.h"
 #include "child_process_info.h"
+#include "hilog_tag_wrapper.h"
 #include "sub_spawn_manager.h"
 #include "sub_spawn_record.h"
+#include "sub_spawn_state_observer_manager.h"
+#include "sub_spawn_state_observer_stub.h"
 
 using namespace testing;
 using namespace testing::ext;
@@ -979,3 +987,140 @@ HWTEST_F(SubSpawnManagerTest, SubSpawnRecord_PidFd_001, TestSize.Level1)
     EXPECT_EQ(record->GetPidFd(), 100);
 }
 
+// ======================== observer notification contract tests ========================
+
+// Polling interval in milliseconds while waiting for asynchronously dispatched events.
+constexpr int POLL_INTERVAL_MS = 10;
+
+class MockSubSpawnStateObserver : public SubSpawnStateObserverStub {
+public:
+    MockSubSpawnStateObserver() = default;
+    ~MockSubSpawnStateObserver() override = default;
+
+    void OnSubSpawnProcessCreated(const SubSpawnStateData &data) override
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        events_.push_back("created");
+    }
+
+    void OnSubSpawnProcessDied(const SubSpawnStateData &data) override
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        events_.push_back("died");
+    }
+
+    // IPCObjectStub::AddDeathRecipient is hardcoded false; a local in-process mock
+    // must accept it locally to pass registration (ERR_INVALID_OPERATION otherwise).
+    bool AddDeathRecipient(const sptr<DeathRecipient> &recipient) override
+    {
+        TAG_LOGI(AAFwkTag::APPMGR, "[[SubSpawnMockProbe]] mock AddDeathRecipient dispatched, line:%{public}d", __LINE__);
+        return true;
+    }
+
+    bool RemoveDeathRecipient(const sptr<DeathRecipient> &recipient) override
+    {
+        TAG_LOGI(AAFwkTag::APPMGR, "[[SubSpawnMockProbe]] mock RemoveDeathRecipient dispatched, line:%{public}d", __LINE__);
+        return true;
+    }
+
+    bool WaitForEventCount(int32_t count, std::chrono::milliseconds timeout)
+    {
+        auto deadline = std::chrono::steady_clock::now() + timeout;
+        while (std::chrono::steady_clock::now() < deadline) {
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (static_cast<int32_t>(events_.size()) >= count) {
+                    return true;
+                }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(POLL_INTERVAL_MS));
+        }
+        return false;
+    }
+
+    std::vector<std::string> GetEvents()
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return events_;
+    }
+
+private:
+    std::mutex mutex_;
+    std::vector<std::string> events_;
+};
+
+/**
+ * @tc.name: SubSpawnNotifyOrder_001
+ * @tc.desc: Created is submitted before Died for a ready record
+ */
+HWTEST_F(SubSpawnManagerTest, SubSpawnNotifyOrder_001, TestSize.Level1)
+{
+    CleanupMaps();
+    sptr<MockSubSpawnStateObserver> observer = sptr<MockSubSpawnStateObserver>::MakeSptr();
+    ASSERT_NE(observer, nullptr);
+    ASSERT_EQ(DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->RegisterSubSpawnStateObserver(
+        observer), ERR_OK);
+
+    auto record = MakeReadyRecord(41001, "com.order.app", 6100);
+    ASSERT_NE(record, nullptr);
+    InsertRecord(41001, record);
+    ASSERT_TRUE(SubSpawnManager::GetInstance().NotifySubSpawnCreated(41001, 6100, "com.order.app"));
+    SubSpawnManager::GetInstance().OnSubSpawnExited(6100);
+
+    ASSERT_TRUE(observer->WaitForEventCount(2, std::chrono::seconds(2)));
+    EXPECT_EQ(observer->GetEvents(), (std::vector<std::string> {"created", "died"}));
+
+    ASSERT_EQ(DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->UnregisterSubSpawnStateObserver(
+        observer), ERR_OK);
+    CleanupMaps();
+}
+
+/**
+ * @tc.name: SubSpawnDiedWithoutCreated_001
+ * @tc.desc: Died is still delivered when created was never submitted
+ */
+HWTEST_F(SubSpawnManagerTest, SubSpawnDiedWithoutCreated_001, TestSize.Level1)
+{
+    CleanupMaps();
+    sptr<MockSubSpawnStateObserver> observer = sptr<MockSubSpawnStateObserver>::MakeSptr();
+    ASSERT_NE(observer, nullptr);
+    ASSERT_EQ(DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->RegisterSubSpawnStateObserver(
+        observer), ERR_OK);
+
+    auto record = MakeReadyRecord(41002, "com.suppress.app", 6101);
+    ASSERT_NE(record, nullptr);
+    InsertRecord(41002, record);
+    SubSpawnManager::GetInstance().OnSubSpawnExited(6101);
+
+    ASSERT_TRUE(observer->WaitForEventCount(1, std::chrono::seconds(2)));
+    EXPECT_EQ(observer->GetEvents(), (std::vector<std::string> {"died"}));
+
+    EXPECT_FALSE(SubSpawnManager::GetInstance().NotifySubSpawnCreated(41002, 6101, "com.suppress.app"));
+    EXPECT_EQ(observer->GetEvents().size(), 1);
+
+    ASSERT_EQ(DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->UnregisterSubSpawnStateObserver(
+        observer), ERR_OK);
+    CleanupMaps();
+}
+
+// ======================== mock death-recipient probe ========================
+
+/**
+ * @tc.name: SubSpawnMockDeathRecipient_001
+ * @tc.desc: Mock AddDeathRecipient override is dispatched so registration returns ERR_OK
+ */
+HWTEST_F(SubSpawnManagerTest, SubSpawnMockDeathRecipient_001, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "[[SubSpawnMockProbe]] source line beacon: " << __LINE__;
+    sptr<MockSubSpawnStateObserver> observer = sptr<MockSubSpawnStateObserver>::MakeSptr();
+    ASSERT_NE(observer, nullptr);
+    sptr<IRemoteObject::DeathRecipient> recipient =
+        new SubSpawnStateObserverRecipient([](const wptr<IRemoteObject> &) {});
+    ASSERT_NE(recipient, nullptr);
+    // The exact virtual dispatch Register relies on; the IPCObjectStub base returns false.
+    EXPECT_TRUE(observer->AsObject()->AddDeathRecipient(recipient));
+    EXPECT_EQ(DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->RegisterSubSpawnStateObserver(
+        observer), ERR_OK);
+    EXPECT_EQ(DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->UnregisterSubSpawnStateObserver(
+        observer), ERR_OK);
+}

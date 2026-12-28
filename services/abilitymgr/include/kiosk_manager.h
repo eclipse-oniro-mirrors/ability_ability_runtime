@@ -52,9 +52,9 @@ public:
     // process (recorded pid) dies. kioskType is fixed to Rosen::KioskType::DEFAULT internally.
     int32_t EnterKioskModeWithExitPolicy(sptr<IRemoteObject> callerToken, KioskExitPolicy exitPolicy);
 
-    // Exit kiosk mode. The target app is identified by callerToken. isFoundation=true bypasses
-    // permission/uid checks, used by system auto-exit on app death.
-    int32_t ExitKioskMode(sptr<IRemoteObject> callerToken, bool isFoundation = false);
+    // Exit kiosk mode. The target app is identified by callerToken. isAppDeadExited = true indicates
+    // the app exited due to death.
+    int32_t ExitKioskMode(sptr<IRemoteObject> callerToken, bool isAppDeadExited = false);
 
     int32_t GetKioskStatus(KioskStatus &kioskStatus);
     bool IsInKioskMode();
@@ -70,7 +70,7 @@ public:
 private:
     KioskManager() = default;
     DISALLOW_COPY_AND_MOVE(KioskManager);
-    int32_t ExitKioskModeInner(const std::string &bundleName, sptr<IRemoteObject> callerToken, bool isFoundation);
+    int32_t ExitKioskModeInner(const std::string &bundleName, sptr<IRemoteObject> callerToken, bool isAppDeadExited);
     // Shared implementation of EnterKioskMode/EnterKioskModeWithExitPolicy: self/proxy dual-path
     // verification + kioskStatus_ population. exitPolicy_/kioskCallerPid_ are recorded only when
     // withExitPolicy && exitPolicy == CALLER_ONLY (caller pid taken from IPCSkeleton::GetCallingPid());

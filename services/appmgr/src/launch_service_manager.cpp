@@ -45,6 +45,7 @@
 #include "launch_service_observer_manager.h"
 #include "parameter.h"
 #include "parameters.h"
+#include "user_controller/user_controller.h"
 #include "user_launch_service_client.h"
 
 namespace OHOS {
@@ -62,9 +63,11 @@ const std::map<std::string, std::string> DAEMON_ABI_ALIASES = {
     {"x86", "x86"},
     {"x86_64", "x86_64"},
 };
-constexpr int32_t SIGNAL_KILL = 9;
+constexpr int32_t U0_USER_ID = 0;
+constexpr int32_t U1_USER_ID = 1;
 constexpr int64_t LAUNCH_SERVICE_RESTART_INTERVAL = 120000;
 constexpr uint32_t LAUNCH_SERVICE_MAX_IMMEDIATE_RESTARTS = 3;
+constexpr uint64_t DEFAULT_DISPLAY_ID = 0;
 
 std::atomic_bool g_enterpriseSpaceEnabled = false;
 
@@ -90,11 +93,14 @@ bool IsEnterpriseSpaceCrossUser(int32_t callerUserId, int32_t targetUserId)
     return IsEnterpriseSpaceEnabled() && callerUserId != 0 && callerUserId != targetUserId;
 }
 
-int64_t GetLaunchServiceRestartDelay(uint32_t restartCount, std::chrono::steady_clock::time_point startTime)
+int64_t GetLaunchServiceRestartDelay(uint32_t &restartCount, std::chrono::steady_clock::time_point startTime)
 {
     auto runningTime =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - startTime).count();
-    if (restartCount < LAUNCH_SERVICE_MAX_IMMEDIATE_RESTARTS || runningTime >= LAUNCH_SERVICE_RESTART_INTERVAL) {
+    if (runningTime >= LAUNCH_SERVICE_RESTART_INTERVAL) {
+        restartCount = 0;
+    }
+    if (restartCount < LAUNCH_SERVICE_MAX_IMMEDIATE_RESTARTS) {
         return 0;
     }
     return LAUNCH_SERVICE_RESTART_INTERVAL;
@@ -171,12 +177,6 @@ int32_t CheckLaunchServiceQuery(const std::shared_ptr<BundleMgrHelper> &bundleMg
     return ERR_OK;
 }
 
-bool IsDaemonProcessAlive(pid_t pid)
-{
-    auto signalError = AppPidFdManager::GetInstance().IsWatchedProcessAlive(pid);
-    return signalError != ESRCH;
-}
-
 constexpr int32_t IAM_LAUNCH_SERVICE_CALL_TIMEOUT_MS = 1000;
 
 class IAMLaunchServiceOperateCallback final : public UserIam::UserAuth::LaunchServiceCallback {
@@ -189,6 +189,9 @@ public:
 
     void OnResult(int32_t result) override
     {
+        if (completed_.exchange(true)) {
+            return;
+        }
         if (promise_ != nullptr) {
             promise_->set_value(result);
         }
@@ -196,6 +199,7 @@ public:
 
 private:
     std::shared_ptr<std::promise<int32_t>> promise_;
+    std::atomic_bool completed_ = false;
 };
 
 class IAMLaunchServiceListCallback final : public UserIam::UserAuth::LaunchServiceListCallback {
@@ -209,6 +213,9 @@ public:
 
     void OnResult(int32_t result, const std::vector<UserIam::UserAuth::LaunchServiceFlatInfo> &serviceList) override
     {
+        if (completed_.exchange(true)) {
+            return;
+        }
         if (promise_ != nullptr) {
             promise_->set_value({result, serviceList});
         }
@@ -216,6 +223,7 @@ public:
 
 private:
     std::shared_ptr<std::promise<Result>> promise_;
+    std::atomic_bool completed_ = false;
 };
 
 std::optional<int32_t> GetIAMLaunchServiceInfo(
@@ -285,7 +293,7 @@ private:
     std::atomic_bool completed_ = false;
 };
 
-int32_t GetDaemonUid(const AAFwk::LaunchServiceDescriptor &descriptor, int32_t &uid)
+int32_t GetDaemonUid(const AbilityRuntime::LaunchServiceDescriptor &descriptor, int32_t &uid)
 {
     auto bundleMgrHelper = DelayedSingleton<BundleMgrHelper>::GetInstance();
     if (bundleMgrHelper == nullptr) {
@@ -330,7 +338,7 @@ int32_t MapIAMLaunchServiceOperateResult(int32_t result)
 }
 
 int32_t QueryLaunchServiceRecord(
-    const AAFwk::LaunchServiceDescriptor &descriptor, UserIam::UserAuth::LaunchServiceFlatInfo &record)
+    const AbilityRuntime::LaunchServiceDescriptor &descriptor, UserIam::UserAuth::LaunchServiceFlatInfo &record)
 {
     int32_t uid = -1;
     auto uidResult = GetDaemonUid(descriptor, uid);
@@ -353,7 +361,7 @@ int32_t QueryLaunchServiceRecord(
     return AAFwk::ERR_LAUNCH_SERVICE_NOT_REGISTERED;
 }
 
-int32_t RegisterLaunchServiceToIAM(const AAFwk::LaunchServiceDescriptor &descriptor, int32_t uid,
+int32_t RegisterLaunchServiceToIAM(const AbilityRuntime::LaunchServiceDescriptor &descriptor, int32_t uid,
     const LaunchServicesResult &launchServicesResult, const LaunchService &launchService,
     std::optional<UserIam::UserAuth::LaunchServiceFlatInfo> &record)
 {
@@ -391,7 +399,7 @@ int32_t RegisterLaunchServiceToIAM(const AAFwk::LaunchServiceDescriptor &descrip
     return ERR_OK;
 }
 
-int32_t UnregisterLaunchServiceFromIAM(const AAFwk::LaunchServiceDescriptor &descriptor, int32_t uid)
+int32_t UnregisterLaunchServiceFromIAM(const AbilityRuntime::LaunchServiceDescriptor &descriptor, int32_t uid)
 {
     auto promise = std::make_shared<std::promise<int32_t>>();
     auto future = promise->get_future();
@@ -445,17 +453,21 @@ template <typename Identity> bool IsValidDaemonIdentity(const Identity &descript
     return true;
 }
 
-AAFwk::LaunchServiceDescriptor ResolveDaemonDescriptor(
-    const AAFwk::LaunchServiceDescriptor &descriptor, int32_t callerUid)
+AbilityRuntime::LaunchServiceDescriptor ResolveDaemonDescriptor(
+    const AbilityRuntime::LaunchServiceDescriptor &descriptor, int32_t callerUid)
 {
-    AAFwk::LaunchServiceDescriptor resolved = descriptor;
-    if (resolved.userId < 0) {
-        resolved.userId = callerUid / BASE_USER_RANGE;
+    AbilityRuntime::LaunchServiceDescriptor resolved = descriptor;
+    if (resolved.userId == -1) {
+        auto callerUserId = callerUid / BASE_USER_RANGE;
+        if (callerUserId == U0_USER_ID || callerUserId == U1_USER_ID) {
+            callerUserId = AbilityRuntime::UserController::GetInstance().GetForegroundUserId(DEFAULT_DISPLAY_ID);
+        }
+        resolved.userId = callerUserId;
     }
     return resolved;
 }
 
-int32_t CheckDaemonHostUser(const AAFwk::LaunchServiceDescriptor &descriptor, int32_t callerUid)
+int32_t CheckDaemonHostUser(const AbilityRuntime::LaunchServiceDescriptor &descriptor, int32_t callerUid)
 {
     const int32_t callerUserId = callerUid / BASE_USER_RANGE;
     const int32_t hostUserId = descriptor.userId < 0 ? callerUserId : descriptor.userId;
@@ -477,7 +489,7 @@ const LaunchService *FindDaemonLaunchService(const LaunchServicesResult &result,
 }
 
 int32_t GetDaemonLaunchService(
-    const AAFwk::LaunchServiceDescriptor &descriptor, LaunchServicesResult &result, LaunchService &service)
+    const AbilityRuntime::LaunchServiceDescriptor &descriptor, LaunchServicesResult &result, LaunchService &service)
 {
     auto bundleMgrHelper = DelayedSingleton<BundleMgrHelper>::GetInstance();
     if (bundleMgrHelper == nullptr) {
@@ -500,7 +512,7 @@ int32_t GetDaemonLaunchService(
 }
 
 int32_t CheckDaemonSameDeveloper(
-    const AAFwk::LaunchServiceDescriptor &descriptor, int32_t callerUid, const std::string &targetDeveloperId)
+    const AbilityRuntime::LaunchServiceDescriptor &descriptor, int32_t callerUid, const std::string &targetDeveloperId)
 {
     auto bundleMgrHelper = DelayedSingleton<BundleMgrHelper>::GetInstance();
     if (bundleMgrHelper == nullptr) {
@@ -520,7 +532,7 @@ int32_t CheckDaemonSameDeveloper(
     return ERR_OK;
 }
 
-int32_t CheckDaemonSameDeveloper(const AAFwk::LaunchServiceDescriptor &descriptor, int32_t callerUid)
+int32_t CheckDaemonSameDeveloper(const AbilityRuntime::LaunchServiceDescriptor &descriptor, int32_t callerUid)
 {
     auto bundleMgrHelper = DelayedSingleton<BundleMgrHelper>::GetInstance();
     if (bundleMgrHelper == nullptr) {
@@ -540,7 +552,7 @@ int32_t CheckDaemonSameDeveloper(const AAFwk::LaunchServiceDescriptor &descripto
 }
 
 int32_t CheckDaemonRegistrationCaller(
-    const AAFwk::LaunchServiceDescriptor &descriptor, int32_t callerUid, int32_t &daemonUid)
+    const AbilityRuntime::LaunchServiceDescriptor &descriptor, int32_t callerUid, int32_t &daemonUid)
 {
     auto result = GetDaemonUid(descriptor, daemonUid);
     if (result != ERR_OK) {
@@ -554,7 +566,7 @@ int32_t CheckDaemonRegistrationCaller(
 }
 
 int32_t GetDaemonBundleInfo(const std::shared_ptr<BundleMgrHelper> &bundleMgrHelper,
-    const AAFwk::LaunchServiceDescriptor &descriptor, BundleInfo &bundleInfo)
+    const AbilityRuntime::LaunchServiceDescriptor &descriptor, BundleInfo &bundleInfo)
 {
     auto bundleFlags = static_cast<int32_t>(GetBundleInfoFlag::GET_BUNDLE_INFO_WITH_APPLICATION) |
         static_cast<int32_t>(GetBundleInfoFlag::GET_BUNDLE_INFO_WITH_HAP_MODULE);
@@ -588,7 +600,7 @@ bool IsLaunchServiceDeclared(const BundleInfo &bundleInfo, const UserIam::UserAu
 }
 
 int32_t GetDaemonBinaryPath(
-    const BundleInfo &bundleInfo, const AAFwk::LaunchServiceDescriptor &descriptor, std::string &binPath)
+    const BundleInfo &bundleInfo, const AbilityRuntime::LaunchServiceDescriptor &descriptor, std::string &binPath)
 {
     for (const auto &hapModuleInfo : bundleInfo.hapModuleInfos) {
         if (hapModuleInfo.moduleName != descriptor.moduleName) {
@@ -619,7 +631,7 @@ int32_t GetDaemonBinaryPath(
     return ERR_OK;
 }
 
-int32_t PrepareDaemonAccessToken(const AAFwk::LaunchServiceDescriptor &descriptor, BundleInfo &bundleInfo)
+int32_t PrepareDaemonAccessToken(const AbilityRuntime::LaunchServiceDescriptor &descriptor, BundleInfo &bundleInfo)
 {
     if (bundleInfo.uid < 0 || bundleInfo.gid < 0 || bundleInfo.applicationInfo.appPrivilegeLevel.empty()) {
         TAG_LOGE(AAFwkTag::APPMGR, "spawn daemon invalid bundle info");
@@ -670,9 +682,9 @@ void ConvertLaunchServiceInformations(const std::vector<UserIam::UserAuth::Launc
     }
 }
 
-int32_t SendLaunchServiceKillSignal(int32_t pid)
+int32_t SendLaunchServiceKillSignal(int32_t pid, int32_t pidfd)
 {
-    if (AppPidFdManager::GetInstance().KillWatchedProcess(pid)) {
+    if (AppPidFdManager::GetInstance().KillWatchedProcess(pid, pidfd)) {
         return ERR_OK;
     }
     return AAFwk::INNER_ERR;
@@ -692,37 +704,8 @@ std::shared_ptr<AAFwk::TaskHandlerWrap> LaunchServiceManager::GetTaskHandler() c
     return appMgrServiceInner == nullptr ? nullptr : appMgrServiceInner->GetLaunchServiceTaskHandler();
 }
 
-int32_t LaunchServiceManager::CheckLaunchServiceStartLocked(
-    const LaunchServiceKey &key, AAFwk::LaunchServiceDescriptor &descriptor)
-{
-    descriptor.bundleName = key.bundleName;
-    descriptor.moduleName = key.moduleName;
-    descriptor.serviceName = key.serviceName;
-    descriptor.userId = key.userId;
-    descriptor.appIndex = key.appIndex;
-    UserIam::UserAuth::LaunchServiceFlatInfo record;
-    auto queryResult = QueryLaunchServiceRecord(descriptor, record);
-    if (queryResult != ERR_OK) {
-        return queryResult;
-    }
-    auto appMgrServiceInner = appMgrServiceInner_.lock();
-    if (appMgrServiceInner == nullptr) {
-        return AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
-    }
-    if (appMgrServiceInner->IsUninstallingOrUpgrading(record.uid) ||
-        upgradingLaunchServiceKeys_.find(record.uid) != upgradingLaunchServiceKeys_.end()) {
-        return AAFwk::ERR_UNINSTALLING_OR_UPGRADING_APP;
-    }
-    if (record.activeState != UserIam::UserAuth::LaunchServiceState::ACTIVATE || record.isForbidden) {
-        TAG_LOGW(
-            AAFwkTag::APPMGR, "daemon is disabled or forbidden, service:%{public}s", descriptor.serviceName.c_str());
-        return AAFwk::ERR_LAUNCH_SERVICE_DISABLED;
-    }
-    return ERR_OK;
-}
-
 int32_t LaunchServiceManager::StartLaunchService(
-    const LaunchServiceKey &key, const LaunchService &service, uint32_t restartCount, uint64_t expectedGeneration)
+    const LaunchServiceKey &key, const LaunchService &service, const std::shared_ptr<AAFwk::TaskHandle> restartTask)
 {
     auto appMgrServiceInner = appMgrServiceInner_.lock();
     if (appMgrServiceInner == nullptr) {
@@ -730,34 +713,63 @@ int32_t LaunchServiceManager::StartLaunchService(
     }
     // Keep the same lock order as uninstall/upgrade: process lock, then launch service lock.
     std::shared_lock lock(appMgrServiceInner->startProcessLock_);
-    return StartLaunchServiceLocked(key, service, restartCount, expectedGeneration);
+    return StartLaunchServiceLocked(key, service, restartTask);
 }
 
 int32_t LaunchServiceManager::StartLaunchServiceLocked(
-    const LaunchServiceKey &key, const LaunchService &service, uint32_t restartCount, uint64_t expectedGeneration)
+    const LaunchServiceKey &key, const LaunchService &service, const std::shared_ptr<AAFwk::TaskHandle> restartTask)
 {
     if (!IsValidDaemonIdentity(key, 0)) {
         return ERR_INVALID_VALUE;
     }
     HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
+    auto canRestart = [this, restartTask](const auto &iter) {
+        return iter != launchServiceRuntimeRecords_.end() && iter->second.restartTask == restartTask &&
+            iter->second.pid <= 0 && !iter->second.stopping && iter->second.service.keepAlive;
+    };
+    if (restartTask) {
+        std::shared_lock lock(launchServiceMutex_);
+        if (!canRestart(launchServiceRuntimeRecords_.find(key))) {
+            return ERR_OK;
+        }
+    }
+    AbilityRuntime::LaunchServiceDescriptor descriptor{
+        key.bundleName, key.moduleName, key.serviceName, key.userId, key.appIndex};
+    UserIam::UserAuth::LaunchServiceFlatInfo record;
+    auto queryResult = QueryLaunchServiceRecord(descriptor, record);
     int32_t pid = 0;
     {
         std::lock_guard<std::shared_mutex> lock(launchServiceMutex_);
         auto iter = launchServiceRuntimeRecords_.find(key);
-        if (expectedGeneration != 0 &&
-            (iter == launchServiceRuntimeRecords_.end() || iter->second.generation != expectedGeneration ||
-                iter->second.pid > 0 || !iter->second.service.keepAlive)) {
+        if (restartTask && !canRestart(iter)) {
             return ERR_OK;
         }
-        AAFwk::LaunchServiceDescriptor descriptor;
-        auto queryResult = CheckLaunchServiceStartLocked(key, descriptor);
+        const auto serviceToStart = restartTask ? iter->second.service : service;
+        const uint32_t restartCount = restartTask ? iter->second.restartCount : 0;
         if (queryResult != ERR_OK) {
             return queryResult;
         }
+        auto appMgrServiceInner = appMgrServiceInner_.lock();
+        if (appMgrServiceInner == nullptr) {
+            return AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
+        }
+        if (appMgrServiceInner->IsUninstallingOrUpgrading(record.uid) ||
+            upgradingLaunchServiceKeys_.find(record.uid) != upgradingLaunchServiceKeys_.end()) {
+            return AAFwk::ERR_UNINSTALLING_OR_UPGRADING_APP;
+        }
+        if (record.activeState != UserIam::UserAuth::LaunchServiceState::ACTIVATE || record.isForbidden) {
+            TAG_LOGW(AAFwkTag::APPMGR,
+                "daemon is disabled or forbidden, service:%{public}s", descriptor.serviceName.c_str());
+            return AAFwk::ERR_LAUNCH_SERVICE_DISABLED;
+        }
         if (iter != launchServiceRuntimeRecords_.end()) {
-            if (iter->second.pid > 0 && IsDaemonProcessAlive(iter->second.pid)) {
+            if (iter->second.pid > 0 &&
+                AppPidFdManager::GetInstance().IsWatchedProcessAlive(iter->second.pid, iter->second.pidfd)) {
                 TAG_LOGI(AAFwkTag::APPMGR, "launch service already running, pid=%{public}d", iter->second.pid);
                 return ERR_OK;
+            }
+            if (!restartTask && iter->second.restartTask) {
+                iter->second.restartTask->Cancel();
             }
             launchServiceRuntimeRecords_.erase(iter);
         }
@@ -769,29 +781,43 @@ int32_t LaunchServiceManager::StartLaunchServiceLocked(
             return ret != ERR_OK ? ret : AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
         }
 
-        if (++launchServiceGeneration_ == 0) {
-            ++launchServiceGeneration_;
-        }
-        launchServiceRuntimeRecords_[key] = {service, daemonUid, pid, restartCount, launchServiceGeneration_};
+        launchServiceRuntimeRecords_[key] = {serviceToStart, daemonUid, pid, -1, restartCount};
         TAG_LOGI(AAFwkTag::APPMGR,
             "start launch service success, bundle=%{public}s, service=%{public}s, pid=%{public}d",
             key.bundleName.c_str(), key.serviceName.c_str(), pid);
-        NotifyLaunchServiceProcessStateChanged(key, pid, AbilityRuntime::LaunchServiceProcessState::CREATED);
         if (!AppPidFdManager::GetInstance().AddWatcher(pid, PidFdType::LAUNCH_SERVICE)) {
             TAG_LOGE(AAFwkTag::APPMGR, "watch launch service failed, pid:%{public}d", pid);
+            int32_t stopResult = AAFwk::INNER_ERR;
+            const int32_t pidfd = static_cast<int32_t>(syscall(SYS_pidfd_open, pid, 0));
+            if (pidfd >= 0 && syscall(SYS_pidfd_send_signal, pidfd, SIGKILL, nullptr, 0) == 0) {
+                stopResult = ERR_OK;
+            }
+            if (pidfd >= 0) {
+                close(pidfd);
+            }
+            if (stopResult != ERR_OK) {
+                TAG_LOGE(AAFwkTag::APPMGR, "stop unmonitored launch service failed: %{public}d", stopResult);
+            }
+            launchServiceRuntimeRecords_.erase(key);
+            return AAFwk::INNER_ERR;
         }
+        auto recordIter = launchServiceRuntimeRecords_.find(key);
+        if (recordIter != launchServiceRuntimeRecords_.end() && recordIter->second.pid == pid) {
+            recordIter->second.pidfd = AppPidFdManager::GetInstance().GetWatchedPidFdUnsafe(pid);
+        }
+        NotifyLaunchServiceProcessStateChanged(key, pid, AbilityRuntime::LaunchServiceProcessState::CREATED);
     }
     return ERR_OK;
 }
 
-int32_t LaunchServiceManager::StopLaunchService(const LaunchServiceKey &key, int32_t expectedPid)
+int32_t LaunchServiceManager::StopLaunchService(const LaunchServiceKey &key, bool allowRestart)
 {
-    auto taskHandler = GetTaskHandler();
     if (!IsValidDaemonIdentity(key, 0)) {
         return ERR_INVALID_VALUE;
     }
     HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
     int32_t pid = 0;
+    bool needRestart = false;
     {
         std::lock_guard<std::shared_mutex> lock(launchServiceMutex_);
         auto iter = launchServiceRuntimeRecords_.find(key);
@@ -800,29 +826,37 @@ int32_t LaunchServiceManager::StopLaunchService(const LaunchServiceKey &key, int
                 key.bundleName.c_str(), key.serviceName.c_str());
             return AAFwk::ERR_LAUNCH_SERVICE_NOT_RUNNING;
         }
-        if (expectedPid > 0 && iter->second.pid != expectedPid) {
-            return AAFwk::ERR_LAUNCH_SERVICE_NOT_RUNNING;
+        if (!allowRestart) {
+            iter->second.stopping = true;
         }
-        if (taskHandler != nullptr) {
-            taskHandler->CancelTask(GetLaunchServiceRestartTaskName(key, iter->second.generation));
+        needRestart = !iter->second.stopping && iter->second.service.keepAlive;
+        if (!needRestart && iter->second.restartTask) {
+            iter->second.restartTask->Cancel();
         }
         if (iter->second.pid <= 0) {
-            launchServiceRuntimeRecords_.erase(iter);
+            if (!needRestart) {
+                launchServiceRuntimeRecords_.erase(iter);
+            }
             TAG_LOGE(AAFwkTag::APPMGR, "launch service not running, bundle=%{public}s, service=%{public}s",
                 key.bundleName.c_str(), key.serviceName.c_str());
             return AAFwk::ERR_LAUNCH_SERVICE_NOT_RUNNING;
         }
         pid = iter->second.pid;
-        auto ret = SendLaunchServiceKillSignal(pid);
+        auto ret = SendLaunchServiceKillSignal(pid, iter->second.pidfd);
         if (ret != ERR_OK) {
             return ret;
         }
-        launchServiceRuntimeRecords_.erase(iter);
-        TAG_LOGI(AAFwkTag::APPMGR,
-            "stop launch service success, bundle=%{public}s, service=%{public}s, pid=%{public}d",
+        if (!needRestart) {
+            launchServiceRuntimeRecords_.erase(iter);
+        }
+        TAG_LOGI(AAFwkTag::APPMGR, "stop launch service success, bundle=%{public}s, service=%{public}s, pid=%{public}d",
             key.bundleName.c_str(), key.serviceName.c_str(), pid);
     }
-    TearDownLaunchService(key, pid);
+    if (needRestart) {
+        HandleLaunchServiceProcessDied(pid);
+    } else {
+        TearDownLaunchService(key, pid);
+    }
     return ERR_OK;
 }
 
@@ -832,7 +866,8 @@ void LaunchServiceManager::TearDownLaunchService(const LaunchServiceKey &key, in
     LaunchServiceConnectManager::GetInstance().RemoveService(key);
 }
 
-int32_t LaunchServiceManager::RegisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor, int32_t callerUid)
+int32_t LaunchServiceManager::RegisterDaemon(
+    const AbilityRuntime::LaunchServiceDescriptor &descriptor, int32_t callerUid)
 {
     if (!IsValidDaemonIdentity(descriptor, -1)) {
         return ERR_INVALID_VALUE;
@@ -877,7 +912,8 @@ int32_t LaunchServiceManager::RegisterDaemon(const AAFwk::LaunchServiceDescripto
     return ERR_OK;
 }
 
-int32_t LaunchServiceManager::UnregisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor, int32_t callerUid)
+int32_t LaunchServiceManager::UnregisterDaemon(
+    const AbilityRuntime::LaunchServiceDescriptor &descriptor, int32_t callerUid)
 {
     if (!IsValidDaemonIdentity(descriptor, -1)) {
         return ERR_INVALID_VALUE;
@@ -895,12 +931,12 @@ int32_t LaunchServiceManager::UnregisterDaemon(const AAFwk::LaunchServiceDescrip
     }
     LaunchServiceKey key = {resolvedDescriptor.bundleName, resolvedDescriptor.moduleName,
         resolvedDescriptor.serviceName, resolvedDescriptor.userId, resolvedDescriptor.appIndex};
-    (void)StopLaunchService(key);
+    (void)StopLaunchService(key, false);
     NotifyLaunchServiceStateChanged(resolvedDescriptor, AbilityRuntime::LaunchServiceState::NOT_REGISTERED);
     return ERR_OK;
 }
 
-int32_t LaunchServiceManager::StartDaemon(const AAFwk::LaunchServiceDescriptor &descriptor, int32_t callerUid)
+int32_t LaunchServiceManager::StartDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor, int32_t callerUid)
 {
     if (!IsValidDaemonIdentity(descriptor, -1)) {
         return ERR_INVALID_VALUE;
@@ -931,7 +967,7 @@ int32_t LaunchServiceManager::StartDaemon(const AAFwk::LaunchServiceDescriptor &
     return StartLaunchService(key, launchService);
 }
 
-int32_t LaunchServiceManager::StopDaemon(const AAFwk::LaunchServiceDescriptor &descriptor, int32_t callerUid)
+int32_t LaunchServiceManager::StopDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor, int32_t callerUid)
 {
     if (!IsValidDaemonIdentity(descriptor, -1)) {
         return ERR_INVALID_VALUE;
@@ -950,7 +986,7 @@ int32_t LaunchServiceManager::StopDaemon(const AAFwk::LaunchServiceDescriptor &d
     return StopLaunchService(key);
 }
 
-int32_t LaunchServiceManager::ConnectLaunchService(const AAFwk::LaunchServiceDescriptor &descriptor,
+int32_t LaunchServiceManager::ConnectLaunchService(const AbilityRuntime::LaunchServiceDescriptor &descriptor,
     sptr<IRemoteObject> callback, int32_t callerUid)
 {
     if (!IsValidDaemonIdentity(descriptor, -1)) {
@@ -997,7 +1033,7 @@ int32_t LaunchServiceManager::ConnectLaunchService(const AAFwk::LaunchServiceDes
         std::shared_lock<std::shared_mutex> lock(launchServiceMutex_);
         auto iter = launchServiceRuntimeRecords_.find(key);
         if (iter == launchServiceRuntimeRecords_.end() || iter->second.pid <= 0 ||
-            !IsDaemonProcessAlive(iter->second.pid)) {
+            !AppPidFdManager::GetInstance().IsWatchedProcessAlive(iter->second.pid, iter->second.pidfd)) {
             needStart = true;
         }
     }
@@ -1086,11 +1122,10 @@ int32_t LaunchServiceManager::OnLaunchServiceStubReady(sptr<IRemoteObject> stub,
 }
 
 void LaunchServiceManager::NotifyLaunchServiceStateChanged(
-    const AAFwk::LaunchServiceDescriptor &descriptor, AbilityRuntime::LaunchServiceState state)
+    const AbilityRuntime::LaunchServiceDescriptor &descriptor, AbilityRuntime::LaunchServiceState state)
 {
     AbilityRuntime::LaunchServiceStateData stateData;
-    SetLaunchServiceDescriptor(stateData.descriptor, descriptor.bundleName, descriptor.moduleName,
-        descriptor.serviceName, descriptor.userId, descriptor.appIndex);
+    stateData.descriptor = descriptor;
     stateData.state = state;
     LaunchServiceObserverManager::GetInstance().NotifyStatusChanged(stateData);
 }
@@ -1155,7 +1190,7 @@ int32_t LaunchServiceManager::StartDaemonProcess(
 }
 
 int32_t LaunchServiceManager::SpawnDaemonProcess(
-    const AAFwk::LaunchServiceDescriptor &descriptor, int32_t &pid, int32_t &uid)
+    const AbilityRuntime::LaunchServiceDescriptor &descriptor, int32_t &pid, int32_t &uid)
 {
     pid = 0;
     uid = -1;
@@ -1204,7 +1239,7 @@ void LaunchServiceManager::UnregisterLaunchServicesByUid(int32_t uid)
         return;
     }
 
-    std::vector<AAFwk::LaunchServiceDescriptor> descriptors;
+    std::vector<AbilityRuntime::LaunchServiceDescriptor> descriptors;
     std::vector<UserIam::UserAuth::LaunchServiceFlatInfo> records;
     auto listResult = GetIAMLaunchServiceList(std::make_optional(uid / BASE_USER_RANGE), records);
     if (!listResult.has_value() || *listResult != UserIam::UserAuth::SUCCESS) {
@@ -1217,7 +1252,7 @@ void LaunchServiceManager::UnregisterLaunchServicesByUid(int32_t uid)
                 continue;
             }
             descriptors.emplace_back(
-                AAFwk::LaunchServiceDescriptor{record.bundleInfo.ownerBundleName, record.serviceKey.moduleName,
+                AbilityRuntime::LaunchServiceDescriptor{record.bundleInfo.ownerBundleName, record.serviceKey.moduleName,
                     record.serviceKey.serviceName, record.uid / BASE_USER_RANGE, record.bundleInfo.appIndex});
         }
     }
@@ -1250,7 +1285,7 @@ void LaunchServiceManager::CleanupLaunchServicesByUid(int32_t uid)
         }
     }
     for (const auto &key : serviceKeys) {
-        (void)StopLaunchService(key);
+        (void)StopLaunchService(key, false);
     }
 }
 
@@ -1289,7 +1324,8 @@ void LaunchServiceManager::HandleLaunchServiceUninstallOrUpgrade(
     StopLaunchServices(bundleName, userId, appIndex);
 }
 
-void LaunchServiceManager::UnregisterRemovedLaunchService(const AAFwk::LaunchServiceDescriptor &descriptor, int32_t uid)
+void LaunchServiceManager::UnregisterRemovedLaunchService(
+    const AbilityRuntime::LaunchServiceDescriptor &descriptor, int32_t uid)
 {
     auto result = UnregisterLaunchServiceFromIAM(descriptor, uid);
     if (result != ERR_OK && result != AAFwk::ERR_LAUNCH_SERVICE_NOT_REGISTERED) {
@@ -1298,7 +1334,7 @@ void LaunchServiceManager::UnregisterRemovedLaunchService(const AAFwk::LaunchSer
     }
     LaunchServiceKey key = {
         descriptor.bundleName, descriptor.moduleName, descriptor.serviceName, descriptor.userId, descriptor.appIndex};
-    (void)StopLaunchService(key);
+    (void)StopLaunchService(key, false);
     NotifyLaunchServiceStateChanged(descriptor, AbilityRuntime::LaunchServiceState::NOT_REGISTERED);
 }
 
@@ -1311,7 +1347,7 @@ void LaunchServiceManager::CleanupRemovedLaunchServices(int32_t uid)
     if (bundleMgrHelper == nullptr) {
         return;
     }
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     descriptor.userId = uid / BASE_USER_RANGE;
     auto result =
         IN_PROCESS_CALL(bundleMgrHelper->GetNameAndIndexForUid(uid, descriptor.bundleName, descriptor.appIndex));
@@ -1377,15 +1413,8 @@ void LaunchServiceManager::HandleLaunchServiceUpgradeEnd(int32_t uid)
     }
 }
 
-std::string LaunchServiceManager::GetLaunchServiceRestartTaskName(
-    const LaunchServiceKey &key, uint64_t generation) const
-{
-    return "RestartLaunchService_" + key.bundleName + "_" + key.moduleName + "_" + key.serviceName + "_" +
-        std::to_string(key.userId) + "_" + std::to_string(key.appIndex) + "_" + std::to_string(generation);
-}
-
 void LaunchServiceManager::StartLaunchServices(
-    const std::string &bundleName, int32_t userId, int32_t appIndex, bool runAtLoadOnly)
+    const std::string &bundleName, int32_t userId, int32_t appIndex)
 {
     std::optional<int32_t> IAMUserId = userId == Constants::ALL_USERID ? std::nullopt : std::make_optional(userId);
     std::vector<UserIam::UserAuth::LaunchServiceFlatInfo> records;
@@ -1420,7 +1449,7 @@ void LaunchServiceManager::StartLaunchServices(
             continue;
         }
         auto launchService = FindDaemonLaunchService(launchServicesResult, record.serviceKey.serviceName);
-        if (launchService == nullptr || (runAtLoadOnly && !launchService->runAtLoad)) {
+        if (launchService == nullptr || !launchService->runAtLoad) {
             continue;
         }
         LaunchServiceKey key = {record.bundleInfo.ownerBundleName, record.serviceKey.moduleName, launchService->name,
@@ -1432,33 +1461,12 @@ void LaunchServiceManager::StartLaunchServices(
     }
 }
 
-void LaunchServiceManager::RestartLaunchService(const LaunchServiceKey &key, uint64_t generation)
-{
-    LaunchService service;
-    uint32_t restartCount = 0;
-    {
-        std::shared_lock<std::shared_mutex> lock(launchServiceMutex_);
-        auto iter = launchServiceRuntimeRecords_.find(key);
-        if (iter == launchServiceRuntimeRecords_.end() || generation == 0 || iter->second.generation != generation ||
-            iter->second.pid > 0 || !iter->second.service.keepAlive) {
-            return;
-        }
-        service = iter->second.service;
-        restartCount = iter->second.restartCount;
-    }
-    auto result = StartLaunchService(key, service, restartCount, generation);
-    if (result != ERR_OK) {
-        TAG_LOGW(AAFwkTag::APPMGR, "restart launch service failed: %{public}d", result);
-    }
-}
-
 void LaunchServiceManager::HandleLaunchServiceProcessDied(int32_t pid)
 {
     auto taskHandler = GetTaskHandler();
     LaunchServiceKey key;
     int64_t delay = 0;
-    uint64_t generation = 0;
-    bool needRestart = false;
+    std::shared_ptr<AAFwk::TaskHandle> restartTask;
     {
         std::lock_guard<std::shared_mutex> lock(launchServiceMutex_);
         auto iter = std::find_if(launchServiceRuntimeRecords_.begin(), launchServiceRuntimeRecords_.end(),
@@ -1468,34 +1476,50 @@ void LaunchServiceManager::HandleLaunchServiceProcessDied(int32_t pid)
         }
         key = iter->first;
         iter->second.pid = 0;
-        generation = iter->second.generation;
-        needRestart = generation != 0 && iter->second.service.keepAlive;
-        if (needRestart) {
+        iter->second.pidfd = -1;
+        if (!iter->second.stopping && iter->second.service.keepAlive) {
             delay = GetLaunchServiceRestartDelay(iter->second.restartCount, iter->second.startTime);
             if (iter->second.restartCount < LAUNCH_SERVICE_MAX_IMMEDIATE_RESTARTS) {
                 iter->second.restartCount++;
             }
+            if (taskHandler) {
+                restartTask = std::make_shared<AAFwk::TaskHandle>();
+                iter->second.restartTask = restartTask;
+            }
+        } else {
+            launchServiceRuntimeRecords_.erase(iter);
         }
     }
     TearDownLaunchService(key, pid);
-    if (!needRestart || taskHandler == nullptr) {
+    if (!restartTask) {
         return;
     }
-
-    auto restartTask = [managerWeak = weak_from_this(), key, generation]() {
+    std::lock_guard<std::shared_mutex> lock(launchServiceMutex_);
+    auto iter = launchServiceRuntimeRecords_.find(key);
+    if (iter == launchServiceRuntimeRecords_.end() || iter->second.restartTask != restartTask) {
+        TAG_LOGE(AAFwkTag::APPMGR, "invalid key or invalid task");
+        return;
+    }
+    auto restart = [managerWeak = weak_from_this(), key, weakTask = std::weak_ptr(restartTask)]() {
         auto manager = managerWeak.lock();
-        if (manager == nullptr) {
-            TAG_LOGE(AAFwkTag::APPMGR, "get launch service manager failed");
-            return;
+        auto task = weakTask.lock();
+        if (manager && task && manager->StartLaunchService(key, {}, task) != ERR_OK) {
+            TAG_LOGW(AAFwkTag::APPMGR, "restart launch service failed");
         }
-        manager->RestartLaunchService(key, generation);
     };
-    taskHandler->SubmitTask(restartTask, GetLaunchServiceRestartTaskName(key, generation), delay, false);
+    if (!taskHandler) {
+        TAG_LOGE(AAFwkTag::APPMGR, "taskHandler is null");
+        return;
+    }
+    *restartTask = taskHandler->SubmitTask(restart, delay);
+    if (!*restartTask) {
+        iter->second.restartTask.reset();
+        TAG_LOGE(AAFwkTag::APPMGR, "submit restart launch service task failed");
+    }
 }
 
 void LaunchServiceManager::StopLaunchServices(const std::string &bundleName, int32_t userId, int32_t appIndex)
 {
-    auto taskHandler = GetTaskHandler();
     std::vector<LaunchServiceKey> runningServices;
     {
         std::lock_guard<std::shared_mutex> lock(launchServiceMutex_);
@@ -1505,10 +1529,10 @@ void LaunchServiceManager::StopLaunchServices(const std::string &bundleName, int
                 ++iter;
                 continue;
             }
-            if (taskHandler != nullptr) {
-                taskHandler->CancelTask(GetLaunchServiceRestartTaskName(key, iter->second.generation));
+            if (iter->second.restartTask) {
+                iter->second.restartTask->Cancel();
             }
-            iter->second.generation = 0;
+            iter->second.stopping = true;
             if (iter->second.pid > 0) {
                 runningServices.emplace_back(key);
                 ++iter;
@@ -1518,7 +1542,7 @@ void LaunchServiceManager::StopLaunchServices(const std::string &bundleName, int
         }
     }
     for (const auto &key : runningServices) {
-        auto result = StopLaunchService(key);
+        auto result = StopLaunchService(key, false);
         if (result != ERR_OK) {
             TAG_LOGE(AAFwkTag::APPMGR, "stop launch service process failed: %{public}d", result);
         }
@@ -1526,9 +1550,10 @@ void LaunchServiceManager::StopLaunchServices(const std::string &bundleName, int
 }
 
 int32_t LaunchServiceManager::GetLaunchServiceInformation(
-    const AbilityRuntime::LaunchServiceDescriptor &targetDescriptor,
+    const AbilityRuntime::LaunchServiceDescriptor &descriptor,
     AbilityRuntime::LaunchServiceInformation &information, int32_t callerUid)
 {
+    const auto targetDescriptor = ResolveDaemonDescriptor(descriptor, callerUid);
     const int32_t callerUserId = callerUid / BASE_USER_RANGE;
     if (IsEnterpriseSpaceCrossUser(callerUserId, targetDescriptor.userId)) {
         return AAFwk::ERR_LAUNCH_SERVICE_NOT_FOUND;
@@ -1638,7 +1663,7 @@ std::function<void(int32_t)> LaunchServiceManager::CreateLaunchServicesEnabledCo
                 return;
             }
             if (enable) {
-                manager->StartLaunchServices(bundleName, userId, appIndex, true);
+                manager->StartLaunchServices(bundleName, userId, appIndex);
             } else {
                 manager->StopLaunchServices(bundleName, userId, appIndex);
             }

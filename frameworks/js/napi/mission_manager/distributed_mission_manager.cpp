@@ -1222,6 +1222,7 @@ void NAPIRemoteMissionListener::NotifyMissionsChanged(const std::string &deviceI
     registerMissionCB->cbBase.cbInfo.env = env_;
     registerMissionCB->cbBase.cbInfo.callback = notifyMissionsChangedRef_;
     registerMissionCB->deviceId = deviceId;
+    registerMissionCB->missionRegistration = sptr<NAPIRemoteMissionListener>(this);
     work->data = static_cast<void *>(registerMissionCB);
 
     int rev = uv_queue_work_with_qos_internal(
@@ -1348,6 +1349,7 @@ void NAPIRemoteMissionListener::NotifySnapshot(const std::string &deviceId, int3
     registerMissionCB->cbBase.cbInfo.callback = notifySnapshotRef_;
     registerMissionCB->deviceId = deviceId;
     registerMissionCB->missionId = missionId;
+    registerMissionCB->missionRegistration = sptr<NAPIRemoteMissionListener>(this);
     work->data = static_cast<void *>(registerMissionCB);
 
     int rev = uv_queue_work_internal(
@@ -1422,6 +1424,7 @@ void NAPIRemoteMissionListener::NotifyNetDisconnect(const std::string &deviceId,
     registerMissionCB->cbBase.cbInfo.callback = notifyNetDisconnectRef_;
     registerMissionCB->deviceId = deviceId;
     registerMissionCB->state = state;
+    registerMissionCB->missionRegistration = sptr<NAPIRemoteMissionListener>(this);
     work->data = static_cast<void *>(registerMissionCB);
 
     int rev = uv_queue_work_internal(

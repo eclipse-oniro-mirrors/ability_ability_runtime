@@ -90,6 +90,21 @@ void ReportCliSignal(const std::string& cliName, int32_t signalNum)
         TYPE_SIGNAL, effectiveCliName.c_str(), signalNum, ret);
 }
 
+void ReportUsePublicCliTool(const std::string& bundleName, const std::string& permission)
+{
+    constexpr int32_t PARAM_COUNT = 3;
+    AAFwk::HisyseventReport report(PARAM_COUNT);
+
+    std::string uri = "UsePublicCliTool://" + permission;
+    report.InsertParam(PARAM_BUNDLE_NAME, bundleName);
+    report.InsertParam(PARAM_CALLER_BUNDLE_NAME, bundleName);
+    report.InsertParam(PARAM_URI, uri);
+
+    int32_t ret = report.Report(DOMAIN_CLI_TOOL, EVENT_GRANT_URI_PERMISSION, HISYSEVENT_BEHAVIOR);
+    TAG_LOGD(AAFwkTag::CLI_TOOL, "Report public cli tool usage: bundle=%{public}s, permission=%{public}s, "
+        "ret=%{public}d", bundleName.c_str(), permission.c_str(), ret);
+}
+
 std::string GetFailureReason(int32_t errorCode)
 {
     switch (errorCode) {

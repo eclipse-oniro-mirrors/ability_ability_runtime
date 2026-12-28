@@ -14,6 +14,7 @@
  */
 
 #include <regex>
+#include <string>
 #include "js_module_reader.h"
 
 #include "bundle_info.h"
@@ -189,11 +190,13 @@ std::string JsModuleReader::GetCommonAppHspPath(const std::string& inputPath,
 {
     std::string suffix = std::string(SHARED_FILE_SUFFIX);
     std::string realHapPath = GetPresetAppHapPath(inputPath, bundleName_, needFindPluginHsp, errorMsg);
-    if (needFindPluginHsp && errorMsg.empty()) {
-        if (inputPath.find_first_of("/") == inputPath.find_last_of("/")) {
-            errorMsg = "Get in-app HspPath failed, please check the module is correct";
+    if (needFindPluginHsp) {
+        std::string hspPathPrefix = (inputPath.find_first_of("/") == inputPath.find_last_of("/"))
+            ? "Get in-app HspPath " : "Get shared HspPath ";
+        if (errorMsg.empty()) {
+            errorMsg = hspPathPrefix + "failed, please check the module is correct";
         } else {
-            errorMsg = "Get shared HspPath failed, please check the module is correct";
+            errorMsg = hspPathPrefix + errorMsg;
         }
     }
     if ((realHapPath.find(ABS_DATA_CODE_PATH) == 0) || (realHapPath == inputPath)) {
@@ -227,8 +230,10 @@ std::string JsModuleReader::GetOtherHspPath(const std::string& bundleName, const
     }
 
     std::vector<AppExecFwk::BaseSharedBundleInfo> baseSharedBundleInfos;
-    if (bundleMgrHelper->GetBaseSharedBundleInfos(bundleName, baseSharedBundleInfos) != 0) {
-        TAG_LOGE(AAFwkTag::JSRUNTIME, "GetBaseSharedBundleInfos failed");
+    ErrCode baseSharedRet = bundleMgrHelper->GetBaseSharedBundleInfos(bundleName, baseSharedBundleInfos);
+    if (baseSharedRet != ERR_OK) {
+        TAG_LOGE(AAFwkTag::JSRUNTIME, "GetBaseSharedBundleInfos failed, err = %{public}d", baseSharedRet);
+        errorMsg = bundleMgrHelper->GetHapModuleInfoErrMsg(baseSharedRet);
         return presetAppHapPath;
     }
     std::string tmpPath = inputPath.substr(inputPath.find_first_of("/") + 1);
@@ -241,10 +246,11 @@ std::string JsModuleReader::GetOtherHspPath(const std::string& bundleName, const
         }
     }
     AppExecFwk::BundleInfo bundleInfo;
-    int32_t ret = bundleMgrHelper->GetDependentBundleInfo(sharedBundleName, bundleInfo,
+    ErrCode dependentRet = bundleMgrHelper->GetDependentBundleInfo(sharedBundleName, bundleInfo,
         AppExecFwk::GetDependentBundleInfoFlag::GET_APP_SERVICE_HSP_BUNDLE_INFO);
-    if (ret != ERR_OK) {
-        TAG_LOGW(AAFwkTag::JSRUNTIME, "GetDependentBundleInfo failed");
+    if (dependentRet != ERR_OK) {
+        TAG_LOGW(AAFwkTag::JSRUNTIME, "GetDependentBundleInfo failed, err = %{public}d", dependentRet);
+        errorMsg = bundleMgrHelper->GetHapModuleInfoErrMsg(dependentRet);
         return presetAppHapPath;
     }
     for (const auto &info : bundleInfo.hapModuleInfos) {
@@ -276,8 +282,10 @@ std::string JsModuleReader::GetPresetAppHapPath(const std::string& inputPath, co
         abilityInfo.bundleName = bundleName;
         abilityInfo.package = moduleName;
         AppExecFwk::HapModuleInfo hapModuleInfo;
-        if (!bundleMgrHelper->GetHapModuleInfo(abilityInfo, hapModuleInfo)) {
-            TAG_LOGE(AAFwkTag::JSRUNTIME, "GetHapModuleInfo failed");
+        ErrCode hapRet = bundleMgrHelper->GetHapModuleInfo(abilityInfo, hapModuleInfo);
+        if (hapRet != ERR_OK) {
+            TAG_LOGE(AAFwkTag::JSRUNTIME, "GetHapModuleInfo failed, err = %{public}d", hapRet);
+            errorMsg = bundleMgrHelper->GetHapModuleInfoErrMsg(hapRet);
             return presetAppHapPath;
         }
         presetAppHapPath = hapModuleInfo.hapPath;

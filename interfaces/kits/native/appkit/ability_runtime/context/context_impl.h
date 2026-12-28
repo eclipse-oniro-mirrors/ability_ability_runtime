@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021-2025 Huawei Device Co., Ltd.
+ * Copyright (c) 2021-2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -26,6 +26,7 @@ struct RunningProcessInfo;
 struct ChildProcessInfo;
 class BundleMgrHelper;
 class OverlayEventSubscriber;
+class Configuration;
 }
 namespace AAFwk {
 class Want;
@@ -288,6 +289,7 @@ public:
 
     int32_t CreateHspModuleResourceManager(const std::string &bundleName,
         const std::string &moduleName, std::shared_ptr<Global::Resource::ResourceManager> &resourceManager) override;
+
     /**
     * @brief Obtains an IBundleMgr instance.
     * You can use this instance to obtain information about the application bundle.
@@ -530,6 +532,8 @@ private:
     void InitResourceManager(const AppExecFwk::BundleInfo &bundleInfo, const std::shared_ptr<ContextImpl> &appContext,
                              bool currentBundle = false, const std::string &moduleName = "",
                              std::shared_ptr<Context> inputContext = nullptr);
+    bool SetBrandColorForResourceManager(const std::shared_ptr<ContextImpl> &appContext,
+                             std::shared_ptr<Context> inputContext);
     bool IsCreateBySystemApp() const;
     int GetCurrentAccountId() const;
     void SetFlags(int64_t flags);

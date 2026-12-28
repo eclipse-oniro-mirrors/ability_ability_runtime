@@ -369,6 +369,10 @@ bool JsUIExtension::OnGetConfigurationStrategy(const sptr<AAFwk::SessionInfo> &s
         TAG_LOGE(AAFwkTag::UI_EXT, "ApplyBrandColorStrategy failed");
         return false;
     }
+    if (!JsExtensionContext::UpdateResourceManager(env, shellContextRef_, context)) {
+        TAG_LOGE(AAFwkTag::UI_EXT, "UpdateResourceManager failed");
+        return false;
+    }
     return true;
 }
 
@@ -762,7 +766,6 @@ bool JsUIExtension::HandleSessionCreate(const AAFwk::Want &want, const sptr<AAFw
         if (parentOption == nullptr) {
             return false;
         }
-        parentOption->SetWindowSceneId(sessionInfo->windowSceneId);
         TAG_LOGI(AAFwkTag::UI_EXT, "UpdateExtensionParent called, componentId: %{public}" PRIu64
             ", persistentId: %{public}d, hostWindowId: %{public}u, realHostWindowId: %{public}d",
             compId, sessionInfo->persistentId, sessionInfo->hostWindowId, sessionInfo->realHostWindowId);

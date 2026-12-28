@@ -168,8 +168,10 @@ public:
         const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
         const ExecuteParam &execParam = ExecuteParam{});
 
-    // Reuse when insightIntentId_ != 0: same bundle in PENDING_CONSENT (promote) or
-    // EXECUTING (reuse); otherwise AddRecord allocates a fresh id. No validation here.
+    // Reuse when insightIntentId_ != 0 and the request is not a distributed relay
+    // (distributed requests carry the SOURCE device's record id, which is foreign):
+    // same bundle in PENDING_CONSENT (promote) or EXECUTING (reuse); otherwise
+    // AddRecord allocates a fresh id. No validation here.
     int32_t AcquireExecuteRecord(uint64_t key, const sptr<IRemoteObject> &callerToken,
         const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
         const ExecuteParam &execParam);
@@ -214,7 +216,7 @@ public:
 
     static int32_t GenerateWant(const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
         const AbilityRuntime::ExtractInsightIntentGenericInfo &decoratorInfo,
-        const AbilityRuntime::ExtractInsightIntentInfo &extractInfo,
+        AbilityRuntime::ExtractInsightIntentInfo &extractInfo,
         Want &want);
 
     std::map<int32_t, int64_t> GetAllIntentExemptionInfo() const;
@@ -337,14 +339,14 @@ private:
         const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param, Want &want);
     static int32_t CheckAndUpdateDecoratorParams(
         const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
-        const AbilityRuntime::ExtractInsightIntentInfo &extractInfo,
+        AbilityRuntime::ExtractInsightIntentInfo &extractInfo,
         Want &want);
     static int32_t UpdateFuncDecoratorParams(const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
-        const AbilityRuntime::ExtractInsightIntentInfo &info, Want &want);
+        AbilityRuntime::ExtractInsightIntentInfo &info, Want &want);
     static int32_t UpdatePageDecoratorParams(const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
-        const AbilityRuntime::ExtractInsightIntentInfo &info, Want &want);
+        AbilityRuntime::ExtractInsightIntentInfo &info, Want &want);
     static int32_t UpdateEntryDecoratorParams(const std::shared_ptr<AppExecFwk::InsightIntentExecuteParam> &param,
-        const AbilityRuntime::ExtractInsightIntentInfo &info, Want &want);
+        AbilityRuntime::ExtractInsightIntentInfo &info, Want &want);
     static int32_t UpdateEntryDecoratorParams(Want &want, AppExecFwk::ExecuteMode executeMode, int32_t userId);
     static std::string GetAbilityNameFromMatched(
         AbilityRuntime::ExtractInsightIntentGenericInfo &info);

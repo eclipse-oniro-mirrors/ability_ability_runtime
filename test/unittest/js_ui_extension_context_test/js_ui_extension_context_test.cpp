@@ -29,6 +29,7 @@
 #include "js_ui_extension_context.h"
 #undef private
 #undef protected
+#include "js_extension_context.h"
 #include "js_runtime_utils.h"
 #include "js_ui_extension_callback.h"
 #include "native_engine/impl/ark/ark_native_engine.h"
@@ -1705,6 +1706,18 @@ HWTEST_F(UIExtensionContextTest, AbilityRuntime_UIExtensionContext_DispatchStart
     uv_loop_t* loop = engine->GetUVLoop();
     RunNowait(loop);
     GTEST_LOG_(INFO) << "DispatchStartAbilityByTypeResult_0100 end";
+}
+
+/**
+ * @tc.name: JsExtensionContext_UpdateResourceManager_0100
+ * @tc.desc: UpdateResourceManager returns false when arguments are null.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIExtensionContextTest, JsExtensionContext_UpdateResourceManager_0100, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "JsExtensionContext_UpdateResourceManager_0100 start";
+    EXPECT_FALSE(JsExtensionContext::UpdateResourceManager(nullptr, nullptr, nullptr));
+    GTEST_LOG_(INFO) << "JsExtensionContext_UpdateResourceManager_0100 end";
 }
 }  // namespace AAFwk
 }  // namespace OHOS

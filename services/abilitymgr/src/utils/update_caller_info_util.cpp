@@ -27,9 +27,11 @@
 #include "hitrace_meter.h"
 #include "ipc_skeleton.h"
 #include "global_constant.h"
+#include "server_constant.h"
 #include "exec_options.h"
 #include "permission_verification.h"
 #include "scene_board_judgement.h"
+#include "server_constant.h"
 #include "start_ability_utils.h"
 #include "startup_util.h"
 
@@ -43,11 +45,11 @@ constexpr const char* DMS_CALLER_APP_ID = "ohos.dms.param.sourceCallerAppId";
 constexpr const char* DMS_CALLER_APP_IDENTIFIER = "ohos.dms.param.sourceCallerAppIdentifier";
 constexpr const char* PARAM_RESV_ANCO_CALLER_UID = "ohos.anco.param.callerUid";
 constexpr const char* PARAM_RESV_ANCO_CALLER_BUNDLENAME = "ohos.anco.param.callerBundleName";
+constexpr const char* PARAM_RESV_ANCO_CALLER_SIGNINFO = "ohos.anco.param.callerSignInfo";
 constexpr const char* WANT_PARAMS_APP_RESTART_FLAG = "ohos.aafwk.app.restart";
 constexpr const char* CALLER_REQUEST_CODE = "ohos.extra.param.key.callerRequestCode";
 constexpr const char* IS_SHELL_CALL = "isShellCall";
 constexpr const char* COMPONENT_STARTUP_NEW_RULES = "component.startup.newRules";
-constexpr const char* SPECIFIED_ABILITY_FLAG = "ohos.ability.params.specifiedAbilityFlag";
 constexpr const char* SHELL_ASSISTANT_BUNDLENAME = "com.ohos.shell_assistant";
 constexpr const char* UIEXTENSION_TYPE_KEY = "ability.want.params.uiExtensionType";
 const std::string HIDE_SENSITIVE_TYPE = "ohos.media.params.hideSensitiveType";
@@ -86,6 +88,8 @@ void UpdateCallerInfoUtil::UpdateCallerInfo(Want& want, const sptr<IRemoteObject
         TAG_LOGD(AAFwkTag::ABILITYMGR, "not call from anco or broker.");
         want.RemoveParam(PARAM_RESV_ANCO_CALLER_UID);
         want.RemoveParam(PARAM_RESV_ANCO_CALLER_BUNDLENAME);
+        // callerSignInfo is only trusted the anco shell/broker.
+        want.RemoveParam(PARAM_RESV_ANCO_CALLER_SIGNINFO);
     }
     ClearProtectedWantParam(want);
     int32_t tokenId = static_cast<int32_t>(IPCSkeleton::GetCallingTokenID());
@@ -204,6 +208,8 @@ void UpdateCallerInfoUtil::UpdateAsCallerSourceInfo(Want& want, sptr<IRemoteObje
         TAG_LOGD(AAFwkTag::ABILITYMGR, "not call from anco or broker.");
         want.RemoveParam(PARAM_RESV_ANCO_CALLER_UID);
         want.RemoveParam(PARAM_RESV_ANCO_CALLER_BUNDLENAME);
+       // callerSignInfo is only trusted the anco shell/broker.
+        want.RemoveParam(PARAM_RESV_ANCO_CALLER_SIGNINFO);
     }
     want.RemoveParam(Want::PARAM_RESV_CALLER_TOKEN);
     want.RemoveParam(Want::PARAM_RESV_CALLER_UID);
@@ -280,6 +286,8 @@ bool UpdateCallerInfoUtil::UpdateAsCallerInfoFromDialog(Want& want)
         if (uid != BROKER_UID && callerBundleName != SHELL_ASSISTANT_BUNDLENAME) {
             want.RemoveParam(PARAM_RESV_ANCO_CALLER_UID);
             want.RemoveParam(PARAM_RESV_ANCO_CALLER_BUNDLENAME);
+           // callerSignInfo is only trusted the anco shell/broker.
+            want.RemoveParam(PARAM_RESV_ANCO_CALLER_SIGNINFO);
         }
     };
     if (dialogCallerInfo == nullptr) {
@@ -443,6 +451,12 @@ void UpdateCallerInfoUtil::CacheCallerInfoFromWant(const Want &want, AbilitySess
     info.callerAppIdentifier = want.GetStringParam(Want::PARAM_RESV_CALLER_APP_IDENTIFIER);
     info.callerAppCloneIndex = want.GetIntParam(Want::PARAM_RESV_CALLER_APP_CLONE_INDEX, 0);
     info.taskId = want.GetStringParam(Want::PARAM_RESV_AGENT_TASK_ID);
+    // Snapshot the internal auto-startup markers alongside the other system-stamped
+    // params: the relay entries strip them at the stub, and the restore side
+    // re-injects them from this snapshot only (the round-trip want is never trusted).
+    info.hasHiddenStartAutoStartup =
+        want.HasParameter(AbilityRuntime::ServerConstant::HIDDEN_START_AUTOSTARTUP);
+    info.hasAppAutoStartupLaunchReason = want.HasParameter(Want::PARAM_APP_AUTO_STARTUP_LAUNCH_REASON);
     CacheIntentAndSkillParams(want, info);
 }
 
@@ -466,6 +480,20 @@ void UpdateCallerInfoUtil::RestoreCallerInfoToWant(Want &want, const AbilitySess
         want.RemoveParam(Want::PARAM_RESV_AGENT_TASK_ID);
     } else {
         want.SetParam(Want::PARAM_RESV_AGENT_TASK_ID, info.taskId);
+    }
+    want.SetParam(AbilityRuntime::ServerConstant::IS_CALL_BY_SCB, info.isCallByScb);
+    // Internal auto-startup markers follow the same authoritative-snapshot rule as the
+    // task key: present in the snapshot restores them, absent strips whatever the round
+    // trip returned (forged copies die here).
+    if (info.hasHiddenStartAutoStartup) {
+        want.SetParam(AbilityRuntime::ServerConstant::HIDDEN_START_AUTOSTARTUP, true);
+    } else {
+        want.RemoveParam(AbilityRuntime::ServerConstant::HIDDEN_START_AUTOSTARTUP);
+    }
+    if (info.hasAppAutoStartupLaunchReason) {
+        want.SetParam(Want::PARAM_APP_AUTO_STARTUP_LAUNCH_REASON, true);
+    } else {
+        want.RemoveParam(Want::PARAM_APP_AUTO_STARTUP_LAUNCH_REASON);
     }
     RestoreIntentAndSkillParams(want, info);
 }
@@ -558,7 +586,6 @@ void UpdateCallerInfoUtil::ClearProtectedWantParam(Want &want)
         // only system app can set unifiedDataKey
         want.RemoveParam(Want::PARAM_ABILITY_UNIFIED_DATA_KEY);
     }
-    want.RemoveParam(SPECIFIED_ABILITY_FLAG);
 }
 }  // namespace AAFwk
 }  // namespace OHOS

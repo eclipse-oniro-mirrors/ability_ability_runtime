@@ -52,6 +52,7 @@ struct TaskRecord {
     int64_t deadlineMillis = 0;
     std::map<AttributionId, AttributionRecord> attributions;
     std::unique_ptr<TimeoutContext> timeoutCtx;
+    bool el5LockHeld = false;
 };
 }  // namespace AppExecFwk
 }  // namespace OHOS

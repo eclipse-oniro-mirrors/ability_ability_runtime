@@ -17,6 +17,7 @@
 #include "ability_manager_errors.h"
 #include "hilog_tag_wrapper.h"
 #include "ipc_skeleton.h"
+#include "sanitize_want_params.h"
 
 namespace OHOS {
 namespace AAFwk {
@@ -57,6 +58,9 @@ int32_t SkillExecuteCallbackStub::OnExecuteDoneInner(MessageParcel &data, Messag
     if (result == nullptr) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "null result");
         return ERR_INVALID_VALUE;
+    }
+    if (result->result != nullptr) {
+        SanitizeWantParams(*result->result);
     }
     OnExecuteDone(requestCode, resultCode, *result);
     delete result;

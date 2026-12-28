@@ -53,6 +53,7 @@ ohos_unittest("file_uri_distribution_utils_test") {
     "init:libbeget_proxy",
     "init:libbegetutil",
     "storage_service:storage_manager_sa_proxy",
+    "samgr:samgr_proxy",
   ]
 }
 

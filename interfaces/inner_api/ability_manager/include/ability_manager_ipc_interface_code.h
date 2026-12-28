@@ -430,6 +430,9 @@ enum class AbilityManagerInterfaceCode {
     // ipc id for get want from proxy
     GET_PENDING_REQUEST_WANT_FROM_PROXY = 1075,
 
+    // ipc id for get want sender info from proxy
+    GET_WANT_SENDER_INFO_FROM_PROXY = 1148,
+
     START_UI_ABILITY_WITH_CALLBACK = 1076,
 
     // ipc id for continue ability(1101)
@@ -848,6 +851,12 @@ enum class AbilityManagerInterfaceCode {
 
     // enter kiosk mode with exit policy
     ENTER_KIOSK_MODE_WITH_EXIT_POLICY = 6199,
+
+    // start ability for result (startAbilityForResult family, dedicated for-result entry)
+    START_ABILITY_FOR_RESULT = 6200,
+
+    // start ability for result with start options (dedicated for-result entry)
+    START_ABILITY_FOR_RESULT_FOR_OPTIONS = 6201,
 };
 }  // namespace AAFwk
 }  // namespace OHOS

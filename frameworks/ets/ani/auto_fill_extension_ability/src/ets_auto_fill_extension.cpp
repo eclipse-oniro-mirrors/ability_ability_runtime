@@ -550,7 +550,6 @@ bool EtsAutoFillExtension::HandleAutoFillCreate(const AAFwk::Want &want, sptr<AA
         if (parentOption == nullptr) {
             return false;
         }
-        parentOption->SetWindowSceneId(sessionInfo->windowSceneId);
         TAG_LOGI(AAFwkTag::AUTOFILL_EXT, "UpdateExtensionParent called, persistentId: %{public}d, "
             "hostWindowId: %{public}u, realHostWindowId: %{public}d",
             sessionInfo->persistentId, sessionInfo->hostWindowId, sessionInfo->realHostWindowId);

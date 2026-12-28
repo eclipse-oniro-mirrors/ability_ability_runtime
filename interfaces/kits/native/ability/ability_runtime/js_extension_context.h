@@ -29,6 +29,9 @@ public:
     static void ConfigurationUpdated(napi_env env, const std::shared_ptr<NativeReference>& jsContext,
         const std::shared_ptr<AppExecFwk::Configuration> &config);
 
+    static bool UpdateResourceManager(napi_env env, const std::shared_ptr<NativeReference>& jsContext,
+        const std::shared_ptr<Context>& context);
+
 private:
     std::weak_ptr<ExtensionContext> context_;
 };

@@ -248,6 +248,9 @@ ErrCode WantAgentHelper::TriggerWantAgent(std::shared_ptr<WantAgent> agent,
                 dispatcher = new (std::nothrow) CompletedDispatcher(localPendingWant, callback, nullptr);
             }
         }
+        if (dispatcher != nullptr) {
+            dispatcher->KeepAliveUntilCallback();
+        }
         int32_t res = Send(localPendingWant, dispatcher, paramsInfo, callerToken);
         data = std::move(dispatcher);
         return res;
@@ -261,6 +264,9 @@ ErrCode WantAgentHelper::TriggerWantAgent(std::shared_ptr<WantAgent> agent,
         } else {
             dispatcher = new (std::nothrow) CompletedDispatcher(pendingWant, callback, nullptr);
         }
+    }
+    if (dispatcher != nullptr) {
+        dispatcher->KeepAliveUntilCallback();
     }
     int32_t res = Send(pendingWant, type, dispatcher, paramsInfo, callerToken);
     data = std::move(dispatcher);
@@ -795,5 +801,47 @@ ErrCode WantAgentHelper::GetWant(const std::shared_ptr<WantAgent> &agent, std::s
     }
 
     return agent->GetPendingWant()->GetWant(agent->GetPendingWant()->GetTarget(), want);
+}
+
+ErrCode WantAgentHelper::GetWantsFromProxy(const std::shared_ptr<WantAgent> &agent,
+    std::vector<std::shared_ptr<AAFwk::Want>> &wants)
+{
+    if (agent == nullptr) {
+        TAG_LOGE(AAFwkTag::WANTAGENT, "invalid input param.");
+        return ERR_ABILITY_RUNTIME_EXTERNAL_INVALID_WANTAGENT;
+    }
+    wants.clear();
+
+    if (agent->IsLocal()) {
+        if (agent->GetLocalPendingWant() == nullptr) {
+            TAG_LOGE(AAFwkTag::WANTAGENT, "invalid input param");
+            return ERR_ABILITY_RUNTIME_EXTERNAL_INVALID_PARAMETER;
+        }
+        auto want = agent->GetLocalPendingWant()->GetWant();
+        if (want == nullptr) {
+            TAG_LOGE(AAFwkTag::WANTAGENT, "null local want");
+            return ERR_ABILITY_RUNTIME_EXTERNAL_INVALID_PARAMETER;
+        }
+        wants.emplace_back(want);
+        return NO_ERROR;
+    }
+
+    if (agent->GetPendingWant() == nullptr) {
+        TAG_LOGE(AAFwkTag::WANTAGENT, "invalid input param");
+        return ERR_ABILITY_RUNTIME_EXTERNAL_INVALID_WANTAGENT;
+    }
+
+    auto pendingWant = agent->GetPendingWant();
+    std::shared_ptr<WantSenderInfo> info = std::make_shared<WantSenderInfo>();
+    ErrCode result = pendingWant->GetWantSenderInfoFromProxy(pendingWant->GetTarget(), info);
+    if (result != NO_ERROR) {
+        TAG_LOGE(AAFwkTag::WANTAGENT, "getWantSenderInfoFromProxy failed: %{public}d", result);
+        return result;
+    }
+
+    for (const auto &wantInfo : info->allWants) {
+        wants.emplace_back(std::make_shared<AAFwk::Want>(wantInfo.want));
+    }
+    return NO_ERROR;
 }
 }  // namespace OHOS::AbilityRuntime::WantAgent

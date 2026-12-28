@@ -42,6 +42,7 @@
 #include "mem_dump_callback_interface.h"
 #include "memory_level_info.h"
 #include "running_process_info.h"
+#include "sanitize_want_params.h"
 #include "want.h"
 
 namespace OHOS {
@@ -494,6 +495,8 @@ int32_t AppMgrStub::OnRemoteRequestInnerNinth(uint32_t code, MessageParcel &data
             return HandleEnableDelayedProcessExit(data, reply);
         case static_cast<uint32_t>(AppMgrInterfaceCode::CANCEL_DELAYED_EXIT_TASK):
             return HandleCancelDelayedExitTask(data, reply);
+        case static_cast<uint32_t>(AppMgrInterfaceCode::IS_DELAYED_PROCESS_ENABLED):
+            return HandleIsDelayedProcessEnabled(data, reply);
         case static_cast<uint32_t>(AppMgrInterfaceCode::IS_CORRESPONDING_PROCESS_ATTACH_DEBUG):
             return HandleIsCorrespondingProcessAttachDebug(data, reply);
     }
@@ -537,6 +540,10 @@ int32_t AppMgrStub::OnRemoteRequestLaunchService(uint32_t code, MessageParcel &d
             return HandleRegisterChildProcessStateObserver(data, reply);
         case static_cast<uint32_t>(AppMgrInterfaceCode::UNREGISTER_CHILD_PROCESS_STATE_OBSERVER):
             return HandleUnregisterChildProcessStateObserver(data, reply);
+        case static_cast<uint32_t>(AppMgrInterfaceCode::REGISTER_SUB_SPAWN_STATE_OBSERVER):
+            return HandleRegisterSubSpawnStateObserver(data, reply);
+        case static_cast<uint32_t>(AppMgrInterfaceCode::UNREGISTER_SUB_SPAWN_STATE_OBSERVER):
+            return HandleUnregisterSubSpawnStateObserver(data, reply);
         case static_cast<uint32_t>(AppMgrInterfaceCode::ATTRIBUTE_TASK_FOR_A2A):
             return HandleAttributeTaskForA2A(data, reply);
         case static_cast<uint32_t>(AppMgrInterfaceCode::UNREGISTER_TASK_FOR_A2A):
@@ -779,7 +786,7 @@ int32_t AppMgrStub::HandleClearUpApplicationDataBySelf(MessageParcel &data, Mess
 }
 
 namespace {
-int32_t ReadDaemonDescriptor(MessageParcel &data, AAFwk::LaunchServiceDescriptor &descriptor)
+int32_t ReadDaemonDescriptor(MessageParcel &data, AbilityRuntime::LaunchServiceDescriptor &descriptor)
 {
     if (!data.ReadString(descriptor.bundleName) || !data.ReadString(descriptor.moduleName) ||
         !data.ReadString(descriptor.serviceName) || !data.ReadInt32(descriptor.userId) ||
@@ -805,7 +812,7 @@ int32_t HandleDaemonResult(MessageParcel &reply, int32_t result)
 template <typename Operation>
 int32_t HandleDaemonRequest(MessageParcel &data, MessageParcel &reply, Operation operation)
 {
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     auto result = ReadDaemonDescriptor(data, descriptor);
     return HandleDaemonResult(reply, result == ERR_OK ? operation(descriptor) : result);
 }
@@ -918,7 +925,7 @@ int32_t AppMgrStub::HandleUnregisterLaunchServiceObserver(MessageParcel &data, M
 
 int32_t AppMgrStub::HandleConnectLaunchService(MessageParcel &data, MessageParcel &reply)
 {
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     auto result = ReadDaemonDescriptor(data, descriptor);
     if (result != ERR_OK) {
         return HandleDaemonResult(reply, result);
@@ -1437,6 +1444,7 @@ int32_t AppMgrStub::HandleStartUserTestProcess(MessageParcel &data, MessageParce
         TAG_LOGE(AAFwkTag::APPMGR, "want is nullptr");
         return ERR_INVALID_VALUE;
     }
+    AAFwk::SanitizeWantParams(*want);
     auto observer = data.ReadRemoteObject();
     std::unique_ptr<BundleInfo> bundleInfo(data.ReadParcelable<BundleInfo>());
     if (bundleInfo == nullptr) {
@@ -1483,6 +1491,7 @@ int32_t AppMgrStub::HandleScheduleAcceptWantDone(MessageParcel &data, MessagePar
         TAG_LOGE(AAFwkTag::APPMGR, "want is nullptr");
         return ERR_INVALID_VALUE;
     }
+    AAFwk::SanitizeWantParams(*want);
     auto flag = data.ReadString();
 
     want->AdoptAllLegacyFd(AAFwk::FdTraversalMode::RECURSIVE);
@@ -1873,6 +1882,7 @@ int32_t AppMgrStub::HandleStartNativeProcessForDebugger(MessageParcel &data, Mes
         TAG_LOGE(AAFwkTag::APPMGR, "want is nullptr");
         return ERR_INVALID_VALUE;
     }
+    AAFwk::SanitizeWantParams(*want);
     auto result = StartNativeProcessForDebugger(*want);
     if (!reply.WriteInt32(result)) {
         TAG_LOGE(AAFwkTag::APPMGR, "fail to write result.");
@@ -2419,6 +2429,38 @@ int32_t AppMgrStub::HandleUnregisterChildProcessStateObserver(MessageParcel &dat
         return ERR_INVALID_VALUE;
     }
     int32_t result = UnregisterChildProcessStateObserver(callback);
+    if (!reply.WriteInt32(result)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Fail to write result.");
+        return ERR_INVALID_VALUE;
+    }
+    return NO_ERROR;
+}
+
+int32_t AppMgrStub::HandleRegisterSubSpawnStateObserver(MessageParcel &data, MessageParcel &reply)
+{
+    TAG_LOGD(AAFwkTag::APPMGR, "called");
+    auto callback = iface_cast<AppExecFwk::ISubSpawnStateObserver>(data.ReadRemoteObject());
+    if (callback == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Callback is null.");
+        return ERR_INVALID_VALUE;
+    }
+    int32_t result = RegisterSubSpawnStateObserver(callback);
+    if (!reply.WriteInt32(result)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Fail to write result.");
+        return ERR_INVALID_VALUE;
+    }
+    return NO_ERROR;
+}
+
+int32_t AppMgrStub::HandleUnregisterSubSpawnStateObserver(MessageParcel &data, MessageParcel &reply)
+{
+    TAG_LOGD(AAFwkTag::APPMGR, "called");
+    auto callback = iface_cast<AppExecFwk::ISubSpawnStateObserver>(data.ReadRemoteObject());
+    if (callback == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Callback is null.");
+        return ERR_INVALID_VALUE;
+    }
+    int32_t result = UnregisterSubSpawnStateObserver(callback);
     if (!reply.WriteInt32(result)) {
         TAG_LOGE(AAFwkTag::APPMGR, "Fail to write result.");
         return ERR_INVALID_VALUE;
@@ -3060,6 +3102,18 @@ int32_t AppMgrStub::HandleCancelDelayedExitTask(MessageParcel &data, MessageParc
     TAG_LOGD(AAFwkTag::APPMGR, "HandleCancelDelayedExitTask call");
     pid_t pid = data.ReadInt32();
     CancelDelayedExitTask(pid);
+    return NO_ERROR;
+}
+
+int32_t AppMgrStub::HandleIsDelayedProcessEnabled(MessageParcel &data, MessageParcel &reply)
+{
+    TAG_LOGD(AAFwkTag::APPMGR, "HandleIsDelayedProcessEnabled call");
+    pid_t pid = data.ReadInt32();
+    bool result = IsDelayedProcessEnabled(pid);
+    if (!reply.WriteBool(result)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "write result fail");
+        return AAFwk::ERR_WRITE_RESULT_CODE_FAILED;
+    }
     return NO_ERROR;
 }
 

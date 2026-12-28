@@ -18,6 +18,7 @@
 #include "hilog_tag_wrapper.h"
 #include "js_context_utils.h"
 #include "js_data_struct_converter.h"
+#include "js_resource_manager_utils.h"
 #include "js_runtime.h"
 #include "js_runtime_utils.h"
 
@@ -48,6 +49,43 @@ void JsExtensionContext::ConfigurationUpdated(napi_env env, const std::shared_pt
     TAG_LOGD(AAFwkTag::CONTEXT, "call onUpdateConfiguration");
     napi_value argv[] = { CreateJsConfiguration(env, *config) };
     napi_call_function(env, object, method, 1, argv, nullptr);
+}
+
+bool JsExtensionContext::UpdateResourceManager(napi_env env,
+    const std::shared_ptr<NativeReference>& jsContext, const std::shared_ptr<Context>& context)
+{
+    if (env == nullptr || jsContext == nullptr || context == nullptr) {
+        TAG_LOGE(AAFwkTag::CONTEXT, "null engine or jsContext or context");
+        return false;
+    }
+    auto resourceManager = context->GetResourceManager();
+    if (resourceManager == nullptr) {
+        TAG_LOGE(AAFwkTag::CONTEXT, "null resourceManager");
+        return false;
+    }
+    HandleScope handleScope(env);
+    napi_value object = jsContext->GetNapiValue();
+    if (!CheckTypeForNapiValue(env, object, napi_object)) {
+        TAG_LOGE(AAFwkTag::CONTEXT, "not object");
+        return false;
+    }
+    napi_value implObj = nullptr;
+    napi_get_named_property(env, object, "__context_impl__", &implObj);
+    if (!CheckTypeForNapiValue(env, implObj, napi_object)) {
+        TAG_LOGE(AAFwkTag::CONTEXT, "null __context_impl__");
+        return false;
+    }
+    napi_value jsResourceManager = CreateJsResourceManager(env, resourceManager, context);
+    if (jsResourceManager == nullptr) {
+        TAG_LOGE(AAFwkTag::CONTEXT, "null jsResourceManager");
+        return false;
+    }
+    napi_status status = napi_set_named_property(env, implObj, "resourceManager", jsResourceManager);
+    if (status != napi_ok) {
+        TAG_LOGE(AAFwkTag::CONTEXT, "napi_set_named_property failed, status: %{public}d", status);
+        return false;
+    }
+    return true;
 }
 
 napi_value CreateJsExtensionContext(napi_env env, const std::shared_ptr<ExtensionContext>& context,

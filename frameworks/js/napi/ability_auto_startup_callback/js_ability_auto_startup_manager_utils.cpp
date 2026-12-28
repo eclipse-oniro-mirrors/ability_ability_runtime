@@ -136,7 +136,8 @@ bool AddBasicProperties(napi_env env, napi_value object, const AutoStartupInfo &
         TAG_LOGE(AAFwkTag::AUTO_STARTUP, "failed to set basic properties for js AutoStartupInfo");
         return false;
     }
-    if (info.appCloneIndex >= 0 && info.appCloneIndex < GlobalConstant::MAX_APP_CLONE_INDEX) {
+    // Note the appindex processing here
+    if (GlobalConstant::IsValidAppIndex(info.appCloneIndex)) {
         napi_value appCloneIndex = AppExecFwk::WrapInt32ToJS(env, info.appCloneIndex);
         if (appCloneIndex == nullptr) {
             TAG_LOGE(AAFwkTag::AUTO_STARTUP, "null appCloneIndex");

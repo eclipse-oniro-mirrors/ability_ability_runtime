@@ -69,6 +69,8 @@ public:
     int getNameForUidRet_ = -1;
     bool mockGetJsonProfileSuccess_ = false;
     int permPermission_ = 1;
+    // -1: IsSACallByTokenId falls back to (permPermission_ & IS_SA_CALL), keep legacy behavior.
+    int permIsSACallByTokenId_ = -1;
     int permConnectAgentFromBackground_ = 0;
     bool permVerifyBlockAllAppStartPermission_ = false;
     bool perJudgeCallerIsAllowedToUseSystemAPI_ = true;
@@ -85,6 +87,11 @@ public:
     int32_t softbusGetLocalNodeDeviceInfo_ = ERR_OK;
     bool auIsAppServiceFullCapability_ = true;
     bool auIsSupportDelayedProcessExit_ = false;
+    // AppMgrUtil::GetAppMgr mock: return a mock IAppMgr object only when enabled, so that
+    // other tests keep getting nullptr (the same as the real implementation without samgr).
+    bool mockEnableAppMgr_ = false;
+    // IAppMgr mock: result of IsDelayedProcessEnabled for the server-side pending check.
+    bool mockDelayedExitEnabled_ = false;
     bool auIsSupportBlockAllAppStart_ = true;
     int32_t oeuValidateCallerResult_ = ERR_OK;
     int32_t oeuValidateCallerUserId_ = 0;
@@ -103,6 +110,10 @@ public:
     int32_t asRegisterManagedCallerUid_ = 0;
     int32_t asRegisterManagedRet_ = ERR_OK;
     int64_t asRegisterManagedAttributionId_ = 1;
+    // Sequential issuing (multi-record batch tests): when enabled, the n-th register
+    // hands out asRegisterManagedAttributionId_ + n so concurrent records hold
+    // distinct handles.
+    bool asSequentialAttributionId_ = false;
     // Synchronous hook fired inside RegisterManagedProcess before the counters update;
     // lets a test act while the register call is still in flight (deterministic window).
     std::function<void()> asRegisterManagedHook_ = nullptr;
@@ -110,6 +121,9 @@ public:
     std::string asUnregisterManagedTaskId_;
     int64_t asUnregisterManagedAttributionId_ = 0;
     int32_t asUnregisterManagedCallerUid_ = 0;
+    // Batch detach observability: every unregister attribution handle, append-only,
+    // so multi-record sweeps can assert on unordered collections.
+    std::vector<int64_t> asUnregisterManagedAttributionIds_;
     // AccessTokenKit mock: GetHapTokenInfo result for the skill notify path (-1 = keep the
     // legacy "lookup fails" behavior).
     int atkGetHapTokenInfoRet_ = -1;

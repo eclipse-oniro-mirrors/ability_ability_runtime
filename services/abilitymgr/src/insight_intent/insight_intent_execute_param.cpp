@@ -21,9 +21,9 @@
 
 #include "array_wrapper.h"
 #include "hilog_tag_wrapper.h"
-#include "hitrace_meter.h"
 #include "insight_intent_constant.h"
 #include "int_wrapper.h"
+#include "sanitize_want_params.h"
 #include "string_wrapper.h"
 #include "uri.h"
 #include "want_params_wrapper.h"
@@ -405,82 +405,7 @@ bool InsightIntentExecuteParam::GenerateFromWant(const AAFwk::Want &want,
 
 bool InsightIntentExecuteParam::RemoveInsightIntent(AAFwk::Want &want)
 {
-    HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
-    if (want.HasParameter(INSIGHT_INTENT_TOOL_CALL_ID)) {
-        want.RemoveParam(INSIGHT_INTENT_TOOL_CALL_ID);
-    }
-    if (want.HasParameter(INSIGHT_INTENT_CALLER_BUNDLE_NAME)) {
-        want.RemoveParam(INSIGHT_INTENT_CALLER_BUNDLE_NAME);
-    }
-    if (want.HasParameter(INSIGHT_INTENT_CALLER_TOKEN_ID)) {
-        want.RemoveParam(INSIGHT_INTENT_CALLER_TOKEN_ID);
-    }
-    if (want.HasParameter(INSIGHT_INTENT_CALLER_UID)) {
-        want.RemoveParam(INSIGHT_INTENT_CALLER_UID);
-    }
-    if (want.HasParameter(INSIGHT_INTENT_EXECUTE_SIGNAL_ID)) {
-        want.RemoveParam(INSIGHT_INTENT_EXECUTE_SIGNAL_ID);
-    }
-    if (want.HasParameter(INSIGHT_INTENT_EXECUTE_PARAM_CANCELLABLE)) {
-        want.RemoveParam(INSIGHT_INTENT_EXECUTE_PARAM_CANCELLABLE);
-    }
-    if (want.HasParameter(INSIGHT_INTENT_EXECUTE_PARAM_NAME)) {
-        want.RemoveParam(INSIGHT_INTENT_EXECUTE_PARAM_NAME);
-    }
-    if (want.HasParameter(INSIGHT_INTENT_EXECUTE_PARAM_ID)) {
-        want.RemoveParam(INSIGHT_INTENT_EXECUTE_PARAM_ID);
-    }
-    if (want.HasParameter(INSIGHT_INTENT_EXECUTE_PARAM_MODE)) {
-        want.RemoveParam(INSIGHT_INTENT_EXECUTE_PARAM_MODE);
-    }
-    if (want.HasParameter(INSIGHT_INTENT_EXECUTE_PARAM_PARAM)) {
-        want.RemoveParam(INSIGHT_INTENT_EXECUTE_PARAM_PARAM);
-    }
-    if (want.HasParameter(INSIGHT_INTENT_SRC_ENTRY)) {
-        want.RemoveParam(INSIGHT_INTENT_SRC_ENTRY);
-    }
-    if (want.HasParameter(INSIGHT_INTENT_ARKTS_MODE)) {
-        want.RemoveParam(INSIGHT_INTENT_ARKTS_MODE);
-    }
-    if (want.HasParameter(INSIGHT_INTENT_EXECUTE_PARAM_URI)) {
-        want.RemoveParam(INSIGHT_INTENT_EXECUTE_PARAM_URI);
-    }
-    if (want.HasParameter(INSIGHT_INTENT_EXECUTE_PARAM_FLAGS)) {
-        want.RemoveParam(INSIGHT_INTENT_EXECUTE_PARAM_FLAGS);
-    }
-    if (want.HasParameter(INSIGHT_INTENT_EXECUTE_OPENLINK_FLAG)) {
-        want.RemoveParam(INSIGHT_INTENT_EXECUTE_OPENLINK_FLAG);
-    }
-    if (want.HasParameter(INSIGHT_INTENT_DECORATOR_TYPE)) {
-	    want.RemoveParam(INSIGHT_INTENT_DECORATOR_TYPE);
-    }
-    if (want.HasParameter(INSIGHT_INTENT_SRC_ENTRANCE)) {
-        want.RemoveParam(INSIGHT_INTENT_SRC_ENTRANCE);
-    }
-    if (want.HasParameter(INSIGHT_INTENT_FUNC_PARAM_CLASSNAME)) {
-        want.RemoveParam(INSIGHT_INTENT_FUNC_PARAM_CLASSNAME);
-    }
-    if (want.HasParameter(INSIGHT_INTENT_FUNC_PARAM_METHODNAME)) {
-        want.RemoveParam(INSIGHT_INTENT_FUNC_PARAM_METHODNAME);
-    }
-    if (want.HasParameter(INSIGHT_INTENT_FUNC_PARAM_RETURNTYPE)) {
-        want.RemoveParam(INSIGHT_INTENT_FUNC_PARAM_RETURNTYPE);
-    }
-    if (want.HasParameter(INSIGHT_INTENT_FUNC_PARAM_METHODPARAMS)) {
-        want.RemoveParam(INSIGHT_INTENT_FUNC_PARAM_METHODPARAMS);
-    }
-    if (want.HasParameter(INSIGHT_INTENT_PAGE_PARAM_PAGEPATH)) {
-        want.RemoveParam(INSIGHT_INTENT_PAGE_PARAM_PAGEPATH);
-    }
-    if (want.HasParameter(INSIGHT_INTENT_PAGE_PARAM_NAVIGATIONID)) {
-        want.RemoveParam(INSIGHT_INTENT_PAGE_PARAM_NAVIGATIONID);
-    }
-    if (want.HasParameter(INSIGHT_INTENT_PAGE_PARAM_NAVDESTINATIONNAME)) {
-        want.RemoveParam(INSIGHT_INTENT_PAGE_PARAM_NAVDESTINATIONNAME);
-    }
-    if (want.HasParameter(INSIGHT_INTENT_QUERY_ENTITY_CLASS_NAME)) {
-        want.RemoveParam(INSIGHT_INTENT_QUERY_ENTITY_CLASS_NAME);
-    }
+    AAFwk::SanitizeInsightIntent(want);
     return true;
 }
 

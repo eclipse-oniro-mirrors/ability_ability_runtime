@@ -313,10 +313,36 @@ ErrCode AbilityManagerClient::StartAbilityForResultAsCaller(const Want &want, co
     return abms->StartAbilityForResultAsCaller(want, startOptions, callerToken, requestCode, userId);
 }
 
+ErrCode AbilityManagerClient::StartAbilityForResult(
+    const Want &want, sptr<IRemoteObject> callerToken, int requestCode)
+{
+    HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    auto abms = GetAbilityManager();
+    CHECK_POINTER_RETURN_NOT_CONNECTED(abms);
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "StartAbilityForResult ability:%{public}s/%{public}s",
+        want.GetBundle().c_str(), want.GetElement().GetAbilityName().c_str());
+    HandleDlpApp(const_cast<Want &>(want));
+    return abms->StartAbilityForResult(want, callerToken, requestCode);
+}
+
+ErrCode AbilityManagerClient::StartAbilityForResult(const Want &want, const StartOptions &startOptions,
+    sptr<IRemoteObject> callerToken, int requestCode)
+{
+    HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    auto abms = GetAbilityManager();
+    CHECK_POINTER_RETURN_NOT_CONNECTED(abms);
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "StartAbilityForResult ability:%{public}s/%{public}s",
+        want.GetBundle().c_str(), want.GetElement().GetAbilityName().c_str());
+    HandleDlpApp(const_cast<Want &>(want));
+    return abms->StartAbilityForResult(want, startOptions, callerToken, requestCode);
+}
+
 ErrCode AbilityManagerClient::StartUIAbilitiesInSplitWindowMode(int32_t primaryWindowId,
     const AAFwk::Want &secondaryWant, sptr<IRemoteObject> callerToken)
 {
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "ability:%{public}s/%{public}s", secondaryWant.GetBundle().c_str(),
+        secondaryWant.GetElement().GetAbilityName().c_str());
     auto abms = GetAbilityManager();
     CHECK_POINTER_RETURN_NOT_CONNECTED(abms);
     HandleDlpApp(const_cast<Want &>(secondaryWant));
@@ -439,6 +465,7 @@ ErrCode AbilityManagerClient::ChangeAbilityVisibility(
     sptr<IRemoteObject> token, bool isShow, const std::shared_ptr<Rosen::WindowShowParams> &params)
 {
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "isShow:%{public}d", isShow);
     auto abms = GetAbilityManager();
     CHECK_POINTER_RETURN_NOT_CONNECTED(abms);
     return abms->ChangeAbilityVisibility(token, isShow, params);
@@ -2534,6 +2561,8 @@ ErrCode AbilityManagerClient::StartSelfUIAbilityWithPidResult(const Want &want,
 ErrCode AbilityManagerClient::StartSelfUIAbilityWithToken(const Want &want, sptr<IRemoteObject> callerToken)
 {
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "ability:%{public}s/%{public}s",
+        want.GetBundle().c_str(), want.GetElement().GetAbilityName().c_str());
     auto abms = GetAbilityManager();
     CHECK_POINTER_RETURN_NOT_CONNECTED(abms);
     return abms->StartSelfUIAbilityWithToken(want, callerToken);
@@ -2543,6 +2572,8 @@ ErrCode AbilityManagerClient::StartSelfUIAbilityWithStartOptionsAndToken(const W
     const StartOptions &options, sptr<IRemoteObject> callerToken)
 {
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "ability:%{public}s/%{public}s",
+        want.GetBundle().c_str(), want.GetElement().GetAbilityName().c_str());
     auto abms = GetAbilityManager();
     CHECK_POINTER_RETURN_NOT_CONNECTED(abms);
     return abms->StartSelfUIAbilityWithStartOptionsAndToken(want, options, callerToken);
@@ -2775,6 +2806,8 @@ ErrCode AbilityManagerClient::StartSelfUIAbilityInCurrentProcess(const Want &wan
     const StartOptions &options, bool hasOptions, sptr<IRemoteObject> callerToken)
 {
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "ability:%{public}s/%{public}s",
+        want.GetBundle().c_str(), want.GetElement().GetAbilityName().c_str());
     auto abms = GetAbilityManager();
     CHECK_POINTER_RETURN_NOT_CONNECTED(abms);
     return abms->StartSelfUIAbilityInCurrentProcess(want, specifiedFlag, options, hasOptions, callerToken);
@@ -2833,6 +2866,8 @@ ErrCode AbilityManagerClient::StartSelfUIAbilityInChildProcess(const Want &want,
     sptr<IRemoteObject> callerToken)
 {
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "ability:%{public}s/%{public}s",
+        want.GetBundle().c_str(), want.GetElement().GetAbilityName().c_str());
     auto abms = GetAbilityManager();
     CHECK_POINTER_RETURN_NOT_CONNECTED(abms);
     return abms->StartSelfUIAbilityInChildProcess(want, specifiedFlag, callerToken);
@@ -2983,16 +3018,18 @@ ErrCode AbilityManagerClient::AttributeTaskForA2AReusedConnectionRecord(const Wa
 }
 
 ErrCode AbilityManagerClient::QuerySkillType(const std::string &bundleName, const std::string &moduleName,
-    const std::string &skillName, int32_t &skillType)
+    const std::string &skillName, int32_t userId, uint32_t callerTokenId, int32_t &skillType)
 {
     TAG_LOGD(AAFwkTag::ABILITYMGR, "called");
     auto abms = GetAbilityManager();
     CHECK_POINTER_RETURN_NOT_CONNECTED(abms);
-    return abms->QuerySkillType(bundleName, moduleName, skillName, skillType);
+    return abms->QuerySkillType(bundleName, moduleName, skillName, userId, callerTokenId, skillType);
 }
 
 ErrCode AbilityManagerClient::StartSelfUIAbilityByAppContext(const Want &want)
 {
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "ability:%{public}s/%{public}s",
+        want.GetBundle().c_str(), want.GetElement().GetAbilityName().c_str());
     auto abms = GetAbilityManager();
     CHECK_POINTER_RETURN_NOT_CONNECTED(abms);
     HandleDlpApp(const_cast<Want &>(want));

@@ -14,6 +14,8 @@
  */
 
 #include <gtest/gtest.h>
+#include <thread>
+#include <vector>
 #define private public
 #define protected public
 #include "call_container.h"
@@ -571,6 +573,35 @@ HWTEST_F(CallContainerTest, Call_Container_Notify_Disconnect_On_Prelaunch_Timeou
     EXPECT_EQ(AbilityConnectCallback::onAbilityDisconnectDoneCount, 0);
     // non-prelaunch record should still be in the map
     EXPECT_NE(callContainer->GetCallRecord(connect), nullptr);
+}
+
+/*
+ * Feature: CallContainer
+ * Function: AddConnectDeathRecipient / RemoveConnectDeathRecipient
+ * SubFunction: NA
+ * FunctionPoints: deathRecipientMap_ is protected by deathRecipientMapLock_
+ * EnvConditions: NA
+ * CaseDescription: Add and remove death recipients from multiple threads, verify the map ends up empty
+ */
+HWTEST_F(CallContainerTest, Call_Container_Death_Recipient_Map_Concurrent_001, TestSize.Level1)
+{
+    std::shared_ptr<CallContainer> callContainer = get();
+    constexpr int32_t threadNum = 8;
+    constexpr int32_t loopNum = 50;
+    std::vector<std::thread> threads;
+    for (int32_t i = 0; i < threadNum; ++i) {
+        threads.emplace_back([callContainer]() {
+            for (int32_t j = 0; j < loopNum; ++j) {
+                sptr<IAbilityConnection> connect = sptr<AbilityConnectCallback>::MakeSptr();
+                callContainer->AddConnectDeathRecipient(connect);
+                callContainer->RemoveConnectDeathRecipient(connect);
+            }
+        });
+    }
+    for (auto &thread : threads) {
+        thread.join();
+    }
+    EXPECT_EQ(callContainer->deathRecipientMap_.size(), 0);
 }
 }  // namespace AAFwk
 }  // namespace OHOS

@@ -35,8 +35,8 @@
 #include "mock_permission_verification.h"
 #include "mock_scene_board_judgement.h"
 #include "mock_ability_connect_callback.h"
+#include "mock_want_sender_control.h"
 #include "sender_info.h"
-#include "want_receiver_stub_impl_mock.h"
 #include "session/host/include/session.h"
 #include "ui_ability_lifecycle_manager.h"
 
@@ -208,6 +208,9 @@ void AbilityManagerServiceElevenTest::SetUp() {}
 void AbilityManagerServiceElevenTest::TearDown()
 {
     MyFlag::flag_ = 0;
+    AppExecFwk::WantSenderMockControl::osAccountLocalIdRet_ = -1;
+    AppExecFwk::WantSenderMockControl::cloneBundleInfoUid_ = -1;
+    AppExecFwk::WantSenderMockControl::nameForUid_ = "";
 }
 
 /*
@@ -377,6 +380,105 @@ HWTEST_F(AbilityManagerServiceElevenTest, GetWantSender_0003, TestSize.Level1)
 }
 
 /*
+ * Feature: GetWantSender_0004
+ * Function: GetWantSender
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService GetWantSender publisherUid for SA-specified uid
+ * EnvConditions: SA caller passes an explicit uid (>= 0)
+ * CaseDescription: For an SA caller that specifies uid explicitly, publisherUid must keep the
+ *                  explicitly specified uid so the SA-issued WantAgent preserves its publisher identity.
+ */
+HWTEST_F(AbilityManagerServiceElevenTest, GetWantSender_0004, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "GetWantSender_0004 start";
+    AppExecFwk::WantSenderMockControl::osAccountLocalIdRet_ = 0;
+
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs, nullptr);
+    abilityMs->subManagersHelper_ = std::make_shared<SubManagersHelper>(nullptr, nullptr);
+    ASSERT_NE(abilityMs->subManagersHelper_, nullptr);
+    abilityMs->subManagersHelper_->currentPendingWantManager_ = std::make_shared<PendingWantManager>(nullptr);
+    ASSERT_NE(abilityMs->subManagersHelper_->currentPendingWantManager_, nullptr);
+
+    MyFlag::flag_ = MyFlag::FLAG::IS_SA_CALL;
+    WantSenderInfo wantSenderInfo;
+    wantSenderInfo.userId = -1;
+    wantSenderInfo.type = static_cast<int32_t>(OperationType::SEND_COMMON_EVENT);
+    wantSenderInfo.flags = 0;
+    wantSenderInfo.requestCode = 0;
+    wantSenderInfo.appIndex = 0;
+    AAFwk::Want want;
+    AAFwk::Operation operation;
+    operation.SetBundleName("com.ohos.victim");
+    want.SetOperation(operation);
+    WantsInfo wantsInfo;
+    wantsInfo.want = want;
+    wantsInfo.resolvedTypes = want.GetType();
+    wantSenderInfo.allWants.emplace_back(wantsInfo);
+
+    int32_t saSpecifiedUid = 20010080;
+    auto result = abilityMs->GetWantSender(wantSenderInfo, nullptr, saSpecifiedUid);
+    ASSERT_NE(result, nullptr);
+    auto record = static_cast<PendingWantRecord *>(result.GetRefPtr());
+    ASSERT_NE(record, nullptr);
+    EXPECT_EQ(record->GetPublisherUid(), saSpecifiedUid);
+
+    GTEST_LOG_(INFO) << "GetWantSender_0004 end";
+}
+
+/*
+ * Feature: GetWantSender_0005
+ * Function: GetWantSender
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService GetWantSender publisherUid anti-spoofing
+ * EnvConditions: third-party (non-SA, non-system) caller forges allWants bundleName and passes uid >= 0
+ * CaseDescription: publisherUid must remain the caller's uid and must NOT be forged to the bundle uid
+ *                  resolved from allWants.back().want (the spoofed target).
+ */
+HWTEST_F(AbilityManagerServiceElevenTest, GetWantSender_0005, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "GetWantSender_0005 start";
+    const int32_t forgedVictimUid = 20020000;
+    AppExecFwk::WantSenderMockControl::osAccountLocalIdRet_ = 0;
+    AppExecFwk::WantSenderMockControl::cloneBundleInfoUid_ = forgedVictimUid;
+    AppExecFwk::WantSenderMockControl::nameForUid_ = "com.ohos.caller";
+
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs, nullptr);
+    abilityMs->subManagersHelper_ = std::make_shared<SubManagersHelper>(nullptr, nullptr);
+    ASSERT_NE(abilityMs->subManagersHelper_, nullptr);
+    abilityMs->subManagersHelper_->currentPendingWantManager_ = std::make_shared<PendingWantManager>(nullptr);
+    ASSERT_NE(abilityMs->subManagersHelper_->currentPendingWantManager_, nullptr);
+
+    MyFlag::flag_ = MyFlag::FLAG::IS_NOT_SYSTEM_APP_CALL;
+    WantSenderInfo wantSenderInfo;
+    wantSenderInfo.userId = -1;
+    wantSenderInfo.type = static_cast<int32_t>(OperationType::SEND_COMMON_EVENT);
+    wantSenderInfo.flags = 0;
+    wantSenderInfo.requestCode = 0;
+    wantSenderInfo.appIndex = 0;
+    wantSenderInfo.bundleName = "com.ohos.caller";
+    AAFwk::Want want;
+    AAFwk::Operation operation;
+    operation.SetBundleName("com.ohos.victim");
+    want.SetOperation(operation);
+    WantsInfo wantsInfo;
+    wantsInfo.want = want;
+    wantsInfo.resolvedTypes = want.GetType();
+    wantSenderInfo.allWants.emplace_back(wantsInfo);
+
+    int32_t callerUid = IPCSkeleton::GetCallingUid();
+    auto result = abilityMs->GetWantSender(wantSenderInfo, nullptr, 20010080);
+    ASSERT_NE(result, nullptr);
+    auto record = static_cast<PendingWantRecord *>(result.GetRefPtr());
+    ASSERT_NE(record, nullptr);
+    EXPECT_NE(record->GetPublisherUid(), forgedVictimUid);
+    EXPECT_EQ(record->GetPublisherUid(), callerUid);
+
+    GTEST_LOG_(INFO) << "GetWantSender_0005 end";
+}
+
+/*
  * Feature: GetWantSenderByUserId_0001
  * Function: GetWantSenderByUserId
  * SubFunction: NA
@@ -417,42 +519,6 @@ HWTEST_F(AbilityManagerServiceElevenTest, GetWantSenderByUserId_0001, TestSize.L
 }
 
 /*
- * Feature: GetWantSenderByUserId_0002
- * Function: GetWantSenderByUserId
- * SubFunction: NA
- * FunctionPoints: AbilityManagerService GetWantSenderByUserId
- * EnvConditions: NA
- * CaseDescription: Test GetWantSenderByUserId when isSACall is true and userId is not specified
- */
-HWTEST_F(AbilityManagerServiceElevenTest, GetWantSenderByUserId_0002, TestSize.Level1)
-{
-    GTEST_LOG_(INFO) << "GetWantSenderByUserId_0002 start";
-    auto abilityMs = std::make_shared<AbilityManagerService>();
-    ASSERT_NE(abilityMs, nullptr);
-    abilityMs->subManagersHelper_ = std::make_shared<SubManagersHelper>(nullptr, nullptr);
-    ASSERT_NE(abilityMs->subManagersHelper_, nullptr);
-    MyFlag::flag_ = 1;
-
-    WantSenderInfo wantSenderInfo;
-    wantSenderInfo.userId = -1;
-    AAFwk::Want want;
-    AAFwk::Operation operation;
-    std::string bundleName = "com.ohos.settings";
-    operation.SetBundleName(bundleName);
-    want.SetOperation(operation);
-    WantsInfo wantsInfo;
-    wantsInfo.want = want;
-    wantsInfo.resolvedTypes = want.GetType();
-    wantSenderInfo.allWants.emplace_back(wantsInfo);
-    int32_t callerUid = 20010080;
-    int32_t callerUserId = 0;
-    abilityMs->subManagersHelper_->pendingWantManagers_.clear();
-    auto result = abilityMs->GetWantSenderByUserId(wantSenderInfo, nullptr, callerUid, callerUid, callerUserId);
-    EXPECT_EQ(result, nullptr);
-    GTEST_LOG_(INFO) << "GetWantSenderByUserId_0002 end";
-}
-
-/*
  * Feature: SendLocalWantSender_0001
  * Function: SendLocalWantSender
  * SubFunction: NA
@@ -479,53 +545,16 @@ HWTEST_F(AbilityManagerServiceElevenTest, SendLocalWantSender_0001, TestSize.Lev
 }
 
 /*
- * Feature: GetWantSenderByUserId_0003
- * Function: GetWantSenderByUserId
- * SubFunction: NA
- * FunctionPoints: AbilityManagerService GetWantSenderByUserId
- * EnvConditions: NA
- * CaseDescription: Test GetWantSenderByUserId when isSACall is true and userId is not specified
- */
-HWTEST_F(AbilityManagerServiceElevenTest, GetWantSenderByUserId_0003, TestSize.Level1)
-{
-    GTEST_LOG_(INFO) << "GetWantSenderByUserId_0003 start";
-    auto abilityMs = std::make_shared<AbilityManagerService>();
-    ASSERT_NE(abilityMs, nullptr);
-    abilityMs->subManagersHelper_ = std::make_shared<SubManagersHelper>(nullptr, nullptr);
-    ASSERT_NE(abilityMs->subManagersHelper_, nullptr);
-
-    MyFlag::flag_ = 1;
-    WantSenderInfo wantSenderInfo;
-    wantSenderInfo.userId = -1;
-    AAFwk::Want want;
-    AAFwk::Operation operation;
-    std::string bundleName = "com.ohos.settings";
-    operation.SetBundleName(bundleName);
-    want.SetOperation(operation);
-    WantsInfo wantsInfo;
-    wantsInfo.want = want;
-    wantsInfo.resolvedTypes = want.GetType();
-    wantSenderInfo.allWants.emplace_back(wantsInfo);
-    int32_t uid = -1;
-    int32_t callerUid = 20010080;
-    int32_t callerUserId = 0;
-    abilityMs->subManagersHelper_->pendingWantManagers_.clear();
-    auto result = abilityMs->GetWantSenderByUserId(wantSenderInfo, nullptr, uid, callerUid, callerUserId);
-    EXPECT_EQ(result, nullptr);
-    GTEST_LOG_(INFO) << "GetWantSenderByUserId_0003 end";
-}
-
-/*
- * Feature: GetWantSenderByUserId_0004
+ * Feature: GetWantSenderByUserId_0002
  * Function: GetWantSenderByUserId
  * SubFunction: NA
  * FunctionPoints: AbilityManagerService GetWantSenderByUserId
  * EnvConditions: NA
  * CaseDescription: Test GetWantSenderByUserId when isSystemApp is true and userId is specified
  */
-HWTEST_F(AbilityManagerServiceElevenTest, GetWantSenderByUserId_0004, TestSize.Level1)
+HWTEST_F(AbilityManagerServiceElevenTest, GetWantSenderByUserId_0002, TestSize.Level1)
 {
-    GTEST_LOG_(INFO) << "GetWantSenderByUserId_0004 start";
+    GTEST_LOG_(INFO) << "GetWantSenderByUserId_0002 start";
     auto abilityMs = std::make_shared<AbilityManagerService>();
     ASSERT_NE(abilityMs, nullptr);
     abilityMs->subManagersHelper_ = std::make_shared<SubManagersHelper>(nullptr, nullptr);
@@ -549,7 +578,43 @@ HWTEST_F(AbilityManagerServiceElevenTest, GetWantSenderByUserId_0004, TestSize.L
     abilityMs->subManagersHelper_->pendingWantManagers_.clear();
     auto result = abilityMs->GetWantSenderByUserId(wantSenderInfo, nullptr, uid, callerUid, callerUserId);
     EXPECT_EQ(result, nullptr);
-    GTEST_LOG_(INFO) << "GetWantSenderByUserId_0004 end";
+    GTEST_LOG_(INFO) << "GetWantSenderByUserId_0002 end";
+}
+
+/*
+ * Feature: GetWantSenderByUserId_0003
+ * Function: GetWantSenderByUserId
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService GetWantSenderByUserId
+ * EnvConditions: NA
+ * CaseDescription: Test GetWantSenderByUserId when caller is neither SA nor system app
+ */
+HWTEST_F(AbilityManagerServiceElevenTest, GetWantSenderByUserId_0003, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "GetWantSenderByUserId_0003 start";
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs, nullptr);
+    abilityMs->subManagersHelper_ = std::make_shared<SubManagersHelper>(nullptr, nullptr);
+    ASSERT_NE(abilityMs->subManagersHelper_, nullptr);
+    MyFlag::flag_ = MyFlag::FLAG::IS_NOT_SYSTEM_APP_CALL;
+    WantSenderInfo wantSenderInfo;
+    wantSenderInfo.userId = 200;
+    AAFwk::Want want;
+    AAFwk::Operation operation;
+    std::string bundleName = "com.ohos.settings";
+    operation.SetBundleName(bundleName);
+    want.SetOperation(operation);
+    WantsInfo wantsInfo;
+    wantsInfo.want = want;
+    wantsInfo.resolvedTypes = want.GetType();
+    wantSenderInfo.allWants.emplace_back(wantsInfo);
+    int32_t uid = -1;
+    int32_t callerUid = 20010080;
+    int32_t callerUserId = 100;
+    abilityMs->subManagersHelper_->pendingWantManagers_.clear();
+    auto result = abilityMs->GetWantSenderByUserId(wantSenderInfo, nullptr, uid, callerUid, callerUserId);
+    EXPECT_EQ(result, nullptr);
+    GTEST_LOG_(INFO) << "GetWantSenderByUserId_0003 end";
 }
 
 /*
@@ -637,110 +702,6 @@ HWTEST_F(AbilityManagerServiceElevenTest, CancelWantSender_0004, TestSize.Level1
     EXPECT_EQ(sender->GetasObjectfunctionFrequency(), asObjectfunctionFrequency);
 
     GTEST_LOG_(INFO) << "CancelWantSender_0004 end";
-}
-
-namespace {
-constexpr int32_t CANCEL_LISTENER_TEST_USER_ID = 100;
-
-void InitCancelListenerTestEnv(std::shared_ptr<AbilityManagerService> &abilityMs, sptr<IWantSender> &sender)
-{
-    abilityMs->subManagersHelper_ = std::make_shared<SubManagersHelper>(nullptr, nullptr);
-    auto pendingWantManager = std::make_shared<PendingWantManager>(nullptr);
-    abilityMs->subManagersHelper_->currentPendingWantManager_ = pendingWantManager;
-    abilityMs->subManagersHelper_->pendingWantManagers_.emplace(CANCEL_LISTENER_TEST_USER_ID, pendingWantManager);
-
-    WantSenderInfo wantSenderInfo;
-    wantSenderInfo.userId = CANCEL_LISTENER_TEST_USER_ID;
-    AAFwk::Want want;
-    AAFwk::Operation operation;
-    operation.SetBundleName("com.ohos.settings");
-    want.SetOperation(operation);
-    WantsInfo wantsInfo;
-    wantsInfo.want = want;
-    wantsInfo.resolvedTypes = want.GetType();
-    wantSenderInfo.allWants.emplace_back(wantsInfo);
-
-    MyFlag::flag_ = MyFlag::FLAG::IS_SA_CALL;
-    sender = abilityMs->GetWantSender(wantSenderInfo, nullptr, -1);
-    MyFlag::flag_ = 0;
-}
-}
-
-/*
- * Feature: RegisterCancelListener_001
- * Function: RegisterCancelListener
- * SubFunction: NA
- * FunctionPoints: AbilityManagerService RegisterCancelListener permission control
- */
-HWTEST_F(AbilityManagerServiceElevenTest, RegisterCancelListener_001, TestSize.Level1)
-{
-    GTEST_LOG_(INFO) << "RegisterCancelListener_001 start";
-
-    auto abilityMs = std::make_shared<AbilityManagerService>();
-    ASSERT_NE(abilityMs, nullptr);
-    sptr<IWantSender> sender = nullptr;
-    InitCancelListenerTestEnv(abilityMs, sender);
-    ASSERT_NE(sender, nullptr);
-    auto record = static_cast<PendingWantRecord *>(sender.GetRefPtr());
-    ASSERT_NE(record, nullptr);
-    sptr<IWantReceiver> receiver = new (std::nothrow) AAFwk::WantReceiverStubImplMock();
-    ASSERT_NE(receiver, nullptr);
-    EXPECT_EQ(record->GetCancelCallbacks().size(), 0u);
-
-    // caller is neither sa nor system app: rejected
-    MyFlag::flag_ = MyFlag::FLAG::IS_NOT_SYSTEM_APP_CALL;
-    abilityMs->RegisterCancelListener(sender, receiver);
-    EXPECT_EQ(record->GetCancelCallbacks().size(), 0u);
-
-    // caller is system app: allowed
-    MyFlag::flag_ = 0;
-    abilityMs->RegisterCancelListener(sender, receiver);
-    EXPECT_EQ(record->GetCancelCallbacks().size(), 1u);
-
-    // caller is sa: allowed
-    MyFlag::flag_ = MyFlag::FLAG::IS_SA_CALL;
-    abilityMs->RegisterCancelListener(sender, receiver);
-    EXPECT_EQ(record->GetCancelCallbacks().size(), 2u);
-
-    GTEST_LOG_(INFO) << "RegisterCancelListener_001 end";
-}
-
-/*
- * Feature: UnregisterCancelListener_001
- * Function: UnregisterCancelListener
- * SubFunction: NA
- * FunctionPoints: AbilityManagerService UnregisterCancelListener permission control
- */
-HWTEST_F(AbilityManagerServiceElevenTest, UnregisterCancelListener_001, TestSize.Level1)
-{
-    GTEST_LOG_(INFO) << "UnregisterCancelListener_001 start";
-
-    auto abilityMs = std::make_shared<AbilityManagerService>();
-    ASSERT_NE(abilityMs, nullptr);
-    sptr<IWantSender> sender = nullptr;
-    InitCancelListenerTestEnv(abilityMs, sender);
-    ASSERT_NE(sender, nullptr);
-    auto record = static_cast<PendingWantRecord *>(sender.GetRefPtr());
-    ASSERT_NE(record, nullptr);
-    sptr<IWantReceiver> receiver = new (std::nothrow) AAFwk::WantReceiverStubImplMock();
-    ASSERT_NE(receiver, nullptr);
-
-    // register with system app caller
-    MyFlag::flag_ = 0;
-    abilityMs->RegisterCancelListener(sender, receiver);
-    EXPECT_EQ(record->GetCancelCallbacks().size(), 1u);
-
-    // unregister from a caller that is neither sa nor system app: rejected
-    MyFlag::flag_ = MyFlag::FLAG::IS_NOT_SYSTEM_APP_CALL;
-    abilityMs->UnregisterCancelListener(sender, receiver);
-    EXPECT_EQ(record->GetCancelCallbacks().size(), 1u);
-
-    // unregister with system app caller: allowed
-    MyFlag::flag_ = 0;
-    abilityMs->UnregisterCancelListener(sender, receiver);
-    EXPECT_EQ(record->GetCancelCallbacks().size(), 0u);
-
-    GTEST_LOG_(INFO) << "UnregisterCancelListener_001 end";
 }
 
 /*

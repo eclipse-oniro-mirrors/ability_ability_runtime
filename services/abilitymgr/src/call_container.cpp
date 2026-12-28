@@ -191,6 +191,7 @@ void CallContainer::AddConnectDeathRecipient(const sptr<IAbilityConnection> &con
 {
     CHECK_POINTER(connect);
     CHECK_POINTER(connect->AsObject());
+    std::lock_guard lock(deathRecipientMapLock_);
     auto it = deathRecipientMap_.find(connect->AsObject());
     if (it != deathRecipientMap_.end()) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "death recipient been added");
@@ -215,6 +216,7 @@ void CallContainer::RemoveConnectDeathRecipient(const sptr<IAbilityConnection> &
 {
     CHECK_POINTER(connect);
     CHECK_POINTER(connect->AsObject());
+    std::lock_guard lock(deathRecipientMapLock_);
     auto it = deathRecipientMap_.find(connect->AsObject());
     if (it != deathRecipientMap_.end()) {
         it->first->RemoveDeathRecipient(it->second);

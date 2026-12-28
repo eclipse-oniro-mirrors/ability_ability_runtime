@@ -326,5 +326,29 @@ HWTEST_F(CliEventReportTest, FormatWantParamsToString_0700, TestSize.Level1)
     EXPECT_TRUE(result.find("flag=true") != std::string::npos);
 }
 
+/**
+ * @tc.name: ReportUsePublicCliTool_0100
+ * @tc.desc: Test public CLI tool usage event reporting
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliEventReportTest, ReportUsePublicCliTool_0100, TestSize.Level1)
+{
+    // Should not crash when reporting public CLI tool usage event
+    ReportUsePublicCliTool(TEST_BUNDLE_NAME, "ohos.permission.QUERY_PUBLIC_CLI_TOOL");
+    SUCCEED();
+}
+
+/**
+ * @tc.name: ReportUsePublicCliTool_0200
+ * @tc.desc: Test public CLI tool usage event reporting with empty bundleName
+ * @tc.type: FUNC
+ */
+HWTEST_F(CliEventReportTest, ReportUsePublicCliTool_0200, TestSize.Level1)
+{
+    // Should not crash when reporting public CLI tool usage event with empty bundleName
+    ReportUsePublicCliTool("", "ohos.permission.EXEC_PUBLIC_CLI_TOOL");
+    SUCCEED();
+}
+
 } // namespace CliTool
 } // namespace OHOS

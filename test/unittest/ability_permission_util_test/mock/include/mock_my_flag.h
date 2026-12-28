@@ -25,6 +25,11 @@ public:
         IS_SA_AND_SHELL_CALL,
     };
     static int flag_;
+    static int mockProcessPid_;
+    static int mockProcessUid_;
+    static int mockGetHapTokenInfoRet_;
+    static unsigned int mockHapTokenId_;
+    static bool mockProcessHasForegroundAbility_;
 };
 }  // namespace AAFwk
 }  // namespace OHOS

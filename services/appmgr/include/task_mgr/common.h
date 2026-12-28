@@ -43,6 +43,18 @@ constexpr size_t TASK_MAX_ACTIVE_TASKS = 10;
 // Safety ceiling on the managed attributions of one task.
 constexpr size_t TASK_MAX_ATTRIBUTIONS_PER_TASK = 1000;
 
+// Uid of the aimgr process hosting climgr (SA 186): the trusted attribution IPC face
+// is gated on it (app_mgr_service.cpp IsTrustedAttributionCaller) and the CLI-owner
+// death backstop sweeps by it. Migrated from a file-local const — single source of
+// truth for the task_mgr domain. Keep in sync with base/startup/init/.../passwd and
+// cli_tool_framework/etc/profile/aimgr.cfg.
+constexpr int32_t AIMGR_SERVICE_UID = 3092;
+// SA id of the CLI tool manager (libclimgr.z.so, hosted in the aimgr process; see
+// services/sa_profile/186.json). Local mirror instead of including the CLI component's
+// inner header: services do not depend on cli_tool_framework. Drift is caught by the
+// on-device acceptance (samgr ListSystemAbilities shows 186).
+constexpr int32_t CLI_TOOL_MGR_SA_ID = 186;
+
 // Valid attribution key: length-bounded, no control characters (log injection guard).
 inline bool IsTaskIdValidForAttribution(const std::string &taskId)
 {

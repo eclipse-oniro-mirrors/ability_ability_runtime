@@ -172,7 +172,7 @@ HWTEST_F(LaunchServiceServiceTest, RunLaunchServiceTask_Independent_001, TestSiz
  */
 HWTEST_F(LaunchServiceServiceTest, RegisterDaemon_DeviceAndReadiness_001, TestSize.Level1)
 {
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     EXPECT_EQ(service_->RegisterDaemon(descriptor), AAFwk::ERR_CAPABILITY_NOT_SUPPORT);
     g_parameterValues[ALLOW_NON_DUAL_MODE] = "true";
     service_->appMgrServiceInner_.reset();
@@ -186,7 +186,7 @@ HWTEST_F(LaunchServiceServiceTest, RegisterDaemon_DeviceAndReadiness_001, TestSi
  */
 HWTEST_F(LaunchServiceServiceTest, UnregisterDaemon_DeviceAndReadiness_001, TestSize.Level1)
 {
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     EXPECT_EQ(service_->UnregisterDaemon(descriptor), AAFwk::ERR_CAPABILITY_NOT_SUPPORT);
     g_parameterValues[ALLOW_NON_DUAL_MODE] = "true";
     service_->appMgrServiceInner_.reset();
@@ -200,7 +200,7 @@ HWTEST_F(LaunchServiceServiceTest, UnregisterDaemon_DeviceAndReadiness_001, Test
  */
 HWTEST_F(LaunchServiceServiceTest, StartDaemon_DeviceAndReadiness_001, TestSize.Level1)
 {
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     EXPECT_EQ(service_->StartDaemon(descriptor), AAFwk::ERR_CAPABILITY_NOT_SUPPORT);
     g_parameterValues[ALLOW_NON_DUAL_MODE] = "true";
     service_->appMgrServiceInner_.reset();
@@ -214,7 +214,7 @@ HWTEST_F(LaunchServiceServiceTest, StartDaemon_DeviceAndReadiness_001, TestSize.
  */
 HWTEST_F(LaunchServiceServiceTest, StopDaemon_DeviceAndReadiness_001, TestSize.Level1)
 {
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     EXPECT_EQ(service_->StopDaemon(descriptor), AAFwk::ERR_CAPABILITY_NOT_SUPPORT);
     g_parameterValues[ALLOW_NON_DUAL_MODE] = "true";
     service_->appMgrServiceInner_.reset();
@@ -354,7 +354,7 @@ HWTEST_F(LaunchServiceServiceTest, ScheduleLaunchServicesAfterIAMReady_NoLaunchH
  */
 HWTEST_F(LaunchServiceServiceTest, NonDualModeCapability_001, TestSize.Level1)
 {
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     service_->appMgrServiceInner_.reset();
     g_parameterValues[PC_MODE_SWITCH] = "false";
     g_parameterValues[MAIN_MODE] = "2";
@@ -376,7 +376,7 @@ HWTEST_F(LaunchServiceServiceTest, NonDualModeCapability_001, TestSize.Level1)
  */
 HWTEST_F(LaunchServiceServiceTest, DualModeCapability_001, TestSize.Level1)
 {
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     service_->appMgrServiceInner_.reset();
     g_parameterValues[PC_MODE_SWITCH] = "true";
     for (const char *mode : {"0", "1"}) {
@@ -399,7 +399,7 @@ HWTEST_F(LaunchServiceServiceTest, DualModeCapability_001, TestSize.Level1)
  */
 HWTEST_F(LaunchServiceServiceTest, PartialModeParameters_001, TestSize.Level1)
 {
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     service_->appMgrServiceInner_.reset();
     g_parameterValues[PC_MODE_SWITCH] = "true";
     g_parameterValues[ALLOW_NON_DUAL_MODE] = "true";
@@ -424,7 +424,7 @@ HWTEST_F(LaunchServiceServiceTest, ConnectLaunchService_Guards_001, TestSize.Lev
 {
     sptr<IPCObjectStub> callback = sptr<IPCObjectStub>::MakeSptr();
     ASSERT_NE(callback, nullptr);
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     EXPECT_EQ(service_->ConnectLaunchService(descriptor, callback), AAFwk::ERR_CAPABILITY_NOT_SUPPORT);
     g_parameterValues[ALLOW_NON_DUAL_MODE] = "true";
     service_->appMgrServiceInner_.reset();
@@ -545,7 +545,7 @@ HWTEST_F(LaunchServiceServiceTest, HandleConnectLaunchService_001, TestSize.Leve
 {
     sptr<IPCObjectStub> callback = sptr<IPCObjectStub>::MakeSptr();
     ASSERT_NE(callback, nullptr);
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     // An invalid descriptor is rejected before the service is consulted.
     MessageParcel data;
     EXPECT_TRUE(data.WriteString(descriptor.bundleName));

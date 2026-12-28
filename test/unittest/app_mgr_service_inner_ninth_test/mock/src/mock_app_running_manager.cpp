@@ -202,6 +202,24 @@ void AppRunningManager::ClearAppRunningRecordMap()
 {
 }
 
+void AppRunningManager::AddClearMissionTerminatingAppRecord(const std::shared_ptr<AppRunningRecord> &appRecord)
+{
+}
+
+void AppRunningManager::RemoveClearMissionTerminatingAppRecord(const int32_t recordId)
+{
+}
+
+std::vector<std::shared_ptr<AppRunningRecord>> AppRunningManager::FetchClearMissionTerminatingAppRecordByUid(
+    const int32_t uid)
+{
+    return {};
+}
+
+void AppRunningManager::ClearAllClearMissionTerminatingAppRecords()
+{
+}
+
 void AppRunningManager::HandleTerminateTimeOut(int64_t eventId)
 {
 }

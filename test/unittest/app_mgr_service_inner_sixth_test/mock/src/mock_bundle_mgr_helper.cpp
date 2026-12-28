@@ -63,9 +63,9 @@ ErrCode BundleMgrHelper::GetBundleInfoV9(
     return AAFwk::MyFlag::getBundleInfoV9Flag_;
 }
 
-bool BundleMgrHelper::GetHapModuleInfo(const AbilityInfo& abilityInfo, int32_t userId, HapModuleInfo& hapModuleInfo)
+ErrCode BundleMgrHelper::GetHapModuleInfo(const AbilityInfo& abilityInfo, int32_t userId, HapModuleInfo& hapModuleInfo)
 {
-    return !!(AAFwk::MyFlag::getHapModuleInfoFlag_);
+    return (AAFwk::MyFlag::getHapModuleInfoFlag_ != 0) ? ERR_OK : ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
 }
 } // namespace AppExecFwk
 } // namespace OHOS

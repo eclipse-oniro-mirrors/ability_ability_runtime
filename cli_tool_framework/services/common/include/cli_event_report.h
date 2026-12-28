@@ -27,6 +27,7 @@ namespace CliTool {
 
 // Event names
 constexpr const char* EVENT_CLI_EXECUTE_FAILED = "EXECUTE_CLI_FAILED";
+constexpr const char* EVENT_GRANT_URI_PERMISSION = "GRANT_URI_PERMISSION";
 
 // Event domain
 constexpr const char* DOMAIN_CLI_TOOL = "AAFWK";
@@ -34,6 +35,8 @@ constexpr const char* DOMAIN_CLI_TOOL = "AAFWK";
 // HiSysEvent parameter names
 constexpr const char* PARAM_TYPE = "TYPE";
 constexpr const char* PARAM_BUNDLE_NAME = "BUNDLE_NAME";
+constexpr const char* PARAM_CALLER_BUNDLE_NAME = "CALLER_BUNDLE_NAME";
+constexpr const char* PARAM_URI = "URI";
 constexpr const char* PARAM_CLI_NAME = "CLI_NAME";
 constexpr const char* PARAM_REASON = "REASON";
 constexpr const char* PARAM_DETAIL = "DETAIL";
@@ -93,6 +96,15 @@ void ReportCliTimeout(const std::string& bundleName, const std::string& cliName,
  * @param signalNum Signal number
  */
 void ReportCliSignal(const std::string& cliName, int32_t signalNum);
+
+/**
+ * @brief Report caller app using public CLI tool, reusing the existing GRANT_URI_PERMISSION
+ *        behavior event: the caller bundle name rides BUNDLE_NAME/CALLER_BUNDLE_NAME and the
+ *        verified permission rides URI as "UsePublicCliTool://<permission>"
+ * @param bundleName Caller bundle name
+ * @param permission Public CLI tool permission verified (EXEC_PUBLIC_CLI_TOOL or QUERY_PUBLIC_CLI_TOOL)
+ */
+void ReportUsePublicCliTool(const std::string& bundleName, const std::string& permission);
 
 /**
  * @brief Get effective CLI name with placeholder handling

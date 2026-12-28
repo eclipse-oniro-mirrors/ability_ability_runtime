@@ -30,6 +30,7 @@ struct LaunchServiceIAMMock {
     void Reset()
     {
         result = SUCCESS;
+        infoCalls = 0;
         listCalls = 0;
         unregisterCalls = 0;
         lastUid = -1;
@@ -40,6 +41,7 @@ struct LaunchServiceIAMMock {
     }
 
     int32_t result = SUCCESS;
+    int32_t infoCalls = 0;
     int32_t listCalls = 0;
     int32_t unregisterCalls = 0;
     int32_t lastUid = -1;

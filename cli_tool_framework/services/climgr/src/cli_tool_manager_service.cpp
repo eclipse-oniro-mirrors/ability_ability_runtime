@@ -55,7 +55,7 @@
 #include "process_manager.h"
 #include "proc_scanner.h"
 #include "session_record.h"
-#include "task_attribution_manager.h"
+#include "task_attribution_util.h"
 #include "tool_util.h"
 #include "want_params.h"
 #include "want_params_wrapper.h"
@@ -457,6 +457,9 @@ void CliToolManagerService::OnStop()
 {
     TAG_LOGI(AAFwkTag::CLI_TOOL, "climgr stop");
     initialized_ = false;
+    // Graceful-stop flush: persist the latest mutations so recovery after restart does
+    // not depend on a possibly queued async backup task.
+    CliFunctionDataManager::GetInstance().FlushBackupKvStoreForShutdown();
 
     // Collect the active kill targets (sandbox anchors) before clearing sessions: every kill
     // keys on the anchor pid alone (Killpg revert), so the resolved command pid is no longer
@@ -791,8 +794,7 @@ void CliToolManagerService::FinishCommandAttribution(std::shared_ptr<DiscoverySt
     }
     // Sync IPC outside any lock (lock-held long IPC is forbidden).
     int64_t attributionId = 0;
-    int32_t ret = TaskAttributionManager::GetInstance().AttachProcess(state->taskId, commandPid,
-        state->callerUid, attributionId);
+    int32_t ret = RegisterCliTaskAttribution(state->taskId, commandPid, state->callerUid, attributionId);
     // Phase 3+4 — reconcile the verdict under the lock; a teardown that consumed while the IPC
     // was in flight leaves this side the single finisher, compensating its own registration.
     if (WriteBackAttachResult(record, "AttachTaskAttribution", ret == ERR_OK, ret, commandPid, state->taskId,
@@ -822,7 +824,7 @@ void CliToolManagerService::PostDetachTaskAttribution(const std::string &taskId,
     }
     // The synchronous unregister IPC must not run inline on the reaper/timeout thread.
     ffrt::submit([taskId, attributionId, callerUid]() {
-        int32_t ret = TaskAttributionManager::GetInstance().DetachProcess(taskId, attributionId, callerUid);
+        int32_t ret = UnregisterCliTaskAttribution(taskId, attributionId, callerUid);
         if (ret != ERR_OK) {
             TAG_LOGW(AAFwkTag::CLI_TOOL,
                 "PostDetachTaskAttribution detach ret=%{public}d, "
@@ -1034,6 +1036,9 @@ int32_t CliToolManagerService::GetAllToolInfos(ToolsRawData &tools)
         TAG_LOGE(AAFwkTag::CLI_TOOL, "GetAllToolInfos: Permission denied");
         return ERR_PERMISSION_DENIED;
     }
+    if (!isFullPermitted) {
+        ReportPublicCliToolUsage(PERMISSION_QUERY_PUBLIC_CLI_TOOL);
+    }
 
     std::vector<ToolInfo> allTools;
     int32_t ret = CliToolDataManager::GetInstance().GetAllTools(allTools);
@@ -1066,6 +1071,9 @@ int32_t CliToolManagerService::GetAllToolSummaries(std::vector<ToolSummary> &sum
         TAG_LOGE(AAFwkTag::CLI_TOOL, "GetAllToolSummaries: Permission denied");
         return ERR_PERMISSION_DENIED;
     }
+    if (!isFullPermitted) {
+        ReportPublicCliToolUsage(PERMISSION_QUERY_PUBLIC_CLI_TOOL);
+    }
 
     std::vector<ToolInfo> allTools;
     int32_t ret = CliToolDataManager::GetInstance().GetAllTools(allTools);
@@ -1097,6 +1105,9 @@ int32_t CliToolManagerService::GetToolInfoByName(const std::string &name, ToolIn
     if (!isFullPermitted && !PermissionUtil::VerifyAccessToken(tokenId, PERMISSION_QUERY_PUBLIC_CLI_TOOL)) {
         TAG_LOGE(AAFwkTag::CLI_TOOL, "GetToolInfoByName: Permission denied");
         return ERR_PERMISSION_DENIED;
+    }
+    if (!isFullPermitted) {
+        ReportPublicCliToolUsage(PERMISSION_QUERY_PUBLIC_CLI_TOOL);
     }
 
     int32_t ret = CliToolDataManager::GetInstance().GetToolByName(name, tool);
@@ -1547,6 +1558,9 @@ int32_t CliToolManagerService::ValidateExecCmdPublicPermissions(bool isShellComm
         TAG_LOGE(AAFwkTag::CLI_TOOL, "ShellCommand not granted EXEC_CLI_TOOL or EXEC_PUBLIC_CLI_TOOL");
         return ERR_PERMISSION_DENIED;
     }
+    if (isShellCommand && !isExecCliToolPermitted) {
+        ReportPublicCliToolUsage(PERMISSION_EXEC_PUBLIC_CLI_TOOL);
+    }
     return ERR_OK;
 }
 
@@ -1570,6 +1584,18 @@ int32_t CliToolManagerService::ValidateSessionPermissions()
     }
     TAG_LOGE(AAFwkTag::CLI_TOOL, "ValidateSessionPermissions: Permission denied");
     return ERR_PERMISSION_DENIED;
+}
+
+void CliToolManagerService::ReportPublicCliToolUsage(const std::string &permissionName)
+{
+    auto tokenId = IPCSkeleton::GetCallingTokenID();
+    AppExecFwk::BundleInfo bundleInfo;
+    if (!ToolUtil::GetBundleInfoByTokenId(tokenId, bundleInfo)) {
+        TAG_LOGW(AAFwkTag::CLI_TOOL, "ReportPublicCliToolUsage: caller is not hap, tokenId=%{public}u",
+            static_cast<uint32_t>(tokenId));
+        return;
+    }
+    ReportUsePublicCliTool(bundleInfo.name, permissionName);
 }
 
 int32_t CliToolManagerService::ValidateAndPrepareTool(const ExecToolParam &param, uint32_t tokenId,
@@ -3023,14 +3049,17 @@ int32_t CliToolManagerService::ValidateSkillTypeFromParam(ExecToolParam &param, 
         TAG_LOGE(AAFwkTag::CLI_TOOL, "skillName is required in args");
         return ERR_INVALID_VALUE;
     }
-    return ValidateSkillType(bundleName, moduleName, skillName, skillType);
+    int32_t targetUserId = param.args.GetIntParam("userId", -1);
+    uint32_t callerTokenId = static_cast<uint32_t>(IPCSkeleton::GetCallingTokenID());
+    return ValidateSkillType(bundleName, moduleName, skillName, targetUserId, callerTokenId, skillType);
 }
 
 int32_t CliToolManagerService::ValidateSkillType(const std::string &bundleName,
-    const std::string &moduleName, const std::string &skillName, int32_t &skillType)
+    const std::string &moduleName, const std::string &skillName,
+    int32_t userId, uint32_t callerTokenId, int32_t &skillType)
 {
     auto queryRet = AAFwk::AbilityManagerClient::GetInstance()->QuerySkillType(
-        bundleName, moduleName, skillName, skillType);
+        bundleName, moduleName, skillName, userId, callerTokenId, skillType);
     if (queryRet != ERR_OK) {
         TAG_LOGE(AAFwkTag::CLI_TOOL, "querySkillType failed:%{public}d", queryRet);
         return queryRet;
@@ -3050,7 +3079,7 @@ int32_t CliToolManagerService::SetupAndStartSkillSession(const ExecToolParam &pa
     auto skillName = args.GetStringParam("skillName");
     auto scriptPath = args.GetStringParam("scriptPath");
     auto funcName = args.GetStringParam("functionName");
-    auto toolCallId = param.options.toolCallId;
+    auto userId = args.GetIntParam("userId", -1);
 
     ToolUtil::ExpandArgsJsonString(args);
     auto skillArgs = ToolUtil::FilterSkillArgs(args);
@@ -3078,11 +3107,12 @@ int32_t CliToolManagerService::SetupAndStartSkillSession(const ExecToolParam &pa
     skillRequest.scriptPath = scriptPath;
     skillRequest.functionName = funcName;
     skillRequest.skillArgs = skillArgs;
-    skillRequest.toolCallId = toolCallId;
+    skillRequest.toolCallId = param.options.toolCallId;
     // Stamped from the sanitized options; consumed by the AMS-side registration.
     skillRequest.taskId = record->taskId;
     // Forensic creator uid; the ownership anchor for the AMS-side registration.
     skillRequest.callerUid = record->callerUid;
+    skillRequest.userId = userId;
 
     TAG_LOGD(AAFwkTag::CLI_TOOL, "execSkill before ExecuteInAppSkillWithTokenId");
     int32_t ret = AAFwk::AbilityManagerClient::GetInstance()->ExecuteInAppSkillWithTokenId(

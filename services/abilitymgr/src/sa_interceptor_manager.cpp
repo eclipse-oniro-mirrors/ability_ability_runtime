@@ -101,6 +101,7 @@ int32_t SAInterceptorManager::ExecuteSAInterceptor(const std::string &params, Ru
 {
     TAG_LOGI(AAFwkTag::SA_INTERCEPTOR, "call ExecuteSAInterceptor");
     std::vector<sptr<ISAInterceptor>> tempSaInterceptors;
+    // Avoid calling OnCheckStarting with the lock held.
     {
         std::lock_guard<std::mutex> lock(saInterceptorLock_);
         tempSaInterceptors = saInterceptors_;

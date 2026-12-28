@@ -97,7 +97,7 @@ bool ShellCommandExecutor::DoWork()
 
         FILE* file = popen(resolvedCmd.c_str(), "r");
         if (!file) {
-            TAG_LOGE(AAFwkTag::AA_TOOL, "popen failed, cmd: \"%{public}s\"", resolvedCmd.data());
+            TAG_LOGE(AAFwkTag::AA_TOOL, "popen failed, cmd: \"%{public}s\"", resolvedCmd.c_str());
 
             {
                 std::unique_lock<std::mutex> workLock(mtxWork_);

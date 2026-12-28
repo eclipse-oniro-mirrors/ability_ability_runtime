@@ -28,12 +28,14 @@
 #include "insight_intent_execute_manager.h"
 #include "permission_verification.h"
 #include "process_options.h"
+#include "sanitize_want_params.h"
 #include "skill_execute_param.h"
 #include "status_bar_delegate_interface.h"
 #include <iterator>
 #include "mission_listener_interface.h"
 #include "mission_snapshot.h"
 #include "snapshot.h"
+#include "utils/want_utils.h"
 #include "wm_animation_common.h"
 #ifdef SUPPORT_SCREEN
 #include "pixel_map.h"
@@ -51,43 +53,15 @@ constexpr int32_t MAX_KILL_PROCESS_PID_COUNT = 100;
 constexpr int32_t SOFTBUS_SERVICE_UID = 1024;
 constexpr int32_t MAX_UPDATE_CONFIG_SIZE = 100;
 constexpr int32_t MAX_WANT_LIST_SIZE = 4;
-constexpr const char* WINDOW_PARAMS_SUGGESTION_SOURCE = "ohos.multiwindow.suggestionSource";
-constexpr const char* WINDOW_PARAMS_APP_LABEL = "ohos.multiwindow.appLabel";
-constexpr const char* WINDOW_PARAMS_SOURCE_BUNDLENAME = "ohos.multiwindow.sourceBundleName";
-constexpr const char* WINDOW_PARAMS_SOURCE_ABILITYNAME = "ohos.multiwindow.sourceAbilityName";
+constexpr const char* PICKER_ERMS_POLICY = "ability.params.picker.erms.policy";
+constexpr const char* REQUEST_TOKEN_KEY = "ohos.ability.params.request.token";
+constexpr const char* REQUEST_CALLBACK_KEY = "ohos.ability.params.request.callback";
 } // namespace
 AbilityManagerStub::AbilityManagerStub()
 {}
 
 AbilityManagerStub::~AbilityManagerStub()
 {}
-
-void AbilityManagerStub::SanitizeWantParams(Want &want)
-{
-    AppExecFwk::InsightIntentExecuteParam::RemoveInsightIntent(want);
-    AppExecFwk::SkillExecuteParam::RemoveSkillParam(want);
-    // Pass-through of non-standard scheme uri is only allowed for system apps
-    // and native processes. Third-party apps cannot set this flag, so the raw
-    // uri is cleared here as the final interception point on the server side.
-    if (want.GetBoolParam(Want::PARAM_SET_URI_WITH_ORIGIN_STRING, false)) {
-        if (!PermissionVerification::GetInstance()->IsSACall() &&
-            !PermissionVerification::GetInstance()->IsSystemAppCall()) {
-            want.RemoveParam(Want::PARAM_SET_URI_WITH_ORIGIN_STRING);
-            // Re-set the uri so that the Uri constructor re-runs scheme validation:
-            // non-standard scheme uri is cleared, valid uri is kept.
-            want.SetUri(want.GetUriString());
-            TAG_LOGI(AAFwkTag::ABILITYMGR, "third-party want uri pass-through blocked");
-        }
-    }
-
-    if (!PermissionVerification::GetInstance()->JudgeCallerIsAllowedToUseSystemAPI()) {
-        TAG_LOGI(AAFwkTag::ABILITYMGR, "3rd want rm multiwindow");
-        want.RemoveParam(WINDOW_PARAMS_SUGGESTION_SOURCE);
-        want.RemoveParam(WINDOW_PARAMS_APP_LABEL);
-        want.RemoveParam(WINDOW_PARAMS_SOURCE_BUNDLENAME);
-        want.RemoveParam(WINDOW_PARAMS_SOURCE_ABILITYNAME);
-    }
-}
 
 int AbilityManagerStub::OnRemoteRequestInnerFirst(uint32_t code, MessageParcel &data,
     MessageParcel &reply, MessageOption &option)
@@ -425,6 +399,9 @@ int AbilityManagerStub::OnRemoteRequestInnerEighth(uint32_t code, MessageParcel 
     }
     if (interfaceCode == AbilityManagerInterfaceCode::GET_PENDING_WANT_SENDER_INFO) {
         return GetWantSenderInfoInner(data, reply);
+    }
+    if (interfaceCode == AbilityManagerInterfaceCode::GET_WANT_SENDER_INFO_FROM_PROXY) {
+        return GetWantSenderInfoFromProxyInner(data, reply);
     }
     if (interfaceCode == AbilityManagerInterfaceCode::GET_APP_MEMORY_SIZE) {
         return GetAppMemorySizeInner(data, reply);
@@ -870,6 +847,12 @@ int AbilityManagerStub::OnRemoteRequestInnerEighteenth(uint32_t code, MessagePar
     }
     if (interfaceCode == AbilityManagerInterfaceCode::START_ABILITY_FOR_RESULT_AS_CALLER_FOR_OPTIONS) {
         return StartAbilityForResultAsCallerForOptionsInner(data, reply);
+    }
+    if (interfaceCode == AbilityManagerInterfaceCode::START_ABILITY_FOR_RESULT) {
+        return StartAbilityForResultInner(data, reply);
+    }
+    if (interfaceCode == AbilityManagerInterfaceCode::START_ABILITY_FOR_RESULT_FOR_OPTIONS) {
+        return StartAbilityForResultForOptionsInner(data, reply);
     }
     if (interfaceCode == AbilityManagerInterfaceCode::GET_FOREGROUND_UI_ABILITIES) {
         return GetForegroundUIAbilitiesInner(data, reply);
@@ -1431,6 +1414,7 @@ int AbilityManagerStub::TerminateUIExtensionAbilityInner(MessageParcel &data, Me
         resultWant->AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
     }
     if (extensionSessionInfo != nullptr) {
+        SanitizeWantParams(extensionSessionInfo->want);
         extensionSessionInfo->want.AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
     }
     int32_t result = TerminateUIExtensionAbility(extensionSessionInfo, resultCode, resultWant);
@@ -1488,6 +1472,7 @@ int AbilityManagerStub::MinimizeUIExtensionAbilityInner(MessageParcel &data, Mes
         extensionSessionInfo = data.ReadParcelable<SessionInfo>();
     }
     if (extensionSessionInfo != nullptr) {
+        SanitizeWantParams(extensionSessionInfo->want);
         extensionSessionInfo->want.AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
     }
     auto fromUser = data.ReadBool();
@@ -1873,6 +1858,7 @@ int AbilityManagerStub::StartAbilityByUIContentSessionForOptionsInner(MessagePar
             TAG_LOGE(AAFwkTag::ABILITYMGR, "sessionInfo null");
             return ERR_INVALID_VALUE;
         }
+        SanitizeWantParams(sessionInfo->want);
     }
     int32_t userId = data.ReadInt32();
     int requestCode = data.ReadInt32();
@@ -1999,6 +1985,7 @@ int AbilityManagerStub::StartUIExtensionAbilityInner(MessageParcel &data, Messag
         }
         // To ensure security, this attribute must be rewritten.
         extensionSessionInfo->uiExtensionUsage = UIExtensionUsage::MODAL;
+        SanitizeWantParams(extensionSessionInfo->want);
         extensionSessionInfo->want.AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
     }
 
@@ -2020,6 +2007,7 @@ int AbilityManagerStub::StartUIExtensionAbilityEmbeddedInner(MessageParcel &data
         }
         // To ensure security, this attribute must be rewritten.
         extensionSessionInfo->uiExtensionUsage = UIExtensionUsage::EMBEDDED;
+        SanitizeWantParams(extensionSessionInfo->want);
         extensionSessionInfo->want.AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
     }
 
@@ -2041,6 +2029,7 @@ int AbilityManagerStub::StartUIExtensionConstrainedEmbeddedInner(MessageParcel &
         }
         // To ensure security, this attribute must be rewritten.
         extensionSessionInfo->uiExtensionUsage = UIExtensionUsage::CONSTRAINED_EMBEDDED;
+        SanitizeWantParams(extensionSessionInfo->want);
         extensionSessionInfo->want.AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
     }
 
@@ -2062,6 +2051,7 @@ int AbilityManagerStub::StartUIExtensionPreViewEmbeddedInner(MessageParcel &data
         }
         // To ensure security, this attribute must be rewritten.
         extensionSessionInfo->uiExtensionUsage = UIExtensionUsage::PRE_VIEW_EMBEDDED;
+        SanitizeWantParams(extensionSessionInfo->want);
         extensionSessionInfo->want.AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
     }
 
@@ -2242,6 +2232,7 @@ int AbilityManagerStub::ConnectUIExtensionAbilityInner(MessageParcel &data, Mess
         sessionInfo = data.ReadParcelable<SessionInfo>();
     }
     if (sessionInfo != nullptr) {
+        SanitizeWantParams(sessionInfo->want);
         sessionInfo->want.AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
     }
     int32_t userId = data.ReadInt32();
@@ -2669,6 +2660,28 @@ int AbilityManagerStub::GetPendingRequestWantFromProxyInner(MessageParcel &data,
     return NO_ERROR;
 }
 
+int AbilityManagerStub::GetWantSenderInfoFromProxyInner(MessageParcel &data, MessageParcel &reply)
+{
+    HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
+    sptr<IWantSender> wantSender = iface_cast<IWantSender>(data.ReadRemoteObject());
+    if (wantSender == nullptr) {
+        TAG_LOGE(AAFwkTag::WANTAGENT, "wantSender null");
+        return ERR_INVALID_VALUE;
+    }
+
+    std::shared_ptr<WantSenderInfo> info = std::make_shared<WantSenderInfo>();
+    int32_t result = GetWantSenderInfoFromProxy(wantSender, info);
+    if (result != NO_ERROR) {
+        TAG_LOGE(AAFwkTag::WANTAGENT, "getWantSenderInfoFromProxy fail");
+        return ERR_INVALID_VALUE;
+    }
+    if (!reply.WriteParcelable(info.get())) {
+        TAG_LOGE(AAFwkTag::WANTAGENT, "write wantSenderInfo fail");
+        return ERR_INVALID_VALUE;
+    }
+    return NO_ERROR;
+}
+
 int AbilityManagerStub::GetWantSenderInfoInner(MessageParcel &data, MessageParcel &reply)
 {
     sptr<IWantSender> wantSender = iface_cast<IWantSender>(data.ReadRemoteObject());
@@ -2680,6 +2693,7 @@ int AbilityManagerStub::GetWantSenderInfoInner(MessageParcel &data, MessageParce
     std::shared_ptr<WantSenderInfo> info(data.ReadParcelable<WantSenderInfo>());
     if (info != nullptr) {
         for (auto &wantsInfo : info->allWants) {
+            SanitizeWantParams(wantsInfo.want);
             wantsInfo.want.AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
         }
     }
@@ -3721,7 +3735,17 @@ int AbilityManagerStub::HandleRequestDialogService(MessageParcel &data, MessageP
         TAG_LOGE(AAFwkTag::ABILITYMGR, "null want");
         return ERR_INVALID_VALUE;
     }
+    bool hasRequestToken = want->HasParameter(REQUEST_TOKEN_KEY);
+    bool hasRequestCallback = want->HasParameter(REQUEST_CALLBACK_KEY);
+    sptr<IRemoteObject> requestToken = want->GetRemoteObject(REQUEST_TOKEN_KEY);
+    sptr<IRemoteObject> requestCallback = want->GetRemoteObject(REQUEST_CALLBACK_KEY);
     SanitizeWantParams(*want);
+    if (hasRequestToken) {
+        want->SetParam(REQUEST_TOKEN_KEY, requestToken);
+    }
+    if (hasRequestCallback) {
+        want->SetParam(REQUEST_CALLBACK_KEY, requestCallback);
+    }
 
     sptr<IRemoteObject> callerToken = data.ReadRemoteObject();
     if (!callerToken) {
@@ -4050,7 +4074,12 @@ int AbilityManagerStub::SendDialogResultInner(MessageParcel &data, MessageParcel
         TAG_LOGE(AAFwkTag::ABILITYMGR, "want null");
         return ERR_INVALID_VALUE;
     }
+    bool hasErmsPolicy = want->HasParameter(PICKER_ERMS_POLICY);
+    auto ermsPolicy = want->GetIntParam(PICKER_ERMS_POLICY, 1);
     SanitizeWantParams(*want);
+    if (hasErmsPolicy) {
+        want->SetParam(PICKER_ERMS_POLICY, ermsPolicy);
+    }
     want->AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
     std::string dialogSessionId = data.ReadString();
     bool isAllow = data.ReadBool();
@@ -4727,6 +4756,9 @@ int32_t AbilityManagerStub::ExecuteIntentInner(MessageParcel &data, MessageParce
         TAG_LOGE(AAFwkTag::ABILITYMGR, "param null");
         return ERR_INVALID_VALUE;
     }
+    if (param->insightIntentParam_ != nullptr) {
+        SanitizeWantParams(*param->insightIntentParam_, {SanitizeExemption::INSIGHT_INTENT});
+    }
     if (data.GetReadableBytes() > 0) {
         bool hasCallerAbilityToken = data.ReadBool();
         if (hasCallerAbilityToken) {
@@ -4773,6 +4805,7 @@ int32_t AbilityManagerStub::ExecuteIntentForDistributedInner(MessageParcel &data
         TAG_LOGE(AAFwkTag::ABILITYMGR, "want null");
         return ERR_INVALID_VALUE;
     }
+    SanitizeWantParams(*want, {SanitizeExemption::INSIGHT_INTENT});
 
     std::string srcDeviceId = data.ReadString();
     if (srcDeviceId.empty()) {
@@ -4804,6 +4837,7 @@ int32_t AbilityManagerStub::ExecuteIntentByFunctionCallInner(MessageParcel &data
         TAG_LOGE(AAFwkTag::ABILITYMGR, "param null");
         return ERR_INVALID_VALUE;
     }
+    SanitizeWantParams(param->wantParam, {SanitizeExemption::INSIGHT_INTENT});
     if (param->bundleName.empty()) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "bundleName empty");
         return ERR_INVALID_VALUE;
@@ -5014,6 +5048,52 @@ int AbilityManagerStub::StartAbilityForResultAsCallerForOptionsInner(MessageParc
     return NO_ERROR;
 }
 
+int AbilityManagerStub::StartAbilityForResultInner(MessageParcel &data, MessageParcel &reply)
+{
+    TAG_LOGD(AAFwkTag::ABILITYMGR, "called");
+    std::unique_ptr<Want> want(data.ReadParcelable<Want>());
+    if (want == nullptr) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "want null");
+        return ERR_INVALID_VALUE;
+    }
+    SanitizeWantParams(*want);
+    want->AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
+    sptr<IRemoteObject> callerToken = nullptr;
+    if (data.ReadBool()) {
+        callerToken = data.ReadRemoteObject();
+    }
+    int32_t requestCode = data.ReadInt32();
+    int32_t result = StartAbilityForResult(*want, callerToken, requestCode);
+    reply.WriteInt32(result);
+    return NO_ERROR;
+}
+
+int AbilityManagerStub::StartAbilityForResultForOptionsInner(MessageParcel &data, MessageParcel &reply)
+{
+    TAG_LOGD(AAFwkTag::ABILITYMGR, "called");
+    std::unique_ptr<Want> want(data.ReadParcelable<Want>());
+    if (want == nullptr) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "want null");
+        return ERR_INVALID_VALUE;
+    }
+    SanitizeWantParams(*want);
+    want->AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
+    std::unique_ptr<StartOptions> startOptions(data.ReadParcelable<StartOptions>());
+    if (startOptions == nullptr) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "startOptions null");
+        return ERR_INVALID_VALUE;
+    }
+    ProcessOptions::SanitizeSystemFields(startOptions->processOptions);
+    sptr<IRemoteObject> callerToken = nullptr;
+    if (data.ReadBool()) {
+        callerToken = data.ReadRemoteObject();
+    }
+    int32_t requestCode = data.ReadInt32();
+    int32_t result = StartAbilityForResult(*want, *startOptions, callerToken, requestCode);
+    reply.WriteInt32(result);
+    return NO_ERROR;
+}
+
 int32_t AbilityManagerStub::StartAbilityOnlyUIAbilityInner(MessageParcel &data, MessageParcel &reply)
 {
     std::unique_ptr<Want> want(data.ReadParcelable<Want>());
@@ -5044,6 +5124,7 @@ int32_t AbilityManagerStub::StartAbilityByInsightIntentInner(MessageParcel &data
         TAG_LOGE(AAFwkTag::ABILITYMGR, "want null");
         return ERR_INVALID_VALUE;
     }
+    SanitizeWantParams(*want, {SanitizeExemption::INSIGHT_INTENT});
     want->AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
 
     sptr<IRemoteObject> callerToken = nullptr;
@@ -6464,6 +6545,7 @@ int32_t AbilityManagerStub::ExecuteInAppSkillWithTokenIdInner(MessageParcel &dat
     } else {
         request.skillArgs = std::make_shared<AAFwk::WantParams>();
     }
+    SanitizeWantParams(*request.skillArgs, {SanitizeExemption::SKILL});
 
     sptr<ISkillExecuteCallback> callback = nullptr;
     bool hasCallback = data.ReadBool();
@@ -6483,6 +6565,9 @@ int32_t AbilityManagerStub::ExecuteInAppSkillWithTokenIdInner(MessageParcel &dat
     }
     if (data.GetReadableBytes() > 0) {
         request.callerUid = data.ReadInt32();
+    }
+    if (data.GetReadableBytes() > 0) {
+        request.userId = data.ReadInt32();
     }
 
     int32_t result = ExecuteInAppSkillWithTokenId(request, callback);
@@ -6567,9 +6652,18 @@ int32_t AbilityManagerStub::QuerySkillTypeInner(MessageParcel &data, MessageParc
     std::string bundleName = Str16ToStr8(data.ReadString16());
     std::string moduleName = Str16ToStr8(data.ReadString16());
     std::string skillName = Str16ToStr8(data.ReadString16());
+    int32_t userId = INVALID_USER_ID;
+    uint32_t callerTokenId = 0;
+    // Tail fields (newer clients only): absent on old clients, so a short read must not fail.
+    if (data.GetReadableBytes() > 0) {
+        userId = data.ReadInt32();
+    }
+    if (data.GetReadableBytes() > 0) {
+        callerTokenId = data.ReadUint32();
+    }
 
     int32_t skillType = 0;
-    int32_t result = QuerySkillType(bundleName, moduleName, skillName, skillType);
+    int32_t result = QuerySkillType(bundleName, moduleName, skillName, userId, callerTokenId, skillType);
     reply.WriteInt32(result);
     if (result == ERR_OK) {
         reply.WriteInt32(skillType);

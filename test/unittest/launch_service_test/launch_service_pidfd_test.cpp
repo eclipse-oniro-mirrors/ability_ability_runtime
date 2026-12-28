@@ -79,16 +79,18 @@ HWTEST_F(LaunchServicePidfdTest, Init_OriginalHandler_001, TestSize.Level1)
 
 /**
  * @tc.name: KillWatchedProcess_WatcherError_001
- * @tc.desc: A bad watcher fd must not report a successful stop.
+ * @tc.desc: A non-ESRCH watcher error preserves liveness but cannot stop a watcher.
  * @tc.type: FUNC
  */
 HWTEST_F(LaunchServicePidfdTest, KillWatchedProcess_WatcherError_001, TestSize.Level1)
 {
     const pid_t pid = getpid();
-    // -1 forces EBADF without risking a signal to the test process.
-    manager_.pidfdMap_.emplace(pid, AppPidFdManager::PidFdEntry{-1, pid});
-    EXPECT_EQ(manager_.IsWatchedProcessAlive(pid), EBADF);
-    EXPECT_FALSE(manager_.KillWatchedProcess(pid));
+    const int fd = manager_.OpenPidFd(pid, 0);
+    ASSERT_GE(fd, 0);
+    manager_.pidfdMap_.emplace(pid, AppPidFdManager::PidFdEntry{fd, pid});
+    ASSERT_EQ(close(fd), 0);
+    EXPECT_TRUE(manager_.IsWatchedProcessAlive(pid, fd));
+    EXPECT_FALSE(manager_.KillWatchedProcess(pid, fd));
     manager_.pidfdMap_.erase(pid);
 }
 
@@ -109,13 +111,13 @@ HWTEST_F(LaunchServicePidfdTest, KillWatchedProcess_MissingProcess_001, TestSize
     }
     ASSERT_LT(fd, 0);
     ASSERT_EQ(openError, ESRCH);
-    EXPECT_FALSE(manager_.KillWatchedProcess(pid));
+    EXPECT_FALSE(manager_.KillWatchedProcess(pid, -1));
     EXPECT_TRUE(manager_.pidfdMap_.empty());
 }
 
 /**
  * @tc.name: KillWatchedProcess_TransientPidfd_001
- * @tc.desc: Stop a child through a transient pidfd without registering a watcher.
+ * @tc.desc: Stop a child through the pidfd stored in the watcher registry.
  * @tc.type: FUNC
  */
 HWTEST_F(LaunchServicePidfdTest, KillWatchedProcess_TransientPidfd_001, TestSize.Level1)
@@ -138,11 +140,13 @@ HWTEST_F(LaunchServicePidfdTest, KillWatchedProcess_TransientPidfd_001, TestSize
     } guard {child};
     const int fd = manager_.OpenPidFd(child, 0);
     ASSERT_GE(fd, 0);
-    EXPECT_TRUE(manager_.KillWatchedProcess(child));
+    manager_.pidfdMap_.emplace(child, AppPidFdManager::PidFdEntry{fd, child});
+    EXPECT_TRUE(manager_.KillWatchedProcess(child, fd));
     pollfd event {fd, POLLIN, 0};
     const int result = poll(&event, 1, 3000);
     EXPECT_EQ(result, 1);
     EXPECT_NE(event.revents & POLLIN, 0);
+    manager_.pidfdMap_.erase(child);
     EXPECT_EQ(close(fd), 0);
     EXPECT_TRUE(manager_.pidfdMap_.empty());
 }
@@ -160,22 +164,22 @@ HWTEST_F(LaunchServicePidfdTest, AddWatcher_OwnsPidfd_001, TestSize.Level1)
     const int32_t pidfd = manager_.pidfdMap_.at(pid).pidfd;
     ASSERT_GE(pidfd, 0);
     EXPECT_NE(fcntl(pidfd, F_GETFD), -1);
-    EXPECT_EQ(manager_.IsWatchedProcessAlive(pid), 0);
+    EXPECT_TRUE(manager_.IsWatchedProcessAlive(pid, pidfd));
     manager_.OnPidfdFired(pid, PidFdType::LAUNCH_SERVICE);
     EXPECT_EQ(manager_.pidfdMap_.count(pid), 0u);
     EXPECT_EQ(fcntl(pidfd, F_GETFD), -1);
     EXPECT_EQ(errno, EBADF);
-    EXPECT_EQ(manager_.IsWatchedProcessAlive(pid), ESRCH);
+    EXPECT_FALSE(manager_.IsWatchedProcessAlive(pid, pidfd));
 }
 /**
  * @tc.name: IsWatchedProcessAlive_InvalidOrUnwatched_001
- * @tc.desc: Invalid PIDs and a live process without a watcher return ESRCH.
+ * @tc.desc: Invalid PIDs and a live process without a watcher return false.
  * @tc.type: FUNC
  */
 HWTEST_F(LaunchServicePidfdTest, IsWatchedProcessAlive_InvalidOrUnwatched_001, TestSize.Level1)
 {
-    EXPECT_EQ(manager_.IsWatchedProcessAlive(0), ESRCH);
-    EXPECT_EQ(manager_.IsWatchedProcessAlive(-1), ESRCH);
-    EXPECT_EQ(manager_.IsWatchedProcessAlive(getpid()), ESRCH);
+    EXPECT_FALSE(manager_.IsWatchedProcessAlive(0, -1));
+    EXPECT_FALSE(manager_.IsWatchedProcessAlive(-1, -1));
+    EXPECT_FALSE(manager_.IsWatchedProcessAlive(getpid(), -1));
 }
 } // namespace OHOS::AppExecFwk

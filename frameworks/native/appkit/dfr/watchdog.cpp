@@ -52,6 +52,12 @@ constexpr uint32_t WEARABLE_CHECK_INTERVAL_TIME = 5000;
 #endif
 
 constexpr uint32_t BACKGROUND_INTERVAL_TIME = 20000;
+
+int64_t GetSteadyTimeMs()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 }
 std::shared_ptr<EventHandler> Watchdog::appMainHandler_ = nullptr;
 
@@ -59,13 +65,14 @@ std::shared_ptr<EventHandler> Watchdog::appMainHandler_ = nullptr;
 OHOS::HiviewDFX::HiTraceId* Watchdog::hitraceId_ = nullptr;
 #endif
 
-static constexpr const char* const CHECK_BACKGROUND_THREAD[] = {
-    "com.ohos.sceneboard"
-};
-
 Watchdog::Watchdog()
 {
     checkIntervalTime_ = CHECK_INTERVAL_TIME * getRatioValue();
+#ifdef APP_NO_RESPONSE_DIALOG_WEARABLE
+    effectiveIntervalTime_.store(WEARABLE_CHECK_INTERVAL_TIME);
+#else
+    effectiveIntervalTime_.store(checkIntervalTime_);
+#endif
 }
 
 Watchdog::~Watchdog()
@@ -109,7 +116,9 @@ void Watchdog::Init(const std::shared_ptr<EventHandler> mainHandler)
     Watchdog::appMainHandler_ = mainHandler;
     if (appMainHandler_ != nullptr) {
         TAG_LOGD(AAFwkTag::APPDFR, "Watchdog init send event");
-        appMainHandler_->SendEvent(CHECK_MAIN_THREAD_IS_ALIVE, 0, EventQueue::Priority::VIP);
+        ++probeSeq_;
+        appMainHandler_->SendEvent(InnerEvent::Get(CHECK_MAIN_THREAD_IS_ALIVE, probeSeq_),
+            0, EventQueue::Priority::VIP);
     }
     lastWatchTime_ = 0;
 #ifdef ABILITY_RUNTIME_HITRACE_ENABLE
@@ -118,15 +127,16 @@ void Watchdog::Init(const std::shared_ptr<EventHandler> mainHandler)
     auto watchdogTask = [this] { this->Timer(); };
 #ifdef APP_NO_RESPONSE_DIALOG_WEARABLE
     OHOS::HiviewDFX::Watchdog::GetInstance().RunPeriodicalTask("AppkitWatchdog", watchdogTask,
-        WEARABLE_CHECK_INTERVAL_TIME, INI_TIMER_FIRST_SECOND);
+        effectiveIntervalTime_.load(), INI_TIMER_FIRST_SECOND);
 #else
     OHOS::HiviewDFX::Watchdog::GetInstance().RunOneShotTask("AppkitOneShotWatchdogTask", watchdogTask,
         INI_ONE_SHOE_TASK_FIRST_SECOND);
     OHOS::HiviewDFX::Watchdog::GetInstance().RunPeriodicalTask("AppkitWatchdog", watchdogTask,
-        checkIntervalTime_, INI_TIMER_FIRST_SECOND);
+        effectiveIntervalTime_.load(), INI_TIMER_FIRST_SECOND);
 #endif
     SetMainThreadSample();
     SetReportLifeCycleAsAppfreeze();
+    AppExecFwk::AppfreezeInner::GetInstance()->SetAppInForeground(!isInBackground_);
 }
 
 void Watchdog::SetReportLifeCycleAsAppfreeze()
@@ -205,6 +215,10 @@ void Watchdog::ChangeTimeOut(const std::string& bundleName)
     constexpr char SCENEBOARD_SERVICE_ABILITY[] = "com.ohos.sceneboard";
     constexpr int TIMEOUT = 5000;
     if (bundleName == SCENEBOARD_SERVICE_ABILITY) {
+        {
+            std::unique_lock<std::mutex> lock(cvMutex_);
+            effectiveIntervalTime_.store(TIMEOUT);
+        }
         OHOS::HiviewDFX::Watchdog::GetInstance().RemovePeriodicalTask("AppkitWatchdog");
         auto watchdogTask = [this] { this->Timer(); };
         OHOS::HiviewDFX::Watchdog::GetInstance().RunPeriodicalTask("AppkitWatchdog", watchdogTask, TIMEOUT,
@@ -230,14 +244,29 @@ void Watchdog::SetBundleInfo(const std::string& bundleName, const std::string& b
 
 void Watchdog::SetBackgroundStatus(const bool isInBackground)
 {
-    std::unique_lock<std::mutex> lock(cvMutex_);
-    isInBackground_.store(isInBackground);
-    if (lastBackground_.load() != isInBackground_.load()) {
-        isSixSecondEvent_.store(false);
-        lastBackground_.store(isInBackground);
+    bool stateChanged = false;
+    {
+        std::unique_lock<std::mutex> lock(cvMutex_);
+        isInBackground_.store(isInBackground);
+        if (lastBackground_.load() != isInBackground_.load()) {
+            needReport_.store(true);
+            watchdogReportCount_.store(0);
+            isSixSecondEvent_.store(false);
+            backgroundReportCount_.store(0);
+            appMainThreadIsAlive_.store(true);
+            lastBackground_.store(isInBackground);
+            ++probeSeq_;
+            postSwitchProbeStartSteadyTime_ = GetSteadyTimeMs();
+            postSwitchMissCount_ = 0;
+            needFullIntervalCheck_ = true;
+            stateChanged = true;
+        }
     }
     OHOS::HiviewDFX::Watchdog::GetInstance().SetForeground(!isInBackground);
     AppExecFwk::AppfreezeInner::GetInstance()->SetAppInForeground(!isInBackground);
+    if (stateChanged) {
+        AppExecFwk::AppfreezeInner::GetInstance()->ResetMainFreezeHalfDetectTime();
+    }
 }
 
 void Watchdog::AllowReportEvent()
@@ -248,6 +277,29 @@ void Watchdog::AllowReportEvent()
     isSixSecondEvent_.store(false);
     backgroundReportCount_.store(0);
     watchdogReportCount_.store(0);
+    postSwitchProbeStartSteadyTime_ = 0;
+    postSwitchMissCount_ = 0;
+    needFullIntervalCheck_ = false;
+}
+
+void Watchdog::HandleMainThreadAlive(int64_t probeSeq)
+{
+    std::unique_lock<std::mutex> lock(cvMutex_);
+    if (probeSeq != probeSeq_) {
+        TAG_LOGD(AAFwkTag::APPDFR, "Ignore stale heartbeat ack, seq:%{public}" PRId64
+            ", expected:%{public}" PRId64, probeSeq, probeSeq_);
+        AppExecFwk::AppfreezeInner::GetInstance()->ResetMainFreezeCallback();
+        return;
+    }
+    appMainThreadIsAlive_.store(true);
+    AppExecFwk::AppfreezeInner::GetInstance()->ResetMainFreezeCallback();
+    needReport_.store(true);
+    isSixSecondEvent_.store(false);
+    backgroundReportCount_.store(0);
+    watchdogReportCount_.store(0);
+    postSwitchProbeStartSteadyTime_ = 0;
+    postSwitchMissCount_ = 0;
+    needFullIntervalCheck_ = false;
 }
 
 bool Watchdog::IsReportEvent()
@@ -272,6 +324,25 @@ void Watchdog::SetBgWorkingThreadStatus(const bool isBgWorkingThread)
     isBgWorkingThread_.store(isBgWorkingThread);
 }
 
+void Watchdog::ProcessWaitReport()
+{
+    watchdogReportCount_++;
+    TAG_LOGE(AAFwkTag::APPDFR, "wait count: %{public}d", watchdogReportCount_.load());
+    if (watchdogReportCount_.load() >= WATCHDOG_REPORT_COUNT_MAX) {
+#ifdef ABILITY_RUNTIME_HITRACE_ENABLE
+        SetHiTraceChainId();
+#endif
+#ifndef APP_NO_RESPONSE_DIALOG
+        AppExecFwk::AppfreezeInner::GetInstance()->AppfreezeHandleOverReportCount(true);
+#endif
+        watchdogReportCount_.store(0);
+    } else if (watchdogReportCount_.load() >= (WATCHDOG_REPORT_COUNT_MAX - 1)) {
+#ifndef APP_NO_RESPONSE_DIALOG
+        AppExecFwk::AppfreezeInner::GetInstance()->AppfreezeHandleOverReportCount(false);
+#endif
+    }
+}
+
 void Watchdog::Timer()
 {
     std::unique_lock<std::mutex> lock(cvMutex_);
@@ -280,25 +351,12 @@ void Watchdog::Timer()
         return;
     }
     if (!needReport_) {
-        watchdogReportCount_++;
-        TAG_LOGE(AAFwkTag::APPDFR, "wait count: %{public}d", watchdogReportCount_.load());
-        if (watchdogReportCount_.load() >= WATCHDOG_REPORT_COUNT_MAX) {
-#ifdef ABILITY_RUNTIME_HITRACE_ENABLE
-            SetHiTraceChainId();
-#endif
-#ifndef APP_NO_RESPONSE_DIALOG
-            AppExecFwk::AppfreezeInner::GetInstance()->AppfreezeHandleOverReportCount(true);
-#endif
-            watchdogReportCount_.store(0);
-        } else if (watchdogReportCount_.load() >= (WATCHDOG_REPORT_COUNT_MAX - 1)) {
-#ifndef APP_NO_RESPONSE_DIALOG
-            AppExecFwk::AppfreezeInner::GetInstance()->AppfreezeHandleOverReportCount(false);
-#endif
-        }
+        ProcessWaitReport();
         return;
     }
 
-    if (IsReportEvent()) {
+    const bool isReport = IsReportEvent();
+    if (isReport) {
         const int bufferLen = 128;
         char paramOutBuf[bufferLen] = {0};
         const char *hook_mode = "startup:";
@@ -307,40 +365,41 @@ void Watchdog::Timer()
             ReportEvent();
         }
     }
+    if (!isReport) {
+        ++probeSeq_;
+        if (needFullIntervalCheck_) {
+            postSwitchProbeStartSteadyTime_ = GetSteadyTimeMs();
+            postSwitchMissCount_ = 0;
+        }
+    }
     if (appMainHandler_ != nullptr) {
-        appMainHandler_->SendEvent(CHECK_MAIN_THREAD_IS_ALIVE, 0, EventQueue::Priority::VIP);
+        appMainHandler_->SendEvent(InnerEvent::Get(CHECK_MAIN_THREAD_IS_ALIVE, probeSeq_),
+            0, EventQueue::Priority::VIP);
     }
     int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::
         system_clock::now().time_since_epoch()).count();
-#ifdef APP_NO_RESPONSE_DIALOG_WEARABLE
-    if ((now - lastWatchTime_) < 0 || (now - lastWatchTime_) >= (WEARABLE_CHECK_INTERVAL_TIME / RESET_RATIO)) {
-#else
-    if ((now - lastWatchTime_) < 0 || (now - lastWatchTime_) >= (checkIntervalTime_ / RESET_RATIO)) {
-#endif
+    const int64_t effectiveInterval = static_cast<int64_t>(effectiveIntervalTime_.load());
+    if ((now - lastWatchTime_) < 0 || (now - lastWatchTime_) >= (effectiveInterval / RESET_RATIO)) {
         lastWatchTime_ = now;
     }
 }
 
 bool Watchdog::CheckReportEvent(int64_t now)
 {
-    if (isInBackground_ && backgroundReportCount_.load() < BACKGROUND_REPORT_COUNT_MAX) {
-        bool enableCheck = std::find(std::begin(CHECK_BACKGROUND_THREAD), std::end(CHECK_BACKGROUND_THREAD),
-            bundleName_) != std::end(CHECK_BACKGROUND_THREAD);
-        if ((now - lastBackGroundWatchTime_) < 0 || (now - lastBackGroundWatchTime_) >= (BACKGROUND_INTERVAL_TIME)) {
-            TAG_LOGW(AAFwkTag::APPDFR, "In Background, thread may be blocked in, not report time"
-                "currTime: %{public}" PRIu64 ", lastTime: %{public}" PRIu64 ", enableCheck: %{public}d",
-                static_cast<uint64_t>(now), static_cast<uint64_t>(lastWatchTime_), enableCheck);
-            lastBackGroundWatchTime_ = now;
-        }
-        if (enableCheck) {
-            backgroundReportCount_++;
-            return false;
-        }
-        if (halfBckGroundCount_ > 0) {
-            return false;
-        }
-        halfBckGroundCount_++;
+    if (!isInBackground_) {
+        return true;
     }
+    if ((now - lastBackGroundWatchTime_) < 0 || (now - lastBackGroundWatchTime_) >= BACKGROUND_INTERVAL_TIME) {
+        TAG_LOGW(AAFwkTag::APPDFR, "In Background, thread may be blocked in, not report time"
+            "currTime: %{public}" PRIu64 ", lastTime: %{public}" PRIu64 ", count: %{public}d",
+            static_cast<uint64_t>(now), static_cast<uint64_t>(lastWatchTime_), backgroundReportCount_.load());
+        lastBackGroundWatchTime_ = now;
+    }
+    if (backgroundReportCount_.load() < BACKGROUND_REPORT_COUNT_MAX) {
+        backgroundReportCount_++;
+        return false;
+    }
+    backgroundReportCount_++;
     return true;
 }
 
@@ -352,23 +411,32 @@ void Watchdog::ReportEvent()
     }
     int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::
         system_clock::now().time_since_epoch()).count();
-#ifdef APP_NO_RESPONSE_DIALOG_WEARABLE
-    if ((now - lastWatchTime_) > (RESET_RATIO * WEARABLE_CHECK_INTERVAL_TIME) ||
-        (now - lastWatchTime_) < (WEARABLE_CHECK_INTERVAL_TIME / RESET_RATIO)) {
-#else
-    if ((now - lastWatchTime_) > (RESET_RATIO * checkIntervalTime_) ||
-        (now - lastWatchTime_) < (checkIntervalTime_ / RESET_RATIO)) {
-#endif
+    const int64_t effectiveInterval = static_cast<int64_t>(effectiveIntervalTime_.load());
+    if ((now - lastWatchTime_) > (RESET_RATIO * effectiveInterval) ||
+        (now - lastWatchTime_) < (effectiveInterval / RESET_RATIO)) {
         TAG_LOGI(AAFwkTag::APPDFR,
             "Thread may be blocked, not report time. currTime: %{public}llu, lastTime: %{public}llu",
             static_cast<unsigned long long>(now), static_cast<unsigned long long>(lastWatchTime_));
         return;
     }
+    if (needFullIntervalCheck_) {
+        const int64_t steadyNow = GetSteadyTimeMs();
+        const int64_t requiredElapsed = static_cast<int64_t>(postSwitchMissCount_ + 1) * effectiveInterval;
+        const int64_t elapsed = steadyNow - postSwitchProbeStartSteadyTime_;
+        if (elapsed < requiredElapsed) {
+            TAG_LOGI(AAFwkTag::APPDFR,
+                "Post-switch elapsed time is less than full interval, elapsed: %{public}" PRId64
+                " ms, required: %{public}" PRId64 " ms", elapsed, requiredElapsed);
+            return;
+        }
+        postSwitchMissCount_++;
+        if (isSixSecondEvent_) {
+            needFullIntervalCheck_ = false;
+        }
+    }
     if (!CheckReportEvent(now)) {
         return;
     }
-
-    backgroundReportCount_++;
 
     if (!needReport_) {
         return;

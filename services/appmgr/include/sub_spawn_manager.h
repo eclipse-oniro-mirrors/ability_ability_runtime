@@ -71,6 +71,16 @@ private:
 
     std::string QuerySocketNameByUid(int32_t uid);
 
+    // Takes mutex_ internally: submit the created notification only while the record
+    // still exists; returns false when the record is already gone, in which case
+    // the died notification was sent alone (died without created is tolerated).
+    bool NotifySubSpawnCreated(int32_t uid, pid_t subSpawnPid, const std::string &bundleName);
+
+    // mutex_ must be held: submit the died notification together with the record
+    // erasure in one critical section, keeping the per-subspawn order CREATED -> DIED
+    // whenever both are sent; a died without a paired created is possible.
+    void NotifySubSpawnDiedLocked(const std::shared_ptr<SubSpawnRecord> &record, pid_t subSpawnPid);
+
     pid_t DoCreateSubSpawn(int32_t uid, AppSpawnStartMsg startMsg,
         const std::shared_ptr<AppSpawnClient> &spawnClient);
 

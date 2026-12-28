@@ -36,12 +36,12 @@
 #ifdef SUPPORT_CHILD_PROCESS
 #include "child_process_request.h"
 #endif // SUPPORT_CHILD_PROCESS
-#include "daemon_service_info.h"
 #include "fault_data.h"
 #include "kia_interceptor_interface.h"
 #include "iapp_state_callback.h"
 #include "iapplication_state_observer.h"
 #include "ichild_process_state_observer.h"
+#include "isub_spawn_state_observer.h"
 #include "iconfiguration_observer.h"
 #include "image_error_handler_interface.h"
 #include "image_process_state_observer_interface.h"
@@ -1032,6 +1032,27 @@ public:
     }
 
     /**
+     * Register subspawn state observer, only system ability with
+     * RUNNING_STATE_OBSERVER permission can register.
+     * @param observer Subspawn state observer.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    virtual int32_t RegisterSubSpawnStateObserver(const sptr<ISubSpawnStateObserver> &observer)
+    {
+        return 0;
+    }
+
+    /**
+     * Unregister subspawn state observer.
+     * @param observer Subspawn state observer.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    virtual int32_t UnregisterSubSpawnStateObserver(const sptr<ISubSpawnStateObserver> &observer)
+    {
+        return 0;
+    }
+
+    /**
      * Register KIA interceptor.
      * @param interceptor KIA interceptor.
      * @return Returns ERR_OK on success, others on failure.
@@ -1381,22 +1402,27 @@ public:
 
     virtual void CancelDelayedExitTask(int32_t pid) {}
 
-    virtual int32_t RegisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor)
+    virtual bool IsDelayedProcessEnabled(int32_t pid)
+    {
+        return false;
+    }
+
+    virtual int32_t RegisterDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor)
     {
         return ERR_OK;
     }
 
-    virtual int32_t UnregisterDaemon(const AAFwk::LaunchServiceDescriptor &descriptor)
+    virtual int32_t UnregisterDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor)
     {
         return ERR_OK;
     }
 
-    virtual int32_t StartDaemon(const AAFwk::LaunchServiceDescriptor &descriptor)
+    virtual int32_t StartDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor)
     {
         return ERR_OK;
     }
 
-    virtual int32_t StopDaemon(const AAFwk::LaunchServiceDescriptor &descriptor)
+    virtual int32_t StopDaemon(const AbilityRuntime::LaunchServiceDescriptor &descriptor)
     {
         return ERR_OK;
     }
@@ -1430,7 +1456,7 @@ public:
         return ERR_OK;
     }
 
-    virtual int32_t ConnectLaunchService(const AAFwk::LaunchServiceDescriptor &descriptor,
+    virtual int32_t ConnectLaunchService(const AbilityRuntime::LaunchServiceDescriptor &descriptor,
         sptr<IRemoteObject> callback)
     {
         return ERR_OK;

@@ -225,5 +225,11 @@ int32_t CliFunctionDataManager::ResetNamespaceFunctions(int32_t, const std::stri
     return CliFunctionDataManagerMock::resetNamespaceFunctionsResult;
 }
 
+// Shutdown flush is invoked from CliToolManagerService::OnStop(): the mock keeps it a
+// no-op because no backup file is produced in the test environment.
+void CliFunctionDataManager::FlushBackupKvStoreForShutdown()
+{
+}
+
 } // namespace CliTool
 } // namespace OHOS

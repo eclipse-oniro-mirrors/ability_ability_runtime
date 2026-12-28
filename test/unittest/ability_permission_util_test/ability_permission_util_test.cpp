@@ -64,6 +64,15 @@ int AccessTokenKit::VerifyAccessToken(AccessTokenID tokenID, const std::string &
         permissionName == AAFwk::PermissionConstants::PERMISSION_ALLOW_DIRECT_BOOT ?
         PERMISSION_GRANTED : PERMISSION_DENIED;
 }
+
+int AccessTokenKit::GetHapTokenInfo(AccessTokenID tokenID, HapTokenInfo& hapTokenInfoRes)
+{
+    if (OHOS::AAFwk::MyFlag::mockGetHapTokenInfoRet_ != 0) {
+        return OHOS::AAFwk::MyFlag::mockGetHapTokenInfoRet_;
+    }
+    hapTokenInfoRes.tokenID = OHOS::AAFwk::MyFlag::mockHapTokenId_;
+    return ERR_OK;
+}
 }
 
 namespace OHOS {
@@ -102,6 +111,41 @@ using namespace AAFwk;
 namespace {
 constexpr const char* IS_DELEGATOR_CALL = "isDelegatorCall";
 constexpr char INSIGHT_INTENT_EXECUTE_PARAM_NAME[] = "ohos.insightIntent.executeParam.name";
+
+struct DominateScreenMockGuard {
+    int oldFlag_ = MyFlag::flag_;
+    int oldProcessPid_ = MyFlag::mockProcessPid_;
+    int oldProcessUid_ = MyFlag::mockProcessUid_;
+    int oldGetHapTokenInfoRet_ = MyFlag::mockGetHapTokenInfoRet_;
+    unsigned int oldHapTokenId_ = MyFlag::mockHapTokenId_;
+    bool oldHasForegroundAbility_ = MyFlag::mockProcessHasForegroundAbility_;
+    bool oldStartOptionsWithAnimation_ = AppUtils::isStartOptionsWithAnimation;
+    bool oldVerifyStartSelfUIAbility_ = PermissionVerification::retVerifyStartSelfUIAbility;
+
+    DominateScreenMockGuard()
+    {
+        MyFlag::flag_ = 0;
+        MyFlag::mockProcessPid_ = 0;
+        MyFlag::mockProcessUid_ = 0;
+        MyFlag::mockGetHapTokenInfoRet_ = -1;
+        MyFlag::mockHapTokenId_ = 0;
+        MyFlag::mockProcessHasForegroundAbility_ = false;
+        AppUtils::isStartOptionsWithAnimation = false;
+        PermissionVerification::retVerifyStartSelfUIAbility = false;
+    }
+
+    ~DominateScreenMockGuard()
+    {
+        MyFlag::flag_ = oldFlag_;
+        MyFlag::mockProcessPid_ = oldProcessPid_;
+        MyFlag::mockProcessUid_ = oldProcessUid_;
+        MyFlag::mockGetHapTokenInfoRet_ = oldGetHapTokenInfoRet_;
+        MyFlag::mockHapTokenId_ = oldHapTokenId_;
+        MyFlag::mockProcessHasForegroundAbility_ = oldHasForegroundAbility_;
+        AppUtils::isStartOptionsWithAnimation = oldStartOptionsWithAnimation_;
+        PermissionVerification::retVerifyStartSelfUIAbility = oldVerifyStartSelfUIAbility_;
+    }
+};
 } // namespace
 
 class AbilityPermissionUtilTest : public testing::Test {
@@ -884,6 +928,109 @@ HWTEST_F(AbilityPermissionUtilTest, IsDominateScreen_1300, TestSize.Level2)
     bool ret = AbilityPermissionUtil::GetInstance().IsDominateScreen(want, isPendingWantCaller);
     EXPECT_FALSE(ret);
     TAG_LOGI(AAFwkTag::TEST, "AbilityPermissionUtil IsDominateScreen_1300 end");
+}
+
+/**
+ * @tc.name: IsDominateScreen_1400
+ * @tc.desc: delegator caller bypasses dominate screen with a clean non-SA/non-shell state
+ */
+HWTEST_F(AbilityPermissionUtilTest, IsDominateScreen_1400, TestSize.Level2)
+{
+    DominateScreenMockGuard guard;
+    Want want;
+    want.SetParam(IS_DELEGATOR_CALL, true);
+    EXPECT_FALSE(AbilityPermissionUtil::GetInstance().IsDominateScreen(want, false));
+}
+
+/**
+ * @tc.name: IsDominateScreen_1500
+ * @tc.desc: insightIntent caller bypasses dominate screen with a clean non-SA/non-shell state
+ */
+HWTEST_F(AbilityPermissionUtilTest, IsDominateScreen_1500, TestSize.Level2)
+{
+    DominateScreenMockGuard guard;
+    Want want;
+    want.SetParam(INSIGHT_INTENT_EXECUTE_PARAM_NAME, true);
+    EXPECT_FALSE(AbilityPermissionUtil::GetInstance().IsDominateScreen(want, false));
+}
+
+/**
+ * @tc.name: IsDominateScreen_1600
+ * @tc.desc: start-self-UIAbility C API caller bypasses dominate screen
+ */
+HWTEST_F(AbilityPermissionUtilTest, IsDominateScreen_1600, TestSize.Level2)
+{
+    DominateScreenMockGuard guard;
+    AppUtils::isStartOptionsWithAnimation = true;
+    PermissionVerification::retVerifyStartSelfUIAbility = true;
+    StartSelfUIAbilityRecordGuard recordGuard(IPCSkeleton::GetCallingPid(), 1);
+    Want want;
+    EXPECT_FALSE(AbilityPermissionUtil::GetInstance().IsDominateScreen(want, false));
+}
+
+/**
+ * @tc.name: IsDominateScreen_1700
+ * @tc.desc: app process holding a foreground UIAbility is exempt
+ */
+HWTEST_F(AbilityPermissionUtilTest, IsDominateScreen_1700, TestSize.Level2)
+{
+    DominateScreenMockGuard guard;
+    MyFlag::mockProcessPid_ = 4321;
+    MyFlag::mockProcessUid_ = 100;
+    MyFlag::mockProcessHasForegroundAbility_ = true;
+    Want want;
+    EXPECT_FALSE(AbilityPermissionUtil::GetInstance().IsDominateScreen(want, false));
+}
+
+/**
+ * @tc.name: IsDominateScreen_1800
+ * @tc.desc: app process without a foreground UIAbility is blocked as dominate screen
+ */
+HWTEST_F(AbilityPermissionUtilTest, IsDominateScreen_1800, TestSize.Level2)
+{
+    DominateScreenMockGuard guard;
+    MyFlag::mockProcessPid_ = 4321;
+    MyFlag::mockProcessUid_ = 100;
+    MyFlag::mockProcessHasForegroundAbility_ = false;
+    Want want;
+    EXPECT_TRUE(AbilityPermissionUtil::GetInstance().IsDominateScreen(want, false));
+}
+
+/**
+ * @tc.name: IsDominateScreen_1900
+ * @tc.desc: non-app process (or AppMs failure) resolving to a hap token is allowed
+ */
+HWTEST_F(AbilityPermissionUtilTest, IsDominateScreen_1900, TestSize.Level2)
+{
+    DominateScreenMockGuard guard;
+    MyFlag::mockGetHapTokenInfoRet_ = 0;
+    MyFlag::mockHapTokenId_ = 0x12345;
+    Want want;
+    EXPECT_FALSE(AbilityPermissionUtil::GetInstance().IsDominateScreen(want, false));
+}
+
+/**
+ * @tc.name: IsDominateScreen_2000
+ * @tc.desc: non-app process resolving to hap token id 0 is blocked as dominate screen
+ */
+HWTEST_F(AbilityPermissionUtilTest, IsDominateScreen_2000, TestSize.Level2)
+{
+    DominateScreenMockGuard guard;
+    MyFlag::mockGetHapTokenInfoRet_ = 0;
+    MyFlag::mockHapTokenId_ = 0;
+    Want want;
+    EXPECT_TRUE(AbilityPermissionUtil::GetInstance().IsDominateScreen(want, false));
+}
+
+/**
+ * @tc.name: IsDominateScreen_2100
+ * @tc.desc: non-app process with unresolvable token is blocked as dominate screen
+ */
+HWTEST_F(AbilityPermissionUtilTest, IsDominateScreen_2100, TestSize.Level2)
+{
+    DominateScreenMockGuard guard;
+    Want want;
+    EXPECT_TRUE(AbilityPermissionUtil::GetInstance().IsDominateScreen(want, false));
 }
 
 /**

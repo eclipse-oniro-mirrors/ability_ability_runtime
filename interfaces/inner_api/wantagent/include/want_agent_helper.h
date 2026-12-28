@@ -156,13 +156,23 @@ public:
     static ErrCode GetUid(const std::shared_ptr<WantAgent> &agent, int32_t &uid);
 
     /**
-     * Obtains the Want WantAgent.
+     * Obtains the Want of the WantAgent.
      *
      * @param agent Indicates the WantAgent whose Want is to be obtained.
      * @return Returns the Want of the WantAgent.
      */
     static std::shared_ptr<AAFwk::Want> GetWant(const std::shared_ptr<WantAgent> &agent);
     static ErrCode GetWant(const std::shared_ptr<WantAgent> &agent, std::shared_ptr<AAFwk::Want> &want);
+
+    /**
+     * Obtains all Wants of the WantAgent from proxy.
+     *
+     * @param agent Indicates the WantAgent whose Wants are to be obtained.
+     * @param wants Indicates the Wants of the WantAgent.
+     * @return Returns NO_ERROR on success, an error code otherwise.
+     */
+    static ErrCode GetWantsFromProxy(const std::shared_ptr<WantAgent> &agent,
+        std::vector<std::shared_ptr<AAFwk::Want>> &wants);
 
     /**
      * Obtains the Want WantAgent from proxy.

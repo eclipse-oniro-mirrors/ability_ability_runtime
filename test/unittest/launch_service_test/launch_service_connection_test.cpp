@@ -180,13 +180,13 @@ public:
 // In-process callback implementation: invoked directly by LaunchServiceConnection.
 class TestConnectCallback : public AbilityRuntime::ILaunchServiceConnectCallback {
 public:
-    void OnConnect(const AAFwk::LaunchServiceDescriptor &descriptor, sptr<IRemoteObject> remote) override
+    void OnConnect(const AbilityRuntime::LaunchServiceDescriptor &descriptor, sptr<IRemoteObject> remote) override
     {
         ++onConnectCalls;
         lastDescriptor = descriptor;
         lastRemote = remote;
     }
-    void OnDisconnect(const AAFwk::LaunchServiceDescriptor &descriptor) override
+    void OnDisconnect(const AbilityRuntime::LaunchServiceDescriptor &descriptor) override
     {
         ++onDisconnectCalls;
         lastDescriptor = descriptor;
@@ -201,13 +201,13 @@ public:
     int onDisconnectCalls = 0;
     int onFailedCalls = 0;
     int32_t lastFailedCode = 0;
-    AAFwk::LaunchServiceDescriptor lastDescriptor;
+    AbilityRuntime::LaunchServiceDescriptor lastDescriptor;
     sptr<IRemoteObject> lastRemote;
 };
 
-AAFwk::LaunchServiceDescriptor MakeAafwkDescriptor()
+AbilityRuntime::LaunchServiceDescriptor MakeAafwkDescriptor()
 {
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     descriptor.bundleName = "com.example.daemon";
     descriptor.moduleName = "entry";
     descriptor.serviceName = "worker";
@@ -414,7 +414,7 @@ HWTEST_F(LaunchServiceConnectionTest, ConnectionManager_RemoveConnection_001, Te
         connection = manager_.serviceConnections_.begin()->second;
     }
     ASSERT_NE(connection, nullptr);
-    AAFwk::LaunchServiceDescriptor aafwkDescriptor = MakeAafwkDescriptor();
+    AbilityRuntime::LaunchServiceDescriptor aafwkDescriptor = MakeAafwkDescriptor();
     connection->OnDisconnect(aafwkDescriptor);
     EXPECT_EQ(callback->onDisconnectCalls, 1);
     EXPECT_EQ(callback->lastDescriptor.serviceName, aafwkDescriptor.serviceName);
@@ -454,7 +454,7 @@ HWTEST_F(LaunchServiceConnectionTest, Connection_OnRemoteRequest_002, TestSize.L
     auto callback = sptr<TestConnectCallback>::MakeSptr();
     ASSERT_NE(callback, nullptr);
     connection->AddConnectCallback(callback);
-    AAFwk::LaunchServiceDescriptor descriptor = MakeAafwkDescriptor();
+    AbilityRuntime::LaunchServiceDescriptor descriptor = MakeAafwkDescriptor();
     sptr<IPCObjectStub> serviceRemote = sptr<IPCObjectStub>::MakeSptr();
     ASSERT_NE(serviceRemote, nullptr);
     MessageParcel data;
@@ -509,7 +509,7 @@ HWTEST_F(LaunchServiceConnectionTest, Connection_OnRemoteRequest_004, TestSize.L
     auto callback = sptr<TestConnectCallback>::MakeSptr();
     ASSERT_NE(callback, nullptr);
     connection->AddConnectCallback(callback);
-    AAFwk::LaunchServiceDescriptor descriptor = MakeAafwkDescriptor();
+    AbilityRuntime::LaunchServiceDescriptor descriptor = MakeAafwkDescriptor();
     MessageParcel data;
     EXPECT_TRUE(data.WriteInterfaceToken(ILaunchServiceConnection::GetDescriptor()));
     EXPECT_TRUE(data.WriteString(descriptor.bundleName));
@@ -622,7 +622,7 @@ HWTEST_F(LaunchServiceConnectionTest, Connection_ReplayOnAdd_001, TestSize.Level
 {
     auto connection = sptr<LaunchServiceConnection>::MakeSptr();
     ASSERT_NE(connection, nullptr);
-    AAFwk::LaunchServiceDescriptor descriptor = MakeAafwkDescriptor();
+    AbilityRuntime::LaunchServiceDescriptor descriptor = MakeAafwkDescriptor();
     sptr<IPCObjectStub> serviceRemote = sptr<IPCObjectStub>::MakeSptr();
     ASSERT_NE(serviceRemote, nullptr);
     connection->OnConnect(descriptor, serviceRemote);
@@ -643,7 +643,7 @@ HWTEST_F(LaunchServiceConnectionTest, Connection_OnFailedAndState_001, TestSize.
 {
     auto connection = sptr<LaunchServiceConnection>::MakeSptr();
     ASSERT_NE(connection, nullptr);
-    AAFwk::LaunchServiceDescriptor descriptor = MakeAafwkDescriptor();
+    AbilityRuntime::LaunchServiceDescriptor descriptor = MakeAafwkDescriptor();
     sptr<IPCObjectStub> serviceRemote = sptr<IPCObjectStub>::MakeSptr();
     ASSERT_NE(serviceRemote, nullptr);
     connection->OnConnect(descriptor, serviceRemote);
@@ -686,7 +686,7 @@ HWTEST_F(LaunchServiceConnectionTest, ConnectionProxy_Serialize_001, TestSize.Le
     auto remote = sptr<ConnectionRemoteMock>::MakeSptr();
     ASSERT_NE(remote, nullptr);
     LaunchServiceConnectionProxy proxy(remote);
-    AAFwk::LaunchServiceDescriptor descriptor = MakeAafwkDescriptor();
+    AbilityRuntime::LaunchServiceDescriptor descriptor = MakeAafwkDescriptor();
     sptr<IPCObjectStub> serviceRemote = sptr<IPCObjectStub>::MakeSptr();
     ASSERT_NE(serviceRemote, nullptr);
     proxy.OnConnect(descriptor, serviceRemote);

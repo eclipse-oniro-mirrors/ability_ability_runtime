@@ -49,6 +49,7 @@ ohos_unittest("app_preloader_test") {
     "hitrace:hitrace_meter",
     "ipc:ipc_core",
     "resource_schedule_service:ressched_client",
+    "samgr:samgr_proxy",
   ]
 }
 

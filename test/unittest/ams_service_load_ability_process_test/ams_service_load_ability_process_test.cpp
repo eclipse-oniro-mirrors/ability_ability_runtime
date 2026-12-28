@@ -542,6 +542,8 @@ HWTEST_F(AmsServiceLoadAbilityProcessTest, RequestProcess_001, TestSize.Level1)
     std::shared_ptr<MockAppSpawnClient> mockClientPtr = std::make_shared<MockAppSpawnClient>();
 
     service_->SetAppSpawnClient(mockClientPtr);
+    EXPECT_CALL(*mockBundleMgr, GetHapModuleInfo(testing::_, testing::_, testing::_))
+        .WillRepeatedly(Return(ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR));
     AbilityRuntime::LoadParam loadParam;
     loadParam.token = GetMockToken();
     auto loadParamPtr = std::make_shared<AbilityRuntime::LoadParam>(loadParam);
@@ -583,6 +585,8 @@ HWTEST_F(AmsServiceLoadAbilityProcessTest, RequestProcess_002, TestSize.Level1)
     std::shared_ptr<MockAppSpawnClient> mockClientPtr = std::make_shared<MockAppSpawnClient>();
 
     service_->SetAppSpawnClient(mockClientPtr);
+    EXPECT_CALL(*mockBundleMgr, GetHapModuleInfo(testing::_, testing::_, testing::_))
+        .WillRepeatedly(Return(ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR));
     AbilityRuntime::LoadParam loadParam;
     loadParam.token = GetMockToken();
     auto loadParamPtr = std::make_shared<AbilityRuntime::LoadParam>(loadParam);
@@ -618,6 +622,8 @@ HWTEST_F(AmsServiceLoadAbilityProcessTest, SavePid_001, TestSize.Level1)
     std::shared_ptr<MockAppSpawnClient> mockClientPtr = std::make_shared<MockAppSpawnClient>();
 
     service_->SetAppSpawnClient(mockClientPtr);
+    EXPECT_CALL(*mockBundleMgr, GetHapModuleInfo(testing::_, testing::_, testing::_))
+        .WillRepeatedly(Return(ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR));
     AbilityRuntime::LoadParam loadParam;
     loadParam.token = GetMockToken();
     auto loadParamPtr = std::make_shared<AbilityRuntime::LoadParam>(loadParam);
@@ -654,6 +660,8 @@ HWTEST_F(AmsServiceLoadAbilityProcessTest, SavePid_002, TestSize.Level1)
     std::shared_ptr<MockAppSpawnClient> mockClientPtr = std::make_shared<MockAppSpawnClient>();
 
     service_->SetAppSpawnClient(mockClientPtr);
+    EXPECT_CALL(*mockBundleMgr, GetHapModuleInfo(testing::_, testing::_, testing::_))
+        .WillRepeatedly(Return(ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR));
     AbilityRuntime::LoadParam loadParam;
     loadParam.token = GetMockToken();
     auto loadParamPtr = std::make_shared<AbilityRuntime::LoadParam>(loadParam);

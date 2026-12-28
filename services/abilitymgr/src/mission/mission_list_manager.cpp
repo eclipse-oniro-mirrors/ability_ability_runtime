@@ -1496,7 +1496,7 @@ int32_t MissionListManager::BackToCallerAbilityWithResult(std::shared_ptr<Abilit
     callerAbilityRecord->SendResultByBackToCaller(abilityResult);
     abilityRecord->RemoveCallerRequestCode(callerAbilityRecord, requestInfo.requestCode);
     if (!requestInfo.backFlag) {
-        TAG_LOGW(AAFwkTag::ABILITYMGR, "not support back to caller");
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "not support back to caller");
         return ERR_NOT_SUPPORT_BACK_TO_CALLER;
     }
     if (callerAbilityRecord == abilityRecord) {
@@ -3353,6 +3353,12 @@ bool MissionListManager::IsAbilityStarted(const AbilityRequest &abilityRequest,
     auto ret = HandleReusedMissionAndAbility(abilityRequest, targetMission, tempRecord);
     targetRecord = tempRecord;
     return ret;
+}
+
+bool MissionListManager::HasStartedAbility(const AbilityRequest &abilityRequest)
+{
+    std::lock_guard guard(managerLock_);
+    return GetReusedMission(abilityRequest) != nullptr;
 }
 
 int MissionListManager::CallAbilityLocked(const AbilityRequest &abilityRequest)

@@ -22,7 +22,7 @@ namespace OHOS {
 namespace AbilityRuntime {
 
 void LaunchServiceConnectionProxy::OnConnect(
-    const AAFwk::LaunchServiceDescriptor &descriptor, sptr<IRemoteObject> remote)
+    const AbilityRuntime::LaunchServiceDescriptor &descriptor, sptr<IRemoteObject> remote)
 {
     MessageParcel data;
     if (!data.WriteInterfaceToken(ILaunchServiceConnection::GetDescriptor()) ||
@@ -36,7 +36,7 @@ void LaunchServiceConnectionProxy::OnConnect(
     Remote()->SendRequest(ILaunchServiceConnection::ON_CONNECT, data, reply, option);
 }
 
-void LaunchServiceConnectionProxy::OnDisconnect(const AAFwk::LaunchServiceDescriptor &descriptor)
+void LaunchServiceConnectionProxy::OnDisconnect(const AbilityRuntime::LaunchServiceDescriptor &descriptor)
 {
     MessageParcel data;
     if (!data.WriteInterfaceToken(ILaunchServiceConnection::GetDescriptor()) ||

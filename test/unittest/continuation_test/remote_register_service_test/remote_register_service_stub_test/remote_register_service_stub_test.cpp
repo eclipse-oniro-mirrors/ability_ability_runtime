@@ -220,6 +220,7 @@ HWTEST_F(RemoteRegisterServiceStubTest, AppExecFwk_RemoteRegisterServiceStub_OnR
     EXPECT_TRUE(data.WriteInterfaceToken(IRemoteRegisterService::GetDescriptor()));
     EXPECT_TRUE(data.WriteInt32(registerToken));
     EXPECT_TRUE(data.WriteInt32(1));
+    EXPECT_TRUE(extras.Marshalling(data));
 
     EXPECT_EQ(object->OnRemoteRequest(MockRegisterService::COMMAND_SHOW_DEVICE_LIST, data, reply, option), NO_ERROR);
     GTEST_LOG_(INFO) << "AppExecFwk_RemoteRegisterServiceStub_OnRemoteRequest_004 end.";

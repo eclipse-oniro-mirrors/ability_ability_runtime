@@ -16,7 +16,7 @@
 #ifndef OHOS_ABILITY_RUNTIME_LAUNCH_SERVICE_CONNECTION_RECORD_H
 #define OHOS_ABILITY_RUNTIME_LAUNCH_SERVICE_CONNECTION_RECORD_H
 
-#include "daemon_service_info.h"
+#include "launch_service_info.h"
 #include "iremote_object.h"
 #include "launch_service_connection.h"
 #include "launch_service_key.h"
@@ -44,7 +44,7 @@ private:
 
 struct LaunchServiceConnectionRecord {
     sptr<IRemoteObject> callback;
-    AAFwk::LaunchServiceDescriptor descriptor;
+    AbilityRuntime::LaunchServiceDescriptor descriptor;
     LaunchServiceConnectState state = LaunchServiceConnectState::CONNECTING;
     sptr<LaunchServiceCallbackDeathRecipient> deathRecipient;
 

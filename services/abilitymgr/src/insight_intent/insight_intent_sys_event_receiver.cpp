@@ -43,8 +43,7 @@ InsightIntentSysEventReceiver::InsightIntentSysEventReceiver(const EventFwk::Com
 bool InsightIntentSysEventReceiver::SaveInsightIntentInfos(const std::string &bundleName,
     const std::vector<std::string> &moduleNames, const InsightIntentSaveParam &templateParam)
 {
-    TAG_LOGI(AAFwkTag::INTENT, "save insight intent infos, bundle:%{public}s moduleCount:%{public}zu",
-        bundleName.c_str(), moduleNames.size());
+    TAG_LOGI(AAFwkTag::INTENT, "save intent infos, bundle:%{public}s", bundleName.c_str());
     std::vector<InsightIntentSaveParam> saveParams;
     for (const auto &moduleNameLocal : moduleNames) {
         InsightIntentSaveParam saveParam = templateParam;

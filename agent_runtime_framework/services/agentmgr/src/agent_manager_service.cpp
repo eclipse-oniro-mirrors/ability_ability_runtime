@@ -25,6 +25,7 @@
 #include "accesstoken_kit.h"
 #include "hap_token_info.h"
 #include "agent_bundle_event_callback.h"
+#include "agent_card_db_mgr.h"
 #include "agent_connect_manager.h"
 #include "agent_utils.h"
 #include "agent_manager_caller_identity.h"
@@ -139,6 +140,9 @@ void AgentManagerService::OnStop() noexcept
 {
     TAG_LOGI(AAFwkTag::SER_ROUTER, "agentmgr stop");
     AgentConnectManager::GetInstance().Clear();
+    // Graceful-stop flush: persist the latest mutations so recovery after restart does
+    // not depend on a possibly queued async backup task.
+    AgentCardDbMgr::GetInstance().FlushBackupKvStoreForShutdown();
     // Service is stopping: reset the one-shot backfill state so a restart re-listens and re-backfills.
     std::lock_guard<std::mutex> lock(backfillState_.mutex);
     backfillState_.bmsReady = false;

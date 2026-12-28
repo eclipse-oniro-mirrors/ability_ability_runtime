@@ -16,6 +16,8 @@
 #ifndef OHOS_ABILITY_RUNTIME_JS_UISERVICE_ABILITY_CONNECTION_H
 #define OHOS_ABILITY_RUNTIME_JS_UISERVICE_ABILITY_CONNECTION_H
 
+#include <atomic>
+
 #include "js_ability_context.h"
 
 namespace OHOS {
@@ -55,6 +57,7 @@ private:
     std::shared_ptr<NapiAsyncTask> napiAsyncTask_;
     std::unique_ptr<NativeReference> serviceProxyObject_;
     std::vector<std::unique_ptr<NapiAsyncTask>> duplicatedPendingTaskList_;
+    std::atomic<int32_t> pendingTaskCount_ {0};
 };
 
 }

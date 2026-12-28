@@ -20,6 +20,7 @@
 #include <sstream>
 
 #include "hilog_tag_wrapper.h"
+#include "sanitize_want_params.h"
 #include "string_wrapper.h"
 
 namespace OHOS {
@@ -155,37 +156,7 @@ bool SkillExecuteParam::GenerateFromWant(const AAFwk::Want &want, SkillExecutePa
 
 bool SkillExecuteParam::RemoveSkillParam(AAFwk::Want &want)
 {
-    const auto &params = want.GetParams();
-    auto argsKeysStr = params.GetStringParam(SKILL_EXECUTE_PARAM_ARGS_KEYS);
-    auto srcCountStr = params.GetStringParam(SKILL_EXECUTE_PARAM_SRC_ENTRIES_COUNT);
-
-    want.RemoveParam(SKILL_EXECUTE_PARAM_BUNDLE_NAME);
-    want.RemoveParam(SKILL_EXECUTE_PARAM_MODULE_NAME);
-    want.RemoveParam(SKILL_EXECUTE_PARAM_SKILL_NAME);
-    want.RemoveParam(SKILL_EXECUTE_PARAM_SCRIPT_PATH);
-    want.RemoveParam(SKILL_EXECUTE_PARAM_FUNCTION_NAME);
-    want.RemoveParam(SKILL_EXECUTE_PARAM_ARGS_KEYS);
-    want.RemoveParam(SKILL_EXECUTE_PARAM_SRC_ENTRIES_COUNT);
-    want.RemoveParam(SKILL_EXECUTE_PARAM_HAP_PATH);
-    want.RemoveParam(SKILL_EXECUTE_PARAM_REQUEST_CODE);
-    want.RemoveParam(SKILL_EXECUTE_PARAM_TOOL_CALL_ID);
-
-    if (!argsKeysStr.empty()) {
-        std::istringstream stream(argsKeysStr);
-        std::string key;
-        while (std::getline(stream, key, ';')) {
-            if (key.empty()) { continue; }
-            auto wantKey = std::string(SKILL_EXECUTE_PARAM_ARGS_PREFIX) + key;
-            want.RemoveParam(wantKey);
-        }
-    }
-    if (!srcCountStr.empty()) {
-        int32_t srcCount = ParseSrcCount(srcCountStr);
-        for (int32_t i = 0; i < srcCount; i++) {
-            auto key = std::string(SKILL_EXECUTE_PARAM_SRC_ENTRY_PREFIX) + std::to_string(i);
-            want.RemoveParam(key);
-        }
-    }
+    AAFwk::SanitizeSkill(want);
     return true;
 }
 
