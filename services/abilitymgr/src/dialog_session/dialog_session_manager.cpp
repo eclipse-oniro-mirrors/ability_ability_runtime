@@ -23,6 +23,8 @@
 #include "int_wrapper.h"
 #include "modal_system_ui_extension.h"
 #include "query_erms_manager.h"
+#include "server_constant.h"
+#include "user_controller/user_controller.h"
 #ifdef SUPPORT_SCREEN
 #include "scene_board_judgement.h"
 #include "session_manager_lite.h"
@@ -519,6 +521,9 @@ int DialogSessionManager::CreateModalDialogCommon(const Want &replaceWant, sptr<
     bool isParent = false;
     int32_t ret = ERR_INVALID_VALUE;
     int32_t userId = callerRecord->GetOwnerMissionUserId();
+    if (userId == U0_USER_ID || userId == U1_USER_ID) {
+        userId = UserController::GetInstance().GetForegroundUserId(ServerConstant::DEFAULT_DISPLAY_ID);
+    }
 #ifdef SUPPORT_SCREEN
     if (Rosen::SceneBoardJudgement::IsSceneBoardEnabled()) {
         auto sceneSessionManager = Rosen::SessionManagerLite::GetInstance(userId).GetSceneSessionManagerLiteProxy();
