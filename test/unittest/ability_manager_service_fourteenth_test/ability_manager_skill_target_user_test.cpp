@@ -41,7 +41,8 @@ public:
  * Name: ExecuteInAppSkillWithTokenId_CallerU0U1Foreground_0100
  * Function: ExecuteInAppSkillWithTokenId
  * SubFunction: NA
- * FunctionPoints: U0/U1 callers bypass INTERACT only for a foreground target; concurrency still applies
+ * FunctionPoints: Non-SA callers are rejected up front; U0/U1 callers with a foreground
+ * target pass the cross-user gate and non-foreground targets hit the concurrency policy
  */
 HWTEST_F(AbilityManagerSkillTargetUserTest, ExecuteInAppSkillWithTokenId_CallerU0U1Foreground_0100,
     TestSize.Level1)
@@ -66,7 +67,13 @@ HWTEST_F(AbilityManagerSkillTargetUserTest, ExecuteInAppSkillWithTokenId_CallerU
     request.skillName = "demoSkill";
     request.userId = 101;
 
-    // U0/U1 caller with a foreground target passes the gate without INTERACT.
+    // A non-SA direct caller is rejected before any token or bundle query (anti-enumeration).
+    userController.SetForegroundUserId(101, 0);
+    status.atkHapTokenInfo_.userID = U0_USER_ID;
+    EXPECT_EQ(abilityMs_->ExecuteInAppSkillWithTokenId(request, nullptr), ERR_NOT_SYSTEM_APP);
+
+    // A U0/U1 caller with a foreground target passes the gate and then fails on the unknown bundle.
+    status.permPermission_ = 1;
     userController.SetForegroundUserId(101, 0);
     status.atkHapTokenInfo_.userID = U0_USER_ID;
     auto ret = abilityMs_->ExecuteInAppSkillWithTokenId(request, nullptr);
@@ -79,12 +86,10 @@ HWTEST_F(AbilityManagerSkillTargetUserTest, ExecuteInAppSkillWithTokenId_CallerU
     EXPECT_NE(ret, CHECK_PERMISSION_FAILED);
     EXPECT_NE(ret, ERR_CROSS_USER);
 
-    // U0/U1 caller with a non-foreground target is denied and then hits the concurrency policy.
+    // A U0/U1 caller with a non-foreground target is rejected by the concurrency policy.
     userController.ClearDisplayId(0);
     userController.SetForegroundUserId(100, 0);
     status.atkHapTokenInfo_.userID = U0_USER_ID;
-    EXPECT_EQ(abilityMs_->ExecuteInAppSkillWithTokenId(request, nullptr), CHECK_PERMISSION_FAILED);
-    status.permPermission_ = 1;
     EXPECT_EQ(abilityMs_->ExecuteInAppSkillWithTokenId(request, nullptr), ERR_CROSS_USER);
     status.atkHapTokenInfo_.userID = U1_USER_ID;
     EXPECT_EQ(abilityMs_->ExecuteInAppSkillWithTokenId(request, nullptr), ERR_CROSS_USER);
@@ -102,7 +107,8 @@ HWTEST_F(AbilityManagerSkillTargetUserTest, ExecuteInAppSkillWithTokenId_CallerU
  * Name: ExecuteInAppSkillWithTokenId_NonClimgrAndExempt_0100
  * Function: ExecuteInAppSkillWithTokenId
  * SubFunction: NA
- * FunctionPoints: Non-climgr callers are rejected before exempt and same-user targets pass the gate
+ * FunctionPoints: Non-SA callers are rejected up front; non-climgr callers are rejected
+ * before target exemptions and the same-user short-circuit
  */
 HWTEST_F(AbilityManagerSkillTargetUserTest, ExecuteInAppSkillWithTokenId_NonClimgrAndExempt_0100, TestSize.Level1)
 {
@@ -123,6 +129,12 @@ HWTEST_F(AbilityManagerSkillTargetUserTest, ExecuteInAppSkillWithTokenId_NonClim
     request.moduleName = "entry";
     request.skillName = "demoSkill";
 
+    // A non-SA direct caller is rejected before any token or bundle query (anti-enumeration).
+    status.ipcGetCallingUid_ = 3092;
+    status.permPermission_ = 0;
+    request.userId = 101;
+    EXPECT_EQ(abilityMs_->ExecuteInAppSkillWithTokenId(request, nullptr), ERR_NOT_SYSTEM_APP);
+
     // Non-climgr caller is rejected before target exemptions and the same-user short-circuit.
     status.ipcGetCallingUid_ = 12345;
     status.permPermission_ = 1;
@@ -133,9 +145,9 @@ HWTEST_F(AbilityManagerSkillTargetUserTest, ExecuteInAppSkillWithTokenId_NonClim
     request.userId = 100;
     EXPECT_EQ(abilityMs_->ExecuteInAppSkillWithTokenId(request, nullptr), CHECK_PERMISSION_FAILED);
 
-    // A U0/U1 target or the same-user target passes the gate without INTERACT.
+    // A U0/U1 target or the same-user target passes the gate and then fails on the unknown bundle.
     status.ipcGetCallingUid_ = 3092;
-    status.permPermission_ = 0;
+    status.permPermission_ = 1;
     for (int32_t targetUser : {U0_USER_ID, U1_USER_ID, 100}) {
         request.userId = targetUser;
         auto ret = abilityMs_->ExecuteInAppSkillWithTokenId(request, nullptr);
@@ -156,7 +168,8 @@ HWTEST_F(AbilityManagerSkillTargetUserTest, ExecuteInAppSkillWithTokenId_NonClim
  * Name: ExecuteInAppSkillWithTokenId_InteractAndConcurrency_0100
  * Function: ExecuteInAppSkillWithTokenId
  * SubFunction: NA
- * FunctionPoints: Cross-user callers need INTERACT and a target satisfying the concurrency policy
+ * FunctionPoints: Non-SA callers are rejected up front; cross-user callers need INTERACT
+ * and a target satisfying the concurrency policy
  */
 HWTEST_F(AbilityManagerSkillTargetUserTest, ExecuteInAppSkillWithTokenId_InteractAndConcurrency_0100,
     TestSize.Level1)
@@ -180,13 +193,14 @@ HWTEST_F(AbilityManagerSkillTargetUserTest, ExecuteInAppSkillWithTokenId_Interac
     request.skillName = "demoSkill";
     request.userId = 101;
 
-    // Cross-user without INTERACT is denied even for a foreground target.
+    // A non-SA direct caller is rejected before any token or bundle query (anti-enumeration).
     status.permPermission_ = 0;
     userController.SetForegroundUserId(101, 0);
-    EXPECT_EQ(abilityMs_->ExecuteInAppSkillWithTokenId(request, nullptr), CHECK_PERMISSION_FAILED);
+    EXPECT_EQ(abilityMs_->ExecuteInAppSkillWithTokenId(request, nullptr), ERR_NOT_SYSTEM_APP);
 
     // With INTERACT, a foreground target passes and a non-foreground target hits the concurrency policy.
     status.permPermission_ = 1;
+    userController.SetForegroundUserId(101, 0);
     auto ret = abilityMs_->ExecuteInAppSkillWithTokenId(request, nullptr);
     EXPECT_NE(ret, ERR_OK);
     EXPECT_NE(ret, CHECK_PERMISSION_FAILED);
@@ -207,7 +221,8 @@ HWTEST_F(AbilityManagerSkillTargetUserTest, ExecuteInAppSkillWithTokenId_Interac
  * Name: ExecuteInAppSkillWithTokenId_UserId_Denied_0100
  * Function: ExecuteInAppSkillWithTokenId
  * SubFunction: NA
- * FunctionPoints: Non-climgr callers and cross-user callers without INTERACT are denied
+ * FunctionPoints: Non-SA callers are rejected up front; non-climgr callers and
+ * cross-user callers without INTERACT are denied
  */
 HWTEST_F(AbilityManagerSkillTargetUserTest, ExecuteInAppSkillWithTokenId_UserId_Denied_0100, TestSize.Level1)
 {
@@ -235,16 +250,16 @@ HWTEST_F(AbilityManagerSkillTargetUserTest, ExecuteInAppSkillWithTokenId_UserId_
     request.userId = U0_USER_ID;
     EXPECT_EQ(abilityMs_->ExecuteInAppSkillWithTokenId(request, nullptr), CHECK_PERMISSION_FAILED);
 
-    // A climgr forwarded cross-user request without INTERACT is denied for foreground/background targets.
+    // A non-SA climgr call is rejected before any token or bundle query (anti-enumeration).
     status.ipcGetCallingUid_ = 3092;
     status.permPermission_ = 0;
     request.userId = 101;
     userController.ClearDisplayId(0);
     userController.SetForegroundUserId(101, 0);
-    EXPECT_EQ(abilityMs_->ExecuteInAppSkillWithTokenId(request, nullptr), CHECK_PERMISSION_FAILED);
+    EXPECT_EQ(abilityMs_->ExecuteInAppSkillWithTokenId(request, nullptr), ERR_NOT_SYSTEM_APP);
     userController.ClearDisplayId(0);
     userController.SetForegroundUserId(100, 0);
-    EXPECT_EQ(abilityMs_->ExecuteInAppSkillWithTokenId(request, nullptr), CHECK_PERMISSION_FAILED);
+    EXPECT_EQ(abilityMs_->ExecuteInAppSkillWithTokenId(request, nullptr), ERR_NOT_SYSTEM_APP);
 
     userController.ClearDisplayId(0);
     status.atkGetHapTokenInfo_ = -1;
@@ -280,7 +295,7 @@ HWTEST_F(AbilityManagerSkillTargetUserTest, ExecuteInAppSkillWithTokenId_UserId_
 
     // U0/U1 targets and the same-user target pass the gate without INTERACT.
     status.ipcGetCallingUid_ = 3092;
-    status.permPermission_ = 0;
+    status.permPermission_ = 1;
     for (int32_t targetUser : {U0_USER_ID, U1_USER_ID, 100}) {
         request.userId = targetUser;
         auto ret = abilityMs_->ExecuteInAppSkillWithTokenId(request, nullptr);
@@ -336,10 +351,11 @@ HWTEST_F(AbilityManagerSkillTargetUserTest, ExecuteInAppSkillWithTokenId_UserId_
     request.userId = BASE_USER_RANGE;
     EXPECT_EQ(abilityMs_->ExecuteInAppSkillWithTokenId(request, nullptr), ERR_INVALID_VALUE);
 
-    // The max valid target passes the range check and then hits the cross-user permission gate.
+    // The max valid target passes the range check; a non-SA caller is rejected up front
+    // before the range check and the cross-user gate (anti-enumeration).
     status.permPermission_ = 0;
     request.userId = BASE_USER_RANGE - 1;
-    EXPECT_EQ(abilityMs_->ExecuteInAppSkillWithTokenId(request, nullptr), CHECK_PERMISSION_FAILED);
+    EXPECT_EQ(abilityMs_->ExecuteInAppSkillWithTokenId(request, nullptr), ERR_NOT_SYSTEM_APP);
 
     status.atkGetHapTokenInfo_ = -1;
     status.ipcGetCallingUid_ = 1;

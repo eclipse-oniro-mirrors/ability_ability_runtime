@@ -12916,10 +12916,25 @@ int AbilityManagerService::StartUserTest(const Want &want, const sptr<IRemoteObj
     }
     int32_t userId = INVALID_USER_ID;
     auto ret = ParseAndValidateUserId(want, userId);
+    if (ret != ERR_OK) {
+        return ret;
+    }
 #ifdef ENABLE_CLONE_FOR_ACCOUNT
     CHECK_TRUE_RETURN_RET(!CloneForAccountUtil::ProcessAppIndex(const_cast<Want &>(want),
         GetValidUserId(DEFAULT_INVAL_VALUE)), RESOLVE_ABILITY_ERR, "CloneForAccountUtil::ProcessAppIndex failed");
 #endif
+    bool isDebugApp = want.GetBoolParam(AbilityConfig::DEBUG_APP, false);
+    bool isDebugFromLocal = want.GetBoolParam(DEBUG_FROM, false);
+    // Front-load the caller-identity gate, mirroring AppMgrService::StartUserTestProcess:
+    // the stages below query BMS with the caller-controlled bundleName and return
+    // bundle-dependent error codes, which would let a non-privileged caller probe
+    // installed applications. Uniform rejection here closes that channel.
+    auto callerPerm = AAFwk::PermissionVerification::GetInstance();
+    if (!callerPerm->IsSACall() && !callerPerm->IsShellCall() &&
+        !callerPerm->IsAllowLocalDebugOtherApps(isDebugFromLocal)) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "start user test, caller not privileged");
+        return CHECK_PERMISSION_FAILED;
+    }
     int32_t appIndex = 0;
     if (!StartAbilityUtils::GetAppIndex(want, nullptr, userId, appIndex) || (appIndex != 0 &&
         appIndex != AbilityRuntime::GlobalConstant::PC_TABLET_INDEX)) {
@@ -12927,11 +12942,6 @@ int AbilityManagerService::StartUserTest(const Want &want, const sptr<IRemoteObj
         return ERR_NOT_SUPPORT_APP_CLONE;
     }
 
-    if (ret != ERR_OK) {
-        return ret;
-    }
-    bool isDebugApp = want.GetBoolParam(AbilityConfig::DEBUG_APP, false);
-    bool isDebugFromLocal = want.GetBoolParam(DEBUG_FROM, false);
     auto permErr = CheckLocalDebugPermission(isDebugApp, isDebugFromLocal, userId);
     if (permErr != ERR_OK) {
         return permErr;
@@ -17227,6 +17237,14 @@ int32_t AbilityManagerService::ExecuteInAppSkillWithTokenId(const AppExecFwk::Sk
     const sptr<ISkillExecuteCallback> &callback)
 {
     TAG_LOGD(AAFwkTag::ABILITYMGR, "execute in-app skill with tokenId called");
+
+    // Front-load the direct-caller SA gate: the stages below query BMS and return
+    // bundle-dependent error codes, which would let a non-SA caller probe installed
+    // applications by comparing error responses. Uniform rejection here closes that channel.
+    if (!PermissionVerification::GetInstance()->IsSACall()) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "direct caller is not SA");
+        return ERR_NOT_SYSTEM_APP;
+    }
 
     // Derive userId and callerBundleName from explicit callerTokenId
     Security::AccessToken::HapTokenInfo hapInfo;

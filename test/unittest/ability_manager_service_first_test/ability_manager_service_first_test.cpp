@@ -1085,12 +1085,15 @@ HWTEST_F(AbilityManagerServiceFirstTest, StartUserTest_002, TestSize.Level1)
  * Feature: AbilityManagerService
  * Function: StartUserTest with empty userId parameter
  * SubFunction: ParseAndValidateUserId
- * FunctionPoints: AbilityManagerService StartUserTest with empty userId
+ * FunctionPoints: Privileged caller with empty userId uses caller's userId, expect
+ * GET_BUNDLE_INFO_FAILED since bundle is not installed
  */
 HWTEST_F(AbilityManagerServiceFirstTest, StartUserTest_003, TestSize.Level1)
 {
     TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFirstTest StartUserTest_003 start");
     auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    int oldFlag = MyFlag::flag_;
+    MyFlag::flag_ = MyFlag::IS_SA_CALL;
     Want want;
     want.SetParam("-b", std::string("com.example.test"));
     want.SetParam("-u", std::string(""));  // Empty userId
@@ -1098,6 +1101,7 @@ HWTEST_F(AbilityManagerServiceFirstTest, StartUserTest_003, TestSize.Level1)
     sptr<IRemoteObject> observer = MockToken(AbilityType::PAGE);
     // Empty userId should use caller's userId, expect GET_BUNDLE_INFO_FAILED since bundle is not installed
     EXPECT_EQ(abilityMs_->StartUserTest(want, observer), GET_BUNDLE_INFO_FAILED);
+    MyFlag::flag_ = oldFlag;
     TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFirstTest StartUserTest_003 end");
 }
 
@@ -1119,6 +1123,37 @@ HWTEST_F(AbilityManagerServiceFirstTest, StartUserTest_004, TestSize.Level1)
     // Negative userId -1 should be parsed successfully but IsForegroundUser will fail
     // Expect INVALID_USERID_VALUE since -1 is not a foreground user
     EXPECT_EQ(abilityMs_->StartUserTest(want, observer), INVALID_USERID_VALUE);
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFirstTest StartUserTest_004 end");
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: StartUserTest from a non-privileged caller
+ * SubFunction: NA
+ * FunctionPoints: Non-privileged callers are rejected up front with a uniform error for
+ * both an installed and an unknown bundle (anti-enumeration); a shell caller passes the
+ * gate and reaches the bundle query
+ */
+HWTEST_F(AbilityManagerServiceFirstTest, StartUserTest_005, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFirstTest StartUserTest_005 start");
+    auto abilityMs_ = std::make_shared<AbilityManagerService>();
+    int oldFlag = MyFlag::flag_;
+    MyFlag::flag_ = 0;  // Not an SA and not a shell call.
+    Want want;
+    want.SetParam("-b", std::string("com.example.test"));
+
+    sptr<IRemoteObject> observer = MockToken(AbilityType::PAGE);
+    // Non-privileged callers are rejected before any token or bundle query (anti-enumeration).
+    EXPECT_EQ(abilityMs_->StartUserTest(want, observer), CHECK_PERMISSION_FAILED);
+    Want wantUnknown;
+    wantUnknown.SetParam("-b", std::string("com.not.exist.probe"));
+    EXPECT_EQ(abilityMs_->StartUserTest(wantUnknown, observer), CHECK_PERMISSION_FAILED);
+
+    // A shell caller passes the gate and then fails on the unknown bundle.
+    MyFlag::flag_ = MyFlag::IS_SHELL_CALL;
+    EXPECT_EQ(abilityMs_->StartUserTest(wantUnknown, observer), GET_BUNDLE_INFO_FAILED);
+    MyFlag::flag_ = oldFlag;
     TAG_LOGI(AAFwkTag::TEST, "AbilityManagerServiceFirstTest StartUserTest_005 end");
 }
 
