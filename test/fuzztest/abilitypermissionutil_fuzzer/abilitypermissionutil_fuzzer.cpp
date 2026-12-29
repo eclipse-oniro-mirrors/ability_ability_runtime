@@ -56,6 +56,7 @@ bool DoSomethingInterestingWithMyAPI(const uint8_t *data, size_t size)
 
     std::shared_ptr<AbilityRecord> abilityRecord = nullptr;
     pid_t pid = fdp.ConsumeIntegral<pid_t>();
+    pid_t tid = fdp.ConsumeIntegral<pid_t>();
     int32_t tokenId = fdp.ConsumeIntegral<int32_t>();
     StartSelfUIAbilityRecordGuard startSelfUIAbilityRecordGuard(pid, tokenId);
     util.IsDominateScreen(want, isPendingWantCaller);
@@ -65,9 +66,9 @@ bool DoSomethingInterestingWithMyAPI(const uint8_t *data, size_t size)
     util.CheckMultiInstanceKeyForExtension(abilityRequest);
     util.CheckStartRecentAbility(want, abilityRequest);
     util.CheckStartCallHasFloatingWindow(callerToken);
-    util.AddStartSelfUIAbilityRecord(pid, tokenId);
-    util.RemoveStartSelfUIAbilityRecord(pid);
-    util.GetTokenIdByPid(pid);
+    util.AddStartSelfUIAbilityRecord(pid, tid, tokenId);
+    util.RemoveStartSelfUIAbilityRecord(pid, tid);
+    util.GetTokenIdByPid(pid, tid);
     util.IsStartSelfUIAbility();
     util.CheckPrepareTerminateEnable(abilityRecord);
     util.NeedCheckStatusBar(abilityRecord, abilityRequest);

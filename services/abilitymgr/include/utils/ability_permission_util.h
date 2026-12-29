@@ -48,6 +48,7 @@ public:
 
 private:
     pid_t pid_;
+    pid_t tid_;
 };
 
 /**
@@ -176,11 +177,11 @@ private:
     int32_t UpdateInstanceKey(Want &want, const std::string &originInstanceKey,
         const std::vector<std::string> &instanceKeyArray, const std::string &instanceKey);
 
-    void AddStartSelfUIAbilityRecord(pid_t pid, int32_t tokenId);
+    void AddStartSelfUIAbilityRecord(pid_t pid, pid_t tid, int32_t tokenId);
 
-    void RemoveStartSelfUIAbilityRecord(pid_t pid);
+    void RemoveStartSelfUIAbilityRecord(pid_t pid, pid_t tid);
 
-    int GetTokenIdByPid(pid_t pid);
+    int GetTokenIdByPid(pid_t pid, pid_t tid);
 
     std::vector<std::vector<int32_t>> startSelfUIAbilityRecords_;
     ffrt::mutex startSelfUIAbilityRecordsMutex_;
