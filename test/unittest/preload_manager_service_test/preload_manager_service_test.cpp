@@ -392,6 +392,7 @@ HWTEST_F(PreloadManagerServiceTest, LaunchGameCustomized_001, TestSize.Level1)
     TAG_LOGI(AAFwkTag::TEST, "PreloadManagerServiceTest LaunchGameCustomized_001 start");
 
     // Set up for verification failure
+    MyStatus::GetInstance().retIsDevelopMode_ = true;
     MyStatus::GetInstance().isMultiUserConcurrency_ = false;
     MyStatus::GetInstance().bundleMgrHelper_ = DelayedSingleton<BundleMgrHelper>::GetInstance();
     std::string bundleName = "com.test.game";
@@ -417,6 +418,7 @@ HWTEST_F(PreloadManagerServiceTest, LaunchGameCustomized_002, TestSize.Level1)
     TAG_LOGI(AAFwkTag::TEST, "PreloadManagerServiceTest LaunchGameCustomized_002 start");
 
     // Set up for record already exist
+    MyStatus::GetInstance().retIsDevelopMode_ = true;
     MyStatus::GetInstance().isMultiUserConcurrency_ = true;
     MyStatus::GetInstance().retCheckPreloadAppRecordExist_ = ERR_OK;
     MyStatus::GetInstance().isPreloadApplicationRecordExist_ = true;
@@ -443,6 +445,7 @@ HWTEST_F(PreloadManagerServiceTest, LaunchGameCustomized_003, TestSize.Level1)
     TAG_LOGI(AAFwkTag::TEST, "PreloadManagerServiceTest LaunchGameCustomized_003 start");
 
     // Set up for bundle mgr helper null
+    MyStatus::GetInstance().retIsDevelopMode_ = true;
     MyStatus::GetInstance().isMultiUserConcurrency_ = true;
     MyStatus::GetInstance().retCheckPreloadAppRecordExist_ = ERR_OK;
     MyStatus::GetInstance().isPreloadApplicationRecordExist_ = false;
@@ -469,6 +472,7 @@ HWTEST_F(PreloadManagerServiceTest, LaunchGameCustomized_004, TestSize.Level1)
     TAG_LOGI(AAFwkTag::TEST, "PreloadManagerServiceTest LaunchGameCustomized_004 start");
 
     // Set up for GetLaunchWantForBundle failure
+    MyStatus::GetInstance().retIsDevelopMode_ = true;
     MyStatus::GetInstance().isMultiUserConcurrency_ = true;
     MyStatus::GetInstance().retCheckPreloadAppRecordExist_ = ERR_OK;
     MyStatus::GetInstance().isPreloadApplicationRecordExist_ = false;
@@ -482,6 +486,91 @@ HWTEST_F(PreloadManagerServiceTest, LaunchGameCustomized_004, TestSize.Level1)
     EXPECT_EQ(result, -1);
 
     TAG_LOGI(AAFwkTag::TEST, "PreloadManagerServiceTest LaunchGameCustomized_004 end");
+}
+
+/*
+ * Feature: PreloadManagerService
+ * Name: LaunchGameCustomized_005
+ * Function: LaunchGameCustomized
+ * SubFunction: NA
+ * FunctionPoints: PreloadManagerService LaunchGameCustomized entry permission check failed
+ */
+HWTEST_F(PreloadManagerServiceTest, LaunchGameCustomized_005, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "PreloadManagerServiceTest LaunchGameCustomized_005 start");
+
+    MyStatus::GetInstance().retIsDevelopMode_ = false;
+    std::string bundleName = "com.test.game";
+    int32_t userId = 100;
+    int32_t appIndex = 0;
+
+    auto result = PreloadManagerService::GetInstance().LaunchGameCustomized(bundleName, userId, appIndex);
+    EXPECT_EQ(result, CHECK_PERMISSION_FAILED);
+
+    TAG_LOGI(AAFwkTag::TEST, "PreloadManagerServiceTest LaunchGameCustomized_005 end");
+}
+
+/*
+ * Feature: PreloadManagerService
+ * Name: LaunchGameCustomized_006
+ * Function: LaunchGameCustomized
+ * SubFunction: NA
+ * FunctionPoints: PreloadManagerService LaunchGameCustomized non debug app permission check failed
+ */
+HWTEST_F(PreloadManagerServiceTest, LaunchGameCustomized_006, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "PreloadManagerServiceTest LaunchGameCustomized_006 start");
+
+    MyStatus::GetInstance().retIsDevelopMode_ = true;
+    MyStatus::GetInstance().isMultiUserConcurrency_ = true;
+    MyStatus::GetInstance().retCheckPreloadAppRecordExist_ = ERR_OK;
+    MyStatus::GetInstance().isPreloadApplicationRecordExist_ = false;
+    MyStatus::GetInstance().bundleMgrHelper_ = DelayedSingleton<BundleMgrHelper>::GetInstance();
+    MyStatus::GetInstance().retGetLaunchWantForBundle_ = 0;
+    MyStatus::GetInstance().retQueryAbilityInfo_ = true;
+    MyStatus::GetInstance().queryAbilityInfo_ = AppExecFwk::AbilityInfo{};
+    MyStatus::GetInstance().retIsWithNative_ = false;
+    std::string bundleName = "com.test.game";
+    int32_t userId = 100;
+    int32_t appIndex = 0;
+
+    auto result = PreloadManagerService::GetInstance().LaunchGameCustomized(bundleName, userId, appIndex);
+    EXPECT_EQ(result, CHECK_PERMISSION_FAILED);
+
+    TAG_LOGI(AAFwkTag::TEST, "PreloadManagerServiceTest LaunchGameCustomized_006 end");
+}
+
+/*
+ * Feature: PreloadManagerService
+ * Name: LaunchGameCustomized_007
+ * Function: LaunchGameCustomized
+ * SubFunction: NA
+ * FunctionPoints: PreloadManagerService LaunchGameCustomized debug app permission check success
+ */
+HWTEST_F(PreloadManagerServiceTest, LaunchGameCustomized_007, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "PreloadManagerServiceTest LaunchGameCustomized_007 start");
+
+    MyStatus::GetInstance().retIsDevelopMode_ = true;
+    MyStatus::GetInstance().isMultiUserConcurrency_ = true;
+    MyStatus::GetInstance().retCheckPreloadAppRecordExist_ = ERR_OK;
+    MyStatus::GetInstance().isPreloadApplicationRecordExist_ = false;
+    MyStatus::GetInstance().bundleMgrHelper_ = DelayedSingleton<BundleMgrHelper>::GetInstance();
+    MyStatus::GetInstance().retGetLaunchWantForBundle_ = 0;
+    MyStatus::GetInstance().retQueryAbilityInfo_ = true;
+    MyStatus::GetInstance().queryAbilityInfo_ = AppExecFwk::AbilityInfo{};
+    MyStatus::GetInstance().queryAbilityInfo_.applicationInfo.debug = true;
+    MyStatus::GetInstance().queryAbilityInfo_.applicationInfo.appProvisionType =
+        AppExecFwk::Constants::APP_PROVISION_TYPE_DEBUG;
+    MyStatus::GetInstance().retIsWithNative_ = false;
+    std::string bundleName = "com.test.game";
+    int32_t userId = 100;
+    int32_t appIndex = 0;
+
+    auto result = PreloadManagerService::GetInstance().LaunchGameCustomized(bundleName, userId, appIndex);
+    EXPECT_EQ(result, ERR_OK);
+
+    TAG_LOGI(AAFwkTag::TEST, "PreloadManagerServiceTest LaunchGameCustomized_007 end");
 }
 } // namespace AAFwk
 } // namespace OHOS
