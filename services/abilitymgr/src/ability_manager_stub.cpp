@@ -4758,6 +4758,7 @@ int32_t AbilityManagerStub::ExecuteIntentInner(MessageParcel &data, MessageParce
     }
     if (param->insightIntentParam_ != nullptr) {
         SanitizeWantParams(*param->insightIntentParam_, {SanitizeExemption::INSIGHT_INTENT});
+        param->insightIntentParam_->AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
     }
     if (data.GetReadableBytes() > 0) {
         bool hasCallerAbilityToken = data.ReadBool();
@@ -4838,6 +4839,7 @@ int32_t AbilityManagerStub::ExecuteIntentByFunctionCallInner(MessageParcel &data
         return ERR_INVALID_VALUE;
     }
     SanitizeWantParams(param->wantParam, {SanitizeExemption::INSIGHT_INTENT});
+    param->wantParam.AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
     if (param->bundleName.empty()) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "bundleName empty");
         return ERR_INVALID_VALUE;
@@ -5192,6 +5194,8 @@ int32_t AbilityManagerStub::ExecuteInsightIntentDoneInner(MessageParcel &data, M
             intentId, errorResult.innerErr, errorResult);
         return ERR_INVALID_VALUE;
     }
+
+    executeResult->AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
 
     int32_t result = ExecuteInsightIntentDone(token, intentId, *executeResult);
     reply.WriteInt32(result);

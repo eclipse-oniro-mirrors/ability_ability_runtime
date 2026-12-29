@@ -84,6 +84,13 @@ public:
     static bool CheckResult(std::shared_ptr<const WantParams> result);
     static bool CheckInteractionInfo(const InteractionInfo &intent);
     std::shared_ptr<WantParams> BuildFunctionResult() const;
+
+    /**
+     * @brief Adopt all legacy fds carried by the WantParams fields received
+     * over IPC (result / queryResults / interactionInfo), so they are owned by
+     * RAII and closed on destruction instead of leaking.
+     */
+    void AdoptAllLegacyFd(AAFwk::FdTraversalMode mode);
 };
 } // namespace AppExecFwk
 } // namespace OHOS
