@@ -51,6 +51,7 @@ ohos_shared_library("js_environment") {
   public_configs = [ ":public_js_environment_config" ]
 
   external_deps = [
+    "bounds_checking_function:libsec_shared",
     "c_utils:utils",
     "ets_runtime:libark_jsruntime",
     "ets_utils:console",

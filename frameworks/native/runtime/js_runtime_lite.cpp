@@ -63,6 +63,7 @@ JsRuntimeLite::~JsRuntimeLite()
         it.second = nullptr;
     }
     envMap_.clear();
+    preloadedMap_.clear();
     threadIds_.clear();
 }
 
@@ -206,29 +207,11 @@ napi_status JsRuntimeLite::Init(const Options& options, napi_env env)
         return napi_status::napi_generic_failure;
     }
 
-    bool isModular = false;
     if (!options.preload) {
-        LoadAotFile(options, jsEnv);
-        panda::JSNApi::SetBundle(vm, options.isBundle);
-        panda::JSNApi::SetBundleName(vm, options.bundleName);
-        panda::JSNApi::SetHostResolveBufferTracker(
-            vm, JsModuleReader(options.bundleName, options.hapPath, options.isUnique));
-        isModular = !panda::JSNApi::IsBundle(vm);
-        panda::JSNApi::SetSearchHapPathTracker(
-            vm, [options](const std::string moduleName, std::string &hapPath) -> bool {
-                if (options.hapModulePath.find(moduleName) == options.hapModulePath.end()) {
-                    return false;
-                }
-                hapPath = options.hapModulePath.find(moduleName)->second;
-                return true;
-            });
-        std::unordered_map<std::string, std::pair<std::unique_ptr<uint8_t[]>, size_t>> pkgInfoMap;
-        GetPkgContextInfoListMap(options.pkgContextInfoJsonStringMap, pkgInfoMap);
-        panda::JSNApi::SetPkgContextInfoList(vm, pkgInfoMap);
-        panda::JSNApi::SetPkgNameList(vm, options.packageNameList);
+        InitVmConfig(options, jsEnv);
     }
 
-    if (!preloaded_) {
+    if (!GetEnvPreloaded(env)) {
         InitConsoleModule(jsEnv);
     }
 
@@ -246,8 +229,50 @@ napi_status JsRuntimeLite::Init(const Options& options, napi_env env)
         }
     }
 
-    preloaded_ = options.preload;
+    SetEnvPreloaded(env, options.preload);
     return napi_status::napi_ok;
+}
+
+void JsRuntimeLite::InitVmConfig(const Options& options, const std::shared_ptr<JsEnv::JsEnvironment>& jsEnv)
+{
+    auto vm = GetEcmaVm(jsEnv);
+    if (vm == nullptr) {
+        return;
+    }
+    LoadAotFile(options, jsEnv);
+    panda::JSNApi::SetBundle(vm, options.isBundle);
+    panda::JSNApi::SetBundleName(vm, options.bundleName);
+    panda::JSNApi::SetHostResolveBufferTracker(
+        vm, JsModuleReader(options.bundleName, options.hapPath, options.isUnique));
+    bool isModular = !panda::JSNApi::IsBundle(vm);
+    panda::JSNApi::SetSearchHapPathTracker(
+        vm, [options](const std::string moduleName, std::string &hapPath) -> bool {
+            if (options.hapModulePath.find(moduleName) == options.hapModulePath.end()) {
+                return false;
+            }
+            hapPath = options.hapModulePath.find(moduleName)->second;
+            return true;
+        });
+    std::unordered_map<std::string, std::pair<std::unique_ptr<uint8_t[]>, size_t>> pkgInfoMap;
+    GetPkgContextInfoListMap(options.pkgContextInfoJsonStringMap, pkgInfoMap);
+    panda::JSNApi::SetPkgContextInfoList(vm, pkgInfoMap);
+    panda::JSNApi::SetPkgNameList(vm, options.packageNameList);
+}
+
+bool JsRuntimeLite::GetEnvPreloaded(napi_env env)
+{
+    std::lock_guard<std::mutex> lock(envMutex_);
+    auto it = preloadedMap_.find(env);
+    if (it == preloadedMap_.end()) {
+        return false;
+    }
+    return it->second;
+}
+
+void JsRuntimeLite::SetEnvPreloaded(napi_env env, bool preloaded)
+{
+    std::lock_guard<std::mutex> lock(envMutex_);
+    preloadedMap_[env] = preloaded;
 }
 
 napi_status JsRuntimeLite::AddEnv(napi_env env, std::shared_ptr<JsEnv::JsEnvironment> jsEnv)
@@ -263,6 +288,7 @@ napi_status JsRuntimeLite::AddEnv(napi_env env, std::shared_ptr<JsEnv::JsEnviron
     auto it = envMap_.find(env);
     if (it == envMap_.end()) {
         envMap_[env] = jsEnv;
+        preloadedMap_[env] = false;
         return napi_status::napi_ok;
     }
     return napi_status::napi_generic_failure;
@@ -279,6 +305,7 @@ napi_status JsRuntimeLite::RemoveJsEnv(napi_env env)
         it->second.reset();
         it->second = nullptr;
         envMap_.erase(env);
+        preloadedMap_.erase(env);
         return napi_status::napi_ok;
     }
     return napi_status::napi_destroy_ark_runtime_env_not_exist;
