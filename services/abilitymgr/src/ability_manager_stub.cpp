@@ -2754,6 +2754,7 @@ int AbilityManagerStub::ContinueMissionInner(MessageParcel &data, MessageParcel 
         TAG_LOGE(AAFwkTag::ABILITYMGR, "null wantParams");
         return ERR_NULL_OBJECT;
     }
+    wantParams->AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
     int32_t result = ContinueMission(srcDeviceId, dstDeviceId, missionId, callback, *wantParams);
     TAG_LOGI(AAFwkTag::ABILITYMGR, "result=%{public}d", result);
     return result;
@@ -2776,6 +2777,7 @@ int AbilityManagerStub::ContinueMissionOfBundleNameInner(MessageParcel &data, Me
         TAG_LOGE(AAFwkTag::ABILITYMGR, "null wantParams");
         return ERR_NULL_OBJECT;
     }
+    wantParams->AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
     continueMissionInfo.wantParams = *wantParams;
     continueMissionInfo.srcBundleName = data.ReadString();
     continueMissionInfo.continueType = data.ReadString();
