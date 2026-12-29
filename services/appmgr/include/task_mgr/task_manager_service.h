@@ -64,7 +64,7 @@ public:
 
     /**
      * @brief Creates a pre-attribution agent task with a system-generated localId.
-     * @param title Indicates the task title, 1~256 bytes without control characters.
+     * @param title Indicates the task title, 1~256 characters; content is stored verbatim.
      * @param description Indicates the optional description, at most 1024 bytes.
      * @param localId Indicates the generated local id handed back to the caller.
      * @return Returns ERR_OK on success; INVALID_PARAMETERS_ERR on invalid

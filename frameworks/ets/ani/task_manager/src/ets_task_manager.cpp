@@ -285,10 +285,20 @@ void EtsTaskManager::NativeCreateAgentTask(ani_env *env, ani_object aniContext, 
             AbilityRuntime::EtsErrorUtil::CreateErrorByNativeErr(env, ret), nullptr);
         return;
     }
+    ani_string aniLocalId = AppExecFwk::GetAniString(env, localId);
+    if (aniLocalId == nullptr) {
+        // Reclaim the orphaned SUBMITTED record: without a localId the caller cannot
+        // bind an AgentTask, so the ticket would otherwise leak.
+        TAG_LOGE(AAFwkTag::ETSRUNTIME, "createAgentTask localId string alloc failed, reclaiming");
+        appMgrClient->FinishAgentTask(localId);
+        AppExecFwk::AsyncCallback(env, callback,
+            AbilityRuntime::EtsErrorUtil::CreateErrorByNativeErr(env, AAFwk::INNER_ERR), nullptr);
+        return;
+    }
     // The generated localId rides back as the callback result; the caller wraps it
     // into the AgentTask context, so no managed object is built on this side.
     AppExecFwk::AsyncCallback(env, callback, AbilityRuntime::EtsErrorUtil::CreateErrorByNativeErr(env, ERR_OK),
-        reinterpret_cast<ani_object>(AppExecFwk::GetAniString(env, localId)));
+        reinterpret_cast<ani_object>(aniLocalId));
 }
 
 void EtsTaskManagerRegistryInit(ani_env *env)

@@ -431,9 +431,9 @@ public:
     int32_t StartTask(const std::string &taskId, const AppExecFwk::AgentTaskOptions &options) override;
 
     /**
-     * @brief Creates a pre-attribution agent task gated by the public agent task
-     *        permission; generates the localId and stores the SUBMITTED record.
-     * @param title Indicates the task title, 1~256 bytes without control characters.
+     * @brief Creates a pre-attribution agent task; generates the localId and stores
+     *        the SUBMITTED record.
+     * @param title Indicates the task title, 1~256 characters; content is stored verbatim.
      * @param description Indicates the optional task description, at most 1024 bytes.
      * @param localId Indicates the generated globally unique local id of the task.
      * @return Returns ERR_OK on success; others on failure.
@@ -442,16 +442,15 @@ public:
         std::string &localId) override;
 
     /**
-     * @brief Activates the agent task with the specified local id, gated by the public
-     *        agent task permission; the SUBMITTED record is consumed.
+     * @brief Activates the agent task with the specified local id; the SUBMITTED
+     *        record is consumed.
      * @param localId Indicates the task id returned by CreateAgentTask.
      * @return Returns ERR_OK on success; others on failure.
      */
     int32_t StartAgentTask(const std::string &localId) override;
 
     /**
-     * @brief Finishes the agent task with the specified local id, gated by the public
-     *        agent task permission.
+     * @brief Finishes the agent task with the specified local id.
      * @param localId Indicates the task id returned by CreateAgentTask.
      * @return Returns ERR_OK on success; others on failure.
      */
@@ -466,13 +465,6 @@ public:
      * @return Returns ERR_OK on success; others on failure.
      */
     int32_t GetAgentTaskInfo(const std::string &localId, AppExecFwk::AgentTaskInfo &info) override;
-
-    /**
-     * @brief Queries whether the agent task capability is enabled on this device.
-     * @param supported Indicates whether the capability is enabled, written only on success.
-     * @return Returns ERR_OK on success; others on failure.
-     */
-    int32_t IsAgentTaskSupported(bool &supported) override;
 
     /**
      * @brief Finishes the task with the specified task id.

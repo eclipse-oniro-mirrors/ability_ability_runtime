@@ -91,28 +91,39 @@ bool ParseTaskOptions(napi_env env, napi_value jsTaskOptions, AppExecFwk::AgentT
     return true;
 }
 
-// Same rule as the service-side IsAgentTaskTextValid (task_mgr/common.h); the two
-// layers carry their own copies, mirroring the taskId validation pattern.
+// Same rule as the service-side (task_mgr/common.h); the two layers carry their
+// own copies, mirroring the taskId validation pattern.
 // maxLen bounds Unicode code points, not bytes: CJK/emoji input is not penalized
 // vs ASCII. maxLen * 4 — no UTF-8 code point is wider than 4 bytes, so a longer
 // byte size cannot fit and is rejected without a scan.
-// c < 0x20 || c == 0x7f — rejects every control character (U+0000..U+001F, tab and
-// newline included) plus DEL: task text is logged verbatim, control characters
-// would allow log injection.
 // (c & 0xC0) != 0x80 — a UTF-8 continuation byte is 10xxxxxx, every other byte
 // value starts a code point: this is the lead-byte test that counts code points.
-bool IsAgentTaskTextValid(const std::string &text, size_t maxLen)
+// title uses the length-only variant: its content is stored verbatim.
+bool IsAgentTaskTextLengthValid(const std::string &text, size_t maxLen)
 {
     if (text.size() > maxLen * 4) {
         return false;
     }
     size_t codePoints = 0;
     for (char ch : text) {
-        auto c = static_cast<unsigned char>(ch);
-        if (c < 0x20 || c == 0x7f) {
+        if ((static_cast<unsigned char>(ch) & 0xC0) != 0x80 && ++codePoints > maxLen) {
             return false;
         }
-        if ((c & 0xC0) != 0x80 && ++codePoints > maxLen) {
+    }
+    return true;
+}
+
+// description also rejects every control character (U+0000..U+001F, tab and
+// newline included) plus DEL; title is the length-only variant above. The rule
+// is kept for consistency with the previous shared validator.
+bool IsAgentTaskTextValid(const std::string &text, size_t maxLen)
+{
+    if (!IsAgentTaskTextLengthValid(text, maxLen)) {
+        return false;
+    }
+    for (char ch : text) {
+        auto c = static_cast<unsigned char>(ch);
+        if (c < 0x20 || c == 0x7f) {
             return false;
         }
     }
@@ -194,6 +205,25 @@ AgentTaskHandle *UnwrapAgentTaskHandle(napi_env env, napi_value jsThis)
         return nullptr;
     }
     return handle;
+}
+
+// Reclaims the server-side SUBMITTED record when the client-side AgentTask object
+// fails to build after a successful CreateAgentTask: the developer never received a
+// usable localId, so the ticket is orphaned. FinishAgentTask on a SUBMITTED record
+// only erases the never-activated ticket (nothing was scheduled), so this reclaims
+// garbage rather than terminating real work. Best-effort; only the rare build-failure
+// path calls this from the complete callback (JS thread).
+void ReclaimSubmittedAgentTask(const std::string &localId)
+{
+    if (localId.empty()) {
+        return;
+    }
+    auto appMgrClient = DelayedSingleton<AppExecFwk::AppMgrClient>::GetInstance();
+    if (appMgrClient == nullptr) {
+        return;
+    }
+    TAG_LOGW(AAFwkTag::JSNAPI, "reclaim orphaned agent task, localId: %{private}s", localId.c_str());
+    appMgrClient->FinishAgentTask(localId);
 }
 
 napi_value StartAgentTask(napi_env env, napi_callback_info info)
@@ -317,11 +347,6 @@ public:
         GET_NAPI_INFO_AND_CALL(env, info, JsTaskManager, OnCreateAgentTask);
     }
 
-    static napi_value IsAgentTaskSupported(napi_env env, napi_callback_info info)
-    {
-        GET_NAPI_INFO_AND_CALL(env, info, JsTaskManager, OnIsAgentTaskSupported);
-    }
-
 private:
     napi_value OnStartTask(napi_env env, NapiCallbackInfo &info)
     {
@@ -438,7 +463,7 @@ private:
         }
         std::string title;
         if (!ConvertTextFromJsValue(env, info.argv[INDEX_ONE], title) || title.empty() ||
-            !IsAgentTaskTextValid(title, TASK_TITLE_MAX_LEN)) {
+            !IsAgentTaskTextLengthValid(title, TASK_TITLE_MAX_LEN)) {
             TAG_LOGW(AAFwkTag::JSNAPI, "title parse failed");
             ThrowInvalidParamError(env, "title must be a non-empty string of 1~256 characters");
             return handleEscape.Escape(CreateJsUndefined(env));
@@ -486,17 +511,20 @@ private:
             if (handle == nullptr ||
                 napi_wrap(env, context, handle, FinalizeAgentTaskHandle, nullptr, nullptr) != napi_ok) {
                 delete handle;
+                ReclaimSubmittedAgentTask(*innerLocalId);
                 task.Reject(env, CreateJsErrorByNativeErr(env, AAFwk::INNER_ERR));
                 return;
             }
             napi_value startAgentTaskMethod = CreateContextMethod(env, "startAgentTask", StartAgentTask);
             if (startAgentTaskMethod == nullptr) {
+                ReclaimSubmittedAgentTask(*innerLocalId);
                 task.Reject(env, CreateJsErrorByNativeErr(env, AAFwk::INNER_ERR));
                 return;
             }
             napi_set_named_property(env, context, "startAgentTask", startAgentTaskMethod);
             napi_value finishAgentTaskMethod = CreateContextMethod(env, "finishAgentTask", FinishAgentTask);
             if (finishAgentTaskMethod == nullptr) {
+                ReclaimSubmittedAgentTask(*innerLocalId);
                 task.Reject(env, CreateJsErrorByNativeErr(env, AAFwk::INNER_ERR));
                 return;
             }
@@ -508,40 +536,6 @@ private:
         napi_value result = nullptr;
         NapiAsyncTask::Schedule(
             "JsTaskManager::OnCreateAgentTask", env,
-            CreateAsyncTaskWithLastParam(env, lastParam, std::move(execute), std::move(complete), &result));
-        return handleEscape.Escape(result);
-    }
-
-    napi_value OnIsAgentTaskSupported(napi_env env, NapiCallbackInfo &info)
-    {
-        TAG_LOGD(AAFwkTag::JSNAPI, "called");
-        HandleEscape handleEscape(env);
-        napi_value lastParam = (info.argc >= ARGC_ONE) ? info.argv[INDEX_ZERO] : nullptr;
-        auto supported = std::make_shared<bool>(false);
-        auto innerErrCode = std::make_shared<int32_t>(ERR_OK);
-        NapiAsyncTask::ExecuteCallback execute = [supported, innerErrCode]() {
-            auto appMgrClient = DelayedSingleton<AppExecFwk::AppMgrClient>::GetInstance();
-            if (appMgrClient == nullptr) {
-                *innerErrCode = AAFwk::INNER_ERR;
-                return;
-            }
-            *innerErrCode = appMgrClient->IsAgentTaskSupported(*supported);
-        };
-        NapiAsyncTask::CompleteCallback complete = [supported, innerErrCode](napi_env env, NapiAsyncTask &task,
-                                                                             int32_t status) {
-            HandleScope handleScope(env);
-            if (*innerErrCode == ERR_OK) {
-                napi_value result = nullptr;
-                napi_get_boolean(env, *supported, &result);
-                task.ResolveWithNoError(env, result);
-                return;
-            }
-            TAG_LOGE(AAFwkTag::JSNAPI, "isAgentTaskSupported failed %{public}d", *innerErrCode);
-            task.Reject(env, CreateJsErrorByNativeErr(env, *innerErrCode));
-        };
-        napi_value result = nullptr;
-        NapiAsyncTask::Schedule(
-            "JsTaskManager::OnIsAgentTaskSupported", env,
             CreateAsyncTaskWithLastParam(env, lastParam, std::move(execute), std::move(complete), &result));
         return handleEscape.Escape(result);
     }
@@ -558,7 +552,6 @@ napi_value TaskManagerInit(napi_env env, napi_value exportObj)
     BindNativeFunction(env, exportObj, "startTask", moduleName, JsTaskManager::StartTask);
     BindNativeFunction(env, exportObj, "finishTask", moduleName, JsTaskManager::FinishTask);
     BindNativeFunction(env, exportObj, "createAgentTask", moduleName, JsTaskManager::CreateAgentTask);
-    BindNativeFunction(env, exportObj, "isAgentTaskSupported", moduleName, JsTaskManager::IsAgentTaskSupported);
     return exportObj;
 }
 }  // namespace AbilityRuntime

@@ -1104,7 +1104,6 @@ public:
 
     int32_t FinishAgentTask(const std::string &localId) override;
     int32_t GetAgentTaskInfo(const std::string &localId, AppExecFwk::AgentTaskInfo &info) override;
-    int32_t IsAgentTaskSupported(bool &supported) override;
     /**
      * Finishes the task with the specified task id; idempotent when the task is gone.
      * @param taskId Attribution key of the task.

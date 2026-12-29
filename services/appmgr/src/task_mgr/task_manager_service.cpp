@@ -341,7 +341,7 @@ int32_t TaskManagerService::CreateAgentTask(const std::string &title, const std:
     HITRACE_METER_NAME(HITRACE_TAG_APP, __PRETTY_FUNCTION__);
     TAG_LOGD(AAFwkTag::APPMGR, "called");
     localId.clear();
-    if (title.empty() || !IsAgentTaskTextValid(title, TASK_TITLE_MAX_LEN) ||
+    if (title.empty() || !IsAgentTaskTextLengthValid(title, TASK_TITLE_MAX_LEN) ||
         !IsAgentTaskTextValid(description, TASK_DESCRIPTION_MAX_LEN)) {
         TAG_LOGW(AAFwkTag::APPMGR, "invalid param, title size: %{public}zu, description size: %{public}zu",
             title.size(), description.size());

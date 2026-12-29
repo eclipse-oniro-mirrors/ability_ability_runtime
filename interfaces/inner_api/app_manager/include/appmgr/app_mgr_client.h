@@ -1988,7 +1988,6 @@ public:
      * @return Returns ERR_OK on success; others on failure.
      */
     int32_t GetAgentTaskInfo(const std::string &localId, AppExecFwk::AgentTaskInfo &info);
-    int32_t IsAgentTaskSupported(bool &supported);
 
     /**
      * Finish a task. The caller must be the creating system app.

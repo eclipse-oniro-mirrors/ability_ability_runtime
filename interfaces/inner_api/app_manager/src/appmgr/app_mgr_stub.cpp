@@ -533,8 +533,6 @@ int32_t AppMgrStub::OnRemoteRequestLaunchService(uint32_t code, MessageParcel &d
             return HandleFinishAgentTask(data, reply);
         case static_cast<uint32_t>(AppMgrInterfaceCode::GET_AGENT_TASK_INFO):
             return HandleGetAgentTaskInfo(data, reply);
-        case static_cast<uint32_t>(AppMgrInterfaceCode::IS_AGENT_TASK_SUPPORTED):
-            return HandleIsAgentTaskSupported(data, reply);
         case static_cast<uint32_t>(AppMgrInterfaceCode::FINISH_TASK):
             return HandleFinishTask(data, reply);
         case static_cast<uint32_t>(AppMgrInterfaceCode::REGISTER_PROCESS_LIFECYCLE_OBSERVER):
@@ -3196,22 +3194,6 @@ int32_t AppMgrStub::HandleGetAgentTaskInfo(MessageParcel &data, MessageParcel &r
         !reply.WriteInt32(info.creatorUid) || !reply.WriteInt32(info.creatorPid) ||
         !reply.WriteInt32(static_cast<int32_t>(info.state)))) {
         TAG_LOGE(AAFwkTag::APPMGR, "write task info fail");
-        return ERR_APPEXECFWK_PARCEL_ERROR;
-    }
-    return NO_ERROR;
-}
-
-int32_t AppMgrStub::HandleIsAgentTaskSupported(MessageParcel &data, MessageParcel &reply)
-{
-    HITRACE_METER(HITRACE_TAG_APP);
-    bool supported = false;
-    auto result = IsAgentTaskSupported(supported);
-    if (!reply.WriteInt32(result)) {
-        TAG_LOGE(AAFwkTag::APPMGR, "write result fail");
-        return ERR_APPEXECFWK_PARCEL_ERROR;
-    }
-    if (result == ERR_OK && !reply.WriteBool(supported)) {
-        TAG_LOGE(AAFwkTag::APPMGR, "write supported fail");
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
     return NO_ERROR;

@@ -267,7 +267,6 @@ private:
     int32_t HandleStartAgentTask(MessageParcel &data, MessageParcel &reply);
     int32_t HandleFinishAgentTask(MessageParcel &data, MessageParcel &reply);
     int32_t HandleGetAgentTaskInfo(MessageParcel &data, MessageParcel &reply);
-    int32_t HandleIsAgentTaskSupported(MessageParcel &data, MessageParcel &reply);
     int32_t HandleFinishTask(MessageParcel &data, MessageParcel &reply);
     int32_t HandleAttributeTaskForA2A(MessageParcel &data, MessageParcel &reply);
     int32_t HandleUnregisterTaskForA2A(MessageParcel &data, MessageParcel &reply);

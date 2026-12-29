@@ -1602,8 +1602,9 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_AttributeTaskForA2A_ManagedU
 
 /**
  * @tc.number: TaskManagerService_CreateAgentTask_Param_0100
- * @tc.name: create agent task with invalid titles
- * @tc.desc: empty, oversized and control-character titles are rejected without storing a record.
+ * @tc.name: create agent task with empty and oversized titles
+ * @tc.desc: empty and oversized titles are rejected without storing a record;
+ *           title content is stored verbatim (no content rules).
  */
 HWTEST_F(TaskManagerServiceTest, TaskManagerService_CreateAgentTask_Param_0100, TestSize.Level1)
 {
@@ -1612,11 +1613,18 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_CreateAgentTask_Param_0100, 
     EXPECT_EQ(service.CreateAgentTask("", "", localId), AAFwk::INVALID_PARAMETERS_ERR);
     std::string tooLongTitle(TASK_TITLE_MAX_LEN + 1, 'a');
     EXPECT_EQ(service.CreateAgentTask(tooLongTitle, "", localId), AAFwk::INVALID_PARAMETERS_ERR);
-    EXPECT_EQ(service.CreateAgentTask("bad\ntitle", "", localId), AAFwk::INVALID_PARAMETERS_ERR);
-    EXPECT_EQ(service.CreateAgentTask(std::string("a\0b", 3), "", localId), AAFwk::INVALID_PARAMETERS_ERR);
-    EXPECT_EQ(service.CreateAgentTask("del\x7f", "", localId), AAFwk::INVALID_PARAMETERS_ERR);
     // rejected calls leave the output parameter empty
     EXPECT_TRUE(localId.empty());
+    EXPECT_TRUE(service.tasks_.empty());
+    // title content is stored verbatim: newline, DEL and embedded NUL pass through
+    EXPECT_EQ(service.CreateAgentTask("bad\ntitle", "", localId), ERR_OK);
+    EXPECT_EQ(service.CreateAgentTask("del\x7f", "", localId), ERR_OK);
+    EXPECT_EQ(service.CreateAgentTask(std::string("a\0b", 3), "", localId), ERR_OK);
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        service.tasks_.clear();
+        service.taskCountByUid_.clear();
+    }
     EXPECT_TRUE(service.tasks_.empty());
 }
 

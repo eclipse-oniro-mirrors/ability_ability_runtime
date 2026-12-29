@@ -1495,12 +1495,11 @@ public:
 
     /**
      * @brief Creates a pre-attribution agent task with a system-generated localId.
-     * @param title Indicates the task title, 1~256 bytes without control characters.
+     * @param title Indicates the task title, 1~256 characters; content is stored verbatim.
      * @param description Indicates the optional task description, at most 1024 bytes.
      * @param localId Indicates the generated globally unique local id of the task.
      * @return Returns ERR_OK on success; INVALID_PARAMETERS_ERR on invalid parameters;
-     *         ERR_CAPABILITY_NOT_SUPPORT when the const.abilityms.support_agent_task
-     *         switch is off; INNER_ERR on generation failure.
+     *         INNER_ERR on generation failure.
      */
     virtual int32_t CreateAgentTask(const std::string &title, const std::string &description,
         std::string &localId)
@@ -1513,8 +1512,7 @@ public:
      *        to WORKING in place on the stored record.
      * @param localId Indicates the task id returned by CreateAgentTask.
      * @return Returns ERR_OK on success; INVALID_PARAMETERS_ERR on invalid parameters;
-     *         ERR_CAPABILITY_NOT_SUPPORT when the const.abilityms.support_agent_task
-     *         switch is off; ERR_TASK_NOT_FOUND if the task does not exist or the
+     *         ERR_TASK_NOT_FOUND if the task does not exist or the
      *         caller is not the creating process; ERR_TASK_ALREADY_EXISTS if the task
      *         is already activated.
      */
@@ -1527,8 +1525,7 @@ public:
      * @brief Finishes the agent task with the specified local id.
      * @param localId Indicates the task id returned by CreateAgentTask.
      * @return Returns ERR_OK on success; INVALID_PARAMETERS_ERR on invalid parameters;
-     *         ERR_CAPABILITY_NOT_SUPPORT when the const.abilityms.support_agent_task
-     *         switch is off; ERR_TASK_NOT_FOUND if the task does not exist, is already
+     *         ERR_TASK_NOT_FOUND if the task does not exist, is already
      *         terminal or the caller is not the creating process.
      */
     virtual int32_t FinishAgentTask(const std::string &localId)
@@ -1547,16 +1544,6 @@ public:
      *         ERR_TASK_NOT_FOUND if the task is not live (never created or already terminal).
      */
     virtual int32_t GetAgentTaskInfo(const std::string &localId, AppExecFwk::AgentTaskInfo &info)
-    {
-        return ERR_OK;
-    }
-
-    /**
-     * @brief Queries whether the agent task capability is enabled on this device.
-     * @param supported Indicates whether the capability is enabled, written only on success.
-     * @return Returns ERR_OK on success; others on failure.
-     */
-    virtual int32_t IsAgentTaskSupported(bool &supported)
     {
         return ERR_OK;
     }

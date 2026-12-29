@@ -3818,25 +3818,6 @@ int32_t AppMgrProxy::GetAgentTaskInfo(const std::string &localId, AppExecFwk::Ag
     return result;
 }
 
-int32_t AppMgrProxy::IsAgentTaskSupported(bool &supported)
-{
-    MessageParcel data;
-    MessageParcel reply;
-    MessageOption option(MessageOption::TF_SYNC);
-
-    if (!WriteInterfaceToken(data)) {
-        TAG_LOGE(AAFwkTag::APPMGR, "Write interface token failed.");
-        return IPC_PROXY_ERR;
-    }
-
-    PARCEL_UTIL_SENDREQ_RET_INT(AppMgrInterfaceCode::IS_AGENT_TASK_SUPPORTED, data, reply, option);
-    int32_t result = reply.ReadInt32();
-    if (result == ERR_OK) {
-        supported = reply.ReadBool();
-    }
-    return result;
-}
-
 int32_t AppMgrProxy::FinishTask(const std::string &taskId)
 {
     MessageParcel data;

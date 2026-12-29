@@ -70,22 +70,34 @@ constexpr uint32_t TASK_DEFAULT_MAX_TASKS_PER_APP = 50;
 constexpr const char *TASK_MAX_TASKS_PER_APP_PARAM =
     "const.sys.abilityms.limit_maximum_agent_tasks_of_per_app";
 
-// Valid agent task text (title/description): at most maxLen Unicode code
-// points and no control characters. Code points are counted as UTF-8 lead bytes,
-// so CJK/emoji input is not penalized vs ASCII; the 4x byte backstop bounds
-// memory on continuation-byte floods and other garbage input.
-inline bool IsAgentTaskTextValid(const std::string &text, size_t maxLen)
+// Length-only bound shared by every agent task text field: at most maxLen Unicode
+// code points (counted as UTF-8 lead bytes, so CJK/emoji is not penalized vs ASCII)
+// and at most maxLen*4 bytes. title uses this directly; its content is stored
+// verbatim and not subject to content rules.
+inline bool IsAgentTaskTextLengthValid(const std::string &text, size_t maxLen)
 {
     if (text.size() > maxLen * 4) { // no valid code point is wider than 4 bytes
         return false;
     }
     size_t codePoints = 0;
     for (char ch : text) {
-        auto c = static_cast<unsigned char>(ch);
-        if (c < 0x20 || c == 0x7f) {
+        if ((static_cast<unsigned char>(ch) & 0xC0) != 0x80 && ++codePoints > maxLen) {
             return false;
         }
-        if ((c & 0xC0) != 0x80 && ++codePoints > maxLen) {
+    }
+    return true;
+}
+
+// Valid agent task text (description): length-bound and no control characters;
+// the rule is kept for consistency with the previous shared validator.
+inline bool IsAgentTaskTextValid(const std::string &text, size_t maxLen)
+{
+    if (!IsAgentTaskTextLengthValid(text, maxLen)) {
+        return false;
+    }
+    for (char ch : text) {
+        auto c = static_cast<unsigned char>(ch);
+        if (c < 0x20 || c == 0x7f) {
             return false;
         }
     }
