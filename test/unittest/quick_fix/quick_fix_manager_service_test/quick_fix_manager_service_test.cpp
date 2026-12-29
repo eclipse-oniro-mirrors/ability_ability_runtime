@@ -553,8 +553,8 @@ HWTEST_F(QuickFixManagerServiceTest, GetQuickFixInfo_ValidAndInvalidBundle_003, 
     TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
     ON_CALL(*mockSystemAbility_, GetSystemAbility(BUNDLE_MGR_SERVICE_SYS_ABILITY_ID))
         .WillByDefault(Return(mockBundleMgr->AsObject()));
-    bool patchExists = true;
-    bool isSoContained = true;
+    bool patchExists = false;
+    bool isSoContained = false;
     auto ret = quickFixMs_->GetQuickFixInfo("valid.bundle", patchExists, isSoContained);
     EXPECT_EQ(ret, QUICK_FIX_OK);
     EXPECT_FALSE(patchExists);

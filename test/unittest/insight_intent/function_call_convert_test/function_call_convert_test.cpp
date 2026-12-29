@@ -383,7 +383,7 @@ HWTEST_F(FunctionCallConvertTest, ConvertFromExtractIntentInfo_FunctionType_0120
     ASSERT_FALSE(schema.is_discarded());
     EXPECT_EQ(schema["properties"]["amount"]["type"], "number");
     EXPECT_EQ(schema["properties"]["ohos.insightIntent.options"]["properties"]["moduleName"]["default"], "entry");
-    EXPECT_TRUE(schema["properties"]["ohos.insightIntent.options"]["properties"]["abilityName"]["default"].empty());
+    EXPECT_EQ(schema["properties"]["ohos.insightIntent.options"]["properties"]["abilityName"]["default"], "");
     EXPECT_EQ(functions[0].outputSchema, info.result);
 }
 

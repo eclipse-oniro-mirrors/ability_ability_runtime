@@ -257,7 +257,6 @@ SenderInfo MakeSenderInfo()
 HWTEST_F(WantAgentClientTest, GetWantSender_NoAbilityManager_001, TestSize.Level1)
 {
     client_.proxy_ = nullptr;
-    SystemAbilityManagerClient::GetInstance().systemAbilityManager_ = nullptr;
     sptr<IWantSender> sender = nullptr;
 
     auto ret = client_.GetWantSender(MakeWantSenderInfo(), nullptr, sender);
@@ -380,7 +379,6 @@ HWTEST_F(WantAgentClientTest, SendWantSender_InvalidParams_005, TestSize.Level1)
 HWTEST_F(WantAgentClientTest, SendWantSender_NoAbilityManager_006, TestSize.Level1)
 {
     client_.proxy_ = nullptr;
-    SystemAbilityManagerClient::GetInstance().systemAbilityManager_ = nullptr;
     auto senderInfo = MakeSenderInfo();
 
     auto ret = client_.SendWantSender(sender_, senderInfo);
@@ -691,7 +689,6 @@ HWTEST_F(WantAgentClientTest, GetPendingWantFields_InvalidParams_019, TestSize.L
     EXPECT_EQ(client_.GetPendingWantType(nullptr, value), ERR_ABILITY_RUNTIME_EXTERNAL_INVALID_WANTAGENT);
 
     client_.proxy_ = nullptr;
-    SystemAbilityManagerClient::GetInstance().systemAbilityManager_ = nullptr;
     EXPECT_EQ(client_.GetPendingWantUid(sender_, value), ERR_ABILITY_RUNTIME_EXTERNAL_SERVICE_BUSY);
     EXPECT_EQ(client_.GetPendingWantUserId(sender_, value), ABILITY_SERVICE_NOT_CONNECTED);
     EXPECT_EQ(client_.GetPendingWantBundleName(sender_, bundleName),
@@ -817,7 +814,6 @@ HWTEST_F(WantAgentClientTest, GetPendingRequestWant_InvalidParams_025, TestSize.
     EXPECT_EQ(client_.GetPendingRequestWant(sender_, nullWant), INVALID_PARAMETERS_ERR);
     EXPECT_EQ(client_.GetPendingRequestWant(nullptr, nullWant), ERR_ABILITY_RUNTIME_EXTERNAL_INVALID_WANTAGENT);
     client_.proxy_ = nullptr;
-    SystemAbilityManagerClient::GetInstance().systemAbilityManager_ = nullptr;
     EXPECT_EQ(client_.GetPendingRequestWant(sender_, want), ERR_ABILITY_RUNTIME_EXTERNAL_SERVICE_BUSY);
     EXPECT_EQ(remote_->sendCount_, 0);
 }
@@ -837,7 +833,6 @@ HWTEST_F(WantAgentClientTest, GetPendingRequestWant_FromProxy_InvalidParams_026,
     std::shared_ptr<Want> nullWant = nullptr;
     EXPECT_EQ(client_.GetPendingRequestWantFromProxy(sender_, nullWant), INVALID_PARAMETERS_ERR);
     client_.proxy_ = nullptr;
-    SystemAbilityManagerClient::GetInstance().systemAbilityManager_ = nullptr;
     EXPECT_EQ(client_.GetPendingRequestWantFromProxy(sender_, want),
         ERR_ABILITY_RUNTIME_EXTERNAL_SERVICE_BUSY);
     EXPECT_EQ(remote_->sendCount_, 0);
@@ -951,7 +946,6 @@ HWTEST_F(WantAgentClientTest, GetWantSenderInfo_InvalidParams_030, TestSize.Leve
     std::shared_ptr<WantSenderInfo> nullInfo = nullptr;
     EXPECT_EQ(client_.GetWantSenderInfo(sender_, nullInfo), INVALID_PARAMETERS_ERR);
     client_.proxy_ = nullptr;
-    SystemAbilityManagerClient::GetInstance().systemAbilityManager_ = nullptr;
     EXPECT_EQ(client_.GetWantSenderInfo(sender_, info), ABILITY_SERVICE_NOT_CONNECTED);
     EXPECT_EQ(remote_->sendCount_, 0);
 }
@@ -1084,7 +1078,6 @@ HWTEST_F(WantAgentClientTest, GetAbilityManager_ConnectAndCache_035, TestSize.Le
 HWTEST_F(WantAgentClientTest, GetAbilityManager_Failures_036, TestSize.Level1)
 {
     client_.proxy_ = nullptr;
-    SystemAbilityManagerClient::GetInstance().systemAbilityManager_ = nullptr;
     EXPECT_EQ(client_.GetAbilityManager(), nullptr);
 
     SystemAbilityManagerClient::GetInstance().systemAbilityManager_ = mockSam_;

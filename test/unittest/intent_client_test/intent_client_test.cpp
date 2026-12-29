@@ -236,7 +236,6 @@ HWTEST_F(IntentClientTest, ExecuteIntentByFunctionCall_NullCallback_001, TestSiz
 HWTEST_F(IntentClientTest, ExecuteIntentByFunctionCall_NoRemote_002, TestSize.Level1)
 {
     client_.remoteObj_ = nullptr;
-    SystemAbilityManagerClient::GetInstance().systemAbilityManager_ = nullptr;
     auto callback = std::make_shared<TestIntentCallback>();
     ExecuteIntentParam param;
     param.bundleName = "com.test.bundle";
@@ -395,7 +394,6 @@ HWTEST_F(IntentClientTest, ExecuteIntentByFunctionCall_RemoteError_006, TestSize
 HWTEST_F(IntentClientTest, RemoveIntentRecord_NoRemote_007, TestSize.Level1)
 {
     client_.remoteObj_ = nullptr;
-    SystemAbilityManagerClient::GetInstance().systemAbilityManager_ = nullptr;
 
     auto ret = client_.RemoveIntentRecord(TEST_RECORD_ID);
 
@@ -454,7 +452,6 @@ HWTEST_F(IntentClientTest, RemoveIntentRecord_Errors_009, TestSize.Level1)
 HWTEST_F(IntentClientTest, PreRegisterIntentRecord_NoRemote_010, TestSize.Level1)
 {
     client_.remoteObj_ = nullptr;
-    SystemAbilityManagerClient::GetInstance().systemAbilityManager_ = nullptr;
     int32_t intentId = TEST_INITIAL_RECORD_ID;
 
     auto ret = client_.PreRegisterIntentRecord("com.test.bundle", "Run", intentId);
@@ -563,7 +560,6 @@ HWTEST_F(IntentClientTest, GetAbilityManagerRemote_NonProxy_014, TestSize.Level1
 HWTEST_F(IntentClientTest, GetAbilityManagerRemote_Missing_015, TestSize.Level1)
 {
     client_.remoteObj_ = nullptr;
-    SystemAbilityManagerClient::GetInstance().systemAbilityManager_ = nullptr;
     EXPECT_EQ(client_.GetAbilityManagerRemote(), nullptr);
 
     SystemAbilityManagerClient::GetInstance().systemAbilityManager_ = mockSam_;

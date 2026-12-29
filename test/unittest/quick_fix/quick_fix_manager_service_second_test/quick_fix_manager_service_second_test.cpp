@@ -187,6 +187,7 @@ HWTEST_F(QuickFixManagerServiceTest, ApplyQuickFix_0500, TestSize.Level1)
     MyFlag::isAllowedToUseSystemAPIFlag_ = true;
     MyFlag::isVerifyInstallBundlePermission_= true;
     MyFlag::isVerifyPrivilegedPermission_= true;
+    MyFlag::verifyCallingPermissionFlag_ = true;
     QuickFixUtil::setAppManagerProxyNull_ = true;
     std::vector<std::string> quickFixFiles;
     int32_t ret = quickFixMs_->ApplyQuickFix(quickFixFiles);
