@@ -3655,6 +3655,8 @@ int AbilityManagerStub::FreeInstallAbilityFromRemoteInner(MessageParcel &data, M
         return ERR_INVALID_VALUE;
     }
     SanitizeWantParams(*want);
+    want->AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "FreeInstallAbilityFromRemoteInner adopt legacy fd done");
     want->SetParam(FROM_REMOTE_KEY, true);
 
     auto callback = data.ReadRemoteObject();
@@ -3768,9 +3770,8 @@ int AbilityManagerStub::HandleRequestDialogService(MessageParcel &data, MessageP
     sptr<IRemoteObject> requestToken = want->GetRemoteObject(REQUEST_TOKEN_KEY);
     sptr<IRemoteObject> requestCallback = want->GetRemoteObject(REQUEST_CALLBACK_KEY);
     SanitizeWantParams(*want);
-    auto fdStatus = want->AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
-    TAG_LOGI(AAFwkTag::ABILITYMGR, "HandleRequestDialogService adopt fd status:%{public}d",
-        static_cast<int32_t>(fdStatus));
+    want->AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "HandleRequestDialogService adopt legacy fd done");
     if (hasRequestToken) {
         want->SetParam(REQUEST_TOKEN_KEY, requestToken);
     }
@@ -3839,8 +3840,8 @@ int AbilityManagerStub::ShareDataDoneInner(MessageParcel &data, MessageParcel &r
         TAG_LOGE(AAFwkTag::ABILITYMGR, "wantParam read fail");
         return ERR_INVALID_VALUE;
     }
-    auto fdStatus = wantParam->AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
-    TAG_LOGI(AAFwkTag::ABILITYMGR, "ShareDataDoneInner adopt fd status:%{public}d", static_cast<int32_t>(fdStatus));
+    wantParam->AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "ShareDataDoneInner adopt legacy fd done");
     int32_t result = ShareDataDone(token, resultCode, uniqueId, *wantParam);
     if (!reply.WriteInt32(result)) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "reply write fail");
@@ -5369,8 +5370,8 @@ int32_t AbilityManagerStub::RestartAppInner(MessageParcel &data, MessageParcel &
         return IPC_STUB_ERR;
     }
     SanitizeWantParams(*want);
-    auto fdStatus = want->AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
-    TAG_LOGI(AAFwkTag::ABILITYMGR, "RestartAppInner adopt fd status:%{public}d", static_cast<int32_t>(fdStatus));
+    want->AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
+    TAG_LOGI(AAFwkTag::ABILITYMGR, "RestartAppInner adopt legacy fd done");
     bool isAppRecovery = data.ReadBool();
     auto result = RestartApp(*want, isAppRecovery);
     if (!reply.WriteInt32(result)) {

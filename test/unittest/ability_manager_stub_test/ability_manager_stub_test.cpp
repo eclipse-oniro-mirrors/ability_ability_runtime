@@ -8251,5 +8251,33 @@ HWTEST_F(AbilityManagerStubTest, RestartAppInner_Fd_0200, TestSize.Level1)
     EXPECT_EQ(res, NO_ERROR);
     EXPECT_EQ(reply.ReadInt32(), ERR_OK);
 }
+
+/**
+ * @tc.number: FreeInstallAbilityFromRemoteInner_Fd_0100
+ * @tc.name: FreeInstallAbilityFromRemoteInner_Fd_0100
+ * @tc.type: FUNC
+ * @tc.desc: The fd carried in the want is closed after FreeInstallAbilityFromRemote returns
+ */
+HWTEST_F(AbilityManagerStubTest, FreeInstallAbilityFromRemoteInner_Fd_0100, TestSize.Level1)
+{
+    int32_t fd = OpenTestFd();
+    ASSERT_GE(fd, 0);
+    Want want;
+    want.SetParams(MakeFdWantParams(fd));
+    sptr<IRemoteObject> callback = sptr<AppExecFwk::MockAbilityToken>(new (std::nothrow) AppExecFwk::MockAbilityToken());
+    ASSERT_NE(callback, nullptr);
+    MessageParcel data;
+    ASSERT_TRUE(data.WriteParcelable(&want));
+    ASSERT_TRUE(data.WriteRemoteObject(callback));
+    ASSERT_TRUE(data.WriteInt32(DEFAULT_INVAL_VALUE));
+    ASSERT_TRUE(data.WriteInt32(DEFAULT_INVAL_VALUE));
+    MessageParcel reply;
+    EXPECT_CALL(*stub_, FreeInstallAbilityFromRemote(_, _, _, _)).WillOnce(Return(ERR_OK));
+    int res = NO_ERROR;
+    CheckNoFdLeak([&]() { res = stub_->FreeInstallAbilityFromRemoteInner(data, reply); });
+    close(fd);
+    EXPECT_EQ(res, NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), ERR_OK);
+}
 } // namespace AAFwk
 } // namespace OHOS
