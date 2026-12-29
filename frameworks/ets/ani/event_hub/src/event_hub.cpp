@@ -153,6 +153,10 @@ ani_object EventHub::GetDynamicContextEventHub(ani_env *aniEnv, ani_object aniOb
 bool EventHub::CallNapiSetNativeEventHubRefFn(ani_env *aniEnv, ani_object aniObj, napi_env napiEnv,
     napi_value eventHub)
 {
+    if (napiEnv == nullptr) {
+        TAG_LOGE(AAFwkTag::APPKIT, "null napiEnv");
+        return false;
+    }
     napi_value setNativeEventHubRefFn = nullptr;
     if (napi_get_named_property(napiEnv, eventHub, "setNativeEventHubRef", &setNativeEventHubRefFn) != napi_ok) {
         TAG_LOGE(AAFwkTag::APPKIT, "napi_get_named_property failed");
