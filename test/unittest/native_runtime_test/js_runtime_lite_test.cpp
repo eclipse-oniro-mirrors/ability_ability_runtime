@@ -13,7 +13,9 @@
  * limitations under the License.
  */
 
+#include <atomic>
 #include <gtest/gtest.h>
+#include <thread>
 
 #define private public
 #define protected public
@@ -224,6 +226,7 @@ HWTEST_F(JsRuntimeLiteTest, Init_0100, TestSize.Level1)
     napi_env env = {};
     Options options;
     JsRuntimeLite::GetInstance().envMap_.clear();
+    JsRuntimeLite::GetInstance().preloadedMap_.clear();
 
     auto ret = JsRuntimeLite::GetInstance().Init(options, env);
     EXPECT_EQ(ret, napi_status::napi_generic_failure);
@@ -244,6 +247,9 @@ HWTEST_F(JsRuntimeLiteTest, Init_0200, TestSize.Level1)
 
     auto ret = JsRuntimeLite::GetInstance().Init(options, env);
     EXPECT_EQ(ret, napi_status::napi_generic_failure);
+    // reset private state to keep envMap_ and preloadedMap_ in sync for later cases
+    JsRuntimeLite::GetInstance().envMap_.clear();
+    JsRuntimeLite::GetInstance().preloadedMap_.clear();
 }
 
 /**
@@ -257,10 +263,15 @@ HWTEST_F(JsRuntimeLiteTest, AddEnv_0100, TestSize.Level1)
     auto jsEnv = std::make_shared<JsEnv::JsEnvironment>();
     JsRuntimeLite::GetInstance().threadIds_.clear();
     JsRuntimeLite::GetInstance().envMap_.clear();
+    JsRuntimeLite::GetInstance().preloadedMap_.clear();
     JsRuntimeLite::GetInstance().envMap_.emplace(env, jsEnv);
 
     auto ret = JsRuntimeLite::GetInstance().AddEnv(env, jsEnv);
     EXPECT_EQ(ret, napi_status::napi_generic_failure);
+    // AddEnv inserted the current thread id before failing, reset it for later cases
+    JsRuntimeLite::GetInstance().threadIds_.clear();
+    JsRuntimeLite::GetInstance().envMap_.clear();
+    JsRuntimeLite::GetInstance().preloadedMap_.clear();
 }
 
 /**
@@ -283,6 +294,7 @@ HWTEST_F(JsRuntimeLiteTest, GetJsEnv_0100, TestSize.Level1)
 {
     napi_env env = {};
     JsRuntimeLite::GetInstance().envMap_.clear();
+    JsRuntimeLite::GetInstance().preloadedMap_.clear();
     
     auto ret = JsRuntimeLite::GetInstance().GetJsEnv(env);
     EXPECT_EQ(ret, nullptr);
@@ -329,6 +341,88 @@ HWTEST_F(JsRuntimeLiteTest, ParsePkgContextInfoJsonString_0200, TestSize.Level1)
     JsRuntimeLite::GetInstance().ParsePkgContextInfoJsonString(itemObject, key, items);
     auto rBeginIt = items.rbegin();
     EXPECT_EQ(*rBeginIt, "");
+}
+
+/**
+ * @tc.name: Init_001
+ * @tc.desc: preloadedMap_ per-env state machine: AddEnv inserts initial false, preload-to-real
+ *           double Init updates true then false, RemoveJsEnv erases the entry.
+ * @tc.type: FUNC
+ */
+HWTEST_F(JsRuntimeLiteTest, Init_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "Init_001 start");
+    Options options;
+    std::shared_ptr<OHOS::JsEnv::JsEnvironment> jsEnv = nullptr;
+    auto err = JsRuntimeLite::GetInstance().CreateJsEnv(options, jsEnv);
+    ASSERT_EQ(err, napi_status::napi_ok);
+    napi_env env = reinterpret_cast<napi_env>(jsEnv->GetNativeEngine());
+    auto &preloadedMap = JsRuntimeLite::GetInstance().preloadedMap_;
+
+    // AddEnv registers initial false for the new env
+    auto it = preloadedMap.find(env);
+    ASSERT_NE(it, preloadedMap.end());
+    EXPECT_FALSE(it->second);
+
+    // preload phase: Init with preload=true marks this env as preloaded
+    options.preload = true;
+    err = JsRuntimeLite::GetInstance().Init(options, env);
+    EXPECT_EQ(err, napi_status::napi_ok);
+    EXPECT_TRUE(preloadedMap[env]);
+
+    // real phase: Init with preload=false runs full init and clears the flag,
+    // console module is not initialized twice for the same env
+    options.preload = false;
+    err = JsRuntimeLite::GetInstance().Init(options, env);
+    EXPECT_EQ(err, napi_status::napi_ok);
+    EXPECT_FALSE(preloadedMap[env]);
+
+    // RemoveJsEnv erases the per-env entry
+    err = JsRuntimeLite::GetInstance().RemoveJsEnv(env);
+    EXPECT_EQ(err, napi_status::napi_ok);
+    EXPECT_EQ(preloadedMap.find(env), preloadedMap.end());
+    TAG_LOGI(AAFwkTag::TEST, "Init_001 end");
+}
+
+/**
+ * @tc.name: Init_002
+ * @tc.desc: cross-env isolation: a stale preloaded state left by a removed env must not leak
+ *           into a newly created env on the same thread.
+ * @tc.type: FUNC
+ */
+HWTEST_F(JsRuntimeLiteTest, Init_002, TestSize.Level2)
+{
+    TAG_LOGI(AAFwkTag::TEST, "Init_002 start");
+    auto &preloadedMap = JsRuntimeLite::GetInstance().preloadedMap_;
+
+    // env1: preload init leaves per-env state true, then env1 is removed
+    Options preloadOptions;
+    preloadOptions.preload = true;
+    std::shared_ptr<OHOS::JsEnv::JsEnvironment> jsEnv1 = nullptr;
+    auto err = JsRuntimeLite::GetInstance().CreateJsEnv(preloadOptions, jsEnv1);
+    ASSERT_EQ(err, napi_status::napi_ok);
+    napi_env env1 = reinterpret_cast<napi_env>(jsEnv1->GetNativeEngine());
+    err = JsRuntimeLite::GetInstance().Init(preloadOptions, env1);
+    EXPECT_EQ(err, napi_status::napi_ok);
+    EXPECT_TRUE(preloadedMap[env1]);
+    err = JsRuntimeLite::GetInstance().RemoveJsEnv(env1);
+    EXPECT_EQ(err, napi_status::napi_ok);
+    EXPECT_EQ(preloadedMap.find(env1), preloadedMap.end());
+
+    // env2: fresh env must start from false instead of inheriting env1's stale preloaded state
+    Options options;
+    std::shared_ptr<OHOS::JsEnv::JsEnvironment> jsEnv2 = nullptr;
+    err = JsRuntimeLite::GetInstance().CreateJsEnv(options, jsEnv2);
+    ASSERT_EQ(err, napi_status::napi_ok);
+    napi_env env2 = reinterpret_cast<napi_env>(jsEnv2->GetNativeEngine());
+    EXPECT_NE(preloadedMap.find(env2), preloadedMap.end());
+    EXPECT_FALSE(preloadedMap[env2]);
+    err = JsRuntimeLite::GetInstance().Init(options, env2);
+    EXPECT_EQ(err, napi_status::napi_ok);
+    EXPECT_FALSE(preloadedMap[env2]);
+    err = JsRuntimeLite::GetInstance().RemoveJsEnv(env2);
+    EXPECT_EQ(err, napi_status::napi_ok);
+    TAG_LOGI(AAFwkTag::TEST, "Init_002 end");
 }
 }  // namespace AbilityRuntime
 }  // namespace OHOS

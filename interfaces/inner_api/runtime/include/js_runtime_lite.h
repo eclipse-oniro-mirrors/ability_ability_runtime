@@ -50,8 +50,11 @@ private:
     JsRuntimeLite();
     ~JsRuntimeLite();
     napi_status AddEnv(napi_env env, std::shared_ptr<JsEnv::JsEnvironment> jsEnv);
+    bool GetEnvPreloaded(napi_env env);
+    void SetEnvPreloaded(napi_env env, bool preloaded);
     panda::ecmascript::EcmaVM* GetEcmaVm(const std::shared_ptr<JsEnv::JsEnvironment>& jsEnv) const;
     void LoadAotFile(const Options& options, const std::shared_ptr<JsEnv::JsEnvironment>& jsEnv);
+    void InitVmConfig(const Options& options, const std::shared_ptr<JsEnv::JsEnvironment>& jsEnv);
     void InitConsoleModule(const std::shared_ptr<JsEnv::JsEnvironment>& jsEnv);
     void InitTimerModule(const std::shared_ptr<JsEnv::JsEnvironment>& jsEnv);
     void SetModuleLoadChecker(const std::shared_ptr<ModuleCheckerDelegate>& moduleCheckerDelegate,
@@ -66,8 +69,8 @@ private:
         const nlohmann::json &itemObject, const std::string &key, std::vector<std::string> &items);
     void SetChildOptions(const Options& options);
     std::unordered_map<napi_env, std::shared_ptr<JsEnv::JsEnvironment>> envMap_;
+    std::unordered_map<napi_env, bool> preloadedMap_;
     std::unordered_set<pid_t> threadIds_;
-    bool preloaded_ = false;
     std::mutex envMutex_;
     std::mutex childOptionsMutex_;
     std::shared_ptr<Options> childOptions_;
