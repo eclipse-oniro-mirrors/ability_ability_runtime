@@ -16,10 +16,18 @@
 #ifndef OHOS_ABILITY_RUNTIME_DLP_UTILS_H
 #define OHOS_ABILITY_RUNTIME_DLP_UTILS_H
 
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+
 #include "ability_record.h"
 #include "bundle_mgr_helper.h"
 #ifdef WITH_DLP
 #include "dlp_permission_kit.h"
+#ifdef WITH_DLP_ASYNC
+#include "dlp_sandbox_auth_callback_stub.h"
+#endif // WITH_DLP_ASYNC
 #endif // WITH_DLP
 #include "global_constant.h"
 #include "hilog_tag_wrapper.h"
@@ -35,6 +43,95 @@ namespace AAFwk {
 namespace DlpUtils {
 #ifdef WITH_DLP
 using Dlp = Security::DlpPermission::DlpPermissionKit;
+#ifdef WITH_DLP_ASYNC
+// Unique per-request id: result routing relies on the session object identity,
+// but a unique id avoids any peer-side dedup/accounting collisions when
+// concurrent requests are in flight.
+inline int32_t GenerateDlpRequestId()
+{
+    static std::atomic<int32_t> nextRequestId = 0;
+    return nextRequestId.fetch_add(1, std::memory_order_relaxed);
+}
+// Bounded async authorization wait in milliseconds (5s by design).
+constexpr int32_t kDlpAuthTimeoutMs = 5000;
+
+// One in-flight async authorization request: the session object is the callback,
+// bounded wait + idempotent late-result drop. Timeout/failure/death settle
+// fail-closed (false), matching today's synchronous failure semantics.
+class DlpAuthSession : public Security::DlpPermission::DlpSandboxAuthCallbackStub {
+public:
+    DlpAuthSession() = default;
+    ~DlpAuthSession() override = default;
+
+    void OnAuthResult(int32_t requestId, Security::DlpPermission::SandBoxExternalAuthorType authType,
+        int32_t resultCode) override
+    {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (isFinished_) {
+                // late result dropped: the request already settled
+                return;
+            }
+            authType_ = static_cast<int32_t>(authType);
+            resultCode_ = resultCode;
+            isFinished_ = true;
+        }
+        cv_.notify_all();
+    }
+
+    // Returns true when an authorization result arrived within the bound and the
+    // result allows the start.
+    bool WaitForAllow(int32_t timeoutMs)
+    {
+        std::unique_lock<std::mutex> lock(mutex_);
+        if (!isFinished_) {
+            // Capture the flag by reference instead of this: the predicate only
+            // needs the flag, and this keeps the lambda free of object captures.
+            bool &finished = isFinished_;
+            cv_.wait_for(lock, std::chrono::milliseconds(timeoutMs), [&finished]() { return finished; });
+        }
+        if (!isFinished_) {
+            TAG_LOGE(AAFwkTag::ABILITYMGR,
+                "GetSandboxExternalAuthorizationAsync timeout after %{public}dms", timeoutMs);
+            // Settle on timeout so late results are consistently dropped.
+            isFinished_ = true;
+            return false;
+        }
+        if (resultCode_ != ERR_OK) {
+            TAG_LOGE(AAFwkTag::ABILITYMGR, "auth failed, resultCode:%{public}d", resultCode_);
+            return false;
+        }
+        if (authType_ != static_cast<int32_t>(
+            Security::DlpPermission::SandBoxExternalAuthorType::ALLOW_START_ABILITY)) {
+            TAG_LOGE(AAFwkTag::ABILITYMGR, "auth denied, authType:%{public}d", authType_);
+            return false;
+        }
+        return true;
+    }
+
+private:
+    mutable std::mutex mutex_;
+    std::condition_variable cv_;
+    int32_t authType_ = 0;
+    int32_t resultCode_ = -1;
+    bool isFinished_ = false;
+};
+
+[[maybe_unused]]static bool QuerySandboxExternalAuthorizationAsync(int32_t uid, const Want &want)
+{
+    auto session = sptr<DlpAuthSession>::MakeSptr();
+    if (session == nullptr) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "create dlp auth session failed");
+        return false;
+    }
+    int32_t result = Dlp::GetSandboxExternalAuthorizationAsync(uid, want, GenerateDlpRequestId(), session);
+    if (result != ERR_OK) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "GetSandboxExternalAuthorizationAsync failed %{public}d", result);
+        return false;
+    }
+    return session->WaitForAllow(kDlpAuthTimeoutMs);
+}
+#endif // WITH_DLP_ASYNC
 #endif // WITH_DLP
 
 [[maybe_unused]]static bool DlpAccessOtherAppsCheck(const sptr<IRemoteObject> &callerToken, const Want &want)
@@ -62,6 +159,9 @@ using Dlp = Security::DlpPermission::DlpPermissionKit;
         return true;
     }
     int32_t uid = abilityRecord->GetApplicationInfo().uid;
+#ifdef WITH_DLP_ASYNC
+    return QuerySandboxExternalAuthorizationAsync(uid, want);
+#else
     Security::DlpPermission::SandBoxExternalAuthorType authResult;
     int result = Dlp::GetSandboxExternalAuthorization(uid, want, authResult);
     if (result != ERR_OK) {
@@ -72,6 +172,7 @@ using Dlp = Security::DlpPermission::DlpPermissionKit;
         TAG_LOGE(AAFwkTag::ABILITYMGR, "Auth failed, not allow start %{public}d", uid);
         return false;
     }
+#endif // WITH_DLP_ASYNC
 #endif // WITH_DLP
     return true;
 }
@@ -105,6 +206,9 @@ using Dlp = Security::DlpPermission::DlpPermissionKit;
 {
 #ifdef WITH_DLP
     int32_t uid = callerRecord.GetApplicationInfo().uid;
+#ifdef WITH_DLP_ASYNC
+    return QuerySandboxExternalAuthorizationAsync(uid, want);
+#else
     Security::DlpPermission::SandBoxExternalAuthorType authResult;
     int result = Dlp::GetSandboxExternalAuthorization(uid, want, authResult);
     if (result != ERR_OK) {
@@ -115,6 +219,7 @@ using Dlp = Security::DlpPermission::DlpPermissionKit;
         TAG_LOGE(AAFwkTag::ABILITYMGR, "Auth failed, not allow start %{public}d", uid);
         return false;
     }
+#endif // WITH_DLP_ASYNC
 #endif // WITH_DLP
     return true;
 }
