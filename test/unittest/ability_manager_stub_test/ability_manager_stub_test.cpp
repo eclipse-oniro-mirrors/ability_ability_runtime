@@ -8264,8 +8264,9 @@ HWTEST_F(AbilityManagerStubTest, FreeInstallAbilityFromRemoteInner_Fd_0100, Test
     ASSERT_GE(fd, 0);
     Want want;
     want.SetParams(MakeFdWantParams(fd));
-    sptr<IRemoteObject> callback = sptr<AppExecFwk::MockAbilityToken>(new (std::nothrow) AppExecFwk::MockAbilityToken());
-    ASSERT_NE(callback, nullptr);
+    sptr<AppExecFwk::MockAbilityToken> mockToken(new (std::nothrow) AppExecFwk::MockAbilityToken());
+    ASSERT_NE(mockToken, nullptr);
+    sptr<IRemoteObject> callback = mockToken;
     MessageParcel data;
     ASSERT_TRUE(data.WriteParcelable(&want));
     ASSERT_TRUE(data.WriteRemoteObject(callback));
