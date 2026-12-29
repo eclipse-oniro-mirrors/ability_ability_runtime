@@ -18,6 +18,17 @@
 #include "app_spawn_client.h"
 #include "appspawn.h"
 
+namespace {
+int g_forkResultPid = -1;
+}
+
+// Test hook: -1 fails every fork attempt at socket connect; 0 connects but
+// fails the fork itself; a positive pid makes the whole path succeed.
+void SetStubForkResultPid(int pid)
+{
+    g_forkResultPid = pid;
+}
+
 int AppSpawnClientInit(const char *serviceName, AppSpawnClientHandle *handle)
 {
     return -1;
@@ -31,12 +42,20 @@ int AppSpawnClientDestroy(AppSpawnClientHandle handle)
 int AppSpawnReqMsgCreate(AppSpawnMsgType msgType, const char *processName,
     AppSpawnReqMsgHandle *reqHandle)
 {
+    if (reqHandle != nullptr && g_forkResultPid >= 0) {
+        *reqHandle = reinterpret_cast<AppSpawnReqMsgHandle>(static_cast<uintptr_t>(0x1));
+        return 0;
+    }
     return -1;
 }
 
 int AppSpawnClientSendMsg(AppSpawnClientHandle handle,
     AppSpawnReqMsgHandle reqHandle, AppSpawnResult *result)
 {
+    if (result != nullptr && g_forkResultPid > 0) {
+        result->pid = g_forkResultPid;
+        return 0;
+    }
     return -1;
 }
 
@@ -63,6 +82,10 @@ char *GetSubSpawnSocketName(int uid)
 
 int AppSpawnClientInitSubspawn(const char *socketName, AppSpawnClientHandle *handle)
 {
+    if (handle != nullptr && g_forkResultPid >= 0) {
+        *handle = reinterpret_cast<AppSpawnClientHandle>(static_cast<uintptr_t>(0x2));
+        return 0;
+    }
     return -1;
 }
 

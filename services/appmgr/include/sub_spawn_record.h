@@ -57,6 +57,8 @@ enum class SubSpawnErrorCode : int32_t {
  * - state_ is atomic and safe from any thread.
  * - forkHandle_ is only accessed from the child-process start path, which the
  *   caller serializes with startChildProcessLock_, and from the destructor.
+ * - forkFailures_ is atomic and updated only from the child start path, which
+ *   runs outside SubSpawnManager::mutex_.
  * - every other member is guarded by SubSpawnManager::mutex_.
  */
 class SubSpawnRecord {
@@ -104,6 +106,11 @@ public:
     AppSpawnClientHandle GetForkHandle() const;
     void SetForkHandle(AppSpawnClientHandle handle);
 
+    // Consecutive child-fork failures attributed to this subspawn instance.
+    int32_t RecordForkFailure();
+    void ClearForkFailures();
+    int32_t GetForkFailures() const;
+
 private:
     DISALLOW_COPY_AND_MOVE(SubSpawnRecord);
 
@@ -119,6 +126,7 @@ private:
     std::chrono::system_clock::time_point startTime_;
     std::string killReason_;
     AppSpawnClientHandle forkHandle_ = nullptr;
+    std::atomic<int32_t> forkFailures_ {0};
 };
 
 } // namespace AppExecFwk

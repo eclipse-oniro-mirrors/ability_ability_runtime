@@ -64,10 +64,17 @@ private:
     DISALLOW_COPY_AND_MOVE(SubSpawnManager);
 
     static constexpr int32_t IDLE_TIMEOUT_MS = 30000;
+    static constexpr int32_t MAX_CONSECUTIVE_FORK_FAILURES = 5;
 
     void StartIdleTimer(const std::shared_ptr<SubSpawnRecord> &record);
     void CancelIdleTimer(const std::shared_ptr<SubSpawnRecord> &record);
     void HandleIdleTimeout(int32_t uid);
+
+    // Counts a fork failure caused by the subspawn itself; kills the subspawn
+    // proactively once MAX_CONSECUTIVE_FORK_FAILURES is reached, so the next
+    // eligible child gets a fresh instance instead of a dead socket.
+    void OnForkAttemptFailed(int32_t uid, const std::shared_ptr<SubSpawnRecord> &record);
+    void KillSubSpawnForForkFailures(int32_t uid);
 
     std::string QuerySocketNameByUid(int32_t uid);
 
@@ -80,6 +87,14 @@ private:
     // erasure in one critical section, keeping the per-subspawn order CREATED -> DIED
     // whenever both are sent; a died without a paired created is possible.
     void NotifySubSpawnDiedLocked(const std::shared_ptr<SubSpawnRecord> &record, pid_t subSpawnPid);
+
+    // mutex_ must be held: erase the record from both maps and submit the died
+    // notification in one critical section (see NotifySubSpawnDiedLocked).
+    void RemoveSubSpawnRecordLocked(const std::shared_ptr<SubSpawnRecord> &record);
+
+    // Takes mutex_ internally: tear down the subspawn record and kill the
+    // watched process for the given reason.
+    void KillSubSpawnInternal(int32_t uid, const std::string &killReason);
 
     pid_t DoCreateSubSpawn(int32_t uid, AppSpawnStartMsg startMsg,
         const std::shared_ptr<AppSpawnClient> &spawnClient);

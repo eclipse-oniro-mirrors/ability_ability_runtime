@@ -249,6 +249,9 @@ pid_t SubSpawnManager::StartChildViaSubSpawn(int32_t uid, const AppSpawnStartMsg
     if (handle == nullptr) {
         int32_t ret = AppSpawnClientInitSubspawn(socketName.c_str(), &handle);
         if (ret != 0) {
+            // Local client context allocation failure (bad socketName / OOM), not
+            // the subspawn's fault: the socket itself is connected lazily at send
+            // time, so this failure must not count toward the kill threshold.
             TAG_LOGE(AAFwkTag::APPMGR, "AppSpawnClientInitSubspawn fail, errCode:%{public}d, ret:%{public}d",
                 static_cast<int32_t>(SubSpawnErrorCode::ERR_SOCKET_CONNECT_FAILED), ret);
             return -1;
@@ -278,6 +281,7 @@ pid_t SubSpawnManager::StartChildViaSubSpawn(int32_t uid, const AppSpawnStartMsg
     if (ret != 0 || result.pid <= 0) {
         TAG_LOGE(AAFwkTag::APPMGR, "subspawn fork child fail, errCode:%{public}d, ret:%{public}d, pid:%{public}d",
             static_cast<int32_t>(SubSpawnErrorCode::ERR_FORK_FAILED), ret, result.pid);
+        OnForkAttemptFailed(uid, record);
         return -1;
     }
 
@@ -285,6 +289,7 @@ pid_t SubSpawnManager::StartChildViaSubSpawn(int32_t uid, const AppSpawnStartMsg
         std::chrono::system_clock::now() - forkStartTime).count();
     TAG_LOGI(AAFwkTag::APPMGR, "child created via subspawn, pid:%{public}d, uid:%{public}d, cost:%{public}lld ms",
         result.pid, uid, costMs);
+    record->ClearForkFailures();
     return result.pid;
 }
 
@@ -306,9 +311,7 @@ void SubSpawnManager::OnSubSpawnExited(pid_t subSpawnPid)
         uid = record->GetUid();
         killReason = record->GetKillReason();
         CancelIdleTimer(record);
-        pidToRecordMap_.erase(pidIt);
-        subSpawnMap_.erase(uid);
-        NotifySubSpawnDiedLocked(record, subSpawnPid);
+        RemoveSubSpawnRecordLocked(record);
     }
     TAG_LOGI(AAFwkTag::APPMGR, "subspawn exited, pid:%{public}d, uid:%{public}d, killReason:%{public}s",
         subSpawnPid, uid, killReason.c_str());
@@ -382,12 +385,19 @@ void SubSpawnManager::OnChildProcessExited(int32_t uid, pid_t childPid)
     }
 }
 
-void SubSpawnManager::KillSubSpawnForApp(int32_t uid)
+void SubSpawnManager::RemoveSubSpawnRecordLocked(const std::shared_ptr<SubSpawnRecord> &record)
+{
+    pidToRecordMap_.erase(record->GetSubSpawnPid());
+    subSpawnMap_.erase(record->GetUid());
+    NotifySubSpawnDiedLocked(record, record->GetSubSpawnPid());
+}
+
+void SubSpawnManager::KillSubSpawnInternal(int32_t uid, const std::string &killReason)
 {
     std::shared_ptr<SubSpawnRecord> record;
     pid_t subSpawnPid = 0;
     int32_t pidfd = -1;
-    std::string killReason;
+    std::string reason;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         auto it = subSpawnMap_.find(uid);
@@ -395,14 +405,12 @@ void SubSpawnManager::KillSubSpawnForApp(int32_t uid)
             return;
         }
         record = it->second;
-        record->SetKillReason("app died");
+        record->SetKillReason(killReason);
         CancelIdleTimer(record);
         subSpawnPid = record->GetSubSpawnPid();
         pidfd = record->GetPidFd();
-        killReason = record->GetKillReason();
-        pidToRecordMap_.erase(subSpawnPid);
-        subSpawnMap_.erase(it);
-        NotifySubSpawnDiedLocked(record, subSpawnPid);
+        reason = record->GetKillReason();
+        RemoveSubSpawnRecordLocked(record);
     }
 
     if (pidfd >= 0) {
@@ -412,7 +420,28 @@ void SubSpawnManager::KillSubSpawnForApp(int32_t uid)
     }
 
     TAG_LOGI(AAFwkTag::APPMGR, "subspawn cleanup done for uid:%{public}d, killReason:%{public}s",
-        uid, killReason.c_str());
+        uid, reason.c_str());
+}
+
+void SubSpawnManager::KillSubSpawnForApp(int32_t uid)
+{
+    KillSubSpawnInternal(uid, "app died");
+}
+
+void SubSpawnManager::OnForkAttemptFailed(int32_t uid, const std::shared_ptr<SubSpawnRecord> &record)
+{
+    int32_t failures = record->RecordForkFailure();
+    if (failures < MAX_CONSECUTIVE_FORK_FAILURES) {
+        return;
+    }
+    TAG_LOGW(AAFwkTag::APPMGR, "subspawn hit %{public}d consecutive fork failures, killing it, uid:%{public}d",
+        failures, uid);
+    KillSubSpawnForForkFailures(uid);
+}
+
+void SubSpawnManager::KillSubSpawnForForkFailures(int32_t uid)
+{
+    KillSubSpawnInternal(uid, "consecutive fork failures");
 }
 
 void SubSpawnManager::StartIdleTimer(const std::shared_ptr<SubSpawnRecord> &record)
@@ -463,9 +492,7 @@ void SubSpawnManager::HandleIdleTimeout(int32_t uid)
         subSpawnPid = record->GetSubSpawnPid();
         pidfd = record->GetPidFd();
         killReason = record->GetKillReason();
-        pidToRecordMap_.erase(subSpawnPid);
-        subSpawnMap_.erase(it);
-        NotifySubSpawnDiedLocked(record, subSpawnPid);
+        RemoveSubSpawnRecordLocked(record);
     }
 
     if (pidfd >= 0) {
