@@ -36,6 +36,7 @@ struct MockBundleMgrHelperStatus {
     // always returns queryAbilityInfos_; later calls return queryMoreHapListInfos_ when
     // queryMoreHapListEnabled_ is true and echo queryAbilityInfos_ otherwise (legacy behavior).
     static int32_t implicitQueryCallCount_;
+    static int32_t lastImplicitQueryFlags_;
     static bool queryMoreHapListEnabled_;
     static std::vector<AppExecFwk::AbilityInfo> queryMoreHapListInfos_;
 

@@ -30,6 +30,21 @@ public:
     static std::string lastStartAbilityInnerBundleName_;
     static std::string lastStartAbilityInnerAbilityName_;
 
+    // Recording for the static config check of implicit start candidates.
+    static int candidateStaticCfgPermissionResult_;
+    static int candidateStaticCfgPermissionCount_;
+    static uint32_t lastCandidateStaticCfgTokenId_;
+    static std::vector<std::string> lastCandidateStaticCfgPermissions_;
+
+    int CheckCandidateStaticCfgPermission(const Want &want, const std::vector<std::string> &permissions,
+        const std::vector<AppExecFwk::Skill> &skills, uint32_t tokenId)
+    {
+        candidateStaticCfgPermissionCount_++;
+        lastCandidateStaticCfgTokenId_ = tokenId;
+        lastCandidateStaticCfgPermissions_ = permissions;
+        return candidateStaticCfgPermissionResult_;
+    }
+
     int IsCallFromBackground(const AbilityRequest &request, bool &isBackgroundCall, bool fromNotification)
     {
         return ERR_OK;

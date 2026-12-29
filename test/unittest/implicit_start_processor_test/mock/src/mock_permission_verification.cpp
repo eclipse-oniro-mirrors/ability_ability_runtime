@@ -22,6 +22,7 @@ bool PermissionVerification::verifyBackgroundCallPermissionRet_ = true;
 int PermissionVerification::verifyCallingPermissionCount_ = 0;
 std::string PermissionVerification::lastPermissionName_;
 uint32_t PermissionVerification::lastSpecifyTokenId_ = 0;
+bool PermissionVerification::isSaCallByTokenIdRet_ = false;
 
 bool PermissionVerification::VerifyCallingPermission(
     const std::string &permissionName, const uint32_t specifyTokenId) const
@@ -45,6 +46,11 @@ bool PermissionVerification::IsSystemAppCall() const
 bool PermissionVerification::IsSACall() const
 {
     return false;
+}
+
+bool PermissionVerification::IsSACallByTokenId(uint32_t callerTokenId) const
+{
+    return isSaCallByTokenIdRet_;
 }
 
 bool PermissionVerification::VerifyDlpPermission(Want &want) const

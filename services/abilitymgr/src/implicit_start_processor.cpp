@@ -175,7 +175,7 @@ int ImplicitStartProcessor::ImplicitStartAbility(AbilityRequest &request, int32_
         TAG_LOGE(AAFwkTag::ABILITYMGR, "generate request failed");
         return ret;
     }
-    EraseInvisibleAppInfos(request, dialogAppInfos);
+    EraseUnauthorizedAppInfos(request, dialogAppInfos);
     AbilityUtil::WantSetParameterWindowMode(request.want, windowMode);
     request.callerAccessTokenId = IPCSkeleton::GetCallingTokenID();
 
@@ -256,7 +256,7 @@ int ImplicitStartProcessor::ImplicitStartAbility(AbilityRequest &request, int32_
         }
         // The wildcard "more apps" fallback is not covered by the primary candidate gate,
         // so filter invisible candidates again before showing the list.
-        EraseInvisibleAppInfos(request, dialogAllAppInfos);
+        EraseUnauthorizedAppInfos(request, dialogAllAppInfos);
         if (dialogAllAppInfos.size() == 0) {
             Want dialogWant = IN_PROCESS_CALL(sysDialogScheduler->GetTipsDialogWant(request.callerToken));
             IN_PROCESS_CALL_WITHOUT_RET(abilityMgr->StartAbility(dialogWant));
@@ -500,6 +500,14 @@ int ImplicitStartProcessor::GenerateAbilityRequestByAction(int32_t userId, Abili
     auto abilityInfoFlag = AppExecFwk::AbilityInfoFlag::GET_ABILITY_INFO_DEFAULT
         | AppExecFwk::AbilityInfoFlag::GET_ABILITY_INFO_WITH_SKILL_URI
         | AppExecFwk::AbilityInfoFlag::GET_ABILITY_INFO_WITH_APPLICATION;
+    if (request.specifyTokenId > 0) {
+        // The start is performed on behalf of the application identified by specifyTokenId. The static
+        // permission check of the second pass is not evaluated against that application, so the
+        // candidates carry the fields checked by EraseUnauthorizedAppInfos instead.
+        abilityInfoFlag = static_cast<uint32_t>(abilityInfoFlag) |
+            static_cast<uint32_t>(AppExecFwk::AbilityInfoFlag::GET_ABILITY_INFO_WITH_PERMISSION) |
+            static_cast<uint32_t>(AppExecFwk::AbilityInfoFlag::GET_ABILITY_INFO_WITH_SKILL);
+    }
     std::vector<AppExecFwk::AbilityInfo> abilityInfos;
     std::vector<AppExecFwk::ExtensionAbilityInfo> extensionInfos;
     bool withDefault = false;
@@ -675,6 +683,8 @@ int ImplicitStartProcessor::GenerateAbilityRequestByAction(int32_t userId, Abili
         dialogAppInfo.visible = info.visible;
         dialogAppInfo.appIndex = info.applicationInfo.appIndex;
         dialogAppInfo.accessTokenId = info.applicationInfo.accessTokenId;
+        dialogAppInfo.skills = info.skills;
+        dialogAppInfo.permissions = info.permissions;
         dialogAppInfo.multiAppMode = info.applicationInfo.multiAppMode;
         dialogAppInfo.codePath = info.applicationInfo.codePath;
         dialogAppInfo.installSource = info.applicationInfo.installSource;
@@ -730,6 +740,8 @@ int ImplicitStartProcessor::GenerateAbilityRequestByAppIndexes(int32_t userId, A
         dialogAppInfo.visible = info.visible;
         dialogAppInfo.appIndex = info.applicationInfo.appIndex;
         dialogAppInfo.accessTokenId = info.applicationInfo.accessTokenId;
+        dialogAppInfo.skills = info.skills;
+        dialogAppInfo.permissions = info.permissions;
         dialogAppInfo.multiAppMode = info.applicationInfo.multiAppMode;
         dialogAppInfo.codePath = info.applicationInfo.codePath;
         dialogAppInfo.installSource = info.applicationInfo.installSource;
@@ -761,6 +773,30 @@ int ImplicitStartProcessor::FindExtensionInfo(const AppExecFwk::ElementName &ele
     return ERR_APP_CLONE_INDEX_INVALID;
 }
 
+static void AddBmsAppInfos(const std::vector<AppExecFwk::AbilityInfo> &bmsApps,
+    std::vector<DialogAppInfo> &dialogAppInfos)
+{
+    for (const auto &abilityInfo : bmsApps) {
+        DialogAppInfo dialogAppInfo;
+        dialogAppInfo.abilityName = abilityInfo.name;
+        dialogAppInfo.bundleName = abilityInfo.bundleName;
+        dialogAppInfo.moduleName = abilityInfo.moduleName;
+        dialogAppInfo.abilityIconId = abilityInfo.iconId;
+        dialogAppInfo.abilityLabelId = abilityInfo.labelId;
+        dialogAppInfo.bundleIconId = abilityInfo.applicationInfo.iconId;
+        dialogAppInfo.bundleLabelId = abilityInfo.applicationInfo.labelId;
+        dialogAppInfo.visible = abilityInfo.visible;
+        dialogAppInfo.appIndex = abilityInfo.applicationInfo.appIndex;
+        dialogAppInfo.accessTokenId = abilityInfo.applicationInfo.accessTokenId;
+        dialogAppInfo.skills = abilityInfo.skills;
+        dialogAppInfo.permissions = abilityInfo.permissions;
+        dialogAppInfo.multiAppMode = abilityInfo.applicationInfo.multiAppMode;
+        dialogAppInfo.codePath = abilityInfo.applicationInfo.codePath;
+        dialogAppInfo.installSource = abilityInfo.applicationInfo.installSource;
+        dialogAppInfos.emplace_back(dialogAppInfo);
+    }
+}
+
 int ImplicitStartProcessor::QueryBmsAppInfos(AbilityRequest &request, int32_t userId,
     std::vector<DialogAppInfo> &dialogAppInfos)
 {
@@ -769,6 +805,13 @@ int ImplicitStartProcessor::QueryBmsAppInfos(AbilityRequest &request, int32_t us
     auto abilityInfoFlag = AppExecFwk::AbilityInfoFlag::GET_ABILITY_INFO_DEFAULT
         | AppExecFwk::AbilityInfoFlag::GET_ABILITY_INFO_WITH_SKILL_URI
         | AppExecFwk::AbilityInfoFlag::GET_ABILITY_INFO_WITH_APPLICATION;
+    if (request.specifyTokenId > 0) {
+        // Same flags as GenerateAbilityRequestByAction: a start performed on behalf of another
+        // application needs the candidates to carry the fields checked by EraseUnauthorizedAppInfos.
+        abilityInfoFlag = static_cast<uint32_t>(abilityInfoFlag) |
+            static_cast<uint32_t>(AppExecFwk::AbilityInfoFlag::GET_ABILITY_INFO_WITH_PERMISSION) |
+            static_cast<uint32_t>(AppExecFwk::AbilityInfoFlag::GET_ABILITY_INFO_WITH_SKILL);
+    }
     std::vector<std::string> apps = request.want.GetStringArrayParam(PARAM_ABILITY_APPINFOS);
     for (std::string appInfoStr : apps) {
         AppExecFwk::AbilityInfo abilityInfo;
@@ -790,25 +833,7 @@ int ImplicitStartProcessor::QueryBmsAppInfos(AbilityRequest &request, int32_t us
             bmsApps.emplace_back(abilityInfo);
         }
     }
-    if (!bmsApps.empty()) {
-        for (const auto &abilityInfo : bmsApps) {
-            DialogAppInfo dialogAppInfo;
-            dialogAppInfo.abilityName = abilityInfo.name;
-            dialogAppInfo.bundleName = abilityInfo.bundleName;
-            dialogAppInfo.moduleName = abilityInfo.moduleName;
-            dialogAppInfo.abilityIconId = abilityInfo.iconId;
-            dialogAppInfo.abilityLabelId = abilityInfo.labelId;
-            dialogAppInfo.bundleIconId = abilityInfo.applicationInfo.iconId;
-            dialogAppInfo.bundleLabelId = abilityInfo.applicationInfo.labelId;
-            dialogAppInfo.visible = abilityInfo.visible;
-            dialogAppInfo.appIndex = abilityInfo.applicationInfo.appIndex;
-            dialogAppInfo.accessTokenId = abilityInfo.applicationInfo.accessTokenId;
-            dialogAppInfo.multiAppMode = abilityInfo.applicationInfo.multiAppMode;
-            dialogAppInfo.codePath = abilityInfo.applicationInfo.codePath;
-            dialogAppInfo.installSource = abilityInfo.applicationInfo.installSource;
-            dialogAppInfos.emplace_back(dialogAppInfo);
-        }
-    }
+    AddBmsAppInfos(bmsApps, dialogAppInfos);
     return ERR_OK;
 }
 
@@ -1061,6 +1086,8 @@ void ImplicitStartProcessor::AddAbilityInfoToDialogInfos(const AddInfoParam &par
     dialogAppInfo.visible = param.info.visible;
     dialogAppInfo.appIndex = param.info.appIndex;
     dialogAppInfo.accessTokenId = param.info.applicationInfo.accessTokenId;
+    dialogAppInfo.skills = param.info.skills;
+    dialogAppInfo.permissions = param.info.permissions;
     dialogAppInfo.multiAppMode = param.info.applicationInfo.multiAppMode;
     dialogAppInfo.isAppLink = (param.info.linkType == AppExecFwk::LinkType::APP_LINK);
     dialogAppInfo.codePath = param.info.applicationInfo.codePath;
@@ -1068,23 +1095,52 @@ void ImplicitStartProcessor::AddAbilityInfoToDialogInfos(const AddInfoParam &par
     dialogAppInfos.emplace_back(dialogAppInfo);
 }
 
-void ImplicitStartProcessor::EraseInvisibleAppInfos(const AbilityRequest &request,
+void ImplicitStartProcessor::EraseUnauthorizedAppInfos(const AbilityRequest &request,
     std::vector<DialogAppInfo> &dialogAppInfos)
 {
-    if (request.specifyTokenId == 0 || dialogAppInfos.empty() ||
-        PermissionVerification::GetInstance()->VerifyCallingPermission(
-            PermissionConstants::PERMISSION_START_INVISIBLE_ABILITY, request.specifyTokenId)) {
+    // Only a start performed on behalf of another application (specifyTokenId > 0) is checked here. Otherwise
+    // the candidates carry no permissions/skills, and the checks are left to the second pass.
+    if (request.specifyTokenId == 0 || dialogAppInfos.empty()) {
         return;
     }
+    uint32_t tokenId = request.specifyTokenId;
+    bool isSACall = PermissionVerification::GetInstance()->IsSACallByTokenId(tokenId);
+    bool isInvisibleStartAllowed = isSACall ||
+        PermissionVerification::GetInstance()->VerifyCallingPermission(
+            PermissionConstants::PERMISSION_START_INVISIBLE_ABILITY, tokenId);
     for (auto it = dialogAppInfos.begin(); it != dialogAppInfos.end();) {
-        if (!it->visible && it->accessTokenId != request.specifyTokenId) {
-            TAG_LOGW(AAFwkTag::ABILITYMGR, "Caller without permission, erase: %{public}s",
-                it->bundleName.c_str());
-            it = dialogAppInfos.erase(it);
-        } else {
-            it++;
+        // SA and the application on whose behalf the start is performed may start anything they own.
+        if (isSACall || it->accessTokenId == tokenId) {
+            ++it;
+            continue;
         }
+        std::string reason;
+        if (IsInvisibleAbilityDenied(*it, isInvisibleStartAllowed)) {
+            reason = "ability is not exported";
+        } else if (IsStaticCfgPermissionDenied(request.want, *it, tokenId)) {
+            reason = "static permission denied";
+        }
+        if (reason.empty()) {
+            ++it;
+            continue;
+        }
+        TAG_LOGW(AAFwkTag::ABILITYMGR, "Caller without permission, erase: %{public}s/%{public}s, %{public}s",
+            it->bundleName.c_str(), it->abilityName.c_str(), reason.c_str());
+        it = dialogAppInfos.erase(it);
     }
+}
+
+bool ImplicitStartProcessor::IsInvisibleAbilityDenied(const DialogAppInfo &info, bool isInvisibleStartAllowed) const
+{
+    return !info.visible && !isInvisibleStartAllowed;
+}
+
+bool ImplicitStartProcessor::IsStaticCfgPermissionDenied(const Want &want, const DialogAppInfo &info,
+    uint32_t tokenId) const
+{
+    auto abilityMgr = DelayedSingleton<AbilityManagerService>::GetInstance();
+    return abilityMgr->CheckCandidateStaticCfgPermission(want, info.permissions, info.skills, tokenId) !=
+        AppExecFwk::Constants::PERMISSION_GRANTED;
 }
 
 bool ImplicitStartProcessor::IsExistDefaultApp(int32_t userId, const std::string &typeName)

@@ -35,6 +35,10 @@ AbilityManagerService::~AbilityManagerService() = default;
 int AbilityManagerService::startAbilityInnerCount_ = 0;
 std::string AbilityManagerService::lastStartAbilityInnerBundleName_;
 std::string AbilityManagerService::lastStartAbilityInnerAbilityName_;
+int AbilityManagerService::candidateStaticCfgPermissionResult_ = AppExecFwk::Constants::PERMISSION_GRANTED;
+int AbilityManagerService::candidateStaticCfgPermissionCount_ = 0;
+uint32_t AbilityManagerService::lastCandidateStaticCfgTokenId_ = 0;
+std::vector<std::string> AbilityManagerService::lastCandidateStaticCfgPermissions_;
 
 std::shared_ptr<AbilityRecord> Token::GetAbilityRecordByToken(sptr<IRemoteObject> token)
 {

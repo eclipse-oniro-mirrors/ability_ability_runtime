@@ -2012,7 +2012,7 @@ int AbilityManagerService::StartAbilityInner(StartAbilityWrapParam &param)
             return result;
         }
     }
-    auto callerTokenId = IPCSkeleton::GetCallingTokenID();
+    auto callerTokenId = (param.specifyTokenId > 0) ? param.specifyTokenId : IPCSkeleton::GetCallingTokenID();
     RemoveUnauthorizedLaunchReasonMessage(param.want, abilityRequest, callerTokenId);
     if (abilityInfo.type == AppExecFwk::AbilityType::SERVICE ||
         abilityInfo.type == AppExecFwk::AbilityType::EXTENSION) {
@@ -3192,7 +3192,7 @@ int AbilityManagerService::StartAbilityForOptionInner(const Want &want, const St
         abilityRequest.want.SetParam(SPECIFY_TOKEN_ID, static_cast<int32_t>(specifyTokenId));
         abilityRequest.specifyTokenId = specifyTokenId;
     }
-    auto callerTokenId = IPCSkeleton::GetCallingTokenID();
+    auto callerTokenId = (specifyTokenId > 0) ? specifyTokenId : IPCSkeleton::GetCallingTokenID();
     RemoveUnauthorizedLaunchReasonMessage(want, abilityRequest, callerTokenId);
     abilityRequest.want.RemoveParam(PARAM_SPECIFIED_PROCESS_FLAG);
     if (Rosen::SceneBoardJudgement::IsSceneBoardEnabled()) {
@@ -13292,6 +13292,16 @@ bool AbilityManagerService::CheckOneSkillPermission(const AppExecFwk::Skill &ski
     }
 
     return true;
+}
+
+int AbilityManagerService::CheckCandidateStaticCfgPermission(const Want &want,
+    const std::vector<std::string> &permissions, const std::vector<AppExecFwk::Skill> &skills, uint32_t tokenId)
+{
+    AppExecFwk::AbilityRequest abilityRequest;
+    abilityRequest.want = want;
+    abilityRequest.abilityInfo.permissions = permissions;
+    abilityRequest.abilityInfo.skills = skills;
+    return CheckStaticCfgPermissionForSkill(abilityRequest, tokenId);
 }
 
 int AbilityManagerService::CheckStaticCfgPermissionForSkill(const AppExecFwk::AbilityRequest &abilityRequest,

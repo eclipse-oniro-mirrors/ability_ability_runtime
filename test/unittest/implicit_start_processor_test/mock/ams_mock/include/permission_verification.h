@@ -35,6 +35,7 @@ public:
     static int verifyCallingPermissionCount_;
     static std::string lastPermissionName_;
     static uint32_t lastSpecifyTokenId_;
+    static bool isSaCallByTokenIdRet_;
 
     bool VerifyCallingPermission(const std::string &permissionName, const uint32_t specifyTokenId = 0) const;
 
@@ -43,6 +44,8 @@ public:
     bool IsSystemAppCall() const;
 
     bool IsSACall() const;
+
+    bool IsSACallByTokenId(uint32_t callerTokenId) const;
 
     bool VerifyDlpPermission(Want &want) const;
 };

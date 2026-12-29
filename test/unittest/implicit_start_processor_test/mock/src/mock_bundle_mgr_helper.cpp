@@ -16,6 +16,7 @@ AppExecFwk::BundleInfo MockBundleMgrHelperStatus::defaultBundleInfo_ = {};
 bool MockBundleMgrHelperStatus::implicitQueryInfosRet_ = false;
 std::vector<AppExecFwk::AbilityInfo> MockBundleMgrHelperStatus::queryAbilityInfos_ = {};
 int32_t MockBundleMgrHelperStatus::implicitQueryCallCount_ = 0;
+int32_t MockBundleMgrHelperStatus::lastImplicitQueryFlags_ = 0;
 bool MockBundleMgrHelperStatus::queryMoreHapListEnabled_ = false;
 std::vector<AppExecFwk::AbilityInfo> MockBundleMgrHelperStatus::queryMoreHapListInfos_ = {};
 std::vector<AppExecFwk::ExtensionAbilityInfo> MockBundleMgrHelperStatus::queryExtensionInfos_ = {};
@@ -55,6 +56,7 @@ void MockBundleMgrHelperStatus::Reset()
     queryExtensionInfos_ = {};
     queryFindDefaultApp_ = false;
     implicitQueryCallCount_ = 0;
+    lastImplicitQueryFlags_ = 0;
     queryMoreHapListEnabled_ = false;
     queryMoreHapListInfos_ = {};
 
@@ -119,6 +121,7 @@ bool BundleMgrHelper::ImplicitQueryInfos(const Want &want, int32_t flags, int32_
         abilityInfos = AAFwk::MockBundleMgrHelperStatus::queryAbilityInfos_;
     }
     AAFwk::MockBundleMgrHelperStatus::implicitQueryCallCount_++;
+    AAFwk::MockBundleMgrHelperStatus::lastImplicitQueryFlags_ = flags;
     extensionInfos = AAFwk::MockBundleMgrHelperStatus::queryExtensionInfos_;
     findDefaultApp = AAFwk::MockBundleMgrHelperStatus::queryFindDefaultApp_;
     return AAFwk::MockBundleMgrHelperStatus::implicitQueryInfosRet_;

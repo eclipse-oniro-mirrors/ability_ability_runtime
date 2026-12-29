@@ -19,6 +19,7 @@
 
 #include "application_info.h"
 #include "bundle_mgr_interface.h"
+#include "skill.h"
 #include "singleton.h"
 
 namespace OHOS {
@@ -65,6 +66,8 @@ struct DialogAppInfo {
     AppExecFwk::MultiAppModeData multiAppMode;
     int32_t appIndex = 0;
     uint32_t accessTokenId = 0;
+    std::vector<AppExecFwk::Skill> skills;
+    std::vector<std::string> permissions;
 };
 /**
  * @class SystemDialogScheduler
