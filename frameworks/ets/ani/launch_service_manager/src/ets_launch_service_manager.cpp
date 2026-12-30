@@ -611,6 +611,51 @@ private:
         AppExecFwk::DetachAniEnv(vm_, attached);
     }
 
+    // onFailed declares a primitive int parameter, so the error code must be marshaled
+    // differently on the two delivery paths: FunctionalObject_Call (object-literal callbacks)
+    // dispatches through unsafeCall, which unboxes a boxed Int object for the primitive
+    // parameter; the variadic Object_CallMethod_Void (class-implemented callbacks) consumes
+    // the argument slot with va_arg(int32_t) per the method signature, so only the raw ani_int
+    // value is valid there; passing the boxed Int reference would deliver the object reference
+    // bits to the application instead of the error code.
+    void CallOnFailed(ani_env *env, int32_t jsErrorCode)
+    {
+        ani_ref self = CallbackRef();
+        if (env == nullptr || self == nullptr) {
+            return;
+        }
+        ani_object object = reinterpret_cast<ani_object>(self);
+        ani_ref funRef = nullptr;
+        if (env->Object_GetPropertyByName_Ref(object, "onFailed", &funRef) == ANI_OK &&
+            AppExecFwk::IsValidProperty(env, funRef)) {
+            ani_object codeObj = AppExecFwk::CreateInt(env, static_cast<ani_int>(jsErrorCode));
+            if (codeObj == nullptr) {
+                return;
+            }
+            std::vector<ani_ref> argv = { reinterpret_cast<ani_ref>(codeObj) };
+            ani_ref result = nullptr;
+            ani_status status = env->FunctionalObject_Call(
+                reinterpret_cast<ani_fn_object>(funRef), ARGC_ONE, argv.data(), &result);
+            if (status != ANI_OK) {
+                TAG_LOGE(AAFwkTag::ANI, "call connect callback onFailed failed: %{public}d", status);
+            }
+            return;
+        }
+        ani_class cls = nullptr;
+        ani_method method = nullptr;
+        if (env->FindClass(CALLBACK_CLASS, &cls) != ANI_OK || cls == nullptr ||
+            env->Class_FindMethod(cls, "onFailed", nullptr, &method) != ANI_OK || method == nullptr) {
+            TAG_LOGE(AAFwkTag::ANI, "get connect callback onFailed failed");
+            return;
+        }
+        env->ResetError();
+        const ani_int errorCodeValue = static_cast<ani_int>(jsErrorCode);
+        ani_status status = env->Object_CallMethod_Void(object, method, errorCodeValue);
+        if (status != ANI_OK) {
+            TAG_LOGE(AAFwkTag::ANI, "call connect callback onFailed failed: %{public}d", status);
+        }
+    }
+
     void HandleOnFailed(int32_t code)
     {
         if (!active_.load()) {
@@ -621,11 +666,7 @@ private:
         if (env == nullptr) {
             return;
         }
-        ani_object codeObj = AppExecFwk::CreateInt(env, static_cast<int32_t>(GetJsErrorCodeByNativeError(code)));
-        if (codeObj != nullptr) {
-            std::vector<ani_ref> argv = { reinterpret_cast<ani_ref>(codeObj) };
-            CallCallbackMethod(env, "onFailed", ARGC_ONE, argv.data());
-        }
+        CallOnFailed(env, static_cast<int32_t>(GetJsErrorCodeByNativeError(code)));
         AppExecFwk::DetachAniEnv(vm_, attached);
     }
 
