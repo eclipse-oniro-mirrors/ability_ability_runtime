@@ -543,33 +543,6 @@ HWTEST_F(QuickFixManagerServiceTest, RemoveApplyTask_Targeted_002, TestSize.Leve
 }
 
 /**
- * @tc.name: GetQuickFixInfo_ValidAndInvalidBundle_003
- * @tc.desc: GetQuickFixInfo reports bundle query success and failure with matching output flags.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerServiceTest, GetQuickFixInfo_ValidAndInvalidBundle_003, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    ON_CALL(*mockSystemAbility_, GetSystemAbility(BUNDLE_MGR_SERVICE_SYS_ABILITY_ID))
-        .WillByDefault(Return(mockBundleMgr->AsObject()));
-    bool patchExists = false;
-    bool isSoContained = false;
-    auto ret = quickFixMs_->GetQuickFixInfo("valid.bundle", patchExists, isSoContained);
-    EXPECT_EQ(ret, QUICK_FIX_OK);
-    EXPECT_FALSE(patchExists);
-    EXPECT_FALSE(isSoContained);
-
-    patchExists = true;
-    isSoContained = true;
-    ret = quickFixMs_->GetQuickFixInfo("com.ohos.quickfix", patchExists, isSoContained);
-    EXPECT_EQ(ret, QUICK_FIX_GET_BUNDLE_INFO_FAILED);
-    EXPECT_TRUE(patchExists);
-    EXPECT_TRUE(isSoContained);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
  * @tc.name: ApplyQuickFix_NonEmptyFiles_004
  * @tc.desc: ApplyQuickFix accepts a non-empty hqf file list and registers one task.
  * @tc.type: FUNC

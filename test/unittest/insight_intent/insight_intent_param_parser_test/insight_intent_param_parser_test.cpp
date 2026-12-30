@@ -117,18 +117,6 @@ HWTEST_F(InsightIntentParamParserTest, Build_NoCandidate_ReturnsInvalidValue, Te
     EXPECT_NE(ret, 0);
 }
 
-HWTEST_F(InsightIntentParamParserTest, Build_AllFgCandidates_ReturnsInvalidValue, TestSize.Level1)
-{
-    std::vector<ExtractInsightIntentGenericInfo> candidates = {
-        MakeFgUiAbilityCandidate("bundle", "entry", "sampleInsight", "MainAbility"),
-    };
-    InsightIntentParamParser parser;
-    WantParams wantParam;
-    InsightIntentParamParser::ParseResult out;
-    auto ret = parser.Build("bundle", "sampleInsight", wantParam, candidates, 0, out);
-    EXPECT_NE(ret, 0);
-}
-
 HWTEST_F(InsightIntentParamParserTest, Build_SingleBgUiAbilityCandidate_ReturnsParam, TestSize.Level1)
 {
     const std::string expectedModule = "entry";

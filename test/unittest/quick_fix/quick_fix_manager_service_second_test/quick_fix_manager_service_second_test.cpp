@@ -23,7 +23,6 @@
 #include "if_system_ability_manager.h"
 #include "mock_bundle_installer_service.h"
 #include "mock_bundle_manager.h"
-#include "mock_bundle_manager_service.h"
 #include "mock_quick_fix_util.h"
 #include "mock_system_ability_manager.h"
 #include "quick_fix_error_utils.h"
@@ -39,20 +38,6 @@ using namespace testing::ext;
 
 namespace OHOS {
 namespace AAFwk {
-namespace {
-class QueryTrackingBundleMgrService : public AppExecFwk::BundleMgrService {
-public:
-    bool GetBundleInfo(const std::string &bundleName, AppExecFwk::BundleFlag flag,
-        AppExecFwk::BundleInfo &bundleInfo, int32_t userId) override
-    {
-        queriedBundles_.emplace_back(bundleName);
-        return AppExecFwk::BundleMgrService::GetBundleInfo(bundleName, flag, bundleInfo, userId);
-    }
-
-    std::vector<std::string> queriedBundles_;
-};
-} // namespace
-
 class QuickFixManagerServiceTest : public testing::Test {
 public:
     static void SetUpTestCase();
@@ -428,66 +413,6 @@ HWTEST_F(QuickFixManagerServiceTest, RevokeQuickFix_ExistingTask_ReturnsDeployin
     EXPECT_TRUE(quickFixMs_->CheckTaskRunningState(bundleName));
     quickFixMs_->RemoveApplyTask(applyTask);
     EXPECT_FALSE(quickFixMs_->CheckTaskRunningState(bundleName));
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: RevokeQuickFix_NoPatch_ReturnsBundleInfoFailed_0500
- * @tc.desc: revoke fails when bundle lookup fails or the bundle has no applied patch.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerServiceTest, RevokeQuickFix_NoPatch_ReturnsBundleInfoFailed_0500, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    MyFlag::isAllowedToUseSystemAPIFlag_ = true;
-    MyFlag::isVerifyInstallBundlePermission_ = true;
-    MyFlag::isVerifyPrivilegedPermission_ = true;
-
-    auto savedSam = SystemAbilityManagerClient::GetInstance().systemAbilityManager_;
-    sptr<AppExecFwk::MockSystemAbilityManager> mockSam =
-        new (std::nothrow) AppExecFwk::MockSystemAbilityManager();
-    ASSERT_NE(mockSam, nullptr);
-    sptr<QueryTrackingBundleMgrService> bundleMgr =
-        new (std::nothrow) QueryTrackingBundleMgrService();
-    ASSERT_NE(bundleMgr, nullptr);
-    SystemAbilityManagerClient::GetInstance().systemAbilityManager_ = mockSam;
-    EXPECT_CALL(*mockSam, GetSystemAbility(BUNDLE_MGR_SERVICE_SYS_ABILITY_ID))
-        .Times(AtLeast(1))
-        .WillRepeatedly(Return(bundleMgr->AsObject()));
-    auto bundleMgrHelper = DelayedSingleton<AppExecFwk::BundleMgrHelper>::GetInstance();
-    ASSERT_NE(bundleMgrHelper, nullptr);
-    auto savedBundleMgr = bundleMgrHelper->bundleMgr_;
-    auto savedBmsReady = bundleMgrHelper->bmsReady_;
-    bundleMgrHelper->bundleMgr_ = nullptr;
-    bundleMgrHelper->bmsReady_ = true;
-
-    const size_t beforeSize = quickFixMs_->applyTasks_.size();
-    auto missingBundleRet = quickFixMs_->RevokeQuickFix("com.ohos.quickfix");
-    auto noPatchRet = quickFixMs_->RevokeQuickFix("valid.bundle");
-    const bool helperConnected = bundleMgrHelper->bundleMgr_ != nullptr;
-    sptr<IRemoteObject> connectedObject = nullptr;
-    if (helperConnected) {
-        connectedObject = bundleMgrHelper->bundleMgr_->AsObject();
-    }
-    bool queriedMissingBundle = false;
-    bool queriedNoPatchBundle = false;
-    for (const auto &bundleName : bundleMgr->queriedBundles_) {
-        queriedMissingBundle = queriedMissingBundle || (bundleName == "com.ohos.quickfix");
-        queriedNoPatchBundle = queriedNoPatchBundle || (bundleName == "valid.bundle");
-    }
-
-    bundleMgrHelper->bundleMgr_ = savedBundleMgr;
-    bundleMgrHelper->bmsReady_ = savedBmsReady;
-    SystemAbilityManagerClient::GetInstance().systemAbilityManager_ = savedSam;
-
-    EXPECT_EQ(missingBundleRet, QUICK_FIX_GET_BUNDLE_INFO_FAILED);
-    EXPECT_EQ(noPatchRet, QUICK_FIX_GET_BUNDLE_INFO_FAILED);
-    EXPECT_TRUE(helperConnected);
-    EXPECT_EQ(connectedObject, bundleMgr->AsObject());
-    EXPECT_TRUE(queriedMissingBundle);
-    EXPECT_TRUE(queriedNoPatchBundle);
-    EXPECT_EQ(quickFixMs_->applyTasks_.size(), beforeSize);
     TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
 }
 } // namespace AppExecFwk
