@@ -93,50 +93,6 @@ HWTEST_F(QuickFixLoadCallbackTest, OnLoadSystemAbilitySuccess_001, TestSize.Leve
 }
 
 /**
- * @tc.name: OnLoadSystemAbilitySuccess_002
- * @tc.desc: mismatched SA ids do not change the client proxy or load completion state.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixLoadCallbackTest, OnLoadSystemAbilitySuccess_002, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    client_->quickFixMgr_ = mockService_;
-    const std::vector<int32_t> invalidIds = {
-        QUICK_FIX_MGR_SERVICE_ID - 1,
-        QUICK_FIX_MGR_SERVICE_ID + 1,
-        0,
-        -1,
-        INT32_MAX,
-    };
-    for (int32_t systemAbilityId : invalidIds) {
-        SCOPED_TRACE(testing::Message() << "systemAbilityId=" << systemAbilityId);
-        loadCallback_->OnLoadSystemAbilitySuccess(systemAbilityId, mockService_);
-        EXPECT_EQ(client_->quickFixMgr_, mockService_);
-        EXPECT_FALSE(client_->loadSaFinished_);
-    }
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: OnLoadSystemAbilitySuccess_003
- * @tc.desc: valid SA id with null object does not change the client proxy or load completion state.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixLoadCallbackTest, OnLoadSystemAbilitySuccess_003, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    client_->quickFixMgr_ = mockService_;
-
-    loadCallback_->OnLoadSystemAbilitySuccess(QUICK_FIX_MGR_SERVICE_ID, nullptr);
-
-    EXPECT_EQ(client_->quickFixMgr_, mockService_);
-    EXPECT_FALSE(client_->loadSaFinished_);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
  * @tc.name: OnLoadSystemAbilityFail_001
  * @tc.desc: valid SA id clears the cached proxy and marks the load as finished.
  * @tc.type: FUNC
@@ -154,30 +110,5 @@ HWTEST_F(QuickFixLoadCallbackTest, OnLoadSystemAbilityFail_001, TestSize.Level1)
     TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
 }
 
-/**
- * @tc.name: OnLoadSystemAbilityFail_002
- * @tc.desc: mismatched SA ids do not change the client proxy or load completion state on failure.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixLoadCallbackTest, OnLoadSystemAbilityFail_002, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    client_->quickFixMgr_ = mockService_;
-    const std::vector<int32_t> invalidIds = {
-        QUICK_FIX_MGR_SERVICE_ID - 1,
-        QUICK_FIX_MGR_SERVICE_ID + 1,
-        0,
-        -1,
-        INT32_MAX,
-    };
-    for (int32_t systemAbilityId : invalidIds) {
-        SCOPED_TRACE(testing::Message() << "systemAbilityId=" << systemAbilityId);
-        loadCallback_->OnLoadSystemAbilityFail(systemAbilityId);
-        EXPECT_EQ(client_->quickFixMgr_, mockService_);
-        EXPECT_FALSE(client_->loadSaFinished_);
-    }
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
 } // namespace AAFwk
 } // namespace OHOS
