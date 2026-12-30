@@ -1769,5 +1769,257 @@ HWTEST_F(AbilityConnectManagerFourthTest, GetUIExtensionBySessionFromServiceMap_
     connectManager->GetServiceMap().clear();
     TAG_LOGI(AAFwkTag::TEST, "GetUIExtensionBySessionFromServiceMap_003 end");
 }
+namespace {
+AbilityRequest GenerateXiaoYiAbilityRequest()
+{
+    // bundleName must match XIAOYI_BUNDLE_NAME in ability_connect_manager.cpp ("com.hmos.vassistant")
+    // and the ability info must be EXTENSION type with SERVICE extension to trigger
+    // ReportXiaoYiToRSSIfNeeded in ConnectAbilityLocked.
+    ElementName element("device", "com.hmos.vassistant", "ServiceAbility", "entry");
+    Want want;
+    want.SetElement(element);
+    AbilityInfo abilityInfo;
+    abilityInfo.visible = true;
+    abilityInfo.applicationName = "vassistant";
+    abilityInfo.type = AbilityType::EXTENSION;
+    abilityInfo.extensionAbilityType = AppExecFwk::ExtensionAbilityType::SERVICE;
+    abilityInfo.name = "ServiceAbility";
+    abilityInfo.bundleName = "com.hmos.vassistant";
+    abilityInfo.moduleName = "entry";
+    abilityInfo.deviceId = "device";
+    ApplicationInfo appInfo;
+    appInfo.name = "vassistant";
+    appInfo.bundleName = "com.hmos.vassistant";
+    abilityInfo.applicationInfo = appInfo;
+    AbilityRequest abilityRequest;
+    abilityRequest.want = want;
+    abilityRequest.abilityInfo = abilityInfo;
+    abilityRequest.appInfo = appInfo;
+    return abilityRequest;
+}
+
+// Register the connect state exactly as ConnectAbilityLocked does between
+// CreateConnectionRecord and HandleConnectionCountIncrement, so the rollback can be
+// verified deterministically without depending on the XiaoYi report result.
+std::shared_ptr<ConnectionRecord> RegisterConnectStateForRollback(
+    const std::shared_ptr<AbilityConnectManager> &connectManager,
+    const sptr<IAbilityConnection> &callback, const AbilityRequest &abilityRequest,
+    std::shared_ptr<BaseExtensionRecord> &targetService)
+{
+    targetService = BaseExtensionRecord::CreateBaseExtensionRecord(abilityRequest);
+    if (targetService == nullptr) {
+        return nullptr;
+    }
+    connectManager->AddToServiceMap(AbilityConnectManager::GetServiceKey(abilityRequest), targetService);
+    auto connectRecord = ConnectionRecord::CreateConnectionRecord(nullptr, targetService, callback,
+        connectManager);
+    if (connectRecord == nullptr) {
+        return nullptr;
+    }
+    connectRecord->SetConnectState(ConnectionState::CONNECTING);
+    targetService->AddConnectRecordToList(connectRecord);
+    AbilityConnectManager::ConnectListType connectRecordList;
+    connectRecordList.push_back(connectRecord);
+    connectManager->AddConnectObjectToMap(callback->AsObject(), connectRecordList, false);
+    connectManager->HandleConnectionCountIncrement(connectRecord->GetDirectCallerPid(), "test", "test");
+    return connectRecord;
+}
+}
+
+/*
+ * Feature: AbilityConnectManager
+ * Function: ConnectAbilityLocked / RollbackConnectRegistration
+ * SubFunction: NA
+ * FunctionPoints: Consistency between the connect result and the registered state
+ * EnvConditions: NA
+ * CaseDescription: Verify the following:
+ * 1. XiaoYi service extension connect
+ * 2. If the connect fails, no registration state is left (rollback ran)
+ * 3. If the connect succeeds, the registration state is kept
+ */
+HWTEST_F(AbilityConnectManagerFourthTest, ConnectAbilityLocked_XiaoYiReportFailed_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "ConnectAbilityLocked_XiaoYiReportFailed_001 start");
+    std::shared_ptr<AbilityConnectManager> connectManager = std::make_shared<AbilityConnectManager>(0);
+    ASSERT_NE(connectManager, nullptr);
+    connectManager->SetTaskHandler(TaskHandler());
+    connectManager->SetEventHandler(EventHandler());
+
+    auto xiaoYiRequest = GenerateXiaoYiAbilityRequest();
+    auto ret = connectManager->ConnectAbilityLocked(xiaoYiRequest, callbackA_, nullptr);
+    if (ret != ERR_OK) {
+        EXPECT_TRUE(connectManager->GetConnectRecordListByCallback(callbackA_).empty());
+        EXPECT_TRUE(connectManager->callerPidConnectionCountMap_.empty());
+        EXPECT_EQ(connectManager->GetServiceMap().size(), 0);
+    } else {
+        EXPECT_EQ(connectManager->GetConnectRecordListByCallback(callbackA_).size(), 1);
+        EXPECT_EQ(connectManager->callerPidConnectionCountMap_.size(), 1);
+        EXPECT_EQ(connectManager->GetServiceMap().size(), 1);
+    }
+    TAG_LOGI(AAFwkTag::TEST, "ConnectAbilityLocked_XiaoYiReportFailed_001 end");
+}
+
+/*
+ * Feature: AbilityConnectManager
+ * Function: ConnectAbilityLocked / RollbackConnectRegistration
+ * SubFunction: NA
+ * FunctionPoints: No state accumulation after repeated failed connects with the same callback
+ * EnvConditions: NA
+ * CaseDescription: Verify the following:
+ * 1. The same callback connects the XiaoYi service extension three times
+ * 2. Every failed connect leaves no state, the successful connect keeps its own state
+ */
+HWTEST_F(AbilityConnectManagerFourthTest, ConnectAbilityLocked_XiaoYiReportFailed_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "ConnectAbilityLocked_XiaoYiReportFailed_002 start");
+    std::shared_ptr<AbilityConnectManager> connectManager = std::make_shared<AbilityConnectManager>(0);
+    ASSERT_NE(connectManager, nullptr);
+    connectManager->SetTaskHandler(TaskHandler());
+    connectManager->SetEventHandler(EventHandler());
+
+    auto xiaoYiRequest = GenerateXiaoYiAbilityRequest();
+    int32_t successCount = 0;
+    for (int32_t i = 0; i < 3; i++) {
+        auto ret = connectManager->ConnectAbilityLocked(xiaoYiRequest, callbackA_, nullptr);
+        if (ret == ERR_OK) {
+            successCount++;
+            continue;
+        }
+        EXPECT_TRUE(connectManager->GetConnectRecordListByCallback(callbackA_).empty());
+        EXPECT_TRUE(connectManager->callerPidConnectionCountMap_.empty());
+        EXPECT_EQ(connectManager->GetServiceMap().size(), 0);
+    }
+    if (successCount == 0) {
+        EXPECT_TRUE(connectManager->GetConnectRecordListByCallback(callbackA_).empty());
+        EXPECT_TRUE(connectManager->callerPidConnectionCountMap_.empty());
+        EXPECT_EQ(connectManager->GetServiceMap().size(), 0);
+    }
+    TAG_LOGI(AAFwkTag::TEST, "ConnectAbilityLocked_XiaoYiReportFailed_002 end");
+}
+
+/*
+ * Feature: AbilityConnectManager
+ * Function: RollbackConnectRegistration
+ * SubFunction: NA
+ * FunctionPoints: Rollback removes the state registered by the current connect flow
+ * EnvConditions: NA
+ * CaseDescription: Verify the following:
+ * 1. Register the connect state as ConnectAbilityLocked does with a newly created service record
+ * 2. Rollback with isLoadedAbility=false removes the connect record, the connect map entry,
+ *    the connection count, the death recipient and the newly created service record
+ */
+HWTEST_F(AbilityConnectManagerFourthTest, RollbackConnectRegistration_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "RollbackConnectRegistration_002 start");
+    std::shared_ptr<AbilityConnectManager> connectManager = std::make_shared<AbilityConnectManager>(0);
+    ASSERT_NE(connectManager, nullptr);
+
+    auto xiaoYiRequest = GenerateXiaoYiAbilityRequest();
+    std::shared_ptr<BaseExtensionRecord> targetService = nullptr;
+    auto connectRecord = RegisterConnectStateForRollback(connectManager, callbackA_, xiaoYiRequest,
+        targetService);
+    ASSERT_NE(connectRecord, nullptr);
+    ASSERT_NE(targetService, nullptr);
+    EXPECT_EQ(connectManager->GetConnectRecordListByCallback(callbackA_).size(), 1);
+    EXPECT_EQ(connectManager->GetServiceMap().size(), 1);
+    EXPECT_EQ(connectManager->callerPidConnectionCountMap_.size(), 1);
+    EXPECT_EQ(connectManager->recipientMap_.size(), 1);
+
+    connectManager->RollbackConnectRegistration(xiaoYiRequest, connectRecord, targetService, false);
+    EXPECT_TRUE(connectManager->GetConnectRecordListByCallback(callbackA_).empty());
+    EXPECT_TRUE(connectManager->callerPidConnectionCountMap_.empty());
+    EXPECT_EQ(targetService->GetConnectRecordList().size(), 0);
+    EXPECT_EQ(connectManager->GetServiceMap().size(), 0);
+    EXPECT_TRUE(connectManager->recipientMap_.empty());
+    TAG_LOGI(AAFwkTag::TEST, "RollbackConnectRegistration_002 end");
+}
+
+/*
+ * Feature: AbilityConnectManager
+ * Function: RollbackConnectRegistration
+ * SubFunction: NA
+ * FunctionPoints: Rollback keeps the pre-loaded service record
+ * EnvConditions: NA
+ * CaseDescription: Verify the following:
+ * 1. Register the connect state on an already loaded service record
+ * 2. Rollback with isLoadedAbility=true removes only the connect registration,
+ *    the service record is kept in the service map
+ */
+HWTEST_F(AbilityConnectManagerFourthTest, RollbackConnectRegistration_003, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "RollbackConnectRegistration_003 start");
+    std::shared_ptr<AbilityConnectManager> connectManager = std::make_shared<AbilityConnectManager>(0);
+    ASSERT_NE(connectManager, nullptr);
+
+    auto xiaoYiRequest = GenerateXiaoYiAbilityRequest();
+    std::shared_ptr<BaseExtensionRecord> targetService = nullptr;
+    auto connectRecord = RegisterConnectStateForRollback(connectManager, callbackA_, xiaoYiRequest,
+        targetService);
+    ASSERT_NE(connectRecord, nullptr);
+    ASSERT_NE(targetService, nullptr);
+    targetService->SetPid(1234); // the service record is loaded before the connect flow
+
+    connectManager->RollbackConnectRegistration(xiaoYiRequest, connectRecord, targetService, true);
+    EXPECT_TRUE(connectManager->GetConnectRecordListByCallback(callbackA_).empty());
+    EXPECT_TRUE(connectManager->callerPidConnectionCountMap_.empty());
+    EXPECT_EQ(targetService->GetConnectRecordList().size(), 0);
+    EXPECT_EQ(connectManager->GetServiceMap().size(), 1);
+    TAG_LOGI(AAFwkTag::TEST, "RollbackConnectRegistration_003 end");
+}
+
+/*
+ * Feature: AbilityConnectManager
+ * Function: RollbackConnectRegistration
+ * SubFunction: NA
+ * FunctionPoints: Repeated register-rollback rounds leave no accumulation
+ * EnvConditions: NA
+ * CaseDescription: Verify the following:
+ * 1. Register and roll back the connect state three times with the same callback
+ * 2. No connect record, connection count or service record accumulates
+ */
+HWTEST_F(AbilityConnectManagerFourthTest, RollbackConnectRegistration_004, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "RollbackConnectRegistration_004 start");
+    std::shared_ptr<AbilityConnectManager> connectManager = std::make_shared<AbilityConnectManager>(0);
+    ASSERT_NE(connectManager, nullptr);
+
+    auto xiaoYiRequest = GenerateXiaoYiAbilityRequest();
+    for (int32_t i = 0; i < 3; i++) {
+        std::shared_ptr<BaseExtensionRecord> targetService = nullptr;
+        auto connectRecord = RegisterConnectStateForRollback(connectManager, callbackA_, xiaoYiRequest,
+            targetService);
+        ASSERT_NE(connectRecord, nullptr);
+        ASSERT_NE(targetService, nullptr);
+        connectManager->RollbackConnectRegistration(xiaoYiRequest, connectRecord, targetService, false);
+    }
+    EXPECT_TRUE(connectManager->GetConnectRecordListByCallback(callbackA_).empty());
+    EXPECT_TRUE(connectManager->callerPidConnectionCountMap_.empty());
+    EXPECT_EQ(connectManager->GetServiceMap().size(), 0);
+    EXPECT_TRUE(connectManager->recipientMap_.empty());
+    TAG_LOGI(AAFwkTag::TEST, "RollbackConnectRegistration_004 end");
+}
+
+/*
+ * Feature: AbilityConnectManager
+ * Function: RollbackConnectRegistration
+ * SubFunction: NA
+ * FunctionPoints: Rollback with null connect record does nothing and does not crash
+ * EnvConditions: NA
+ * CaseDescription: Verify the following:
+ * 1. Call RollbackConnectRegistration with null connect record
+ * 2. No crash and no state is changed
+ */
+HWTEST_F(AbilityConnectManagerFourthTest, RollbackConnectRegistration_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "RollbackConnectRegistration_001 start");
+    std::shared_ptr<AbilityConnectManager> connectManager = std::make_shared<AbilityConnectManager>(0);
+    ASSERT_NE(connectManager, nullptr);
+
+    connectManager->RollbackConnectRegistration(abilityRequest_, nullptr, nullptr, false);
+    EXPECT_EQ(connectManager->GetServiceMap().size(), 0);
+    EXPECT_TRUE(connectManager->GetConnectRecordListByCallback(callbackA_).empty());
+    EXPECT_TRUE(connectManager->callerPidConnectionCountMap_.empty());
+    TAG_LOGI(AAFwkTag::TEST, "RollbackConnectRegistration_001 end");
+}
 }  // namespace AAFwk
 }  // namespace OHOS
