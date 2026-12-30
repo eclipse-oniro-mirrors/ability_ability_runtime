@@ -23,6 +23,7 @@
 #include "if_system_ability_manager.h"
 #include "mock_bundle_installer_service.h"
 #include "mock_bundle_manager.h"
+#include "mock_bundle_manager_service.h"
 #include "mock_quick_fix_util.h"
 #include "mock_system_ability_manager.h"
 #include "quick_fix_error_utils.h"
