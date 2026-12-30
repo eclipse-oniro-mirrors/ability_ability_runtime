@@ -179,6 +179,49 @@ bool VerifyRegisterDaemonPermission()
     return permissionVerification->VerifyCallingPermission(permission);
 }
 
+int32_t ResolveTargetIsAgent(const AbilityRuntime::LaunchServiceDescriptor &descriptor,
+    int32_t callerUid, bool &isAgent)
+{
+    isAgent = false;
+    if (!descriptor.IsValid()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "resolve launch service type invalid descriptor");
+        return ERR_INVALID_VALUE;
+    }
+    const int32_t hostUserId = descriptor.userId >= 0 ? descriptor.userId : callerUid / BASE_USER_RANGE;
+    auto bundleMgrHelper = DelayedSingleton<BundleMgrHelper>::GetInstance();
+    if (bundleMgrHelper == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "resolve launch service type bundle helper null");
+        return ERR_INVALID_VALUE;
+    }
+    LaunchServicesResult launchServicesResult;
+    auto result = IN_PROCESS_CALL(bundleMgrHelper->GetLaunchServices(
+        descriptor.bundleName, descriptor.moduleName, hostUserId, launchServicesResult));
+    if (result != ERR_OK) {
+        TAG_LOGE(AAFwkTag::APPMGR, "resolve launch service type GetLaunchServices failed: %{public}d", result);
+        return AAFwk::ERR_LAUNCH_SERVICE_NOT_FOUND;
+    }
+    const auto &services = launchServicesResult.launchServices;
+    auto iter = std::find_if(services.begin(), services.end(),
+        [&descriptor](const auto &service) { return service.name == descriptor.serviceName; });
+    if (iter == services.end()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "launch service not declared, service:%{public}s",
+            descriptor.serviceName.c_str());
+        return AAFwk::ERR_LAUNCH_SERVICE_NOT_FOUND;
+    }
+    isAgent = iter->type == LaunchServiceType::AGENT;
+    return ERR_OK;
+}
+
+// Fast-fail gate before the BMS type lookup: callers holding neither the daemon
+// nor the agent use permission are rejected without paying a bundle query. The
+// type-specific re-check still runs afterwards for callers holding one of them.
+bool HasAnyUseLaunchServicePermission()
+{
+    auto verifier = AAFwk::PermissionVerification::GetInstance();
+    return verifier->VerifyCallingPermission(AAFwk::PermissionConstants::PERMISSION_USE_DAEMON_SERVICE) ||
+        verifier->VerifyCallingPermission(AAFwk::PermissionConstants::PERMISSION_USE_USER_LAUNCH_SERVICE);
+}
+
 bool CheckLaunchServicesEnabledIdentity(const std::string &bundleName, int32_t userId, int32_t appIndex)
 {
     if (bundleName.empty()) {
@@ -3060,11 +3103,23 @@ int32_t AppMgrService::RegisterDaemon(const AbilityRuntime::LaunchServiceDescrip
         TAG_LOGE(AAFwkTag::APPMGR, "Service not ready");
         return AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
     }
-    if (!VerifyRegisterDaemonPermission()) {
+    const int32_t callerUid = IPCSkeleton::GetCallingUid();
+    bool isAgent = false;
+    auto resolveErrCode = ResolveTargetIsAgent(descriptor, callerUid, isAgent);
+    if (resolveErrCode != ERR_OK) {
+        return resolveErrCode;
+    }
+    if (isAgent) {
+        // Agent target: agent registration permission only, no MDM branch.
+        if (!AAFwk::PermissionVerification::GetInstance()->VerifyCallingPermission(
+            AAFwk::PermissionConstants::PERMISSION_REGISTER_USER_LAUNCH_SERVICE)) {
+            TAG_LOGE(AAFwkTag::APPMGR, "register agent permission denied");
+            return AAFwk::CHECK_PERMISSION_FAILED;
+        }
+    } else if (!VerifyRegisterDaemonPermission()) {
         TAG_LOGE(AAFwkTag::APPMGR, "register daemon permission denied");
         return AAFwk::CHECK_PERMISSION_FAILED;
     }
-    const int32_t callerUid = IPCSkeleton::GetCallingUid();
     return RunLaunchServiceTask(
         [descriptor, callerUid](const auto &inner) { return inner->RegisterDaemon(descriptor, callerUid); });
 }
@@ -3078,11 +3133,22 @@ int32_t AppMgrService::UnregisterDaemon(const AbilityRuntime::LaunchServiceDescr
         TAG_LOGE(AAFwkTag::APPMGR, "Service not ready");
         return AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
     }
-    if (!VerifyRegisterDaemonPermission()) {
+    const int32_t callerUid = IPCSkeleton::GetCallingUid();
+    bool isAgent = false;
+    auto resolveErrCode = ResolveTargetIsAgent(descriptor, callerUid, isAgent);
+    if (resolveErrCode != ERR_OK) {
+        return resolveErrCode;
+    }
+    if (isAgent) {
+        if (!AAFwk::PermissionVerification::GetInstance()->VerifyCallingPermission(
+            AAFwk::PermissionConstants::PERMISSION_REGISTER_USER_LAUNCH_SERVICE)) {
+            TAG_LOGE(AAFwkTag::APPMGR, "unregister agent permission denied");
+            return AAFwk::CHECK_PERMISSION_FAILED;
+        }
+    } else if (!VerifyRegisterDaemonPermission()) {
         TAG_LOGE(AAFwkTag::APPMGR, "unregister daemon permission denied");
         return AAFwk::CHECK_PERMISSION_FAILED;
     }
-    const int32_t callerUid = IPCSkeleton::GetCallingUid();
     return RunLaunchServiceTask(
         [descriptor, callerUid](const auto &inner) { return inner->UnregisterDaemon(descriptor, callerUid); });
 }
@@ -3096,13 +3162,22 @@ int32_t AppMgrService::StartDaemon(const AbilityRuntime::LaunchServiceDescriptor
         TAG_LOGE(AAFwkTag::APPMGR, "Service not ready");
         return AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
     }
-    auto permissionVerification = AAFwk::PermissionVerification::GetInstance();
-    if (permissionVerification == nullptr ||
-        !permissionVerification->VerifyCallingPermission(AAFwk::PermissionConstants::PERMISSION_USE_DAEMON_SERVICE)) {
-        TAG_LOGE(AAFwkTag::APPMGR, "start daemon permission denied");
+    if (!HasAnyUseLaunchServicePermission()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "start launch service permission denied");
         return AAFwk::CHECK_PERMISSION_FAILED;
     }
     const int32_t callerUid = IPCSkeleton::GetCallingUid();
+    bool isAgent = false;
+    auto resolveErrCode = ResolveTargetIsAgent(descriptor, callerUid, isAgent);
+    if (resolveErrCode != ERR_OK) {
+        return resolveErrCode;
+    }
+    const char *permission = isAgent ? AAFwk::PermissionConstants::PERMISSION_USE_USER_LAUNCH_SERVICE
+                                      : AAFwk::PermissionConstants::PERMISSION_USE_DAEMON_SERVICE;
+    if (!AAFwk::PermissionVerification::GetInstance()->VerifyCallingPermission(permission)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "start launch service permission denied");
+        return AAFwk::CHECK_PERMISSION_FAILED;
+    }
     return RunLaunchServiceTask(
         [descriptor, callerUid](const auto &inner) { return inner->StartDaemon(descriptor, callerUid); });
 }
@@ -3116,13 +3191,22 @@ int32_t AppMgrService::StopDaemon(const AbilityRuntime::LaunchServiceDescriptor 
         TAG_LOGE(AAFwkTag::APPMGR, "Service not ready");
         return AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
     }
-    auto permissionVerification = AAFwk::PermissionVerification::GetInstance();
-    if (permissionVerification == nullptr ||
-        !permissionVerification->VerifyCallingPermission(AAFwk::PermissionConstants::PERMISSION_USE_DAEMON_SERVICE)) {
-        TAG_LOGE(AAFwkTag::APPMGR, "stop daemon permission denied");
+    if (!HasAnyUseLaunchServicePermission()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "stop launch service permission denied");
         return AAFwk::CHECK_PERMISSION_FAILED;
     }
     const int32_t callerUid = IPCSkeleton::GetCallingUid();
+    bool isAgent = false;
+    auto resolveErrCode = ResolveTargetIsAgent(descriptor, callerUid, isAgent);
+    if (resolveErrCode != ERR_OK) {
+        return resolveErrCode;
+    }
+    const char *permission = isAgent ? AAFwk::PermissionConstants::PERMISSION_USE_USER_LAUNCH_SERVICE
+                                      : AAFwk::PermissionConstants::PERMISSION_USE_DAEMON_SERVICE;
+    if (!AAFwk::PermissionVerification::GetInstance()->VerifyCallingPermission(permission)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "stop launch service permission denied");
+        return AAFwk::CHECK_PERMISSION_FAILED;
+    }
     return RunLaunchServiceTask(
         [descriptor, callerUid](const auto &inner) { return inner->StopDaemon(descriptor, callerUid); });
 }
@@ -3133,9 +3217,19 @@ int32_t AppMgrService::GetLaunchServiceInformation(
     if (!IsDaemonDeviceSupported()) {
         return AAFwk::ERR_CAPABILITY_NOT_SUPPORT;
     }
-    auto permissionVerification = AAFwk::PermissionVerification::GetInstance();
-    if (permissionVerification == nullptr ||
-        !permissionVerification->VerifyCallingPermission(AAFwk::PermissionConstants::PERMISSION_USE_DAEMON_SERVICE)) {
+    if (!HasAnyUseLaunchServicePermission()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "get launch service information permission denied");
+        return AAFwk::CHECK_PERMISSION_FAILED;
+    }
+    const int32_t callerUid = IPCSkeleton::GetCallingUid();
+    bool isAgent = false;
+    auto resolveErrCode = ResolveTargetIsAgent(descriptor, callerUid, isAgent);
+    if (resolveErrCode != ERR_OK) {
+        return resolveErrCode;
+    }
+    const char *permission = isAgent ? AAFwk::PermissionConstants::PERMISSION_USE_USER_LAUNCH_SERVICE
+                                      : AAFwk::PermissionConstants::PERMISSION_USE_DAEMON_SERVICE;
+    if (!AAFwk::PermissionVerification::GetInstance()->VerifyCallingPermission(permission)) {
         return AAFwk::CHECK_PERMISSION_FAILED;
     }
 
@@ -3143,7 +3237,6 @@ int32_t AppMgrService::GetLaunchServiceInformation(
         return ERR_INVALID_VALUE;
     }
     AbilityRuntime::LaunchServiceDescriptor targetDescriptor = descriptor;
-    const int32_t callerUid = IPCSkeleton::GetCallingUid();
     auto result = std::make_shared<AbilityRuntime::LaunchServiceInformation>();
     auto ret = RunLaunchServiceTask([targetDescriptor, callerUid, result](const auto &inner) {
         return inner->GetLaunchServiceInformation(targetDescriptor, *result, callerUid);
@@ -3324,15 +3417,26 @@ int32_t AppMgrService::ConnectLaunchService(
         TAG_LOGE(AAFwkTag::APPMGR, "Service not ready");
         return AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
     }
-    if (!AAFwk::PermissionVerification::GetInstance()->VerifyCallingPermission(
-        AAFwk::PermissionConstants::PERMISSION_USE_DAEMON_SERVICE)) {
+    if (!HasAnyUseLaunchServicePermission()) {
         TAG_LOGE(AAFwkTag::APPMGR, "connect launch service permission denied");
         return AAFwk::CHECK_PERMISSION_FAILED;
     }
     const int32_t callerUid = IPCSkeleton::GetCallingUid();
+    bool isAgent = false;
+    auto resolveErrCode = ResolveTargetIsAgent(descriptor, callerUid, isAgent);
+    if (resolveErrCode != ERR_OK) {
+        return resolveErrCode;
+    }
+    const char *permission = isAgent ? AAFwk::PermissionConstants::PERMISSION_USE_USER_LAUNCH_SERVICE
+                                      : AAFwk::PermissionConstants::PERMISSION_USE_DAEMON_SERVICE;
+    if (!AAFwk::PermissionVerification::GetInstance()->VerifyCallingPermission(permission)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "connect launch service permission denied");
+        return AAFwk::CHECK_PERMISSION_FAILED;
+    }
+    const int32_t callerPid = IPCSkeleton::GetCallingPid();
     return RunLaunchServiceTask(
-        [descriptor, callback, callerUid](const auto &inner) {
-            return inner->ConnectLaunchService(descriptor, callback, callerUid);
+        [descriptor, callback, callerUid, callerPid](const auto &inner) {
+            return inner->ConnectLaunchService(descriptor, callback, callerUid, callerPid);
         });
 }
 
@@ -3345,15 +3449,16 @@ int32_t AppMgrService::DisconnectLaunchService(sptr<IRemoteObject> callback)
         TAG_LOGE(AAFwkTag::APPMGR, "Service not ready");
         return AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
     }
-    if (!AAFwk::PermissionVerification::GetInstance()->VerifyCallingPermission(
-        AAFwk::PermissionConstants::PERMISSION_USE_DAEMON_SERVICE)) {
+    // Fast-fail callers holding neither permission; the type re-check runs task-side.
+    if (!HasAnyUseLaunchServicePermission()) {
         TAG_LOGE(AAFwkTag::APPMGR, "disconnect launch service permission denied");
         return AAFwk::CHECK_PERMISSION_FAILED;
     }
     const int32_t callerUid = IPCSkeleton::GetCallingUid();
+    const uint32_t callerTokenId = IPCSkeleton::GetCallingTokenID();
     return RunLaunchServiceTask(
-        [callback, callerUid](const auto &inner) {
-            return inner->DisconnectLaunchService(callback, callerUid);
+        [callback, callerUid, callerTokenId](const auto &inner) {
+            return inner->DisconnectLaunchService(callback, callerUid, callerTokenId);
         });
 }
 
@@ -3380,6 +3485,99 @@ int32_t AppMgrService::OnLaunchServiceStubReady(sptr<IRemoteObject> stub)
     const int32_t callerPid = IPCSkeleton::GetCallingPid();
     return RunLaunchServiceTask(
         [stub, callerPid](const auto &inner) { return inner->OnLaunchServiceStubReady(stub, callerPid); });
+}
+
+int32_t AppMgrService::RegisterLaunchServiceConnectionObserver(
+    sptr<AbilityRuntime::ILaunchServiceConnectionObserver> observer)
+{
+    if (!IsDaemonDeviceSupported()) {
+        return AAFwk::ERR_CAPABILITY_NOT_SUPPORT;
+    }
+    if (!IsReady() || appMgrServiceInner_ == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Service not ready");
+        return AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
+    }
+    // SA callers only (RSS / memory management).
+    if (!AAFwk::PermissionVerification::GetInstance()->CheckObserverCallerPermission()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "register launch service connection observer permission denied");
+        return AAFwk::CHECK_PERMISSION_FAILED;
+    }
+    const int32_t callerUid = IPCSkeleton::GetCallingUid();
+    return RunLaunchServiceTask(
+        [observer, callerUid](const auto &inner) {
+            return inner->RegisterLaunchServiceConnectionObserver(observer, callerUid);
+        });
+}
+
+int32_t AppMgrService::UnregisterLaunchServiceConnectionObserver(
+    sptr<AbilityRuntime::ILaunchServiceConnectionObserver> observer)
+{
+    if (!IsDaemonDeviceSupported()) {
+        return AAFwk::ERR_CAPABILITY_NOT_SUPPORT;
+    }
+    if (!IsReady() || appMgrServiceInner_ == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Service not ready");
+        return AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
+    }
+    if (!AAFwk::PermissionVerification::GetInstance()->CheckObserverCallerPermission()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "unregister launch service connection observer permission denied");
+        return AAFwk::CHECK_PERMISSION_FAILED;
+    }
+    return RunLaunchServiceTask(
+        [observer](const auto &inner) { return inner->UnregisterLaunchServiceConnectionObserver(observer); });
+}
+
+int32_t AppMgrService::GetLaunchServiceConnectionData(
+    std::vector<AbilityRuntime::LaunchServiceConnectionData> &datas)
+{
+    if (!IsDaemonDeviceSupported()) {
+        return AAFwk::ERR_CAPABILITY_NOT_SUPPORT;
+    }
+    if (!IsReady() || appMgrServiceInner_ == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Service not ready");
+        return AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
+    }
+    if (!AAFwk::PermissionVerification::GetInstance()->CheckObserverCallerPermission()) {
+        TAG_LOGE(AAFwkTag::APPMGR, "get launch service connection data permission denied");
+        return AAFwk::CHECK_PERMISSION_FAILED;
+    }
+    auto result = std::make_shared<std::vector<AbilityRuntime::LaunchServiceConnectionData>>();
+    auto ret = RunLaunchServiceTask([result](const auto &inner) {
+        inner->GetLaunchServiceConnectionDatas(*result);
+        return ERR_OK;
+    });
+    if (ret == ERR_OK) {
+        datas = std::move(*result);
+    }
+    return ret;
+}
+
+int32_t AppMgrService::GetAllRunningLaunchServiceProcesses(
+    std::vector<AbilityRuntime::LaunchServiceProcessStateData> &processes)
+{
+    if (!IsDaemonDeviceSupported()) {
+        return AAFwk::ERR_CAPABILITY_NOT_SUPPORT;
+    }
+    auto permissionVerification = AAFwk::PermissionVerification::GetInstance();
+    if (!permissionVerification->JudgeCallerIsAllowedToUseSystemAPI()) {
+        return AAFwk::ERR_NOT_SYSTEM_APP;
+    }
+    if (!permissionVerification->VerifyCallingPermission(
+        AAFwk::PermissionConstants::PERMISSION_MANAGE_DAEMON_SERVICE)) {
+        return AAFwk::CHECK_PERMISSION_FAILED;
+    }
+    if (!IsReady() || appMgrServiceInner_ == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "Service not ready");
+        return AAFwk::ABILITY_SERVICE_NOT_CONNECTED;
+    }
+    auto result = std::make_shared<std::vector<AbilityRuntime::LaunchServiceProcessStateData>>();
+    auto ret = RunLaunchServiceTask([result](const auto &inner) {
+        return inner->GetAllRunningLaunchServiceProcesses(*result);
+    });
+    if (ret == ERR_OK) {
+        processes = std::move(*result);
+    }
+    return ret;
 }
 }  // namespace AppExecFwk
 }  // namespace OHOS

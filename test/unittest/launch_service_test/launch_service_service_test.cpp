@@ -26,6 +26,7 @@
 #include "cache_process_manager.h"
 #include "ipc_object_stub.h"
 #include "ipc_types.h"
+#include "mock/launch_service_bundle_mock.h"
 #include "permission_verification.h"
 #include "parameters.h"
 #include "launch_service_operation_callback.h"
@@ -86,6 +87,7 @@ public:
         g_deviceTypeReads = 0;
         g_systemCaller = true;
         g_permissionGranted = true;
+        LaunchServiceBundleMock::Instance().Reset();
     }
     void TearDown() override { SetUp(); }
     std::shared_ptr<AppMgrService> service_ = std::make_shared<AppMgrService>();
@@ -433,9 +435,59 @@ HWTEST_F(LaunchServiceServiceTest, ConnectLaunchService_Guards_001, TestSize.Lev
     g_permissionGranted = false;
     EXPECT_EQ(service_->ConnectLaunchService(descriptor, callback), AAFwk::CHECK_PERMISSION_FAILED);
     g_permissionGranted = true;
-    // A ready service without the launch-service queue cannot schedule the request.
+    // The empty descriptor fails the type resolution before the queue check.
     service_->launchServiceTaskHandler_.reset();
-    EXPECT_EQ(service_->ConnectLaunchService(descriptor, callback), AAFwk::ABILITY_SERVICE_NOT_CONNECTED);
+    EXPECT_EQ(service_->ConnectLaunchService(descriptor, callback), ERR_INVALID_VALUE);
+}
+
+/**
+ * @tc.name: ResolveTargetIsAgent_Undeclared_001
+ * @tc.desc: A valid descriptor whose service is not declared is rejected with
+ *           ERR_LAUNCH_SERVICE_NOT_FOUND (pre-agent baseline error code).
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceServiceTest, ResolveTargetIsAgent_Undeclared_001, TestSize.Level1)
+{
+    g_parameterValues[ALLOW_NON_DUAL_MODE] = "true";
+    MakeServiceReady();
+    g_permissionGranted = true;
+    // Reset() seeds only the declared daemon service "worker"; "agentSvc" is undeclared.
+    AbilityRuntime::LaunchServiceDescriptor descriptor{"com.example.agent", "entry", "agentSvc", 100, 0};
+    EXPECT_EQ(service_->StartDaemon(descriptor), AAFwk::ERR_LAUNCH_SERVICE_NOT_FOUND);
+}
+
+/**
+ * @tc.name: ResolveTargetIsAgent_Undeclared_002
+ * @tc.desc: Connect with an undeclared service is rejected with ERR_LAUNCH_SERVICE_NOT_FOUND
+ *           before any task scheduling.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceServiceTest, ResolveTargetIsAgent_Undeclared_002, TestSize.Level1)
+{
+    g_parameterValues[ALLOW_NON_DUAL_MODE] = "true";
+    MakeServiceReady();
+    g_permissionGranted = true;
+    service_->launchServiceTaskHandler_.reset();
+    sptr<IPCObjectStub> callback = sptr<IPCObjectStub>::MakeSptr();
+    ASSERT_NE(callback, nullptr);
+    AbilityRuntime::LaunchServiceDescriptor descriptor{"com.example.agent", "entry", "agentSvc", 100, 0};
+    EXPECT_EQ(service_->ConnectLaunchService(descriptor, callback), AAFwk::ERR_LAUNCH_SERVICE_NOT_FOUND);
+}
+
+/**
+ * @tc.name: ResolveTargetIsAgent_LookupFailed_001
+ * @tc.desc: A failed bundle declaration lookup is rejected with ERR_LAUNCH_SERVICE_NOT_FOUND,
+ *           not the generic parameter error.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceServiceTest, ResolveTargetIsAgent_LookupFailed_001, TestSize.Level1)
+{
+    g_parameterValues[ALLOW_NON_DUAL_MODE] = "true";
+    MakeServiceReady();
+    g_permissionGranted = true;
+    LaunchServiceBundleMock::Instance().result = ERR_INVALID_VALUE;
+    AbilityRuntime::LaunchServiceDescriptor descriptor{"com.example.agent", "entry", "agentSvc", 100, 0};
+    EXPECT_EQ(service_->StartDaemon(descriptor), AAFwk::ERR_LAUNCH_SERVICE_NOT_FOUND);
 }
 
 /**
@@ -461,7 +513,8 @@ HWTEST_F(LaunchServiceServiceTest, DisconnectLaunchService_Guards_001, TestSize.
 
 /**
  * @tc.name: DisconnectLaunchService_Deep_001
- * @tc.desc: A scheduled disconnect reaches the connection manager and succeeds.
+ * @tc.desc: A scheduled disconnect reaches the connection manager; an unknown callback reports
+ *           CONNECTION_NOT_EXIST (the JS layer treats this idempotent case as success).
  * @tc.type: FUNC
  */
 HWTEST_F(LaunchServiceServiceTest, DisconnectLaunchService_Deep_001, TestSize.Level1)
@@ -471,7 +524,7 @@ HWTEST_F(LaunchServiceServiceTest, DisconnectLaunchService_Deep_001, TestSize.Le
     service_->appMgrServiceInner_->SetLaunchServiceTaskHandler(service_->launchServiceTaskHandler_);
     sptr<IPCObjectStub> callback = sptr<IPCObjectStub>::MakeSptr();
     ASSERT_NE(callback, nullptr);
-    EXPECT_EQ(service_->DisconnectLaunchService(callback), ERR_OK);
+    EXPECT_EQ(service_->DisconnectLaunchService(callback), AAFwk::CONNECTION_NOT_EXIST);
 }
 
 /**

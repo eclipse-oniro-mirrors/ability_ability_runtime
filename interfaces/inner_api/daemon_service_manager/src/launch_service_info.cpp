@@ -17,6 +17,8 @@
 
 #include <memory>
 
+#include "hilog_tag_wrapper.h"
+
 namespace OHOS {
 namespace AbilityRuntime {
 namespace {
@@ -30,6 +32,12 @@ bool IsValidProcessState(int32_t state)
 {
     return state >= static_cast<int32_t>(LaunchServiceProcessState::CREATED) &&
         state <= static_cast<int32_t>(LaunchServiceProcessState::TERMINATED);
+}
+
+bool IsValidType(int32_t type)
+{
+    return type >= static_cast<int32_t>(LaunchServiceType::DAEMON) &&
+        type <= static_cast<int32_t>(LaunchServiceType::AGENT);
 }
 } // namespace
 
@@ -71,21 +79,30 @@ bool LaunchServiceInformation::ReadFromParcel(Parcel &parcel)
     int32_t stateValue = 0;
     if (descriptorValue == nullptr || !parcel.ReadInt32(stateValue) || !IsValidState(stateValue) ||
         !parcel.ReadInt32(pid) || pid < 0) {
+        TAG_LOGE(AAFwkTag::APPMGR, "read launch service information failed");
+        return false;
+    }
+    int32_t typeValue = static_cast<int32_t>(LaunchServiceType::DAEMON);
+    if (!parcel.ReadInt32(typeValue) || !IsValidType(typeValue)) {
+        TAG_LOGE(AAFwkTag::APPMGR, "read launch service information type failed");
         return false;
     }
     descriptor = *descriptorValue;
     state = static_cast<LaunchServiceState>(stateValue);
+    type = static_cast<LaunchServiceType>(typeValue);
     return state != LaunchServiceState::NOT_REGISTERED || pid == 0;
 }
 
 bool LaunchServiceInformation::Marshalling(Parcel &parcel) const
 {
     if (!IsValidState(static_cast<int32_t>(state)) || pid < 0 ||
-        (state == LaunchServiceState::NOT_REGISTERED && pid != 0)) {
+        (state == LaunchServiceState::NOT_REGISTERED && pid != 0) ||
+        !IsValidType(static_cast<int32_t>(type))) {
+        TAG_LOGE(AAFwkTag::APPMGR, "marshal invalid launch service information");
         return false;
     }
     return parcel.WriteParcelable(&descriptor) && parcel.WriteInt32(static_cast<int32_t>(state)) &&
-        parcel.WriteInt32(pid);
+        parcel.WriteInt32(pid) && parcel.WriteInt32(static_cast<int32_t>(type));
 }
 
 LaunchServiceInformation *LaunchServiceInformation::Unmarshalling(Parcel &parcel)
@@ -104,15 +121,21 @@ bool LaunchServiceStateData::ReadFromParcel(Parcel &parcel)
     if (descriptorValue == nullptr || !parcel.ReadInt32(stateValue) || !IsValidState(stateValue)) {
         return false;
     }
+    int32_t typeValue = static_cast<int32_t>(LaunchServiceType::DAEMON);
+    if (!parcel.ReadInt32(typeValue) || !IsValidType(typeValue)) {
+        return false;
+    }
     descriptor = *descriptorValue;
     state = static_cast<LaunchServiceState>(stateValue);
+    type = static_cast<LaunchServiceType>(typeValue);
     return true;
 }
 
 bool LaunchServiceStateData::Marshalling(Parcel &parcel) const
 {
-    return descriptor.IsValid() && IsValidState(static_cast<int32_t>(state)) && parcel.WriteParcelable(&descriptor) &&
-        parcel.WriteInt32(static_cast<int32_t>(state));
+    return descriptor.IsValid() && IsValidState(static_cast<int32_t>(state)) &&
+        IsValidType(static_cast<int32_t>(type)) && parcel.WriteParcelable(&descriptor) &&
+        parcel.WriteInt32(static_cast<int32_t>(state)) && parcel.WriteInt32(static_cast<int32_t>(type));
 }
 
 LaunchServiceStateData *LaunchServiceStateData::Unmarshalling(Parcel &parcel)
@@ -124,20 +147,28 @@ LaunchServiceStateData *LaunchServiceStateData::Unmarshalling(Parcel &parcel)
 bool LaunchServiceProcessStateData::ReadFromParcel(Parcel &parcel)
 {
     std::unique_ptr<LaunchServiceDescriptor> descriptorValue(parcel.ReadParcelable<LaunchServiceDescriptor>());
+    int32_t uidValue = -1;
     int32_t stateValue = 0;
-    if (descriptorValue == nullptr || !parcel.ReadInt32(pid) || pid < 0 || !parcel.ReadInt32(stateValue) ||
-        !IsValidProcessState(stateValue)) {
+    int32_t typeValue = static_cast<int32_t>(LaunchServiceType::DAEMON);
+    if (descriptorValue == nullptr || !parcel.ReadInt32(pid) || pid < 0 || !parcel.ReadInt32(uidValue) ||
+        !parcel.ReadInt32(stateValue) || !IsValidProcessState(stateValue) || !parcel.ReadBool(keepAlive) ||
+        !parcel.ReadString(processName) || !parcel.ReadInt32(typeValue) || !IsValidType(typeValue)) {
         return false;
     }
     descriptor = *descriptorValue;
+    uid = uidValue;
     state = static_cast<LaunchServiceProcessState>(stateValue);
+    type = static_cast<LaunchServiceType>(typeValue);
     return true;
 }
 
 bool LaunchServiceProcessStateData::Marshalling(Parcel &parcel) const
 {
     return descriptor.IsValid() && pid >= 0 && IsValidProcessState(static_cast<int32_t>(state)) &&
-        parcel.WriteParcelable(&descriptor) && parcel.WriteInt32(pid) && parcel.WriteInt32(static_cast<int32_t>(state));
+        IsValidType(static_cast<int32_t>(type)) && parcel.WriteParcelable(&descriptor) &&
+        parcel.WriteInt32(pid) && parcel.WriteInt32(uid) && parcel.WriteInt32(static_cast<int32_t>(state)) &&
+        parcel.WriteBool(keepAlive) && parcel.WriteString(processName) &&
+        parcel.WriteInt32(static_cast<int32_t>(type));
 }
 
 LaunchServiceProcessStateData *LaunchServiceProcessStateData::Unmarshalling(Parcel &parcel)

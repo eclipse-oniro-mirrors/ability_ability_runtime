@@ -19,6 +19,7 @@
 #include <new>
 #include <vector>
 
+#include "hilog_tag_wrapper.h"
 #include "ipc_types.h"
 #include "ability_manager_errors.h"
 #include "parameters.h"
@@ -157,6 +158,8 @@ void LaunchServiceObserverManager::RemoveObserver(int32_t observerId)
 
 void LaunchServiceObserverManager::NotifyStatusChanged(const AbilityRuntime::LaunchServiceStateData &stateData)
 {
+    TAG_LOGI(AAFwkTag::APPMGR, "notify status, service:%{public}s, state:%{public}d",
+        stateData.descriptor.serviceName.c_str(), static_cast<int32_t>(stateData.state));
     const bool enterpriseSpaceEnabled = system::GetBoolParameter(ENTERPRISE_SPACE_ENABLE, false);
     std::vector<std::shared_ptr<ObserverRecord>> observers;
     {
@@ -176,6 +179,11 @@ void LaunchServiceObserverManager::NotifyStatusChanged(const AbilityRuntime::Lau
 void LaunchServiceObserverManager::NotifyProcessStateChanged(
     const AbilityRuntime::LaunchServiceProcessStateData &processStateData)
 {
+    TAG_LOGI(AAFwkTag::APPMGR,
+        "notify process, service:%{public}s, pid:%{public}d, uid:%{public}d, state:%{public}d, "
+        "processName:%{public}s",
+        processStateData.descriptor.serviceName.c_str(), processStateData.pid, processStateData.uid,
+        static_cast<int32_t>(processStateData.state), processStateData.processName.c_str());
     const bool enterpriseSpaceEnabled = system::GetBoolParameter(ENTERPRISE_SPACE_ENABLE, false);
     std::vector<std::shared_ptr<ObserverRecord>> observers;
     {

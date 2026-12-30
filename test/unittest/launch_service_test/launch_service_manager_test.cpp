@@ -264,7 +264,7 @@ HWTEST_F(LaunchServiceManagerTest, StopLaunchService_WithPidfd_001, TestSize.Lev
             record.restartCount = 0;
             record.stopping = false;
             record.service.keepAlive = keepAlive;
-            EXPECT_EQ(manager_->StopLaunchService(key_, allowRestart), ERR_OK);
+            EXPECT_EQ(manager_->StopLaunchService(key_, -1, allowRestart), ERR_OK);
             pollfd event {fd, POLLIN, 0};
             const int result = poll(&event, 1, 3000);
             EXPECT_EQ(result, 1);
@@ -379,7 +379,8 @@ HWTEST_F(LaunchServiceManagerTest, SpawnDaemonProcess_NoOwner_001, TestSize.Leve
     AbilityRuntime::LaunchServiceDescriptor descriptor;
     int32_t pid = 123;
     int32_t uid = 456;
-    EXPECT_EQ(manager_->SpawnDaemonProcess(descriptor, pid, uid), AAFwk::ABILITY_SERVICE_NOT_CONNECTED);
+    EXPECT_EQ(manager_->SpawnDaemonProcess(descriptor, pid, uid, LaunchServiceType::DAEMON),
+        AAFwk::ABILITY_SERVICE_NOT_CONNECTED);
     EXPECT_EQ(pid, 0);
     EXPECT_EQ(uid, -1);
     EXPECT_EQ(manager_->GetTaskHandler(), nullptr);
@@ -437,11 +438,11 @@ HWTEST_F(LaunchServiceManagerTest, CreateLaunchServicesEnabledCompletion_Error_0
 HWTEST_F(LaunchServiceManagerTest, StartLaunchServices_EmptyIAM_001, TestSize.Level1)
 {
     auto &launchServiceMock = UserIam::UserAuth::LaunchServiceIAMMock::Instance();
-    manager_->StartLaunchServices(key_.bundleName, 100, 0);
+    manager_->StartLaunchServices(key_.bundleName, 100, 0, false, LaunchServiceType::DAEMON);
     EXPECT_EQ(launchServiceMock.listCalls, 1);
     EXPECT_TRUE(manager_->launchServiceRuntimeRecords_.empty());
     launchServiceMock.result = UserIam::UserAuth::GENERAL_ERROR;
-    manager_->StartLaunchServices(key_.bundleName, 100, 0);
+    manager_->StartLaunchServices(key_.bundleName, 100, 0, false, LaunchServiceType::DAEMON);
     EXPECT_EQ(launchServiceMock.listCalls, 2);
     EXPECT_TRUE(manager_->launchServiceRuntimeRecords_.empty());
 }
@@ -795,7 +796,8 @@ HWTEST_F(LaunchServiceManagerTest, SpawnDaemonProcess_MissingBundle_001, TestSiz
     AbilityRuntime::LaunchServiceDescriptor descriptor {key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
     int32_t pid = 123;
     int32_t uid = 20000001;
-    EXPECT_EQ(manager->SpawnDaemonProcess(descriptor, pid, uid), AAFwk::ERR_LAUNCH_SERVICE_NOT_FOUND);
+    EXPECT_EQ(manager->SpawnDaemonProcess(descriptor, pid, uid, LaunchServiceType::DAEMON),
+        AAFwk::ERR_LAUNCH_SERVICE_NOT_FOUND);
     EXPECT_EQ(pid, 0);
     EXPECT_EQ(uid, -1);
 }
@@ -812,7 +814,10 @@ HWTEST_F(LaunchServiceManagerTest, ObserverForwarding_001, TestSize.Level1)
     ASSERT_EQ(manager_->RegisterLaunchServiceObserver(observer, 20000001), ERR_OK);
     AbilityRuntime::LaunchServiceDescriptor descriptor {key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
     manager_->NotifyLaunchServiceStateChanged(descriptor, AbilityRuntime::LaunchServiceState::ENABLED);
-    manager_->NotifyLaunchServiceProcessStateChanged(key_, 123, AbilityRuntime::LaunchServiceProcessState::CREATED);
+    LaunchServiceManager::LaunchServiceRuntimeRecord notifyRecord;
+    notifyRecord.pid = 123;
+    manager_->NotifyLaunchServiceProcessStateChanged(key_, 123,
+        AbilityRuntime::LaunchServiceProcessState::CREATED, notifyRecord);
     EXPECT_EQ(observer->statusCalls, 1);
     EXPECT_EQ(observer->status.descriptor.bundleName, key_.bundleName);
     EXPECT_EQ(observer->processCalls, 1);
@@ -939,7 +944,7 @@ HWTEST_F(LaunchServiceManagerTest, RestartLaunchService_IndependentHandles, Test
     ASSERT_TRUE(firstTask && *firstTask);
     ASSERT_TRUE(secondTask && *secondTask);
     EXPECT_FALSE(firstTask->IsSame(*secondTask));
-    EXPECT_EQ(manager->StopLaunchService(first, false), AAFwk::ERR_LAUNCH_SERVICE_NOT_RUNNING);
+    EXPECT_EQ(manager->StopLaunchService(first, -1, false), AAFwk::ERR_LAUNCH_SERVICE_NOT_RUNNING);
     EXPECT_FALSE(firstTask->Cancel());
     EXPECT_TRUE(secondTask->Cancel());
 }
@@ -994,14 +999,14 @@ HWTEST_F(LaunchServiceManagerTest, ConnectLaunchService_InvalidIdentity_001, Tes
     AbilityRuntime::LaunchServiceDescriptor descriptor;
     auto callback = sptr<ManagerConnectCallbackMock>::MakeSptr();
     ASSERT_NE(callback, nullptr);
-    EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000), ERR_INVALID_VALUE);
+    EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000, 9999), ERR_INVALID_VALUE);
     descriptor.bundleName = "com.example.daemon";
     descriptor.moduleName = "entry";
     descriptor.serviceName = "worker";
     descriptor.appIndex = -1;
-    EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000), ERR_INVALID_VALUE);
+    EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000, 9999), ERR_INVALID_VALUE);
     descriptor.appIndex = 0;
-    EXPECT_EQ(manager_->ConnectLaunchService(descriptor, nullptr, 20000000), ERR_INVALID_VALUE);
+    EXPECT_EQ(manager_->ConnectLaunchService(descriptor, nullptr, 20000000, 9999), ERR_INVALID_VALUE);
 }
 
 /**
@@ -1016,11 +1021,11 @@ HWTEST_F(LaunchServiceManagerTest, ConnectLaunchService_DeclarationFailed_001, T
     auto callback = sptr<ManagerConnectCallbackMock>::MakeSptr();
     ASSERT_NE(callback, nullptr);
     bundleMock.result = ERR_INVALID_VALUE;
-    EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000),
+    EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000, 9999),
         AAFwk::ERR_LAUNCH_SERVICE_NOT_FOUND);
     bundleMock.result = ERR_OK;
     bundleMock.services.launchServices.clear();
-    EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000),
+    EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000, 9999),
         AAFwk::ERR_LAUNCH_SERVICE_NOT_FOUND);
 }
 
@@ -1037,11 +1042,11 @@ HWTEST_F(LaunchServiceManagerTest, ConnectLaunchService_DeveloperMismatch_001, T
     AbilityRuntime::LaunchServiceDescriptor descriptor{key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
     auto callback = sptr<ManagerConnectCallbackMock>::MakeSptr();
     ASSERT_NE(callback, nullptr);
-    EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000),
+    EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000, 9999),
         AAFwk::ERR_LAUNCH_SERVICE_NOT_FOUND);
     // A failed provision query is also reported as NOT_FOUND.
     bundleMock.provisionResult = ERR_INVALID_VALUE;
-    EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000),
+    EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000, 9999),
         AAFwk::ERR_LAUNCH_SERVICE_NOT_FOUND);
 }
 
@@ -1055,7 +1060,7 @@ HWTEST_F(LaunchServiceManagerTest, ConnectLaunchService_IpcNotProvided_001, Test
     AbilityRuntime::LaunchServiceDescriptor descriptor{key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
     auto callback = sptr<ManagerConnectCallbackMock>::MakeSptr();
     ASSERT_NE(callback, nullptr);
-    EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000),
+    EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000, 9999),
         AAFwk::ERR_LAUNCH_SERVICE_IPC_NOT_PROVIDED);
 }
 
@@ -1070,7 +1075,7 @@ HWTEST_F(LaunchServiceManagerTest, ConnectLaunchService_StartFailed_001, TestSiz
     AbilityRuntime::LaunchServiceDescriptor descriptor{key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
     auto callback = sptr<ManagerConnectCallbackMock>::MakeSptr();
     ASSERT_NE(callback, nullptr);
-    EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000),
+    EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000, 9999),
         AAFwk::ABILITY_SERVICE_NOT_CONNECTED);
     auto &connectManager = LaunchServiceConnectManager::GetInstance();
     std::lock_guard<std::mutex> lock(connectManager.mutex_);
@@ -1095,7 +1100,7 @@ HWTEST_F(LaunchServiceManagerTest, ConnectLaunchService_Running_001, TestSize.Le
     AbilityRuntime::LaunchServiceDescriptor descriptor{key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
     auto callback = sptr<ManagerConnectCallbackMock>::MakeSptr();
     ASSERT_NE(callback, nullptr);
-    EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000), ERR_OK);
+    EXPECT_EQ(manager_->ConnectLaunchService(descriptor, callback, 20000000, 9999), ERR_OK);
     {
         auto &connectManager = LaunchServiceConnectManager::GetInstance();
         std::lock_guard<std::mutex> lock(connectManager.mutex_);
@@ -1176,7 +1181,8 @@ HWTEST_F(LaunchServiceManagerTest, OnLaunchServiceStubReady_001, TestSize.Level1
     AbilityRuntime::LaunchServiceDescriptor descriptor{key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
     auto callback = sptr<ManagerConnectCallbackMock>::MakeSptr();
     ASSERT_NE(callback, nullptr);
-    ASSERT_EQ(connectManager.Connect(key_, descriptor, callback), ERR_OK);
+    LaunchServiceConnectionInfo info;
+    ASSERT_EQ(connectManager.Connect(key_, descriptor, callback, info), ERR_OK);
     EXPECT_EQ(manager_->OnLaunchServiceStubReady(stub, 123), ERR_OK);
     {
         std::lock_guard<std::mutex> lock(connectManager.mutex_);
@@ -1193,7 +1199,8 @@ HWTEST_F(LaunchServiceManagerTest, OnLaunchServiceStubReady_001, TestSize.Level1
     AbilityRuntime::LaunchServiceDescriptor rejectDescriptor{key_.bundleName, key_.moduleName, "reject", 100, 0};
     auto waiting = sptr<ManagerConnectCallbackMock>::MakeSptr();
     ASSERT_NE(waiting, nullptr);
-    ASSERT_EQ(connectManager.Connect(rejectKey, rejectDescriptor, waiting), ERR_OK);
+    LaunchServiceConnectionInfo waitingInfo;
+    ASSERT_EQ(connectManager.Connect(rejectKey, rejectDescriptor, waiting, waitingInfo), ERR_OK);
     EXPECT_EQ(manager_->OnLaunchServiceStubReady(nullptr, 456), AAFwk::ERR_LAUNCH_SERVICE_NOT_FOUND);
     {
         std::lock_guard<std::mutex> lock(connectManager.mutex_);
@@ -1212,7 +1219,7 @@ HWTEST_F(LaunchServiceManagerTest, DisconnectLaunchService_001, TestSize.Level1)
 {
     auto callback = sptr<ManagerConnectCallbackMock>::MakeSptr();
     ASSERT_NE(callback, nullptr);
-    EXPECT_EQ(manager_->DisconnectLaunchService(callback, 20000000), ERR_OK);
+    EXPECT_EQ(manager_->DisconnectLaunchService(callback, 20000000, 0), AAFwk::CONNECTION_NOT_EXIST);
 }
 
 /**
@@ -1230,7 +1237,8 @@ HWTEST_F(LaunchServiceManagerTest, HandleLaunchServiceProcessDied_RemovesConnect
     AbilityRuntime::LaunchServiceDescriptor descriptor{key_.bundleName, key_.moduleName, key_.serviceName, 100, 0};
     auto callback = sptr<ManagerConnectCallbackMock>::MakeSptr();
     ASSERT_NE(callback, nullptr);
-    ASSERT_EQ(connectManager.Connect(key_, descriptor, callback), ERR_OK);
+    LaunchServiceConnectionInfo info;
+    ASSERT_EQ(connectManager.Connect(key_, descriptor, callback, info), ERR_OK);
     {
         std::lock_guard<std::mutex> lock(connectManager.mutex_);
         EXPECT_EQ(connectManager.serviceRecords_.count(key_), 1u);

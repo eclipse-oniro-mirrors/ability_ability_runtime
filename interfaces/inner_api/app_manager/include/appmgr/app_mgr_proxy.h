@@ -1129,6 +1129,14 @@ public:
     int32_t DisconnectLaunchService(sptr<IRemoteObject> callback) override;
     int32_t PublishLaunchService(sptr<IRemoteObject> scheduler) override;
     int32_t OnLaunchServiceStubReady(sptr<IRemoteObject> stub) override;
+    int32_t RegisterLaunchServiceConnectionObserver(
+        sptr<AbilityRuntime::ILaunchServiceConnectionObserver> observer) override;
+    int32_t UnregisterLaunchServiceConnectionObserver(
+        sptr<AbilityRuntime::ILaunchServiceConnectionObserver> observer) override;
+    int32_t GetLaunchServiceConnectionData(
+        std::vector<AbilityRuntime::LaunchServiceConnectionData> &datas) override;
+    int32_t GetAllRunningLaunchServiceProcesses(
+        std::vector<AbilityRuntime::LaunchServiceProcessStateData> &processes) override;
     int32_t AttributeTaskForA2A(const std::string &taskId, uint32_t callerTokenId,
         pid_t targetPid, int64_t &attributionId) override;
     int32_t UnregisterTaskForA2A(const std::string &taskId, int64_t attributionId) override;

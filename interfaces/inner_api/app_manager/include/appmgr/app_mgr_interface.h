@@ -69,8 +69,11 @@ namespace OHOS {
 namespace AbilityRuntime {
 class ILaunchServiceObserver;
 class ILaunchServiceOperationCallback;
+class ILaunchServiceConnectionObserver;
 struct LaunchServiceDescriptor;
 struct LaunchServiceInformation;
+struct LaunchServiceConnectionData;
+struct LaunchServiceProcessStateData;
 }
 namespace AppExecFwk {
 class IAppMgr : public IRemoteBroker {
@@ -1474,6 +1477,42 @@ public:
     }
 
     virtual int32_t OnLaunchServiceStubReady(sptr<IRemoteObject> stub)
+    {
+        return ERR_OK;
+    }
+
+    /**
+     * @brief Registers a connection observer for launch service connections (inner API, SA callers only).
+     */
+    virtual int32_t RegisterLaunchServiceConnectionObserver(
+        sptr<AbilityRuntime::ILaunchServiceConnectionObserver> observer)
+    {
+        return ERR_OK;
+    }
+
+    /**
+     * @brief Unregisters a launch service connection observer. SA callers only.
+     */
+    virtual int32_t UnregisterLaunchServiceConnectionObserver(
+        sptr<AbilityRuntime::ILaunchServiceConnectionObserver> observer)
+    {
+        return ERR_OK;
+    }
+
+    /**
+     * @brief Queries the snapshot of current launch service connections. SA callers only.
+     */
+    virtual int32_t GetLaunchServiceConnectionData(
+        std::vector<AbilityRuntime::LaunchServiceConnectionData> &datas)
+    {
+        return ERR_OK;
+    }
+
+    /**
+     * @brief Queries all running launch service processes (daemon and agent).
+     */
+    virtual int32_t GetAllRunningLaunchServiceProcesses(
+        std::vector<AbilityRuntime::LaunchServiceProcessStateData> &processes)
     {
         return ERR_OK;
     }

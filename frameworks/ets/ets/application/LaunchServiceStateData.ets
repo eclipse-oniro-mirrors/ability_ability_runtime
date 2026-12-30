@@ -13,14 +13,17 @@
  * limitations under the License.
  */
 
+import launchServiceManager from '../@ohos.app.ability.launchServiceManager';
 import LaunchServiceDescriptorInner, { LaunchServiceDescriptor } from './LaunchServiceDescriptor';
 
 export interface LaunchServiceStateData {
     descriptor: LaunchServiceDescriptor;
     registered: boolean;
+    type: launchServiceManager.LaunchServiceType;
 }
 
 export default class LaunchServiceStateDataInner implements LaunchServiceStateData {
     descriptor: LaunchServiceDescriptor = new LaunchServiceDescriptorInner();
     registered: boolean = false;
+    type: launchServiceManager.LaunchServiceType = launchServiceManager.LaunchServiceType.DAEMON;
 }

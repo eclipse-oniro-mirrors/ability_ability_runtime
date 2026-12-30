@@ -79,6 +79,7 @@ ohos_shared_library("libappms") {
     "src/fork_image_info.cpp",
     "src/killing_process_manager.cpp",
     "src/launch_service_connection_record.cpp",
+    "src/launch_service_connection_observer_manager.cpp",
     "src/launch_service_connect_manager.cpp",
     "src/launch_service_key.cpp",
     "src/launch_service_manager.cpp",

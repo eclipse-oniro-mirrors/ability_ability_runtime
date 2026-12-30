@@ -114,6 +114,11 @@ export default namespace launchServiceManager {
         TERMINATED = 1
     }
 
+    export enum LaunchServiceType {
+        DAEMON = 0,
+        AGENT = 1
+    }
+
     export type LaunchServiceDescriptor = _LaunchServiceDescriptor;
     export type LaunchServiceInformation = _LaunchServiceInformation;
     export type LaunchServiceObserver = _LaunchServiceObserver;

@@ -72,6 +72,8 @@ ohos_shared_library("app_manager") {
   ]
 
   sources = [
+    "${ability_runtime_innerkits_path}/daemon_service_manager/src/launch_service_connection_data.cpp",
+    "${ability_runtime_innerkits_path}/daemon_service_manager/src/launch_service_connection_observer.cpp",
     "${ability_runtime_innerkits_path}/daemon_service_manager/src/launch_service_connection_proxy.cpp",
     "${ability_runtime_innerkits_path}/daemon_service_manager/src/launch_service_info.cpp",
     "${ability_runtime_innerkits_path}/daemon_service_manager/src/launch_service_observer.cpp",

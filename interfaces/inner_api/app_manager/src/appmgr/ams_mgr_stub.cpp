@@ -155,6 +155,8 @@ int32_t AmsMgrStub::OnRemoteRequestInnerSecond(uint32_t code, MessageParcel &dat
             return HandleUpdateApplicationInfoInstalled(data, reply);
         case static_cast<uint32_t>(IAmsMgr::Message::ENABLE_START_PROCESS_FLAG_BY_USER_ID):
             return HandleSetEnableStartProcessFlagByUserId(data, reply);
+        case static_cast<uint32_t>(IAmsMgr::Message::STOP_USER_LAUNCH_SERVICES):
+            return HandleStopUserLaunchServices(data, reply);
         case static_cast<uint32_t>(IAmsMgr::Message::Get_BUNDLE_NAME_BY_PID):
             return HandleGetBundleNameByPid(data, reply);
         case static_cast<uint32_t>(IAmsMgr::Message::REGISTER_APP_DEBUG_LISTENER):
@@ -823,6 +825,13 @@ int32_t AmsMgrStub::HandleSetEnableStartProcessFlagByUserId(MessageParcel &data,
     int32_t userId = data.ReadInt32();
     bool enableStartProcess = data.ReadBool();
     SetEnableStartProcessFlagByUserId(userId, enableStartProcess);
+    return NO_ERROR;
+}
+
+int32_t AmsMgrStub::HandleStopUserLaunchServices(MessageParcel &data, MessageParcel &reply)
+{
+    int32_t userId = data.ReadInt32();
+    StopUserLaunchServices(userId);
     return NO_ERROR;
 }
 

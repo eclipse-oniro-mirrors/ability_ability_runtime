@@ -90,6 +90,7 @@ private:
     int32_t HandleNotifyAppMgrRecordExitReasonCompability(MessageParcel &data, MessageParcel &reply);
     int32_t HandleUpdateApplicationInfoInstalled(MessageParcel &data, MessageParcel &reply);
     int32_t HandleSetEnableStartProcessFlagByUserId(MessageParcel &data, MessageParcel &reply);
+    int32_t HandleStopUserLaunchServices(MessageParcel &data, MessageParcel &reply);
     int32_t HandleGetBundleNameByPid(MessageParcel &data, MessageParcel &reply);
     int32_t HandleRegisterAppDebugListener(MessageParcel &data, MessageParcel &reply);
     int32_t HandleUnregisterAppDebugListener(MessageParcel &data, MessageParcel &reply);

@@ -139,14 +139,15 @@ public:
 
     void OnLaunchServiceStatusChanged(const LaunchServiceStateData &stateData) override
     {
-        Schedule(
-            "onLaunchServiceRegisteredChanged", stateData.descriptor, static_cast<int32_t>(stateData.state), 0, false);
+        Schedule("onLaunchServiceRegisteredChanged", stateData.descriptor, static_cast<int32_t>(stateData.state), 0,
+            false, static_cast<int32_t>(stateData.type));
     }
 
     void OnLaunchServiceProcessStateChanged(const LaunchServiceProcessStateData &processStateData) override
     {
         Schedule("onLaunchServiceProcessStateChanged", processStateData.descriptor,
-            static_cast<int32_t>(processStateData.state), processStateData.pid, true);
+            static_cast<int32_t>(processStateData.state), processStateData.pid, true,
+            static_cast<int32_t>(processStateData.type));
     }
 
 private:
@@ -164,16 +165,17 @@ private:
     }
 
     void Schedule(
-        const char *method, const LaunchServiceDescriptor &descriptor, int32_t state, int32_t pid, bool processData)
+        const char *method, const LaunchServiceDescriptor &descriptor, int32_t state, int32_t pid, bool processData,
+        int32_t type)
     {
         wptr<JsLaunchServiceObserver> weak = this;
-        auto notify = [weak, methodName = std::string(method), descriptor, state, pid, processData]() {
+        auto notify = [weak, methodName = std::string(method), descriptor, state, pid, processData, type]() {
             auto self = weak.promote();
             if (self == nullptr) {
                 return;
             }
             HandleScope scope(self->env_);
-            self->NotifyObservers(self->env_, methodName, descriptor, state, pid, processData);
+            self->NotifyObservers(self->env_, methodName, descriptor, state, pid, processData, type);
         };
         if (napi_send_event(env_, notify, napi_eprio_immediate) != napi_ok) {
             TAG_LOGE(AAFwkTag::APPMGR, "send launch service observer event failed");
@@ -181,7 +183,7 @@ private:
     }
 
     void NotifyObservers(napi_env env, const std::string &methodName, const LaunchServiceDescriptor &descriptor,
-        int32_t state, int32_t pid, bool processData)
+        int32_t state, int32_t pid, bool processData, int32_t type)
     {
         std::vector<std::shared_ptr<NativeReference>> observers;
         {
@@ -193,6 +195,7 @@ private:
         napi_value data = nullptr;
         napi_create_object(env, &data);
         napi_set_named_property(env, data, "descriptor", CreateDescriptor(env, descriptor));
+        napi_set_named_property(env, data, "type", CreateJsValue(env, type));
         napi_value argument = data;
         if (processData) {
             napi_set_named_property(env, data, "pid", CreateJsValue(env, pid));
@@ -386,6 +389,7 @@ napi_value CreateInformation(napi_env env, const LaunchServiceInformation &infor
     napi_set_named_property(env, object, "descriptor", CreateDescriptor(env, information.descriptor));
     napi_set_named_property(env, object, "state", CreateJsValue(env, static_cast<int32_t>(information.state)));
     napi_set_named_property(env, object, "pid", CreateJsValue(env, information.pid));
+    napi_set_named_property(env, object, "type", CreateJsValue(env, static_cast<int32_t>(information.type)));
     return object;
 }
 
@@ -1108,6 +1112,13 @@ napi_value JsLaunchServiceManagerInit(napi_env env, napi_value exports)
     napi_set_named_property(env, processState, "TERMINATED",
         CreateJsValue(env, static_cast<int32_t>(LaunchServiceProcessState::TERMINATED)));
     napi_set_named_property(env, exports, "LaunchServiceProcessState", processState);
+    napi_value serviceType = nullptr;
+    napi_create_object(env, &serviceType);
+    napi_set_named_property(
+        env, serviceType, "DAEMON", CreateJsValue(env, static_cast<int32_t>(LaunchServiceType::DAEMON)));
+    napi_set_named_property(
+        env, serviceType, "AGENT", CreateJsValue(env, static_cast<int32_t>(LaunchServiceType::AGENT)));
+    napi_set_named_property(env, exports, "LaunchServiceType", serviceType);
     return exports;
 }
 } // namespace AbilityRuntime

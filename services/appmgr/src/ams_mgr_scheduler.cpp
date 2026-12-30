@@ -723,6 +723,18 @@ void AmsMgrScheduler::SetEnableStartProcessFlagByUserId(int32_t userId, bool ena
     amsMgrServiceInner_->SetEnableStartProcessFlagByUserId(userId, enableStartProcess);
 }
 
+void AmsMgrScheduler::StopUserLaunchServices(int32_t userId)
+{
+    if (!IsReady()) {
+        return;
+    }
+    if (amsMgrServiceInner_->VerifyRequestPermission() != ERR_OK) {
+        TAG_LOGE(AAFwkTag::APPMGR, "verification failed");
+        return;
+    }
+    amsMgrServiceInner_->StopUserLaunchServices(userId);
+}
+
 int32_t AmsMgrScheduler::GetBundleNameByPid(const int pid, std::string &bundleName, int32_t &uid)
 {
     if (!IsReady()) {

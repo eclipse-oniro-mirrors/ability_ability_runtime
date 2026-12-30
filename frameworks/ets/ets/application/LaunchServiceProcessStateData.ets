@@ -20,10 +20,12 @@ export interface LaunchServiceProcessStateData {
     descriptor: LaunchServiceDescriptor;
     pid: int;
     state: launchServiceManager.LaunchServiceProcessState;
+    type: launchServiceManager.LaunchServiceType;
 }
 
 export default class LaunchServiceProcessStateDataInner implements LaunchServiceProcessStateData {
     descriptor: LaunchServiceDescriptor = new LaunchServiceDescriptorInner();
     pid: int = 0;
     state: launchServiceManager.LaunchServiceProcessState = launchServiceManager.LaunchServiceProcessState.CREATED;
+    type: launchServiceManager.LaunchServiceType = launchServiceManager.LaunchServiceType.DAEMON;
 }

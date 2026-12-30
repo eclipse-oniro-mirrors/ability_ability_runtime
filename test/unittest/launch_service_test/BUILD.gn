@@ -41,9 +41,14 @@ ohos_unittest("launch_service_test") {
     "${ability_runtime_innerkits_path}/app_manager/src/appmgr/sub_spawn_state_observer_proxy.cpp",
     "${ability_runtime_services_path}/appmgr/src/launch_service_manager.cpp",
     "${ability_runtime_services_path}/appmgr/src/launch_service_observer_manager.cpp",
+    "${ability_runtime_services_path}/appmgr/src/launch_service_connection_observer_manager.cpp",
+    "${ability_runtime_innerkits_path}/daemon_service_manager/src/launch_service_connection_observer.cpp",
+    "${ability_runtime_innerkits_path}/daemon_service_manager/src/launch_service_connection_data.cpp",
     "launch_service_info_test.cpp",
     "launch_service_inner_test.cpp",
     "launch_service_manager_test.cpp",
+    "launch_service_agent_test.cpp",
+    "launch_service_connection_observer_manager_test.cpp",
     "launch_service_observer_ipc_test.cpp",
     "launch_service_observer_manager_test.cpp",
     "launch_service_operation_callback_test.cpp",
@@ -120,6 +125,7 @@ ohos_unittest("launch_service_service_test") {
     "${ability_runtime_services_path}/appmgr/src/child_process_state_observer_manager.cpp",
     "${ability_runtime_services_path}/appmgr/src/sub_spawn_state_observer_manager.cpp",
     "launch_service_service_test.cpp",
+    "mock/launch_service_bundle_mock.cpp",
   ]
 
   configs = [ "${ability_runtime_services_path}/appmgr:appmgr_config" ]
@@ -336,9 +342,12 @@ ohos_unittest("launch_service_connection_test") {
 ohos_unittest("launch_service_connect_manager_test") {
   module_out_path = module_output_path
   sources = [
+    "${ability_runtime_services_path}/appmgr/src/launch_service_connection_observer_manager.cpp",
     "${ability_runtime_services_path}/appmgr/src/launch_service_connection_record.cpp",
     "${ability_runtime_services_path}/appmgr/src/launch_service_connect_manager.cpp",
     "${ability_runtime_services_path}/appmgr/src/launch_service_key.cpp",
+    "${ability_runtime_innerkits_path}/daemon_service_manager/src/launch_service_connection_observer.cpp",
+    "${ability_runtime_innerkits_path}/daemon_service_manager/src/launch_service_connection_data.cpp",
     "launch_service_connect_manager_test.cpp",
   ]
   configs = [ "${ability_runtime_services_path}/appmgr:appmgr_config" ]

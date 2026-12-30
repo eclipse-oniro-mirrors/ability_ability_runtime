@@ -12016,6 +12016,9 @@ int AbilityManagerService::LogoutUser(int32_t userId, sptr<IUserCallback> callba
     AbilityRuntime::UserController::GetInstance().ClearUserId(userId);
     DelayedSingleton<AppScheduler>::GetInstance()->KillProcessesByUserId(userId,
         system::GetBoolParameter(DEVELOPER_MODE_STATE, false), callback);
+    // Stop agent launch services after the app processes are killed.
+    IN_PROCESS_CALL_WITHOUT_RET(
+        DelayedSingleton<AppExecFwk::AppMgrClient>::GetInstance()->StopUserLaunchServices(userId));
     return ERR_OK;
 }
 

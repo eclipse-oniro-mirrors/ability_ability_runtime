@@ -40,6 +40,24 @@ void AppMgrEventSubscriber::OnReceiveEvent(const EventFwk::CommonEventData &data
     }
 }
 
+AppMgrUserEventSubscriber::AppMgrUserEventSubscriber(
+    const EventFwk::CommonEventSubscribeInfo &subscribeInfo, const UserEventCallback &callback)
+    : EventFwk::CommonEventSubscriber(subscribeInfo), callback_(callback)
+{}
+
+void AppMgrUserEventSubscriber::OnReceiveEvent(const EventFwk::CommonEventData &data)
+{
+    if (callback_ == nullptr) {
+        return;
+    }
+    const AAFwk::Want &want = data.GetWant();
+    const std::string action = want.GetAction();
+    if (action == EventFwk::CommonEventSupport::COMMON_EVENT_USER_UNLOCKED) {
+        callback_(data.GetCode(), UserEvent::USER_UNLOCKED);
+        return;
+    }
+}
+
 int32_t AppMgrEventUtil::GetCallerPid(const std::shared_ptr<AppRunningRecord> &callerAppRecord)
 {
     if (!callerAppRecord) {

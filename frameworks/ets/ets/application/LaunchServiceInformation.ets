@@ -20,10 +20,12 @@ export interface LaunchServiceInformation {
     descriptor: LaunchServiceDescriptor;
     state: launchServiceManager.LaunchServiceState;
     pid: int;
+    type: launchServiceManager.LaunchServiceType;
 }
 
 export default class LaunchServiceInformationInner implements LaunchServiceInformation {
     descriptor: LaunchServiceDescriptor = new LaunchServiceDescriptorInner();
     state: launchServiceManager.LaunchServiceState = launchServiceManager.LaunchServiceState.NOT_REGISTERED;
     pid: int = 0;
+    type: launchServiceManager.LaunchServiceType = launchServiceManager.LaunchServiceType.DAEMON;
 }

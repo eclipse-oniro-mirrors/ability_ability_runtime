@@ -58,6 +58,8 @@ constexpr const char *SERVICE_STATE_ENUM =
     "@ohos.app.ability.launchServiceManager.launchServiceManager.LaunchServiceState";
 constexpr const char *PROCESS_STATE_ENUM =
     "@ohos.app.ability.launchServiceManager.launchServiceManager.LaunchServiceProcessState";
+constexpr const char *SERVICE_TYPE_ENUM =
+    "@ohos.app.ability.launchServiceManager.launchServiceManager.LaunchServiceType";
 constexpr int32_t CONNECTION_ERROR = 16000050;
 constexpr int32_t ARGC_ONE = 1;
 constexpr int32_t ARGC_TWO = 2;
@@ -182,6 +184,15 @@ bool SetStateProperty(ani_env *env, ani_object object, const char *enumName, int
     return env->Object_SetPropertyByName_Ref(object, "state", stateItem) == ANI_OK;
 }
 
+bool SetTypeProperty(ani_env *env, ani_object object, int32_t type)
+{
+    ani_enum_item typeItem{};
+    if (!AAFwk::AniEnumConvertUtil::EnumConvert_NativeToEts(env, SERVICE_TYPE_ENUM, type, typeItem)) {
+        return false;
+    }
+    return env->Object_SetPropertyByName_Ref(object, "type", typeItem) == ANI_OK;
+}
+
 ani_object CreateInformation(ani_env *env, const LaunchServiceInformation &information)
 {
     ani_object object = NewObject(env, INFORMATION_CLASS);
@@ -189,7 +200,8 @@ ani_object CreateInformation(ani_env *env, const LaunchServiceInformation &infor
     if (object == nullptr || descriptor == nullptr ||
         env->Object_SetPropertyByName_Ref(object, "descriptor", descriptor) != ANI_OK ||
         !SetStateProperty(env, object, SERVICE_STATE_ENUM, static_cast<int32_t>(information.state)) ||
-        env->Object_SetPropertyByName_Int(object, "pid", information.pid) != ANI_OK) {
+        env->Object_SetPropertyByName_Int(object, "pid", information.pid) != ANI_OK ||
+        !SetTypeProperty(env, object, static_cast<int32_t>(information.type))) {
         return nullptr;
     }
     return object;
@@ -397,6 +409,7 @@ private:
             env->Object_SetPropertyByName_Ref(data, "descriptor", descriptor) == ANI_OK &&
             env->Object_SetPropertyByName_Boolean(
                 data, "registered", stateData.state != LaunchServiceState::NOT_REGISTERED) == ANI_OK &&
+            SetTypeProperty(env, data, static_cast<int32_t>(stateData.type)) &&
             AppExecFwk::CreateArrayObject(env, dataArray, 1) &&
             env->Object_CallMethodByName_Void(dataArray, "$_set", "iY:", 0, data) == ANI_OK) {
             NotifyObservers(env, "onLaunchServiceRegisteredChanged", dataArray);
@@ -422,7 +435,8 @@ private:
         if (data != nullptr && descriptor != nullptr &&
             env->Object_SetPropertyByName_Ref(data, "descriptor", descriptor) == ANI_OK &&
             env->Object_SetPropertyByName_Int(data, "pid", processStateData.pid) == ANI_OK &&
-            SetStateProperty(env, data, PROCESS_STATE_ENUM, static_cast<int32_t>(processStateData.state))) {
+            SetStateProperty(env, data, PROCESS_STATE_ENUM, static_cast<int32_t>(processStateData.state)) &&
+            SetTypeProperty(env, data, static_cast<int32_t>(processStateData.type))) {
             NotifyObservers(env, "onLaunchServiceProcessStateChanged", data);
         } else {
             TAG_LOGE(AAFwkTag::ANI, "create launch service process event failed");

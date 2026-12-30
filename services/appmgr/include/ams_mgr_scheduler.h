@@ -391,6 +391,7 @@ public:
         int32_t requestId = 0, const std::string &customProcess = "") override;
 
     virtual void SetEnableStartProcessFlagByUserId(int32_t userId, bool enableStartProcess) override;
+    virtual void StopUserLaunchServices(int32_t userId) override;
 
     /**
      * GetBundleNameByPid, get bundleName and uid of a process.
