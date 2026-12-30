@@ -489,6 +489,11 @@ public:
         if (!active_.load()) {
             return;
         }
+        // Exactly-once: local and server death notifications may race; only the first delivers.
+        bool expected = false;
+        if (!disconnectNotified_.compare_exchange_strong(expected, true)) {
+            return;
+        }
         PostTask([weak = wptr<EtsLaunchServiceConnectCallback>(this), descriptor]() {
             auto self = weak.promote();
             if (self != nullptr) {
@@ -672,6 +677,8 @@ private:
 
     ani_vm *vm_ = nullptr;
     std::atomic_bool active_ = true;
+    // OnDisconnect exactly-once guard.
+    std::atomic_bool disconnectNotified_ = false;
     std::mutex mutex_;
     ani_ref callbackRef_ = nullptr;
 };
