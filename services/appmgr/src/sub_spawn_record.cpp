@@ -176,5 +176,20 @@ SubSpawnRecord::~SubSpawnRecord()
     }
 }
 
+int32_t SubSpawnRecord::RecordForkFailure()
+{
+    return forkFailures_.fetch_add(1) + 1;
+}
+
+void SubSpawnRecord::ClearForkFailures()
+{
+    forkFailures_.store(0);
+}
+
+int32_t SubSpawnRecord::GetForkFailures() const
+{
+    return forkFailures_.load();
+}
+
 } // namespace AppExecFwk
 } // namespace OHOS

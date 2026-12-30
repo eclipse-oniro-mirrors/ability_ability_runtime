@@ -34,7 +34,6 @@ SubSpawnStateObserverManager::~SubSpawnStateObserverManager()
 
 int32_t SubSpawnStateObserverManager::RegisterSubSpawnStateObserver(const sptr<ISubSpawnStateObserver> &observer)
 {
-    TAG_LOGD(AAFwkTag::APPMGR, "begin.");
     if (observer == nullptr) {
         TAG_LOGE(AAFwkTag::APPMGR, "null observer");
         return ERR_INVALID_VALUE;
@@ -80,7 +79,6 @@ int32_t SubSpawnStateObserverManager::RegisterSubSpawnStateObserver(const sptr<I
 
 int32_t SubSpawnStateObserverManager::UnregisterSubSpawnStateObserver(const sptr<ISubSpawnStateObserver> &observer)
 {
-    TAG_LOGD(AAFwkTag::APPMGR, "begin.");
     if (observer == nullptr) {
         TAG_LOGE(AAFwkTag::APPMGR, "null observer");
         return ERR_INVALID_VALUE;
@@ -155,7 +153,6 @@ void SubSpawnStateObserverManager::DispatchSubSpawnState(const SubSpawnStateData
         observerList = observerList_;
     }
     if (observerList.empty()) {
-        TAG_LOGD(AAFwkTag::APPMGR, "no subspawn observer registered, skip dispatch");
         return;
     }
     for (const auto &observer : observerList) {
@@ -169,8 +166,6 @@ void SubSpawnStateObserverManager::DispatchSubSpawnState(const SubSpawnStateData
             observer->OnSubSpawnProcessDied(data);
         }
     }
-    TAG_LOGD(AAFwkTag::APPMGR, "dispatch done, isCreated:%{public}d, observers:%{public}zu",
-        static_cast<int32_t>(isCreated), observerList.size());
 }
 
 void SubSpawnStateObserverManager::OnObserverDied(const wptr<IRemoteObject> &remote)
