@@ -52,8 +52,6 @@ namespace {
     const int32_t MAX_APP_CLONE_INDEX_NUM = 10000;
     constexpr int32_t PARENT_TOKEN_CALLER_ACCESS_TOKEN_ID = 200;
     constexpr int32_t PARENT_TOKEN_ORIGINAL_CALLER_ACCESS_TOKEN_ID = 300;
-    constexpr const char* PARENT_TOKEN_SYSTEM_APP_BUNDLE = "com.test.parenttoken.system";
-    constexpr const char* PARENT_TOKEN_NORMAL_APP_BUNDLE = "com.test.parenttoken.normal";
 
     std::shared_ptr<BaseExtensionRecord> MakeParentTokenRecord(int32_t accessTokenId,
         const std::string &bundleName)
@@ -81,47 +79,15 @@ namespace {
         return want;
     }
 
-    // Switches the process identity to a system or normal HAP and restores the previous one on destruction.
-    class HapTokenGuard {
+    // Saves the process self token on construction and restores it on destruction so that
+    // per-test SetSelfTokenID/IsMockSaCall mutations never leak into sibling tests. gtest
+    // ASSERT_* returns from the test body, so RAII restoration still runs.
+    class SelfTokenRestoreGuard {
     public:
-        HapTokenGuard(bool isSystemApp, const std::string &bundleName) : selfToken_(GetSelfTokenID())
-        {
-            Security::AccessToken::HapInfoParams hapInfo = {
-                .userID = 100,
-                .bundleName = bundleName,
-                .instIndex = 0,
-                .dlpType = 0,
-                .appIDDesc = "abilitymanager_service_tenth_test",
-                .apiVersion = 8,
-                .isSystemApp = isSystemApp,
-                .appDistributionType = "",
-            };
-            Security::AccessToken::HapPolicyParams hapPolicy = {
-                .apl = Security::AccessToken::APL_NORMAL,
-                .domain = "abilitymanager_service_tenth_test",
-            };
-            auto tokenIdEx = Security::AccessToken::AccessTokenKit::GetHapTokenIDEx(
-                hapInfo.userID, hapInfo.bundleName, hapInfo.instIndex);
-            if (tokenIdEx.tokenIDEx == 0) {
-                tokenIdEx = Security::AccessToken::AccessTokenKit::AllocHapToken(hapInfo, hapPolicy);
-            }
-            tokenIDEx_ = tokenIdEx.tokenIDEx;
-            SetSelfTokenID(tokenIDEx_);
-        }
-
-        ~HapTokenGuard()
-        {
-            SetSelfTokenID(selfToken_);
-        }
-
-        uint64_t GetTokenIDEx() const
-        {
-            return tokenIDEx_;
-        }
-
+        SelfTokenRestoreGuard() : saved_(GetSelfTokenID()) {}
+        ~SelfTokenRestoreGuard() { SetSelfTokenID(saved_); }
     private:
-        uint64_t tokenIDEx_ = 0;
-        uint64_t selfToken_;
+        uint64_t saved_;
     };
 }  // namespace
 
@@ -1176,13 +1142,13 @@ HWTEST_F(AbilityManagerServiceTenhtTest, JudgeCallerIsAllowedToUseSystemAPIByTok
 
 /**
  * @tc.name: UpdateCallerInfoByParentToken_001
- * @tc.desc: Test a system app caller relays a valid parentToken into the want
+ * @tc.desc: A system (SA) caller relays a valid parentToken into the want
  * @tc.type: FUNC
  */
 HWTEST_F(AbilityManagerServiceTenhtTest, UpdateCallerInfoByParentToken_001, TestSize.Level1)
 {
-    HapTokenGuard systemCaller(true, PARENT_TOKEN_SYSTEM_APP_BUNDLE);
-    ASSERT_NE(systemCaller.GetTokenIDEx(), 0ULL);
+    SelfTokenRestoreGuard tokenGuard;
+    IsMockSaCall::IsMockSaCallWithPermission();
     auto abilityMs = std::make_shared<AbilityManagerService>();
     ASSERT_NE(abilityMs, nullptr);
     auto originalCallerRecord = MakeParentTokenRecord(PARENT_TOKEN_ORIGINAL_CALLER_ACCESS_TOKEN_ID,
@@ -1204,13 +1170,13 @@ HWTEST_F(AbilityManagerServiceTenhtTest, UpdateCallerInfoByParentToken_001, Test
 
 /**
  * @tc.name: UpdateCallerInfoByParentToken_002
- * @tc.desc: Test a parentToken resolving to no ability record is rejected and leaves the want unchanged
+ * @tc.desc: A parentToken resolving to no ability record is rejected and leaves the want unchanged
  * @tc.type: FUNC
  */
 HWTEST_F(AbilityManagerServiceTenhtTest, UpdateCallerInfoByParentToken_002, TestSize.Level1)
 {
-    HapTokenGuard systemCaller(true, PARENT_TOKEN_SYSTEM_APP_BUNDLE);
-    ASSERT_NE(systemCaller.GetTokenIDEx(), 0ULL);
+    SelfTokenRestoreGuard tokenGuard;
+    IsMockSaCall::IsMockSaCallWithPermission();
     auto abilityMs = std::make_shared<AbilityManagerService>();
     ASSERT_NE(abilityMs, nullptr);
     sptr<IRemoteObject> invalidToken = sptr<Token>::MakeSptr(std::weak_ptr<AbilityRecord>());
@@ -1228,13 +1194,13 @@ HWTEST_F(AbilityManagerServiceTenhtTest, UpdateCallerInfoByParentToken_002, Test
 
 /**
  * @tc.name: UpdateCallerInfoByParentToken_003
- * @tc.desc: Test a non-system caller cannot relay a parentToken and the want keeps the caller identity
+ * @tc.desc: A non-system caller cannot relay a parentToken and the want keeps the caller identity
  * @tc.type: FUNC
  */
 HWTEST_F(AbilityManagerServiceTenhtTest, UpdateCallerInfoByParentToken_003, TestSize.Level1)
 {
-    HapTokenGuard normalCaller(false, PARENT_TOKEN_NORMAL_APP_BUNDLE);
-    ASSERT_NE(normalCaller.GetTokenIDEx(), 0ULL);
+    SelfTokenRestoreGuard tokenGuard;
+    SetSelfTokenID(0); // neither a native (SA) nor a system HAP token
     auto abilityMs = std::make_shared<AbilityManagerService>();
     ASSERT_NE(abilityMs, nullptr);
     auto originalCallerRecord = MakeParentTokenRecord(PARENT_TOKEN_ORIGINAL_CALLER_ACCESS_TOKEN_ID,
@@ -1254,13 +1220,11 @@ HWTEST_F(AbilityManagerServiceTenhtTest, UpdateCallerInfoByParentToken_003, Test
 
 /**
  * @tc.name: UpdateCallerInfoByParentToken_004
- * @tc.desc: Test no identity is relayed without a differing parentToken
+ * @tc.desc: No identity is relayed without a differing parentToken
  * @tc.type: FUNC
  */
 HWTEST_F(AbilityManagerServiceTenhtTest, UpdateCallerInfoByParentToken_004, TestSize.Level1)
 {
-    HapTokenGuard normalCaller(false, PARENT_TOKEN_NORMAL_APP_BUNDLE);
-    ASSERT_NE(normalCaller.GetTokenIDEx(), 0ULL);
     auto abilityMs = std::make_shared<AbilityManagerService>();
     ASSERT_NE(abilityMs, nullptr);
     auto callerRecord = MakeParentTokenRecord(PARENT_TOKEN_CALLER_ACCESS_TOKEN_ID, "com.test.caller");
