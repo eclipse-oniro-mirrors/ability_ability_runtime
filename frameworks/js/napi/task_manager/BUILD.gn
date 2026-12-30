@@ -33,19 +33,27 @@ ohos_shared_library("taskmanager_napi") {
   include_dirs = [
     "./",
     "${ability_runtime_services_path}/common/include",
+    "${agent_runtime_framework_path}/frameworks/native/agent_extension_context/include",
+    "${agent_runtime_framework_path}/interfaces/inner_api/include",
   ]
 
   deps = [
     "${ability_runtime_innerkits_path}/app_manager:app_manager",
+    "${ability_runtime_innerkits_path}/napi_base_context:napi_base_context",
     "${ability_runtime_innerkits_path}/runtime:runtime",
     "${ability_runtime_napi_path}/inner/napi_common:napi_common",
+    "${ability_runtime_native_path}/ability:ability_context_native",
     "${ability_runtime_native_path}/ability/native:ability_business_error",
+    "${ability_runtime_native_path}/ability/native:ui_extension",
+    "${ability_runtime_native_path}/appkit:app_context",
+    "${agent_runtime_framework_path}/frameworks/native/agent_extension_context:agent_extension_context",
   ]
 
   external_deps = [
     "c_utils:utils",
     "hilog:libhilog",
     "ipc:ipc_core",
+    "json:nlohmann_json_static",
     "libuv:uv",
     "napi:ace_napi",
     "node:node_header_notice",

@@ -1267,6 +1267,16 @@ enum {
     ERR_CALLEE_PID_INVALID = 2099505,
 
     /**
+     * Result(2099508) for task manager: the per-app submitted agent task quota is exhausted.
+     */
+    ERR_TASK_SUBMITTED_EXCEEDED = 2099508,
+
+    /**
+     * Result(2099509) for task manager: the agent task state rejects the event.
+     */
+    ERR_TASK_STATE_INVALID = 2099509,
+
+    /**
      * Result(2099506) for child process not exit or is not created by the current application, or is caller
      */
     ERR_CHECK_CHILD_PROCESS_FAILED = 2099506,

@@ -304,6 +304,31 @@ int32_t AppMgrService::StartTask(const std::string &taskId, const AppExecFwk::Ag
     return TaskManagerService::GetInstance().StartTask(taskId, options);
 }
 
+int32_t AppMgrService::CreateAgentTask(const std::string &title, const std::string &description,
+    std::string &localId)
+{
+    return TaskManagerService::GetInstance().CreateAgentTask(title, description, localId);
+}
+
+int32_t AppMgrService::StartAgentTask(const std::string &localId)
+{
+    return TaskManagerService::GetInstance().StartAgentTask(localId);
+}
+
+int32_t AppMgrService::FinishAgentTask(const std::string &localId)
+{
+    return TaskManagerService::GetInstance().FinishAgentTask(localId);
+}
+
+int32_t AppMgrService::GetAgentTaskInfo(const std::string &localId, AppExecFwk::AgentTaskInfo &info)
+{
+    if (!appMgrServiceInner_->IsFoundationCall()) {
+        TAG_LOGW(AAFwkTag::APPMGR, "caller is not foundation process, rejected");
+        return ERR_PERMISSION_DENIED;
+    }
+    return TaskManagerService::GetInstance().GetAgentTaskInfo(localId, info);
+}
+
 int32_t AppMgrService::FinishTask(const std::string &taskId)
 {
     if (!AAFwk::PermissionVerification::GetInstance()->IsSystemAppCall()) {

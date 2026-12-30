@@ -19,6 +19,7 @@
 #include "ability_foreground_state_observer_interface.h"
 #include "ability_info.h"
 #include "agent_task_options.h"
+#include "agent_task_state_data.h"
 #include "ams_mgr_interface.h"
 #include "app_foreground_state_observer_interface.h"
 #include "app_malloc_info.h"
@@ -1493,6 +1494,61 @@ public:
     }
 
     /**
+     * @brief Creates a pre-attribution agent task with a system-generated localId.
+     * @param title Indicates the task title, 1~256 characters; content is stored verbatim.
+     * @param description Indicates the optional task description, at most 1024 bytes.
+     * @param localId Indicates the generated globally unique local id of the task.
+     * @return Returns ERR_OK on success; INVALID_PARAMETERS_ERR on invalid parameters;
+     *         INNER_ERR on generation failure.
+     */
+    virtual int32_t CreateAgentTask(const std::string &title, const std::string &description,
+        std::string &localId)
+    {
+        return ERR_OK;
+    }
+
+    /**
+     * @brief Activates the agent task with the specified local id: the state flips
+     *        to WORKING in place on the stored record.
+     * @param localId Indicates the task id returned by CreateAgentTask.
+     * @return Returns ERR_OK on success; INVALID_PARAMETERS_ERR on invalid parameters;
+     *         ERR_TASK_NOT_FOUND if the task does not exist or the
+     *         caller is not the creating process; ERR_TASK_ALREADY_EXISTS if the task
+     *         is already activated.
+     */
+    virtual int32_t StartAgentTask(const std::string &localId)
+    {
+        return ERR_OK;
+    }
+
+    /**
+     * @brief Finishes the agent task with the specified local id.
+     * @param localId Indicates the task id returned by CreateAgentTask.
+     * @return Returns ERR_OK on success; INVALID_PARAMETERS_ERR on invalid parameters;
+     *         ERR_TASK_NOT_FOUND if the task does not exist, is already
+     *         terminal or the caller is not the creating process.
+     */
+    virtual int32_t FinishAgentTask(const std::string &localId)
+    {
+        return ERR_OK;
+    }
+
+    /**
+     * @brief Queries the live info of the agent task with the specified local id.
+     * @param localId Indicates the task id returned by CreateAgentTask.
+     * @param info Indicates the queried task info (id, creator identity and state),
+     *        written only on success; only SUBMITTED and WORKING are ever reported
+     *        because a terminal record is erased on finish.
+     * @return Returns ERR_OK on success; INVALID_PARAMETERS_ERR on invalid parameters;
+     *         ERR_PERMISSION_DENIED when the caller is not the foundation process;
+     *         ERR_TASK_NOT_FOUND if the task is not live (never created or already terminal).
+     */
+    virtual int32_t GetAgentTaskInfo(const std::string &localId, AppExecFwk::AgentTaskInfo &info)
+    {
+        return ERR_OK;
+    }
+
+    /**
      * @brief Finishes the task with the specified task id.
      * @param taskId Indicates the attribution key of the task.
      * @return Returns ERR_OK on success; INVALID_PARAMETERS_ERR on invalid parameters;
@@ -1504,7 +1560,7 @@ public:
         return ERR_OK;
     }
 
-    /*
+    /**
      * @brief Attributes the target Agent process into the task after a successful
      *        A2A connect. Performs ownership + alive-state verification, then
      *        registers an AttributionRecord with AttributionTool::A2A. Best-effort:

@@ -431,13 +431,49 @@ public:
     int32_t StartTask(const std::string &taskId, const AppExecFwk::AgentTaskOptions &options) override;
 
     /**
+     * @brief Creates a pre-attribution agent task; generates the localId and stores
+     *        the SUBMITTED record.
+     * @param title Indicates the task title, 1~256 characters; content is stored verbatim.
+     * @param description Indicates the optional task description, at most 1024 bytes.
+     * @param localId Indicates the generated globally unique local id of the task.
+     * @return Returns ERR_OK on success; others on failure.
+     */
+    int32_t CreateAgentTask(const std::string &title, const std::string &description,
+        std::string &localId) override;
+
+    /**
+     * @brief Activates the agent task with the specified local id; the SUBMITTED
+     *        record is consumed.
+     * @param localId Indicates the task id returned by CreateAgentTask.
+     * @return Returns ERR_OK on success; others on failure.
+     */
+    int32_t StartAgentTask(const std::string &localId) override;
+
+    /**
+     * @brief Finishes the agent task with the specified local id.
+     * @param localId Indicates the task id returned by CreateAgentTask.
+     * @return Returns ERR_OK on success; others on failure.
+     */
+    int32_t FinishAgentTask(const std::string &localId) override;
+
+    /**
+     * @brief Queries the live state of the agent task with the specified local id,
+     *        gated to foundation-process callers.
+     * @param localId Indicates the task id returned by CreateAgentTask.
+     * @param info Indicates the queried task info (id, creator identity and state),
+     *        written only on success.
+     * @return Returns ERR_OK on success; others on failure.
+     */
+    int32_t GetAgentTaskInfo(const std::string &localId, AppExecFwk::AgentTaskInfo &info) override;
+
+    /**
      * @brief Finishes the task with the specified task id.
      * @param taskId Indicates the attribution key of the task.
      * @return Returns ERR_OK on success; others on failure.
      */
     int32_t FinishTask(const std::string &taskId) override;
 
-    /*
+    /**
      * @brief Attributes the target Agent process into the task after a successful
      *        A2A connect. Best-effort: failures are logged and do NOT fail the
      *        connect result.
