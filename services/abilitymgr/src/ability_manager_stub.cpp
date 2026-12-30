@@ -3628,6 +3628,8 @@ int AbilityManagerStub::FreeInstallAbilityFromRemoteInner(MessageParcel &data, M
         TAG_LOGE(AAFwkTag::ABILITYMGR, "want null");
         return ERR_INVALID_VALUE;
     }
+    auto fdStatus = want->AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
+    TAG_LOGD(AAFwkTag::ABILITYMGR, "FreeInstallAbilityFromRemote adopt fd:%{public}d", static_cast<int32_t>(fdStatus));
     SanitizeWantParams(*want);
     want->SetParam(FROM_REMOTE_KEY, true);
 
@@ -3737,6 +3739,8 @@ int AbilityManagerStub::HandleRequestDialogService(MessageParcel &data, MessageP
         TAG_LOGE(AAFwkTag::ABILITYMGR, "null want");
         return ERR_INVALID_VALUE;
     }
+    auto fdStatus = want->AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
+    TAG_LOGD(AAFwkTag::ABILITYMGR, "HandleRequestDialogService adopt fd:%{public}d", static_cast<int32_t>(fdStatus));
     bool hasRequestToken = want->HasParameter(REQUEST_TOKEN_KEY);
     bool hasRequestCallback = want->HasParameter(REQUEST_CALLBACK_KEY);
     sptr<IRemoteObject> requestToken = want->GetRemoteObject(REQUEST_TOKEN_KEY);
@@ -3810,6 +3814,8 @@ int AbilityManagerStub::ShareDataDoneInner(MessageParcel &data, MessageParcel &r
         TAG_LOGE(AAFwkTag::ABILITYMGR, "wantParam read fail");
         return ERR_INVALID_VALUE;
     }
+    auto fdStatus = wantParam->AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
+    TAG_LOGD(AAFwkTag::ABILITYMGR, "ShareDataDoneInner adopt fd:%{public}d", static_cast<int32_t>(fdStatus));
     int32_t result = ShareDataDone(token, resultCode, uniqueId, *wantParam);
     if (!reply.WriteInt32(result)) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "reply write fail");
@@ -5343,6 +5349,8 @@ int32_t AbilityManagerStub::RestartAppInner(MessageParcel &data, MessageParcel &
         TAG_LOGE(AAFwkTag::ABILITYMGR, "want null");
         return IPC_STUB_ERR;
     }
+    auto fdStatus = want->AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
+    TAG_LOGD(AAFwkTag::ABILITYMGR, "RestartAppInner adopt fd:%{public}d", static_cast<int32_t>(fdStatus));
     SanitizeWantParams(*want);
     bool isAppRecovery = data.ReadBool();
     auto result = RestartApp(*want, isAppRecovery);
