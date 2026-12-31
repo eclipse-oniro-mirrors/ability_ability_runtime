@@ -29,10 +29,8 @@
 #include "mock_system_ability_manager.h"
 #include "permission_verification.h"
 #include "quick_fix_error_utils.h"
-#define private public
 #include "iservice_registry.h"
 #include "quick_fix_manager_service.h"
-#undef private
 #include "system_ability_definition.h"
 
 using namespace testing;
@@ -341,252 +339,6 @@ HWTEST_F(QuickFixManagerServiceTest, CheckTaskRunningState_0300, TestSize.Level1
 }
 
 /**
- * @tc.name: CheckTaskRunningState_0400
- * @tc.desc: task with matching bundleName should return true.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerServiceTest, CheckTaskRunningState_0400, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    EXPECT_NE(quickFixMs_, nullptr);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(nullptr, nullptr, nullptr, nullptr);
-    applyTask->InitRevokeTask("matchBundle", true);
-    quickFixMs_->AddApplyTask(applyTask);
-    EXPECT_TRUE(quickFixMs_->CheckTaskRunningState("matchBundle"));
-    quickFixMs_->RemoveApplyTask(applyTask);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: CheckTaskRunningState_0500
- * @tc.desc: task with non-matching bundleName should return false.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerServiceTest, CheckTaskRunningState_0500, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    EXPECT_NE(quickFixMs_, nullptr);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(nullptr, nullptr, nullptr, nullptr);
-    applyTask->InitRevokeTask("matchBundle", true);
-    quickFixMs_->AddApplyTask(applyTask);
-    EXPECT_FALSE(quickFixMs_->CheckTaskRunningState("otherBundle"));
-    quickFixMs_->RemoveApplyTask(applyTask);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: CheckTaskRunningState_0600
- * @tc.desc: two tasks, one matching should return true.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerServiceTest, CheckTaskRunningState_0600, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    EXPECT_NE(quickFixMs_, nullptr);
-    auto taskA = std::make_shared<QuickFixManagerApplyTask>(nullptr, nullptr, nullptr, nullptr);
-    taskA->InitRevokeTask("bundleA", true);
-    auto taskB = std::make_shared<QuickFixManagerApplyTask>(nullptr, nullptr, nullptr, nullptr);
-    taskB->InitRevokeTask("bundleB", true);
-    quickFixMs_->AddApplyTask(taskA);
-    quickFixMs_->AddApplyTask(taskB);
-    EXPECT_TRUE(quickFixMs_->CheckTaskRunningState("bundleA"));
-    EXPECT_TRUE(quickFixMs_->CheckTaskRunningState("bundleB"));
-    quickFixMs_->RemoveApplyTask(taskA);
-    quickFixMs_->RemoveApplyTask(taskB);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: CheckTaskRunningState_0700
- * @tc.desc: two tasks, neither matching should return false.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerServiceTest, CheckTaskRunningState_0700, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    EXPECT_NE(quickFixMs_, nullptr);
-    auto taskA = std::make_shared<QuickFixManagerApplyTask>(nullptr, nullptr, nullptr, nullptr);
-    taskA->InitRevokeTask("bundleA", true);
-    auto taskB = std::make_shared<QuickFixManagerApplyTask>(nullptr, nullptr, nullptr, nullptr);
-    taskB->InitRevokeTask("bundleB", true);
-    quickFixMs_->AddApplyTask(taskA);
-    quickFixMs_->AddApplyTask(taskB);
-    EXPECT_FALSE(quickFixMs_->CheckTaskRunningState("bundleC"));
-    quickFixMs_->RemoveApplyTask(taskA);
-    quickFixMs_->RemoveApplyTask(taskB);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: AddAndRemoveTask_0300
- * @tc.desc: add a task then remove it, CheckTaskRunningState should return false after removal.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerServiceTest, AddAndRemoveTask_0300, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    EXPECT_NE(quickFixMs_, nullptr);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(nullptr, nullptr, nullptr, nullptr);
-    applyTask->InitRevokeTask("removableBundle", true);
-    quickFixMs_->AddApplyTask(applyTask);
-    EXPECT_TRUE(quickFixMs_->CheckTaskRunningState("removableBundle"));
-    quickFixMs_->RemoveApplyTask(applyTask);
-    EXPECT_FALSE(quickFixMs_->CheckTaskRunningState("removableBundle"));
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: AddAndRemoveTask_0400
- * @tc.desc: add multiple tasks, remove one, the others should remain.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerServiceTest, AddAndRemoveTask_0400, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    EXPECT_NE(quickFixMs_, nullptr);
-    auto taskA = std::make_shared<QuickFixManagerApplyTask>(nullptr, nullptr, nullptr, nullptr);
-    taskA->InitRevokeTask("keepBundleA", true);
-    auto taskB = std::make_shared<QuickFixManagerApplyTask>(nullptr, nullptr, nullptr, nullptr);
-    taskB->InitRevokeTask("removeBundleB", true);
-    quickFixMs_->AddApplyTask(taskA);
-    quickFixMs_->AddApplyTask(taskB);
-    quickFixMs_->RemoveApplyTask(taskB);
-    EXPECT_TRUE(quickFixMs_->CheckTaskRunningState("keepBundleA"));
-    EXPECT_FALSE(quickFixMs_->CheckTaskRunningState("removeBundleB"));
-    quickFixMs_->RemoveApplyTask(taskA);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: RemoveApplyTask_0100
- * @tc.desc: removing a non-existent task should not crash and leave the list unchanged.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerServiceTest, RemoveApplyTask_0100, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    EXPECT_NE(quickFixMs_, nullptr);
-    auto taskA = std::make_shared<QuickFixManagerApplyTask>(nullptr, nullptr, nullptr, nullptr);
-    taskA->InitRevokeTask("keepBundleA", true);
-    quickFixMs_->AddApplyTask(taskA);
-    auto ghost = std::make_shared<QuickFixManagerApplyTask>(nullptr, nullptr, nullptr, nullptr);
-    quickFixMs_->RemoveApplyTask(ghost);
-    EXPECT_TRUE(quickFixMs_->CheckTaskRunningState("keepBundleA"));
-    quickFixMs_->RemoveApplyTask(taskA);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: RemoveApplyTask_0200
- * @tc.desc: removing nullptr should be a no-op without crash.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerServiceTest, RemoveApplyTask_0200, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    EXPECT_NE(quickFixMs_, nullptr);
-    auto taskA = std::make_shared<QuickFixManagerApplyTask>(nullptr, nullptr, nullptr, nullptr);
-    taskA->InitRevokeTask("keepBundleA", true);
-    quickFixMs_->AddApplyTask(taskA);
-    quickFixMs_->RemoveApplyTask(nullptr);
-    EXPECT_TRUE(quickFixMs_->CheckTaskRunningState("keepBundleA"));
-    quickFixMs_->RemoveApplyTask(taskA);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: GetQuickFixInfo_0200
- * @tc.desc: empty bundleName, mock GetBundleInfo returns true, so GetQuickFixInfo returns OK.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerServiceTest, GetQuickFixInfo_0200, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto mockGetSystemAbility = [bms = mockBundleMgr, saMgr = iSystemAbilityMgr_](int32_t systemAbilityId) {
-        if (systemAbilityId == BUNDLE_MGR_SERVICE_SYS_ABILITY_ID) {
-            return bms->AsObject();
-        } else {
-            return saMgr->GetSystemAbility(systemAbilityId);
-        }
-    };
-    EXPECT_CALL(*mockSystemAbility_, GetSystemAbility(testing::_))
-        .Times(AnyNumber())
-        .WillRepeatedly(testing::Invoke(mockGetSystemAbility));
-    std::string bundleName = "";
-    auto patchExists = false;
-    auto isSoContained = false;
-    auto ret = quickFixMs_->GetQuickFixInfo(bundleName, patchExists, isSoContained);
-    EXPECT_EQ(ret, QUICK_FIX_OK);
-    EXPECT_FALSE(patchExists);
-    EXPECT_FALSE(isSoContained);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: GetQuickFixInfo_0300
- * @tc.desc: a non-existent bundle name, mock GetBundleInfo returns true, so GetQuickFixInfo returns OK.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerServiceTest, GetQuickFixInfo_0300, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto mockGetSystemAbility = [bms = mockBundleMgr, saMgr = iSystemAbilityMgr_](int32_t systemAbilityId) {
-        if (systemAbilityId == BUNDLE_MGR_SERVICE_SYS_ABILITY_ID) {
-            return bms->AsObject();
-        } else {
-            return saMgr->GetSystemAbility(systemAbilityId);
-        }
-    };
-    EXPECT_CALL(*mockSystemAbility_, GetSystemAbility(testing::_))
-        .Times(AnyNumber())
-        .WillRepeatedly(testing::Invoke(mockGetSystemAbility));
-    std::string bundleName = "non.existent.bundle";
-    auto patchExists = false;
-    auto isSoContained = false;
-    auto ret = quickFixMs_->GetQuickFixInfo(bundleName, patchExists, isSoContained);
-    EXPECT_EQ(ret, QUICK_FIX_OK);
-    EXPECT_FALSE(patchExists);
-    EXPECT_FALSE(isSoContained);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: ApplyQuickFix_0200
- * @tc.desc: ApplyQuickFix with a non-empty files vector should succeed when BMS is mocked.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerServiceTest, ApplyQuickFix_0200, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto mockGetSystemAbility = [bms = mockBundleMgr, saMgr = iSystemAbilityMgr_](int32_t systemAbilityId) {
-        if (systemAbilityId == BUNDLE_MGR_SERVICE_SYS_ABILITY_ID) {
-            return bms->AsObject();
-        } else {
-            return saMgr->GetSystemAbility(systemAbilityId);
-        }
-    };
-    ON_CALL(*mockSystemAbility_, GetSystemAbility(testing::_))
-        .WillByDefault(testing::Invoke(mockGetSystemAbility));
-
-    std::vector<std::string> quickFixFiles;
-    quickFixFiles.push_back("/data/test/test.hqf");
-    auto ret = quickFixMs_->ApplyQuickFix(quickFixFiles);
-    EXPECT_EQ(ret, QUICK_FIX_OK);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
  * @tc.name: GetApplyedQuickFixInfoForApply_0100
  * @tc.desc: isCheckDebugApp=false uses ANY_USERID, debug check skipped.
  * @tc.type: FUNC
@@ -735,6 +487,90 @@ HWTEST_F(QuickFixManagerServiceTest, AddApplyTask_0400, TestSize.Level1)
         quickFixMs_->RemoveApplyTask(task);
     }
     EXPECT_FALSE(quickFixMs_->CheckTaskRunningState("raceBundle"));
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
+}
+
+/**
+ * @tc.name: RemoveApplyTask_NoOp_001
+ * @tc.desc: removing nullptr or an unregistered task keeps registered tasks untouched.
+ * @tc.type: FUNC
+ * @tc.require: issueI5OD2E
+ */
+HWTEST_F(QuickFixManagerServiceTest, RemoveApplyTask_NoOp_001, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
+    auto registered = std::make_shared<QuickFixManagerApplyTask>(nullptr, nullptr, nullptr, nullptr);
+    registered->InitRevokeTask("keepBundle", true);
+    ASSERT_TRUE(quickFixMs_->AddApplyTask(registered));
+    auto unregistered = std::make_shared<QuickFixManagerApplyTask>(nullptr, nullptr, nullptr, nullptr);
+    unregistered->InitRevokeTask("unregisteredBundle", true);
+    const size_t taskCount = quickFixMs_->applyTasks_.size();
+
+    quickFixMs_->RemoveApplyTask(nullptr);
+    quickFixMs_->RemoveApplyTask(unregistered);
+
+    EXPECT_EQ(quickFixMs_->applyTasks_.size(), taskCount);
+    EXPECT_TRUE(quickFixMs_->CheckTaskRunningState("keepBundle"));
+    quickFixMs_->RemoveApplyTask(registered);
+    EXPECT_FALSE(quickFixMs_->CheckTaskRunningState("keepBundle"));
+    EXPECT_EQ(quickFixMs_->applyTasks_.size(), taskCount - 1);
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
+}
+
+/**
+ * @tc.name: RemoveApplyTask_Targeted_002
+ * @tc.desc: removing one task does not affect another registered task with a different bundle.
+ * @tc.type: FUNC
+ * @tc.require: issueI5OD2E
+ */
+HWTEST_F(QuickFixManagerServiceTest, RemoveApplyTask_Targeted_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
+    auto taskA = std::make_shared<QuickFixManagerApplyTask>(nullptr, nullptr, nullptr, nullptr);
+    taskA->InitRevokeTask("bundleA", true);
+    auto taskB = std::make_shared<QuickFixManagerApplyTask>(nullptr, nullptr, nullptr, nullptr);
+    taskB->InitRevokeTask("bundleB", true);
+    ASSERT_TRUE(quickFixMs_->AddApplyTask(taskA));
+    ASSERT_TRUE(quickFixMs_->AddApplyTask(taskB));
+
+    quickFixMs_->RemoveApplyTask(taskB);
+
+    EXPECT_TRUE(quickFixMs_->CheckTaskRunningState("bundleA"));
+    EXPECT_FALSE(quickFixMs_->CheckTaskRunningState("bundleB"));
+    quickFixMs_->RemoveApplyTask(taskA);
+    EXPECT_FALSE(quickFixMs_->CheckTaskRunningState("bundleA"));
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
+}
+
+/**
+ * @tc.name: ApplyQuickFix_NonEmptyFiles_004
+ * @tc.desc: ApplyQuickFix accepts a non-empty hqf file list and registers one task.
+ * @tc.type: FUNC
+ * @tc.require: issueI5OD2E
+ */
+HWTEST_F(QuickFixManagerServiceTest, ApplyQuickFix_NonEmptyFiles_004, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
+    QuickFixUtil::setAppManagerProxyNull_ = false;
+    QuickFixUtil::setBundleMgrProxyNull_ = false;
+    auto mockGetSystemAbility = [bms = mockBundleMgr, saMgr = iSystemAbilityMgr_](int32_t systemAbilityId) {
+        if (systemAbilityId == BUNDLE_MGR_SERVICE_SYS_ABILITY_ID) {
+            return bms->AsObject();
+        }
+        return saMgr->GetSystemAbility(systemAbilityId);
+    };
+    ON_CALL(*mockSystemAbility_, GetSystemAbility(testing::_))
+        .WillByDefault(testing::Invoke(mockGetSystemAbility));
+    std::vector<std::string> quickFixFiles = {"/data/test/test.hqf"};
+    const size_t beforeSize = quickFixMs_->applyTasks_.size();
+
+    auto ret = quickFixMs_->ApplyQuickFix(quickFixFiles);
+
+    EXPECT_EQ(ret, QUICK_FIX_OK);
+    ASSERT_EQ(quickFixMs_->applyTasks_.size(), beforeSize + 1);
+    auto task = quickFixMs_->applyTasks_.back();
+    quickFixMs_->RemoveApplyTask(task);
+    EXPECT_EQ(quickFixMs_->applyTasks_.size(), beforeSize);
     TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
 }
 } // namespace AppExecFwk

@@ -19,20 +19,22 @@ ohos_unittest("quick_fix_utils_test") {
   module_out_path = "ability_runtime/ability_runtime/quick_fix"
 
   include_dirs = [
-    "${ability_runtime_test_path}/unittest/quick_fix/mock/include",
+    "${ability_runtime_innerkits_path}/quick_fix/include",
+    "${ability_runtime_path}/interfaces/kits/native/appkit/ability_bundle_manager_helper",
+    "${ability_runtime_test_path}/mock/common/include",
     "${ability_runtime_test_path}/mock/services_appmgr_test/include",
   ]
 
   sources = [
+    "${ability_runtime_path}/interfaces/inner_api/quick_fix/src/quick_fix_utils.cpp",
     "${ability_runtime_test_path}/mock/services_appmgr_test/src/mock_bundle_manager.cpp",
     "${ability_runtime_test_path}/mock/services_appmgr_test/src/mock_overlay_manager.cpp",
-    "${ability_runtime_test_path}/unittest/quick_fix/mock/src/mock_quick_fix_util.cpp",
     "quick_fix_utils_test.cpp",
   ]
 
   configs = [ "${ability_runtime_services_path}/common:common_config" ]
 
-  cflags = []
+  cflags = [ "-fno-access-control" ]
 
   if (target_cpu == "arm") {
     cflags += [ "-DBINDER_IPC_32BIT" ]
@@ -40,7 +42,7 @@ ohos_unittest("quick_fix_utils_test") {
 
   deps = [
     "${ability_runtime_innerkits_path}/app_manager:app_manager",
-    "${ability_runtime_innerkits_path}/quick_fix:quickfix_manager",
+    "${ability_runtime_native_path}/appkit:appkit_manager_helper",
   ]
 
   external_deps = [

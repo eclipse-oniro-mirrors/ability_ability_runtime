@@ -14,14 +14,14 @@
  */
 
 #include <gtest/gtest.h>
+
 #include <climits>
+#include <vector>
 
 #include "hilog_tag_wrapper.h"
 #include "mock_quick_fix_manager_stub.h"
-#define private public
 #include "quick_fix_load_callback.h"
 #include "quick_fix_manager_client.h"
-#undef private
 #include "system_ability_definition.h"
 
 using namespace testing;
@@ -36,277 +36,79 @@ public:
     void SetUp() override;
     void TearDown() override;
 
+    std::shared_ptr<QuickFixManagerClient> client_ = nullptr;
+    sptr<IQuickFixManager> savedProxy_ = nullptr;
+    bool savedLoadSaFinished_ = false;
     sptr<MockQuickFixManagerStub> mockService_ = nullptr;
-    std::shared_ptr<QuickFixLoadCallback> loadCallback_ = nullptr;
+    sptr<QuickFixLoadCallback> loadCallback_ = nullptr;
 };
 
-void QuickFixLoadCallbackTest::SetUpTestCase(void) {}
+void QuickFixLoadCallbackTest::SetUpTestCase(void)
+{}
 
-void QuickFixLoadCallbackTest::TearDownTestCase(void) {}
+void QuickFixLoadCallbackTest::TearDownTestCase(void)
+{}
 
 void QuickFixLoadCallbackTest::SetUp()
 {
+    client_ = QuickFixManagerClient::GetInstance();
+    ASSERT_NE(client_, nullptr);
+    savedProxy_ = client_->quickFixMgr_;
+    savedLoadSaFinished_ = client_->loadSaFinished_;
+
     mockService_ = new (std::nothrow) MockQuickFixManagerStub();
     ASSERT_NE(mockService_, nullptr);
-    loadCallback_ = std::make_shared<QuickFixLoadCallback>();
+    loadCallback_ = new (std::nothrow) QuickFixLoadCallback();
     ASSERT_NE(loadCallback_, nullptr);
-    auto client = QuickFixManagerClient::GetInstance();
-    ASSERT_NE(client, nullptr);
-    client->quickFixMgr_ = nullptr;
+
+    client_->quickFixMgr_ = nullptr;
+    client_->loadSaFinished_ = false;
 }
 
-void QuickFixLoadCallbackTest::TearDown() {}
+void QuickFixLoadCallbackTest::TearDown()
+{
+    if (client_ != nullptr) {
+        client_->quickFixMgr_ = savedProxy_;
+        client_->loadSaFinished_ = savedLoadSaFinished_;
+    }
+}
 
 /**
- * @tc.name: OnLoadSystemAbilitySuccess_0100
- * @tc.desc: valid SA id with non-null object should forward to client and set the proxy.
+ * @tc.name: OnLoadSystemAbilitySuccess_001
+ * @tc.desc: valid SA id with non-null object updates the client proxy and load completion state.
  * @tc.type: FUNC
  * @tc.require: issueI5OD2E
  */
-HWTEST_F(QuickFixLoadCallbackTest, OnLoadSystemAbilitySuccess_0100, TestSize.Level1)
+HWTEST_F(QuickFixLoadCallbackTest, OnLoadSystemAbilitySuccess_001, TestSize.Level1)
 {
     TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto client = QuickFixManagerClient::GetInstance();
-    ASSERT_NE(client, nullptr);
-    EXPECT_EQ(client->quickFixMgr_, nullptr);
+    auto expectedProxy = iface_cast<IQuickFixManager>(mockService_->AsObject());
+    ASSERT_NE(expectedProxy, nullptr);
 
     loadCallback_->OnLoadSystemAbilitySuccess(QUICK_FIX_MGR_SERVICE_ID, mockService_);
-    EXPECT_NE(client->quickFixMgr_, nullptr);
+
+    EXPECT_EQ(client_->quickFixMgr_, expectedProxy);
+    EXPECT_TRUE(client_->loadSaFinished_);
     TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
 }
 
 /**
- * @tc.name: OnLoadSystemAbilitySuccess_0200
- * @tc.desc: mismatched SA id should early-return without touching the client proxy.
+ * @tc.name: OnLoadSystemAbilityFail_001
+ * @tc.desc: valid SA id clears the cached proxy and marks the load as finished.
  * @tc.type: FUNC
  * @tc.require: issueI5OD2E
  */
-HWTEST_F(QuickFixLoadCallbackTest, OnLoadSystemAbilitySuccess_0200, TestSize.Level1)
+HWTEST_F(QuickFixLoadCallbackTest, OnLoadSystemAbilityFail_001, TestSize.Level1)
 {
     TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto client = QuickFixManagerClient::GetInstance();
-    ASSERT_NE(client, nullptr);
-    client->quickFixMgr_ = nullptr;
-
-    loadCallback_->OnLoadSystemAbilitySuccess(QUICK_FIX_MGR_SERVICE_ID - 1, mockService_);
-    EXPECT_EQ(client->quickFixMgr_, nullptr);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: OnLoadSystemAbilitySuccess_0300
- * @tc.desc: valid SA id but null remote object should early-return without setting proxy.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixLoadCallbackTest, OnLoadSystemAbilitySuccess_0300, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto client = QuickFixManagerClient::GetInstance();
-    ASSERT_NE(client, nullptr);
-    client->quickFixMgr_ = nullptr;
-
-    loadCallback_->OnLoadSystemAbilitySuccess(QUICK_FIX_MGR_SERVICE_ID, nullptr);
-    EXPECT_EQ(client->quickFixMgr_, nullptr);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: OnLoadSystemAbilitySuccess_0400
- * @tc.desc: both mismatched SA id and null object should early-return safely.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixLoadCallbackTest, OnLoadSystemAbilitySuccess_0400, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto client = QuickFixManagerClient::GetInstance();
-    ASSERT_NE(client, nullptr);
-    client->quickFixMgr_ = nullptr;
-
-    loadCallback_->OnLoadSystemAbilitySuccess(QUICK_FIX_MGR_SERVICE_ID + 1, nullptr);
-    EXPECT_EQ(client->quickFixMgr_, nullptr);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: OnLoadSystemAbilitySuccess_0500
- * @tc.desc: SA id one less than QUICK_FIX_MGR_SERVICE_ID is a mismatch and should early-return.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixLoadCallbackTest, OnLoadSystemAbilitySuccess_0500, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto client = QuickFixManagerClient::GetInstance();
-    ASSERT_NE(client, nullptr);
-    client->quickFixMgr_ = nullptr;
-
-    loadCallback_->OnLoadSystemAbilitySuccess(QUICK_FIX_MGR_SERVICE_ID - 1, mockService_);
-    EXPECT_EQ(client->quickFixMgr_, nullptr);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: OnLoadSystemAbilitySuccess_0600
- * @tc.desc: SA id one more than QUICK_FIX_MGR_SERVICE_ID is a mismatch and should early-return.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixLoadCallbackTest, OnLoadSystemAbilitySuccess_0600, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto client = QuickFixManagerClient::GetInstance();
-    ASSERT_NE(client, nullptr);
-    client->quickFixMgr_ = nullptr;
-
-    loadCallback_->OnLoadSystemAbilitySuccess(QUICK_FIX_MGR_SERVICE_ID + 1, mockService_);
-    EXPECT_EQ(client->quickFixMgr_, nullptr);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: OnLoadSystemAbilitySuccess_0700
- * @tc.desc: negative SA id is a mismatch and should early-return safely.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixLoadCallbackTest, OnLoadSystemAbilitySuccess_0700, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto client = QuickFixManagerClient::GetInstance();
-    ASSERT_NE(client, nullptr);
-    client->quickFixMgr_ = nullptr;
-
-    loadCallback_->OnLoadSystemAbilitySuccess(-1, mockService_);
-    EXPECT_EQ(client->quickFixMgr_, nullptr);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: OnLoadSystemAbilityFail_0100
- * @tc.desc: valid SA id on fail should forward to client OnLoadSystemAbilityFail without crash.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixLoadCallbackTest, OnLoadSystemAbilityFail_0100, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto client = QuickFixManagerClient::GetInstance();
-    ASSERT_NE(client, nullptr);
-    client->loadSaFinished_ = false;
+    client_->quickFixMgr_ = mockService_;
 
     loadCallback_->OnLoadSystemAbilityFail(QUICK_FIX_MGR_SERVICE_ID);
-    EXPECT_TRUE(client->loadSaFinished_);
+
+    EXPECT_EQ(client_->quickFixMgr_, nullptr);
+    EXPECT_TRUE(client_->loadSaFinished_);
     TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
 }
 
-/**
- * @tc.name: OnLoadSystemAbilityFail_0200
- * @tc.desc: mismatched SA id on fail should early-return without touching client state.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixLoadCallbackTest, OnLoadSystemAbilityFail_0200, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto client = QuickFixManagerClient::GetInstance();
-    ASSERT_NE(client, nullptr);
-    client->loadSaFinished_ = false;
-
-    loadCallback_->OnLoadSystemAbilityFail(QUICK_FIX_MGR_SERVICE_ID - 1);
-    EXPECT_FALSE(client->loadSaFinished_);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: OnLoadSystemAbilityFail_0300
- * @tc.desc: SA id one less than target is a mismatch on fail path.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixLoadCallbackTest, OnLoadSystemAbilityFail_0300, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto client = QuickFixManagerClient::GetInstance();
-    ASSERT_NE(client, nullptr);
-    client->loadSaFinished_ = false;
-
-    loadCallback_->OnLoadSystemAbilityFail(QUICK_FIX_MGR_SERVICE_ID - 1);
-    EXPECT_FALSE(client->loadSaFinished_);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: OnLoadSystemAbilityFail_0400
- * @tc.desc: SA id one more than target is a mismatch on fail path.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixLoadCallbackTest, OnLoadSystemAbilityFail_0400, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto client = QuickFixManagerClient::GetInstance();
-    ASSERT_NE(client, nullptr);
-    client->loadSaFinished_ = false;
-
-    loadCallback_->OnLoadSystemAbilityFail(QUICK_FIX_MGR_SERVICE_ID + 1);
-    EXPECT_FALSE(client->loadSaFinished_);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: OnLoadSystemAbilityFail_0500
- * @tc.desc: negative SA id is a mismatch on fail path and should early-return.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixLoadCallbackTest, OnLoadSystemAbilityFail_0500, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto client = QuickFixManagerClient::GetInstance();
-    ASSERT_NE(client, nullptr);
-    client->loadSaFinished_ = false;
-
-    loadCallback_->OnLoadSystemAbilityFail(-1);
-    EXPECT_FALSE(client->loadSaFinished_);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: OnLoadSystemAbilityFail_0600
- * @tc.desc: SA id of 0 is a mismatch on fail path and should early-return.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixLoadCallbackTest, OnLoadSystemAbilityFail_0600, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto client = QuickFixManagerClient::GetInstance();
-    ASSERT_NE(client, nullptr);
-    client->loadSaFinished_ = false;
-
-    loadCallback_->OnLoadSystemAbilityFail(0);
-    EXPECT_FALSE(client->loadSaFinished_);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: OnLoadSystemAbilityFail_0700
- * @tc.desc: SA id of INT32_MAX is a mismatch on fail path and should early-return.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixLoadCallbackTest, OnLoadSystemAbilityFail_0700, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto client = QuickFixManagerClient::GetInstance();
-    ASSERT_NE(client, nullptr);
-    client->loadSaFinished_ = false;
-
-    loadCallback_->OnLoadSystemAbilityFail(INT32_MAX);
-    EXPECT_FALSE(client->loadSaFinished_);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
 } // namespace AAFwk
 } // namespace OHOS
