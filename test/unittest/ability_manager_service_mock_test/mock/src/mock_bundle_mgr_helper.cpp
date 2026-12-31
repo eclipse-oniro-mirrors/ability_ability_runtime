@@ -173,6 +173,11 @@ ErrCode BundleMgrHelper::GetNameForUid(const int32_t uid, std::string &name)
     return ERR_OK;
 }
 
+ErrCode BundleMgrHelper::GetNameAndIndexForUid(const int32_t uid, std::string &bundleName, int32_t &appIndex)
+{
+    return -1;
+}
+
 bool BundleMgrHelper::QueryAppGalleryBundleName(std::string &bundleName)
 {
     return true;

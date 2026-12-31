@@ -72,5 +72,10 @@ ErrCode BundleMgrHelper::GetCloneBundleInfo(
 {
     return ERR_OK;
 }
+
+ErrCode BundleMgrHelper::GetNameAndIndexForUid(const int32_t uid, std::string& bundleName, int32_t& appIndex)
+{
+    return -1;
+}
 } // namespace AppExecFwk
 } // namespace OHOS

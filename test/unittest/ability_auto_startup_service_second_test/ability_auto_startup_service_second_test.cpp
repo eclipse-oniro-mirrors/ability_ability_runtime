@@ -186,6 +186,54 @@ HWTEST_F(AbilityAutoStartupServiceSecondTest, CheckAutoStartupData_002, TestSize
 
 /*
  * Feature: AbilityAutoStartupService
+ * Function: CheckAutoStartupData
+ * SubFunction: NA
+ * FunctionPoints: AbilityAutoStartupService CheckAutoStartupData with app clone uid
+ */
+HWTEST_F(AbilityAutoStartupServiceSecondTest, CheckAutoStartupData_003, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "CheckAutoStartupData_003 start";
+
+    auto abilityAutoStartupService = std::make_shared<AbilityAutoStartupService>();
+    EXPECT_NE(abilityAutoStartupService, nullptr);
+    auto manager = DelayedSingleton<AbilityAutoStartupDataManager>::GetInstance();
+
+    auto store = std::make_shared<DirectBootTestStore>();
+    EXPECT_NE(store, nullptr);
+    manager->kvStorePtr_ = store;
+
+    // Simulate a clone update event: the event uid resolves to app clone index 1 with its own token,
+    // while the main app token served by GetBundleInfo(appIndex = 0) is 1.
+    const std::string bundleName = "cloneUpdate1001";
+    GetDirectBootTestState().uidResolutions.clear();
+    GetDirectBootTestState().uidResolutions[BASE_USER_RANGE] = { bundleName, 1 };
+
+    AutoStartupInfo info;
+    info.bundleName = bundleName;
+    info.moduleName = "moduleName";
+    info.abilityName = "nameTest";
+    info.accessTokenId = "1001";
+    info.userId = 1;
+    info.appCloneIndex = 1;
+    store->Put(manager->ConvertAutoStartupDataToKey(info),
+        manager->ConvertAutoStartupStatusToValue(info, true, false));
+    ASSERT_EQ(store->entries.size(), 1);
+
+    int32_t result = abilityAutoStartupService->CheckAutoStartupData(bundleName, BASE_USER_RANGE);
+    EXPECT_EQ(result, ERR_OK);
+
+    // The stale clone record is matched by the clone token resolved from uid and removed.
+    EXPECT_TRUE(store->entries.empty());
+
+    GetDirectBootTestState().uidResolutions.clear();
+    // Clear kvStorePtr_ to avoid calling CloseKvStore in destructor
+    manager->kvStorePtr_ = nullptr;
+
+    GTEST_LOG_(INFO) << "CheckAutoStartupData_003 end";
+}
+
+/*
+ * Feature: AbilityAutoStartupService
  * Function: GetAbilityData
  * SubFunction: NA
  * FunctionPoints: AbilityAutoStartupService GetAbilityData

@@ -159,5 +159,17 @@ ErrCode BundleMgrHelper::GetCloneBundleInfo(
     bundleInfo.applicationInfo.accessTokenId = tokenId;
     return ERR_OK;
 }
+
+ErrCode BundleMgrHelper::GetNameAndIndexForUid(const int32_t uid, std::string& bundleName, int32_t& appIndex)
+{
+    auto& state = AAFwk::GetDirectBootTestState();
+    auto iter = state.uidResolutions.find(uid);
+    if (iter == state.uidResolutions.end()) {
+        return -1;
+    }
+    bundleName = iter->second.first;
+    appIndex = iter->second.second;
+    return ERR_OK;
+}
 } // namespace AppExecFwk
 } // namespace OHOS

@@ -38,6 +38,8 @@ public:
     ErrCode GetCloneBundleInfo(
         const std::string& bundleName, int32_t flags, int32_t appCloneIndex, BundleInfo& bundleInfo, int32_t userId);
 
+    ErrCode GetNameAndIndexForUid(const int32_t uid, std::string& bundleName, int32_t& appIndex);
+
     std::string GetAppIdByBundleName(const std::string& bundleName, const int32_t userId);
 
 private:
