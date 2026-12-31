@@ -15,6 +15,12 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <mutex>
+#include <set>
+#include <thread>
+#include <vector>
+
 #define private public
 #include "ability_manager_service.h"
 #include "free_install_observer_manager.h"
@@ -22,6 +28,9 @@
 #undef private
 
 #include "ability_record.h"
+#include "ipc_types.h"
+#include "iremote_object.h"
+#include "message_parcel.h"
 #include "sa_mgr_client.h"
 #include "hilog_tag_wrapper.h"
 #include "hilog_wrapper.h"
@@ -81,8 +90,101 @@ public:
     const std::string &startTime, int32_t resultCode) override {};
 
     void OnInstallFinishedByUrl(const std::string &startTime, const std::string &url,
-        int32_t resultCode) override {};
+    int32_t resultCode) override {};
     sptr<IRemoteObject> AsObject() override {return nullptr;};
+};
+
+class IFreeInstallObserverWithRemoteMock : public IFreeInstallObserver {
+public:
+    explicit IFreeInstallObserverWithRemoteMock(const sptr<IRemoteObject> &remote) : remote_(remote) {}
+    virtual ~IFreeInstallObserverWithRemoteMock() = default;
+    void OnInstallFinished(const std::string &bundleName, const std::string &abilityName,
+    const std::string &startTime, int32_t resultCode) override {};
+
+    void OnInstallFinishedByUrl(const std::string &startTime, const std::string &url,
+    int32_t resultCode) override {};
+    sptr<IRemoteObject> AsObject() override {return remote_;};
+
+private:
+    sptr<IRemoteObject> remote_;
+};
+
+// Remote object mock recording pointers seen by AddDeathRecipient / RemoveDeathRecipient,
+// so the lazy-creation fix can be asserted in-process (DTS2026113001386 race regression):
+// the recipient must be created exactly once and every call must observe that one object.
+class MockDeathRecordRemoteObject : public IRemoteObject {
+public:
+    MockDeathRecordRemoteObject() : IRemoteObject(u"mock_death_record_remote_object") {}
+    ~MockDeathRecordRemoteObject() override = default;
+
+    int32_t GetObjectRefCount() override
+    {
+        return 0;
+    }
+
+    int SendRequest(uint32_t code, MessageParcel &data, MessageParcel &reply, MessageOption &option) override
+    {
+        return ERR_OK;
+    }
+
+    bool IsProxyObject() const override
+    {
+        return true;
+    }
+
+    bool CheckObjectLegality() const override
+    {
+        return true;
+    }
+
+    bool AddDeathRecipient(const sptr<DeathRecipient> &recipient) override
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (recipient != nullptr) {
+            addedRecipients_.insert(recipient.GetRefPtr());
+        }
+        return true;
+    }
+
+    bool RemoveDeathRecipient(const sptr<DeathRecipient> &recipient) override
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (recipient != nullptr) {
+            removedRecipients_.insert(recipient.GetRefPtr());
+        }
+        return true;
+    }
+
+    bool Marshalling(Parcel &parcel) const override
+    {
+        return true;
+    }
+
+    sptr<IRemoteBroker> AsInterface() override
+    {
+        return nullptr;
+    }
+
+    int Dump(int fd, const std::vector<std::u16string> &args) override
+    {
+        return 0;
+    }
+
+    // true when every recorded add/remove saw exactly the given object
+    // (pointer values are compared only, never dereferenced).
+    bool SawSingleRecipient(const IRemoteObject::DeathRecipient *recipient) const
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        bool sawAdded = addedRecipients_.size() == 1 && *addedRecipients_.begin() == recipient;
+        bool sawRemoved = removedRecipients_.empty() ||
+            (removedRecipients_.size() == 1 && *removedRecipients_.begin() == recipient);
+        return sawAdded && sawRemoved;
+    }
+
+private:
+    mutable std::mutex mutex_;
+    std::set<const IRemoteObject::DeathRecipient *> addedRecipients_;
+    std::set<const IRemoteObject::DeathRecipient *> removedRecipients_;
 };
 /**
  * @tc.number: AddObserver_001
@@ -266,6 +368,67 @@ HWTEST_F(FreeInstallObserverManagerTest, OnObserverDied_002, TestSize.Level1)
     freeInstallObserverManager_->OnObserverDied(remote);
     EXPECT_NE(remote, nullptr);
     TAG_LOGI(AAFwkTag::TEST, "OnObserverDied_002 is end");
+}
+
+/**
+ * @tc.number: AddObserver_003
+ * @tc.name: AddObserver
+ * @tc.desc: Concurrent AddObserver from cold start creates the death recipient exactly once
+ *           and every AddDeathRecipient call receives the same single recipient object.
+ */
+HWTEST_F(FreeInstallObserverManagerTest, AddObserver_003, TestSize.Level3)
+{
+    TAG_LOGI(AAFwkTag::TEST, "AddObserver_003 is start");
+    freeInstallObserverManager_ = std::make_shared<FreeInstallObserverManager>();
+    sptr<MockDeathRecordRemoteObject> remote = new MockDeathRecordRemoteObject();
+    constexpr int32_t THREAD_NUM = 8;
+    constexpr int32_t LOOP_NUM = 10;
+    std::atomic<int32_t> errCount(0);
+    std::atomic<bool> start(false);
+    std::vector<std::thread> threads;
+    for (int32_t i = 0; i < THREAD_NUM; i++) {
+        threads.emplace_back([this, remote, &errCount, &start, i]() {
+            while (!start.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+            for (int32_t j = 0; j < LOOP_NUM; j++) {
+                sptr<AbilityRuntime::IFreeInstallObserver> observer =
+                    new IFreeInstallObserverWithRemoteMock(remote);
+                if (freeInstallObserverManager_->AddObserver(i, observer) != ERR_OK) {
+                    errCount.fetch_add(1, std::memory_order_relaxed);
+                }
+            }
+        });
+    }
+    // release all threads at once to hit the cold-start creation window
+    start.store(true, std::memory_order_release);
+    for (auto &thread : threads) {
+        thread.join();
+    }
+    EXPECT_EQ(errCount.load(), 0);
+    EXPECT_NE(freeInstallObserverManager_->deathRecipient_, nullptr);
+    EXPECT_TRUE(remote->SawSingleRecipient(freeInstallObserverManager_->deathRecipient_.GetRefPtr()));
+    TAG_LOGI(AAFwkTag::TEST, "AddObserver_003 is end");
+}
+
+/**
+ * @tc.number: OnObserverDied_003
+ * @tc.name: OnObserverDied
+ * @tc.desc: OnObserverDied with a live death recipient removes the observer from the map
+ *           and RemoveDeathRecipient receives the same recipient object as registration.
+ */
+HWTEST_F(FreeInstallObserverManagerTest, OnObserverDied_003, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "OnObserverDied_003 is start");
+    freeInstallObserverManager_ = std::make_shared<FreeInstallObserverManager>();
+    sptr<MockDeathRecordRemoteObject> remote = new MockDeathRecordRemoteObject();
+    sptr<AbilityRuntime::IFreeInstallObserver> observer = new IFreeInstallObserverWithRemoteMock(remote);
+    EXPECT_EQ(freeInstallObserverManager_->AddObserver(0, observer), ERR_OK);
+    wptr<IRemoteObject> remoteWptr(remote);
+    freeInstallObserverManager_->OnObserverDied(remoteWptr);
+    EXPECT_TRUE(freeInstallObserverManager_->observerMap_.empty());
+    EXPECT_TRUE(remote->SawSingleRecipient(freeInstallObserverManager_->deathRecipient_.GetRefPtr()));
+    TAG_LOGI(AAFwkTag::TEST, "OnObserverDied_003 is end");
 }
 }  // namespace AppExecFwk
 }  // namespace OHOS

@@ -33,25 +33,28 @@ int32_t FreeInstallObserverManager::AddObserver(int32_t recordId, const sptr<IFr
         return ERR_INVALID_VALUE;
     }
 
+    sptr<IRemoteObject::DeathRecipient> deathRecipient;
     {
         std::lock_guard<ffrt::mutex> lock(observerLock_);
         observerMap_[recordId] = observer;
+        if (!deathRecipient_) {
+            std::weak_ptr<FreeInstallObserverManager> thisWeakPtr(shared_from_this());
+            // add death recipient
+            deathRecipient_ =
+                new FreeInstallObserverRecipient([thisWeakPtr](const wptr<IRemoteObject> &remote) {
+                    auto freeInstallObserverManager = thisWeakPtr.lock();
+                    if (freeInstallObserverManager) {
+                        freeInstallObserverManager->OnObserverDied(remote);
+                    }
+                });
+        }
+        // snapshot to local sptr, avoid deathRecipient_ being accessed out of lock while
+        // another thread is creating it concurrently (race may cause use-after-free)
+        deathRecipient = deathRecipient_;
     }
 
-    if (!deathRecipient_) {
-        std::weak_ptr<FreeInstallObserverManager> thisWeakPtr(shared_from_this());
-        // add death recipient
-        deathRecipient_ =
-            new FreeInstallObserverRecipient([thisWeakPtr](const wptr<IRemoteObject> &remote) {
-                auto freeInstallObserverManager = thisWeakPtr.lock();
-                if (freeInstallObserverManager) {
-                    freeInstallObserverManager->OnObserverDied(remote);
-                }
-            });
-    }
-    
     auto observerObj = observer->AsObject();
-    if (!observerObj || !observerObj->AddDeathRecipient(deathRecipient_)) {
+    if (!observerObj || !observerObj->AddDeathRecipient(deathRecipient)) {
         TAG_LOGE(AAFwkTag::FREE_INSTALL, "AddDeathRecipient failed");
     }
 
@@ -142,7 +145,16 @@ void FreeInstallObserverManager::OnObserverDied(const wptr<IRemoteObject> &remot
         TAG_LOGE(AAFwkTag::FREE_INSTALL, "null observer");
         return;
     }
-    remoteObj->RemoveDeathRecipient(deathRecipient_);
+    // Read the member under the lock and remove the death recipient outside the lock,
+    // avoiding a data race with the lazy creation in AddObserver.
+    sptr<IRemoteObject::DeathRecipient> deathRecipient;
+    {
+        std::lock_guard<ffrt::mutex> lock(observerLock_);
+        deathRecipient = deathRecipient_;
+    }
+    if (deathRecipient != nullptr) {
+        remoteObj->RemoveDeathRecipient(deathRecipient);
+    }
 
     std::lock_guard<ffrt::mutex> lock(observerLock_);
     for (auto &item : observerMap_) {
