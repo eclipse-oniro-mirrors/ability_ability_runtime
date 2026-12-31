@@ -158,6 +158,11 @@ public:
     MOCK_METHOD1(CancelDelayedExitTask, void(int32_t pid));
     MOCK_METHOD2(StartTask, int32_t(const std::string &taskId, const AppExecFwk::AgentTaskOptions &options));
     MOCK_METHOD1(FinishTask, int32_t(const std::string &taskId));
+    MOCK_METHOD3(CreateAgentTask, int32_t(const std::string &title, const std::string &description,
+        std::string &localId));
+    MOCK_METHOD1(StartAgentTask, int32_t(const std::string &localId));
+    MOCK_METHOD1(FinishAgentTask, int32_t(const std::string &localId));
+    MOCK_METHOD2(GetAgentTaskInfo, int32_t(const std::string &localId, AppExecFwk::AgentTaskInfo &info));
     MOCK_METHOD5(RegisterManagedProcess,
         int32_t(const std::string &taskId, int32_t pid, int32_t tool, int32_t callerUid,
             int64_t &attributionId));

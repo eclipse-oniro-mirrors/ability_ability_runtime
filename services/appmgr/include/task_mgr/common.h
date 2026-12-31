@@ -32,13 +32,21 @@ constexpr int32_t TASK_PRIORITY_DEFAULT = TASK_PRIORITY_MEDIUM;
 constexpr size_t TASK_ID_MIN_LEN = 1;
 constexpr size_t TASK_ID_MAX_LEN = 256;
 
+// Input text limits of createAgentTask, in UTF-8 bytes; the NAPI layer carries its
+// own copy.
+constexpr size_t TASK_TITLE_MAX_LEN = 256;
+constexpr size_t TASK_DESCRIPTION_MAX_LEN = 1024;
+
 // Task timeout is a system-wide inactivity window (no per-task input): the window opens
 // at task creation and restarts on every managed-process change.
 constexpr int32_t TASK_DEFAULT_TIMEOUT_SECONDS = 600;
 constexpr const char *TASK_TIMEOUT_PARAM = "persist.sys.appms.taskmanager.task_timeout";
 
-// Safety ceiling on the number of simultaneously active tasks (memory and timer resources).
-constexpr size_t TASK_MAX_ACTIVE_TASKS = 10;
+// Default global ceiling on the total number of records in tasks_ (agent and systemapi
+// channels together), overridable via TASK_MAX_TASKS_GLOBAL_PARAM.
+constexpr uint32_t TASK_DEFAULT_MAX_TASKS_GLOBAL = 1000;
+constexpr const char *TASK_MAX_TASKS_GLOBAL_PARAM =
+    "const.sys.abilityms.limit_maximum_agent_tasks_of_per_device";
 
 // Safety ceiling on the managed attributions of one task.
 constexpr size_t TASK_MAX_ATTRIBUTIONS_PER_TASK = 1000;
@@ -54,6 +62,47 @@ constexpr int32_t AIMGR_SERVICE_UID = 3092;
 // inner header: services do not depend on cli_tool_framework. Drift is caught by the
 // on-device acceptance (samgr ListSystemAbilities shows 186).
 constexpr int32_t CLI_TOOL_MGR_SA_ID = 186;
+
+// Per-app ceiling on live agent tasks (SUBMITTED + WORKING together), overridable via
+// TASK_MAX_TASKS_PER_APP_PARAM. A record stays counted through activation; only a
+// terminal transition releases the slot.
+constexpr uint32_t TASK_DEFAULT_MAX_TASKS_PER_APP = 50;
+constexpr const char *TASK_MAX_TASKS_PER_APP_PARAM =
+    "const.sys.abilityms.limit_maximum_agent_tasks_of_per_app";
+
+// Length-only bound shared by every agent task text field: at most maxLen Unicode
+// code points (counted as UTF-8 lead bytes, so CJK/emoji is not penalized vs ASCII)
+// and at most maxLen*4 bytes. title uses this directly; its content is stored
+// verbatim and not subject to content rules.
+inline bool IsAgentTaskTextLengthValid(const std::string &text, size_t maxLen)
+{
+    if (text.size() > maxLen * 4) { // no valid code point is wider than 4 bytes
+        return false;
+    }
+    size_t codePoints = 0;
+    for (char ch : text) {
+        if ((static_cast<unsigned char>(ch) & 0xC0) != 0x80 && ++codePoints > maxLen) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Valid agent task text (description): length-bound and no control characters;
+// the rule is kept for consistency with the previous shared validator.
+inline bool IsAgentTaskTextValid(const std::string &text, size_t maxLen)
+{
+    if (!IsAgentTaskTextLengthValid(text, maxLen)) {
+        return false;
+    }
+    for (char ch : text) {
+        auto c = static_cast<unsigned char>(ch);
+        if (c < 0x20 || c == 0x7f) {
+            return false;
+        }
+    }
+    return true;
+}
 
 // Valid attribution key: length-bounded, no control characters (log injection guard).
 inline bool IsTaskIdValidForAttribution(const std::string &taskId)

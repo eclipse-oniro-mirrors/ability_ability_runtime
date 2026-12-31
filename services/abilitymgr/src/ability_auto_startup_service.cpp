@@ -322,11 +322,15 @@ int32_t AbilityAutoStartupService::DeleteAutoStartupData(const std::string &bund
 
 int32_t AbilityAutoStartupService::CheckAutoStartupData(const std::string &bundleName, int32_t uid)
 {
-    int32_t appIndex = 0;
     AppExecFwk::BundleInfo bundleInfo;
     int32_t userId = uid / AppExecFwk::Constants::BASE_USER_RANGE;
     ResetDirectBootOnBundleUpdate(bundleName, uid);
     int32_t validUserId = GetValidUserId(userId);
+    int32_t appIndex = 0;
+    if (!GetAppIndexForUid(bundleName, uid, appIndex)) {
+        TAG_LOGW(AAFwkTag::AUTO_STARTUP, "resolve app index fail, fallback to main app, bundle: %{public}s, "
+            "uid: %{public}d", bundleName.c_str(), uid);
+    }
     if (!GetBundleInfo(bundleName, validUserId, appIndex, bundleInfo)) {
         return INNER_ERR;
     }
@@ -574,6 +578,29 @@ bool AbilityAutoStartupService::GetBundleInfo(const std::string &bundleName, int
             return false;
         }
     }
+    return true;
+}
+
+bool AbilityAutoStartupService::GetAppIndexForUid(const std::string &bundleName, int32_t uid, int32_t &appIndex)
+{
+    auto bundleMgrHelper = DelayedSingleton<AppExecFwk::BundleMgrHelper>::GetInstance();
+    if (bundleMgrHelper == nullptr) {
+        TAG_LOGE(AAFwkTag::AUTO_STARTUP, "null bundleMgrHelper");
+        return false;
+    }
+    std::string resolvedBundleName;
+    int32_t resolvedAppIndex = 0;
+    if (IN_PROCESS_CALL(bundleMgrHelper->GetNameAndIndexForUid(
+        uid, resolvedBundleName, resolvedAppIndex)) != ERR_OK) {
+        TAG_LOGE(AAFwkTag::AUTO_STARTUP, "GetNameAndIndexForUid fail, uid: %{public}d", uid);
+        return false;
+    }
+    if (resolvedBundleName != bundleName) {
+        TAG_LOGE(AAFwkTag::AUTO_STARTUP, "bundleName mismatch, event: %{public}s, resolved: %{public}s",
+            bundleName.c_str(), resolvedBundleName.c_str());
+        return false;
+    }
+    appIndex = resolvedAppIndex;
     return true;
 }
 

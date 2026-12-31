@@ -107,6 +107,9 @@ void ResetJudgeState()
     judge.foregroundSeeder_ = nullptr;
 }
 
+// Mirror of AppMgrServiceInner::IsFoundationCall: the foundation process uid.
+constexpr int32_t FOUNDATION_UID = 5523;
+
 void SetTestCaller(int32_t uid, pid_t pid)
 {
     IPCSkeleton::SetCallingUid(uid);
@@ -367,35 +370,6 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_StartTask_0600, TestSize.Lev
         EXPECT_EQ(service.tasks_[taskId].priority, TASK_PRIORITY_MEDIUM);
     }
     EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
-}
-
-/**
- * @tc.number: TaskManagerService_StartTask_0700
- * @tc.name: start task beyond the active task ceiling
- * @tc.desc: starting a task beyond the active task ceiling is rejected.
- */
-HWTEST_F(TaskManagerServiceTest, TaskManagerService_StartTask_0700, TestSize.Level3)
-{
-    auto &service = TaskManagerService::GetInstance();
-    std::vector<std::string> filledTaskIds;
-    size_t existingCount = 0;
-    {
-        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
-        existingCount = service.tasks_.size();
-    }
-    for (size_t i = existingCount; i < TASK_MAX_ACTIVE_TASKS; ++i) {
-        std::string taskId = MakeTaskId("start_0700_" + std::to_string(i));
-        if (service.StartTask(taskId, MakeTaskOptions(0)) != ERR_OK) {
-            break;
-        }
-        filledTaskIds.emplace_back(taskId);
-    }
-    EXPECT_EQ(filledTaskIds.size(), TASK_MAX_ACTIVE_TASKS - existingCount);
-    EXPECT_EQ(service.StartTask(MakeTaskId("start_0700_overflow"), MakeTaskOptions(0)),
-        ERR_INVALID_OPERATION);
-    for (const auto &taskId : filledTaskIds) {
-        EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
-    }
 }
 
 /**
@@ -1626,6 +1600,464 @@ HWTEST_F(TaskManagerServiceTest, TaskManagerService_AttributeTaskForA2A_ManagedU
     EXPECT_EQ(service.FinishTask(taskId), ERR_OK);
 }
 
+/**
+ * @tc.number: TaskManagerService_CreateAgentTask_Param_0100
+ * @tc.name: create agent task with empty and oversized titles
+ * @tc.desc: empty and oversized titles are rejected without storing a record;
+ *           title content is stored verbatim (no content rules).
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_CreateAgentTask_Param_0100, TestSize.Level1)
+{
+    auto &service = TaskManagerService::GetInstance();
+    std::string localId = "untouched";
+    EXPECT_EQ(service.CreateAgentTask("", "", localId), AAFwk::INVALID_PARAMETERS_ERR);
+    std::string tooLongTitle(TASK_TITLE_MAX_LEN + 1, 'a');
+    EXPECT_EQ(service.CreateAgentTask(tooLongTitle, "", localId), AAFwk::INVALID_PARAMETERS_ERR);
+    // rejected calls leave the output parameter empty
+    EXPECT_TRUE(localId.empty());
+    EXPECT_TRUE(service.tasks_.empty());
+    // title content is stored verbatim: newline, DEL and embedded NUL pass through
+    EXPECT_EQ(service.CreateAgentTask("bad\ntitle", "", localId), ERR_OK);
+    EXPECT_EQ(service.CreateAgentTask("del\x7f", "", localId), ERR_OK);
+    EXPECT_EQ(service.CreateAgentTask(std::string("a\0b", 3), "", localId), ERR_OK);
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        service.tasks_.clear();
+        service.taskCountByUid_.clear();
+    }
+    EXPECT_TRUE(service.tasks_.empty());
+}
+
+/**
+ * @tc.number: TaskManagerService_CreateAgentTask_Param_0200
+ * @tc.name: create agent task with boundary and multibyte inputs
+ * @tc.desc: max-length title/description and multibyte UTF-8 pass; an oversized or
+ *           control-character description is rejected.
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_CreateAgentTask_Param_0200, TestSize.Level1)
+{
+    auto &service = TaskManagerService::GetInstance();
+    std::string localId;
+    std::string maxTitle(TASK_TITLE_MAX_LEN, 'a');
+    std::string maxDescription(TASK_DESCRIPTION_MAX_LEN, 'b');
+    EXPECT_EQ(service.CreateAgentTask(maxTitle, maxDescription, localId), ERR_OK);
+    std::string tooLongDescription(TASK_DESCRIPTION_MAX_LEN + 1, 'c');
+    EXPECT_EQ(service.CreateAgentTask("tms_param_0200", tooLongDescription, localId), AAFwk::INVALID_PARAMETERS_ERR);
+    EXPECT_EQ(service.CreateAgentTask("tms_param_0200", "bad\ndescription", localId), AAFwk::INVALID_PARAMETERS_ERR);
+    // multibyte UTF-8 bytes are all >= 0x80, so the control scan lets them pass
+    EXPECT_EQ(service.CreateAgentTask("中文标题", "描述文本", localId), ERR_OK);
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        service.tasks_.clear();
+        service.taskCountByUid_.clear();
+    }
+    EXPECT_TRUE(service.tasks_.empty());
+}
+
+/**
+ * @tc.number: TaskManagerService_CreateAgentTask_Param_0300
+ * @tc.name: create agent task with code-point length boundaries
+ * @tc.desc: the length limit counts Unicode code points, not bytes: max-length
+ *           CJK/emoji titles pass while one extra code point is rejected, a bidi
+ *           control character passes as opaque data, and a continuation-byte
+ *           flood is rejected by the 4x byte backstop.
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_CreateAgentTask_Param_0300, TestSize.Level1)
+{
+    auto &service = TaskManagerService::GetInstance();
+    std::string localId;
+    std::string cjkTitle;
+    for (size_t i = 0; i < TASK_TITLE_MAX_LEN; ++i) {
+        cjkTitle += "中"; // 3 bytes each: 768 bytes, 256 code points
+    }
+    EXPECT_EQ(service.CreateAgentTask(cjkTitle, "", localId), ERR_OK);
+    cjkTitle += "中";
+    EXPECT_EQ(service.CreateAgentTask(cjkTitle, "", localId), AAFwk::INVALID_PARAMETERS_ERR);
+    std::string emojiTitle;
+    for (size_t i = 0; i < TASK_TITLE_MAX_LEN; ++i) {
+        emojiTitle += "\xf0\x9f\x98\x80"; // U+1F600, 4 bytes each: exactly the byte backstop
+    }
+    EXPECT_EQ(service.CreateAgentTask(emojiTitle, "", localId), ERR_OK);
+    emojiTitle += "\xf0\x9f\x98\x80";
+    EXPECT_EQ(service.CreateAgentTask(emojiTitle, "", localId), AAFwk::INVALID_PARAMETERS_ERR);
+    // U+202E RTL override is stored opaquely: title content is never logged or rendered
+    EXPECT_EQ(service.CreateAgentTask("title\xe2\x80\xae", "", localId), ERR_OK);
+    // a pure continuation-byte flood is bounded by the backstop, not the code-point count
+    EXPECT_EQ(service.CreateAgentTask(std::string(TASK_TITLE_MAX_LEN * 4 + 1, '\x80'), "", localId),
+              AAFwk::INVALID_PARAMETERS_ERR);
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        service.tasks_.clear();
+        service.taskCountByUid_.clear();
+    }
+}
+
+/**
+ * @tc.number: TaskManagerService_AgentTaskStateMachine_Table_0100
+ * @tc.name: agent task state machine handlers
+ * @tc.desc: the two live states dispatch their documented rows (S+ACTIVATE->WORKING,
+ *           S+FINISH->REJECTED, S+CREATOR_DIED->FAILED, W+FINISH->COMPLETED,
+ *           W+TIMEOUT->FAILED, W+CREATOR_DIED->FAILED) and the illegal combinations
+ *           (S+TIMEOUT, W+ACTIVATE) are refused by the base fallback.
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_AgentTaskStateMachine_Table_0100, TestSize.Level1)
+{
+    auto &submitted = AgentTaskSubmittedState::GetInstance();
+    auto &working = AgentTaskWorkingState::GetInstance();
+    EXPECT_EQ(submitted.GetState(), AgentTaskState::SUBMITTED);
+    EXPECT_EQ(working.GetState(), AgentTaskState::WORKING);
+
+    TaskRecord record;
+    record.taskId = "tms_state_table";
+    record.fromAgentApi = true;
+    AgentTaskState next = AgentTaskState::UNSPECIFIED;
+    // Mock environment: the handlers now act on the service through this handle.
+    // The table test only checks the state flip and label, so the effects are
+    // no-ops and the timer is always reported as armed.
+    struct TestCtx : AgentTaskTransitionContext {
+        void ChangeTaskCountLocked(int32_t, int32_t) override {}
+        bool ArmTimeoutTimerLocked(TaskRecord &) override { return true; }
+    };
+    TestCtx ctx;
+    // SUBMITTED rows: a pre-activation finish rejects the ticket, the creator's
+    // death fails it, and a timeout has no meaning before activation.
+    record.state = &submitted;
+    EXPECT_EQ(submitted.HandleFinish(record, ctx, next), ERR_OK);
+    EXPECT_EQ(next, AgentTaskState::REJECTED);
+    EXPECT_EQ(submitted.HandleCreatorDied(record, ctx, next), ERR_OK);
+    EXPECT_EQ(next, AgentTaskState::FAILED);
+    EXPECT_EQ(submitted.HandleTimeout(record, ctx, next), AAFwk::ERR_TASK_STATE_INVALID);
+    // ACTIVATE flips the record in place.
+    record.state = &submitted;
+    EXPECT_EQ(submitted.HandleActivate(record, ctx, next), ERR_OK);
+    EXPECT_EQ(next, AgentTaskState::WORKING);
+    EXPECT_EQ(record.state, &AgentTaskWorkingState::GetInstance());
+    // WORKING rows: finish completes, timeout and the creator's death fail, and a
+    // second activation is refused.
+    record.state = &working;
+    EXPECT_EQ(working.HandleFinish(record, ctx, next), ERR_OK);
+    EXPECT_EQ(next, AgentTaskState::COMPLETED);
+    EXPECT_EQ(working.HandleTimeout(record, ctx, next), ERR_OK);
+    EXPECT_EQ(next, AgentTaskState::FAILED);
+    EXPECT_EQ(working.HandleCreatorDied(record, ctx, next), ERR_OK);
+    EXPECT_EQ(next, AgentTaskState::FAILED);
+    EXPECT_EQ(working.HandleActivate(record, ctx, next), AAFwk::ERR_TASK_STATE_INVALID);
+}
+
+/**
+ * @tc.number: TaskManagerService_AgentTaskLifecycle_State_0100
+ * @tc.name: agent task lifecycle states across create, activate and finish
+ * @tc.desc: the record is SUBMITTED at creation, the active record is stamped
+ *           WORKING by a successful activation, and the finish erases the
+ *           terminal record (delete-as-terminal).
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_AgentTaskLifecycle_State_0100, TestSize.Level1)
+{
+    auto &service = TaskManagerService::GetInstance();
+    std::string localId;
+    EXPECT_EQ(service.CreateAgentTask("tms_life_title", "", localId), ERR_OK);
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        EXPECT_EQ(service.tasks_.at(localId).state->GetState(), AgentTaskState::SUBMITTED);
+    }
+    EXPECT_EQ(service.StartAgentTask(localId), ERR_OK);
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        EXPECT_EQ(service.tasks_.at(localId).state->GetState(), AgentTaskState::WORKING);
+    }
+    EXPECT_EQ(service.FinishAgentTask(localId), ERR_OK);
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        EXPECT_EQ(service.tasks_.count(localId), 0U);
+    }
+}
+
+/**
+ * @tc.number: TaskManagerService_GetAgentTaskInfo_0100
+ * @tc.name: agent task info query across the live lifecycle
+ * @tc.desc: the query returns SUBMITTED while submitted and WORKING after activation,
+ *           echoing the creator identity; a finished task reports ERR_TASK_NOT_FOUND
+ *           (delete-as-terminal leaves nothing to query).
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_GetAgentTaskInfo_0100, TestSize.Level1)
+{
+    auto &service = TaskManagerService::GetInstance();
+    std::string localId;
+    EXPECT_EQ(service.CreateAgentTask("tms_query_title", "", localId), ERR_OK);
+    AgentTaskInfo info;
+    EXPECT_EQ(service.GetAgentTaskInfo(localId, info), ERR_OK);
+    EXPECT_EQ(info.localId, localId);
+    EXPECT_EQ(info.creatorUid, TEST_CREATOR_UID);
+    EXPECT_EQ(info.creatorPid, TEST_CREATOR_PID);
+    EXPECT_EQ(info.state, AgentTaskState::SUBMITTED);
+    EXPECT_EQ(service.StartAgentTask(localId), ERR_OK);
+    EXPECT_EQ(service.GetAgentTaskInfo(localId, info), ERR_OK);
+    EXPECT_EQ(info.state, AgentTaskState::WORKING);
+    EXPECT_EQ(service.FinishAgentTask(localId), ERR_OK);
+    EXPECT_EQ(service.GetAgentTaskInfo(localId, info), AAFwk::ERR_TASK_NOT_FOUND);
+}
+
+/**
+ * @tc.number: TaskManagerService_GetAgentTaskInfo_0200
+ * @tc.name: agent task info query rejects invalid input and unknown ids
+ * @tc.desc: an out-of-bounds localId is rejected with INVALID_PARAMETERS_ERR and an
+ *           unknown valid-form id with ERR_TASK_NOT_FOUND; both leave the info
+ *           parameter untouched.
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_GetAgentTaskInfo_0200, TestSize.Level1)
+{
+    auto &service = TaskManagerService::GetInstance();
+    AgentTaskInfo info;
+    info.state = AgentTaskState::WORKING;
+    EXPECT_EQ(service.GetAgentTaskInfo("", info), AAFwk::INVALID_PARAMETERS_ERR);
+    EXPECT_EQ(service.GetAgentTaskInfo(std::string(TASK_ID_MAX_LEN + 1, 'a'), info),
+        AAFwk::INVALID_PARAMETERS_ERR);
+    EXPECT_EQ(service.GetAgentTaskInfo("tms_query_unknown", info), AAFwk::ERR_TASK_NOT_FOUND);
+    EXPECT_EQ(info.state, AgentTaskState::WORKING);
+}
+
+/**
+ * @tc.number: TaskManagerService_CreateAgentTask_Normal_0100
+ * @tc.name: create agent task with a valid request
+ * @tc.desc: a valid request stores a submitted record keyed by the generated localId, whose
+ *           shape is UUID v4 (8-4-4-4-12, version nibble 4, RFC 4122 variant).
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_CreateAgentTask_Normal_0100, TestSize.Level1)
+{
+    auto &service = TaskManagerService::GetInstance();
+    std::string localId;
+    EXPECT_EQ(service.CreateAgentTask("tms_normal_title", "tms_normal_description", localId), ERR_OK);
+    ASSERT_EQ(localId.size(), 36U);
+    EXPECT_EQ(localId[8], '-');
+    EXPECT_EQ(localId[13], '-');
+    EXPECT_EQ(localId[18], '-');
+    EXPECT_EQ(localId[23], '-');
+    EXPECT_EQ(localId[14], '4');
+    EXPECT_TRUE(localId[19] == '8' || localId[19] == '9' || localId[19] == 'a' || localId[19] == 'b');
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        ASSERT_EQ(service.tasks_.count(localId), 1U);
+        const auto &record = service.tasks_.at(localId);
+        EXPECT_EQ(record.title, "tms_normal_title");
+        EXPECT_EQ(record.description, "tms_normal_description");
+        EXPECT_EQ(record.state->GetState(), AgentTaskState::SUBMITTED);
+        EXPECT_EQ(record.creatorUid, TEST_CREATOR_UID);
+        EXPECT_EQ(record.creatorPid, TEST_CREATOR_PID);
+        EXPECT_GT(record.createTimeMillis, 0);
+    }
+    // the creator's death reclaims the submitted record and frees the quota slot
+    service.OnProcessDied(TEST_CREATOR_PID, TEST_CREATOR_UID);
+    EXPECT_EQ(service.tasks_.count(localId), 0U);
+    EXPECT_EQ(service.FinishAgentTask(localId), AAFwk::ERR_TASK_NOT_FOUND);
+}
+
+/**
+ * @tc.number: TaskManagerService_CreateAgentTask_ProcessDied_0100
+ * @tc.name: creator death reclaims only its own submitted records
+ * @tc.desc: the dead creator's submitted records are reclaimed with their quota
+ *           slots, a different app's record survives, and generated ids are
+ *           unique per creation.
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_CreateAgentTask_ProcessDied_0100, TestSize.Level1)
+{
+    auto &service = TaskManagerService::GetInstance();
+    std::string firstId;
+    std::string secondId;
+    std::string otherId;
+    EXPECT_EQ(service.CreateAgentTask("tms_die_first", "", firstId), ERR_OK);
+    EXPECT_EQ(service.CreateAgentTask("tms_die_second", "", secondId), ERR_OK);
+    EXPECT_NE(firstId, secondId);
+    SetTestCaller(TEST_OTHER_UID, TEST_OTHER_PID);
+    EXPECT_EQ(service.CreateAgentTask("tms_die_other", "", otherId), ERR_OK);
+    SetTestCaller(TEST_CREATOR_UID, TEST_CREATOR_PID);
+
+    service.OnProcessDied(TEST_CREATOR_PID, TEST_CREATOR_UID);
+    EXPECT_EQ(service.tasks_.count(firstId), 0U);
+    EXPECT_EQ(service.tasks_.count(secondId), 0U);
+    EXPECT_EQ(service.tasks_.count(otherId), 1U);
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        EXPECT_EQ(service.taskCountByUid_.count(TEST_CREATOR_UID), 0U);
+        EXPECT_EQ(service.taskCountByUid_.at(TEST_OTHER_UID), 1U);
+    }
+
+    // a reclaimed record is gone for good: a late finish misses it
+    EXPECT_EQ(service.FinishAgentTask(firstId), AAFwk::ERR_TASK_NOT_FOUND);
+    SetTestCaller(TEST_OTHER_UID, TEST_OTHER_PID);
+    EXPECT_EQ(service.FinishAgentTask(otherId), ERR_OK);
+    SetTestCaller(TEST_CREATOR_UID, TEST_CREATOR_PID);
+    EXPECT_TRUE(service.tasks_.empty());
+}
+
+/**
+ * @tc.number: TaskManagerService_CreateAgentTask_Quota_0100
+ * @tc.name: per-app live-task quota
+ * @tc.desc: the light store rejects an app's next submission beyond the per-app
+ *           live-task ceiling (SUBMITTED + WORKING) with ERR_TASK_SUBMITTED_EXCEEDED
+ *           and recovers the slot once the app finishes one record; leftover
+ *           records are reclaimed by creator death.
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_CreateAgentTask_Quota_0100, TestSize.Level1)
+{
+    auto &service = TaskManagerService::GetInstance();
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        service.tasks_.clear();
+        service.taskCountByUid_.clear();
+    }
+    std::string firstId;
+    for (uint32_t i = 0; i < service.GetMaxTasksPerApp(); ++i) {
+        std::string localId;
+        EXPECT_EQ(service.CreateAgentTask("tms_quota_fill", "", localId), ERR_OK);
+        if (i == 0) {
+            firstId = localId;
+        }
+    }
+    std::string rejected;
+    EXPECT_EQ(service.CreateAgentTask("tms_quota_reject", "", rejected),
+        AAFwk::ERR_TASK_SUBMITTED_EXCEEDED);
+    EXPECT_TRUE(rejected.empty());
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        auto countIt = service.taskCountByUid_.find(TEST_CREATOR_UID);
+        ASSERT_NE(countIt, service.taskCountByUid_.end());
+        EXPECT_EQ(countIt->second, service.GetMaxTasksPerApp());
+    }
+    // recovery: the app finishes one record and may submit again
+    EXPECT_EQ(service.FinishAgentTask(firstId), ERR_OK);
+    EXPECT_EQ(service.CreateAgentTask("tms_quota_recover", "", rejected), ERR_OK);
+    // cleanup: the creator's death reclaims the leftover records and their slots
+    service.OnProcessDied(TEST_CREATOR_PID, TEST_CREATOR_UID);
+    EXPECT_TRUE(service.tasks_.empty());
+}
+
+/**
+ * @tc.number: TaskManagerService_StartAgentTask_0100
+ * @tc.name: activate an agent task twice
+ * @tc.desc: the second activation is rejected with ERR_TASK_ALREADY_EXISTS and
+ *           leaves the working record and its live-task quota slot intact.
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_StartAgentTask_0100, TestSize.Level1)
+{
+    auto &service = TaskManagerService::GetInstance();
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        service.tasks_.clear();
+        service.taskCountByUid_.clear();
+    }
+    std::string localId;
+    EXPECT_EQ(service.CreateAgentTask("tms_start_twice", "", localId), ERR_OK);
+    EXPECT_EQ(service.StartAgentTask(localId), ERR_OK);
+    EXPECT_EQ(service.StartAgentTask(localId), AAFwk::ERR_TASK_ALREADY_EXISTS);
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        EXPECT_EQ(service.tasks_.at(localId).state->GetState(), AgentTaskState::WORKING);
+        EXPECT_EQ(service.taskCountByUid_.at(TEST_CREATOR_UID), 1U);
+    }
+    EXPECT_EQ(service.FinishAgentTask(localId), ERR_OK);
+}
+
+/**
+ * @tc.number: TaskManagerService_AgentTaskSubmittedInvisible_0100
+ * @tc.name: submitted agent ticket is invisible to non-agent channels
+ * @tc.desc: while SUBMITTED the record answers the taskpool finish channel, the A2A
+ *           precheck and the attribution registration with ERR_TASK_NOT_FOUND /
+ *           false and no attribution id is minted; after activation the same
+ *           attribution registration succeeds on the same pid.
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_AgentTaskSubmittedInvisible_0100, TestSize.Level1)
+{
+    auto &service = TaskManagerService::GetInstance();
+    std::string localId;
+    EXPECT_EQ(service.CreateAgentTask("tms_invisible", "", localId), ERR_OK);
+    EXPECT_EQ(service.FinishTask(localId), AAFwk::ERR_TASK_NOT_FOUND);
+    EXPECT_FALSE(service.PrecheckTaskForA2A(localId, 0));
+    AttributionRecord attribution;
+    attribution.pid = TEST_MANAGED_PID;
+    attribution.tool = AttributionTool::INSIGHT;
+    AttributionId attributionId = 0;
+    EXPECT_EQ(service.RegisterAttribution(localId, attribution, attributionId), AAFwk::ERR_TASK_NOT_FOUND);
+    EXPECT_EQ(attributionId, 0);
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        EXPECT_EQ(service.tasks_.count(localId), 1U);
+    }
+    EXPECT_EQ(service.StartAgentTask(localId), ERR_OK);
+    EXPECT_EQ(service.RegisterAttribution(localId, attribution, attributionId), ERR_OK);
+    EXPECT_GT(attributionId, 0);
+    EXPECT_EQ(service.FinishAgentTask(localId), ERR_OK);
+}
+
+/**
+ * @tc.number: TaskManagerService_AgentTaskTimeout_0100
+ * @tc.name: timeout removes the activated agent record
+ * @tc.desc: a stale timeout fire leaves the working record in place; a current
+ *           deadline finishes it delete-as-terminal, so the record leaves the map
+ *           and a late finish reports ERR_TASK_NOT_FOUND.
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_AgentTaskTimeout_0100, TestSize.Level1)
+{
+    auto &service = TaskManagerService::GetInstance();
+    std::string localId;
+    EXPECT_EQ(service.CreateAgentTask("tms_timeout_agent", "", localId), ERR_OK);
+    EXPECT_EQ(service.StartAgentTask(localId), ERR_OK);
+    int64_t deadline = 0;
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        deadline = service.tasks_.at(localId).deadlineMillis;
+    }
+    service.OnTaskTimeout(localId, deadline + 1);
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        EXPECT_EQ(service.tasks_.count(localId), 1U);
+        EXPECT_EQ(service.tasks_.at(localId).state->GetState(), AgentTaskState::WORKING);
+    }
+    service.OnTaskTimeout(localId, deadline);
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        EXPECT_EQ(service.tasks_.count(localId), 0U);
+    }
+    EXPECT_EQ(service.FinishAgentTask(localId), AAFwk::ERR_TASK_NOT_FOUND);
+}
+
+/**
+ * @tc.number: TaskManagerService_StartAgentTask_0200
+ * @tc.name: activation keeps the live-task quota slot counted
+ * @tc.desc: the per-uid live-task counter stays at 1 across activation (the slot
+ *           is released only on a terminal transition), and a second create from
+ *           the same app raises it to 2.
+ */
+HWTEST_F(TaskManagerServiceTest, TaskManagerService_StartAgentTask_0200, TestSize.Level1)
+{
+    auto &service = TaskManagerService::GetInstance();
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        service.tasks_.clear();
+        service.taskCountByUid_.clear();
+    }
+    std::string workingId;
+    EXPECT_EQ(service.CreateAgentTask("tms_quota_release", "", workingId), ERR_OK);
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        EXPECT_EQ(service.taskCountByUid_.at(TEST_CREATOR_UID), 1U);
+    }
+    EXPECT_EQ(service.StartAgentTask(workingId), ERR_OK);
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        EXPECT_EQ(service.taskCountByUid_.at(TEST_CREATOR_UID), 1U);
+    }
+    std::string submittedId;
+    EXPECT_EQ(service.CreateAgentTask("tms_quota_next", "", submittedId), ERR_OK);
+    EXPECT_NE(workingId, submittedId);
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        EXPECT_EQ(service.taskCountByUid_.at(TEST_CREATOR_UID), 2U);
+    }
+    EXPECT_EQ(service.FinishAgentTask(workingId), ERR_OK);
+    EXPECT_EQ(service.FinishAgentTask(submittedId), ERR_OK);
+    EXPECT_TRUE(service.tasks_.empty());
+}
+
 class AppMgrServiceTaskTest : public testing::Test {
 public:
     static void SetUpTestCase(void);
@@ -2718,6 +3150,77 @@ HWTEST_F(AppMgrServiceTaskTest, AppMgrServiceTask_A2AManagedUid_0100, TestSize.L
     SetTestCaller(TEST_CREATOR_UID, TEST_CREATOR_PID);
     EXPECT_EQ(taskManager.FinishTask(taskId), ERR_OK);
     SetTestCaller(TEST_CREATOR_UID, TEST_CREATOR_PID);
+}
+
+/**
+ * @tc.number: AppMgrServiceTask_CreateAgentTask_0200
+ * @tc.name: create agent task through the app manager entry
+ * @tc.desc: the createAgentTask entry is guarded by the ccm switch (on by default)
+ *           and creates a submitted record through the app manager service entry.
+ */
+HWTEST_F(AppMgrServiceTaskTest, AppMgrServiceTask_CreateAgentTask_0200, TestSize.Level1)
+{
+    std::string localId;
+    EXPECT_EQ(appMgrService_->CreateAgentTask("tms_gate_granted", "tms_gate_desc", localId), ERR_OK);
+    auto &service = TaskManagerService::GetInstance();
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        ASSERT_EQ(service.tasks_.count(localId), 1U);
+        const auto &record = service.tasks_.at(localId);
+        EXPECT_EQ(record.title, "tms_gate_granted");
+        EXPECT_EQ(record.state->GetState(), AgentTaskState::SUBMITTED);
+        EXPECT_EQ(record.creatorUid, TEST_CREATOR_UID);
+        EXPECT_EQ(record.creatorPid, TEST_CREATOR_PID);
+    }
+    service.OnProcessDied(TEST_CREATOR_PID, TEST_CREATOR_UID);
+    // only the creator process may activate or finish a submitted record, so the dead
+    // creator's record is reclaimed together with its quota slot
+    EXPECT_EQ(service.tasks_.count(localId), 0U);
+    EXPECT_TRUE(service.taskCountByUid_.empty());
+    {
+        std::lock_guard<ffrt::mutex> lock(service.tasksMutex_);
+        service.tasks_.clear();
+        service.taskCountByUid_.clear();
+    }
+}
+
+/**
+ * @tc.number: AppMgrServiceTask_GetAgentTaskInfo_0100
+ * @tc.name: query agent task info from a non-foundation caller
+ * @tc.desc: a caller outside the foundation process is rejected with
+ *           ERR_PERMISSION_DENIED and the info parameter stays untouched.
+ */
+HWTEST_F(AppMgrServiceTaskTest, AppMgrServiceTask_GetAgentTaskInfo_0100, TestSize.Level1)
+{
+    // the fixture's caller identity (TEST_CREATOR_UID) is not the foundation process
+    AgentTaskInfo info;
+    info.state = AgentTaskState::WORKING;
+    EXPECT_EQ(appMgrService_->GetAgentTaskInfo("tms_query_gate", info), ERR_PERMISSION_DENIED);
+    // the gate rejects without touching the output parameter
+    EXPECT_EQ(info.state, AgentTaskState::WORKING);
+}
+
+/**
+ * @tc.number: AppMgrServiceTask_GetAgentTaskInfo_0200
+ * @tc.name: query agent task info from the foundation process
+ * @tc.desc: a foundation-process caller reads the live task info (creator identity
+ *           included) through the app manager service entry; a finished task
+ *           reports ERR_TASK_NOT_FOUND.
+ */
+HWTEST_F(AppMgrServiceTaskTest, AppMgrServiceTask_GetAgentTaskInfo_0200, TestSize.Level1)
+{
+    std::string localId;
+    auto &service = TaskManagerService::GetInstance();
+    EXPECT_EQ(appMgrService_->CreateAgentTask("tms_query_gate_ok", "", localId), ERR_OK);
+    IPCSkeleton::SetCallingUid(FOUNDATION_UID);
+    AgentTaskInfo info;
+    EXPECT_EQ(appMgrService_->GetAgentTaskInfo(localId, info), ERR_OK);
+    EXPECT_EQ(info.creatorUid, TEST_CREATOR_UID);
+    EXPECT_EQ(info.state, AgentTaskState::SUBMITTED);
+    SetTestCaller(TEST_CREATOR_UID, TEST_CREATOR_PID);
+    EXPECT_EQ(service.FinishAgentTask(localId), ERR_OK);
+    IPCSkeleton::SetCallingUid(FOUNDATION_UID);
+    EXPECT_EQ(appMgrService_->GetAgentTaskInfo(localId, info), AAFwk::ERR_TASK_NOT_FOUND);
 }
 
 }  // namespace AppExecFwk

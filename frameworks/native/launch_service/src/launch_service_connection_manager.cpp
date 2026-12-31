@@ -122,8 +122,13 @@ int32_t LaunchServiceConnectionManager::Disconnect(
             TAG_LOGI(AAFwkTag::APPKIT, "Disconnect launch service success, svc:%{public}s",
                 key.serviceName.c_str());
         }
+        // The callback is detached before the IPC, so the server ON_DISCONNECT cannot
+        // reach it; notify locally regardless of the teardown result.
+        callback->OnDisconnect(descriptor);
         return ret;
     }
+    // Shared connection, no IPC: notify locally.
+    callback->OnDisconnect(descriptor);
     return ERR_OK;
 }
 

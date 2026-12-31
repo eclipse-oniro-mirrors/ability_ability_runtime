@@ -19,6 +19,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "auto_startup_info.h"
@@ -68,6 +69,8 @@ struct DirectBootTestState {
     int32_t queriedUser = -1;
     int32_t queriedClone = -1;
     std::string queriedBundle;
+    // uid -> {bundleName, appIndex}, used by mock GetNameAndIndexForUid; empty means resolution fails.
+    std::map<int32_t, std::pair<std::string, int32_t>> uidResolutions;
 };
 
 DirectBootTestState &GetDirectBootTestState();

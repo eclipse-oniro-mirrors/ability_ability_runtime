@@ -3468,6 +3468,8 @@ private:
     std::shared_ptr<UIAbilityLifecycleManager> GetCurrentUIAbilityManager();
     std::shared_ptr<UIAbilityLifecycleManager> GetUIAbilityManagerByUid(int32_t uid);
     bool JudgeSelfCalled(const std::shared_ptr<AbilityRecord> &abilityRecord);
+    int32_t UpdateCallerInfoByParentToken(Want &want, const sptr<IRemoteObject> &parentToken,
+        const sptr<IRemoteObject> &callerToken);
     bool IsAppSelfCalled(const std::shared_ptr<AbilityRecord> &abilityRecord);
 
     int32_t GetValidUserId(int32_t userId);

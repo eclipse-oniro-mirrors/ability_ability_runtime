@@ -16,10 +16,15 @@
 #include <gtest/gtest.h>
 
 #include "hilog_tag_wrapper.h"
+#include "if_system_ability_manager.h"
+#include "ipc_object_stub.h"
+#include "mock_app_mgr_service.h"
 #include "mock_bundle_manager.h"
-#include "mock_quick_fix_manager_stub.h"
-#include "mock_quick_fix_util.h"
+#include "mock_system_ability_manager.h"
+#include "quick_fix_utils.h"
 #include "system_ability_definition.h"
+#include "bundle_mgr_helper.h"
+#include "iservice_registry.h"
 
 using namespace testing;
 using namespace testing::ext;
@@ -27,9 +32,18 @@ using namespace testing::ext;
 namespace OHOS {
 namespace AAFwk {
 namespace {
-constexpr int32_t INVALID_SA_ID = 99999;
-constexpr int32_t CUSTOM_SA_ID_FIRST = 80001;
-constexpr int32_t CUSTOM_SA_ID_SECOND = 80002;
+constexpr int32_t CUSTOM_SA_ID = 80001;
+
+class NullQuickFixBundleMgrService : public AppExecFwk::BundleMgrService {
+public:
+    sptr<AppExecFwk::IQuickFixManager> GetQuickFixManagerProxy() override
+    {
+        ++callCount_;
+        return nullptr;
+    }
+
+    int32_t callCount_ = 0;
+};
 } // namespace
 
 class QuickFixUtilsTest : public testing::Test {
@@ -39,306 +53,192 @@ public:
     void SetUp() override;
     void TearDown() override;
 
-    std::shared_ptr<QuickFixUtil> quickFixUtil_ = nullptr;
+    sptr<ISystemAbilityManager> savedSam_ = nullptr;
+    sptr<AppExecFwk::MockSystemAbilityManager> mockSam_ = nullptr;
+    sptr<AppExecFwk::IBundleMgr> savedBundleMgr_ = nullptr;
+    bool savedBmsReady_ = true;
+    std::shared_ptr<AppExecFwk::BundleMgrHelper> bundleMgrHelper_ = nullptr;
 };
 
-void QuickFixUtilsTest::SetUpTestCase(void) {}
+void QuickFixUtilsTest::SetUpTestCase(void)
+{}
 
-void QuickFixUtilsTest::TearDownTestCase(void) {}
+void QuickFixUtilsTest::TearDownTestCase(void)
+{}
 
 void QuickFixUtilsTest::SetUp()
 {
-    quickFixUtil_ = std::make_shared<QuickFixUtil>();
-    ASSERT_NE(quickFixUtil_, nullptr);
-    QuickFixUtil::setAppManagerProxyNull_ = false;
-    QuickFixUtil::setBundleMgrProxyNull_ = false;
+    savedSam_ = SystemAbilityManagerClient::GetInstance().systemAbilityManager_;
+    mockSam_ = new (std::nothrow) AppExecFwk::MockSystemAbilityManager();
+    ASSERT_NE(mockSam_, nullptr);
+    SystemAbilityManagerClient::GetInstance().systemAbilityManager_ = mockSam_;
+
+    bundleMgrHelper_ = DelayedSingleton<AppExecFwk::BundleMgrHelper>::GetInstance();
+    ASSERT_NE(bundleMgrHelper_, nullptr);
+    savedBundleMgr_ = bundleMgrHelper_->bundleMgr_;
+    savedBmsReady_ = bundleMgrHelper_->bmsReady_;
+    bundleMgrHelper_->bundleMgr_ = nullptr;
+    bundleMgrHelper_->bmsReady_ = true;
 }
 
 void QuickFixUtilsTest::TearDown()
 {
-    QuickFixUtil::setAppManagerProxyNull_ = false;
-    QuickFixUtil::setBundleMgrProxyNull_ = false;
+    SystemAbilityManagerClient::GetInstance().systemAbilityManager_ = savedSam_;
+    if (bundleMgrHelper_ != nullptr) {
+        bundleMgrHelper_->bundleMgr_ = savedBundleMgr_;
+        bundleMgrHelper_->bmsReady_ = savedBmsReady_;
+    }
 }
 
 /**
- * @tc.name: GetRemoteObjectOfSystemAbility_0100
- * @tc.desc: registered system ability should return the registered object.
+ * @tc.name: GetRemoteObjectOfSystemAbility_001
+ * @tc.desc: a system ability returned by samgr is passed through unchanged.
  * @tc.type: FUNC
  * @tc.require: issueI5OD2E
  */
-HWTEST_F(QuickFixUtilsTest, GetRemoteObjectOfSystemAbility_0100, TestSize.Level1)
+HWTEST_F(QuickFixUtilsTest, GetRemoteObjectOfSystemAbility_001, TestSize.Level1)
 {
     TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto obj = sptr<IRemoteObject>(new (std::nothrow) MockQuickFixManagerStub());
-    ASSERT_NE(obj, nullptr);
-    quickFixUtil_->RegisterSystemAbility(CUSTOM_SA_ID_FIRST, obj);
+    sptr<IRemoteObject> remoteObject = new (std::nothrow) IPCObjectStub(u"test.remote");
+    ASSERT_NE(remoteObject, nullptr);
+    EXPECT_CALL(*mockSam_, GetSystemAbility(CUSTOM_SA_ID)).WillOnce(Return(remoteObject));
 
-    auto ret = QuickFixUtil::GetRemoteObjectOfSystemAbility(CUSTOM_SA_ID_FIRST);
-    EXPECT_EQ(ret, obj);
+    auto result = QuickFixUtil::GetRemoteObjectOfSystemAbility(CUSTOM_SA_ID);
+
+    EXPECT_EQ(result, remoteObject);
     TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
 }
 
 /**
- * @tc.name: GetRemoteObjectOfSystemAbility_0200
- * @tc.desc: unregistered system ability should return nullptr when SAM unavailable.
+ * @tc.name: GetRemoteObjectOfSystemAbility_002
+ * @tc.desc: a null samgr causes GetRemoteObjectOfSystemAbility to return nullptr.
  * @tc.type: FUNC
  * @tc.require: issueI5OD2E
  */
-HWTEST_F(QuickFixUtilsTest, GetRemoteObjectOfSystemAbility_0200, TestSize.Level1)
+HWTEST_F(QuickFixUtilsTest, GetRemoteObjectOfSystemAbility_002, TestSize.Level1)
 {
     TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto ret = QuickFixUtil::GetRemoteObjectOfSystemAbility(INVALID_SA_ID);
-    EXPECT_EQ(ret, nullptr);
+    SystemAbilityManagerClient::GetInstance().systemAbilityManager_ = nullptr;
+
+    auto result = QuickFixUtil::GetRemoteObjectOfSystemAbility(CUSTOM_SA_ID);
+
+    EXPECT_EQ(result, nullptr);
     TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
 }
 
 /**
- * @tc.name: GetRemoteObjectOfSystemAbility_0300
- * @tc.desc: repeated query of registered ability should return the same cached object.
+ * @tc.name: GetRemoteObjectOfSystemAbility_003
+ * @tc.desc: a null system ability object causes GetRemoteObjectOfSystemAbility to return nullptr.
  * @tc.type: FUNC
  * @tc.require: issueI5OD2E
  */
-HWTEST_F(QuickFixUtilsTest, GetRemoteObjectOfSystemAbility_0300, TestSize.Level1)
+HWTEST_F(QuickFixUtilsTest, GetRemoteObjectOfSystemAbility_003, TestSize.Level1)
 {
     TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto obj = sptr<IRemoteObject>(new (std::nothrow) MockQuickFixManagerStub());
-    ASSERT_NE(obj, nullptr);
-    quickFixUtil_->RegisterSystemAbility(CUSTOM_SA_ID_FIRST, obj);
+    EXPECT_CALL(*mockSam_, GetSystemAbility(CUSTOM_SA_ID)).WillOnce(Return(sptr<IRemoteObject>()));
 
-    auto first = QuickFixUtil::GetRemoteObjectOfSystemAbility(CUSTOM_SA_ID_FIRST);
-    auto second = QuickFixUtil::GetRemoteObjectOfSystemAbility(CUSTOM_SA_ID_FIRST);
-    EXPECT_EQ(first, obj);
-    EXPECT_EQ(second, obj);
-    EXPECT_EQ(first, second);
+    auto result = QuickFixUtil::GetRemoteObjectOfSystemAbility(CUSTOM_SA_ID);
+
+    EXPECT_EQ(result, nullptr);
     TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
 }
 
 /**
- * @tc.name: GetRemoteObjectOfSystemAbility_0400
- * @tc.desc: re-registering the same ability id should overwrite the previous object.
+ * @tc.name: GetAppManagerProxy_001
+ * @tc.desc: a valid app manager system ability is converted to a non-null proxy.
  * @tc.type: FUNC
  * @tc.require: issueI5OD2E
  */
-HWTEST_F(QuickFixUtilsTest, GetRemoteObjectOfSystemAbility_0400, TestSize.Level1)
+HWTEST_F(QuickFixUtilsTest, GetAppManagerProxy_001, TestSize.Level1)
 {
     TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto first = sptr<IRemoteObject>(new (std::nothrow) MockQuickFixManagerStub());
-    auto second = sptr<IRemoteObject>(new (std::nothrow) MockQuickFixManagerStub());
-    ASSERT_NE(first, nullptr);
-    ASSERT_NE(second, nullptr);
-    quickFixUtil_->RegisterSystemAbility(CUSTOM_SA_ID_FIRST, first);
-    EXPECT_EQ(QuickFixUtil::GetRemoteObjectOfSystemAbility(CUSTOM_SA_ID_FIRST), first);
+    sptr<AppExecFwk::MockAppMgrService> appMgr = new (std::nothrow) AppExecFwk::MockAppMgrService();
+    ASSERT_NE(appMgr, nullptr);
+    auto remoteObject = appMgr->AsObject();
+    ASSERT_NE(remoteObject, nullptr);
+    EXPECT_CALL(*mockSam_, GetSystemAbility(APP_MGR_SERVICE_ID)).WillOnce(Return(remoteObject));
 
-    quickFixUtil_->RegisterSystemAbility(CUSTOM_SA_ID_FIRST, second);
-    EXPECT_EQ(QuickFixUtil::GetRemoteObjectOfSystemAbility(CUSTOM_SA_ID_FIRST), second);
+    auto proxy = QuickFixUtil::GetAppManagerProxy();
+
+    ASSERT_NE(proxy, nullptr);
+    EXPECT_EQ(proxy->AsObject(), remoteObject);
     TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
 }
 
 /**
- * @tc.name: GetRemoteObjectOfSystemAbility_0500
- * @tc.desc: multiple distinct ability ids should be independently retrievable.
+ * @tc.name: GetAppManagerProxy_002
+ * @tc.desc: a missing app manager system ability produces a null proxy.
  * @tc.type: FUNC
  * @tc.require: issueI5OD2E
  */
-HWTEST_F(QuickFixUtilsTest, GetRemoteObjectOfSystemAbility_0500, TestSize.Level1)
+HWTEST_F(QuickFixUtilsTest, GetAppManagerProxy_002, TestSize.Level1)
 {
     TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto objA = sptr<IRemoteObject>(new (std::nothrow) MockQuickFixManagerStub());
-    auto objB = sptr<IRemoteObject>(new (std::nothrow) MockQuickFixManagerStub());
-    ASSERT_NE(objA, nullptr);
-    ASSERT_NE(objB, nullptr);
-    quickFixUtil_->RegisterSystemAbility(CUSTOM_SA_ID_FIRST, objA);
-    quickFixUtil_->RegisterSystemAbility(CUSTOM_SA_ID_SECOND, objB);
+    EXPECT_CALL(*mockSam_, GetSystemAbility(APP_MGR_SERVICE_ID)).WillOnce(Return(sptr<IRemoteObject>()));
 
-    EXPECT_EQ(QuickFixUtil::GetRemoteObjectOfSystemAbility(CUSTOM_SA_ID_FIRST), objA);
-    EXPECT_EQ(QuickFixUtil::GetRemoteObjectOfSystemAbility(CUSTOM_SA_ID_SECOND), objB);
-    EXPECT_NE(QuickFixUtil::GetRemoteObjectOfSystemAbility(CUSTOM_SA_ID_FIRST),
-        QuickFixUtil::GetRemoteObjectOfSystemAbility(CUSTOM_SA_ID_SECOND));
+    auto proxy = QuickFixUtil::GetAppManagerProxy();
+
+    EXPECT_EQ(proxy, nullptr);
     TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
 }
 
 /**
- * @tc.name: GetAppManagerProxy_0100
- * @tc.desc: when setAppManagerProxyNull_ flag is true, GetAppManagerProxy returns nullptr.
+ * @tc.name: GetBundleQuickFixMgrProxy_001
+ * @tc.desc: a valid bundle manager returns its quick fix manager proxy.
  * @tc.type: FUNC
  * @tc.require: issueI5OD2E
  */
-HWTEST_F(QuickFixUtilsTest, GetAppManagerProxy_0100, TestSize.Level1)
+HWTEST_F(QuickFixUtilsTest, GetBundleQuickFixMgrProxy_001, TestSize.Level1)
 {
     TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    QuickFixUtil::setAppManagerProxyNull_ = true;
-    auto ret = QuickFixUtil::GetAppManagerProxy();
-    EXPECT_EQ(ret, nullptr);
+    sptr<AppExecFwk::BundleMgrService> bundleMgr = new (std::nothrow) AppExecFwk::BundleMgrService();
+    ASSERT_NE(bundleMgr, nullptr);
+    EXPECT_CALL(*mockSam_, GetSystemAbility(BUNDLE_MGR_SERVICE_SYS_ABILITY_ID))
+        .WillOnce(Return(bundleMgr->AsObject()));
+
+    auto proxy = QuickFixUtil::GetBundleQuickFixMgrProxy();
+
+    EXPECT_NE(proxy, nullptr);
+    EXPECT_EQ(proxy, bundleMgr->GetQuickFixManagerProxy());
     TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
 }
 
 /**
- * @tc.name: GetAppManagerProxy_0200
- * @tc.desc: when the underlying ability is not registered, GetAppManagerProxy returns nullptr.
+ * @tc.name: GetBundleQuickFixMgrProxy_002
+ * @tc.desc: a bundle manager returning no quick fix manager proxy yields nullptr.
  * @tc.type: FUNC
  * @tc.require: issueI5OD2E
  */
-HWTEST_F(QuickFixUtilsTest, GetAppManagerProxy_0200, TestSize.Level1)
+HWTEST_F(QuickFixUtilsTest, GetBundleQuickFixMgrProxy_002, TestSize.Level1)
 {
     TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    QuickFixUtil::setAppManagerProxyNull_ = false;
-    quickFixUtil_->RegisterSystemAbility(APP_MGR_SERVICE_ID, nullptr);
-    auto ret = QuickFixUtil::GetAppManagerProxy();
-    EXPECT_EQ(ret, nullptr);
+    sptr<NullQuickFixBundleMgrService> bundleMgr = new (std::nothrow) NullQuickFixBundleMgrService();
+    ASSERT_NE(bundleMgr, nullptr);
+    EXPECT_CALL(*mockSam_, GetSystemAbility(BUNDLE_MGR_SERVICE_SYS_ABILITY_ID))
+        .WillOnce(Return(bundleMgr->AsObject()));
+
+    auto proxy = QuickFixUtil::GetBundleQuickFixMgrProxy();
+
+    EXPECT_EQ(proxy, nullptr);
+    EXPECT_EQ(bundleMgr->callCount_, 1);
     TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
 }
 
 /**
- * @tc.name: GetAppManagerProxy_0300
- * @tc.desc: flag reset to false after being true should not short-circuit to nullptr.
+ * @tc.name: GetBundleQuickFixMgrProxy_003
+ * @tc.desc: a missing bundle manager system ability yields nullptr.
  * @tc.type: FUNC
  * @tc.require: issueI5OD2E
  */
-HWTEST_F(QuickFixUtilsTest, GetAppManagerProxy_0300, TestSize.Level1)
+HWTEST_F(QuickFixUtilsTest, GetBundleQuickFixMgrProxy_003, TestSize.Level1)
 {
     TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    QuickFixUtil::setAppManagerProxyNull_ = true;
-    EXPECT_EQ(QuickFixUtil::GetAppManagerProxy(), nullptr);
-    QuickFixUtil::setAppManagerProxyNull_ = false;
-    quickFixUtil_->RegisterSystemAbility(APP_MGR_SERVICE_ID, nullptr);
-    EXPECT_EQ(QuickFixUtil::GetAppManagerProxy(), nullptr);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
+    EXPECT_CALL(*mockSam_, GetSystemAbility(BUNDLE_MGR_SERVICE_SYS_ABILITY_ID))
+        .WillOnce(Return(sptr<IRemoteObject>()));
 
-/**
- * @tc.name: GetBundleManagerProxy_0100
- * @tc.desc: when setBundleMgrProxyNull_ flag is true, GetBundleManagerProxy returns nullptr.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixUtilsTest, GetBundleManagerProxy_0100, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    QuickFixUtil::setBundleMgrProxyNull_ = true;
-    auto ret = QuickFixUtil::GetBundleManagerProxy();
-    EXPECT_EQ(ret, nullptr);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
+    auto proxy = QuickFixUtil::GetBundleQuickFixMgrProxy();
 
-/**
- * @tc.name: GetBundleManagerProxy_0200
- * @tc.desc: registered BundleMgrService should return a non-null bundle manager proxy.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixUtilsTest, GetBundleManagerProxy_0200, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    QuickFixUtil::setBundleMgrProxyNull_ = false;
-    sptr<IRemoteObject> bundleObject = new (std::nothrow) AppExecFwk::BundleMgrService();
-    ASSERT_NE(bundleObject, nullptr);
-    quickFixUtil_->RegisterSystemAbility(BUNDLE_MGR_SERVICE_SYS_ABILITY_ID, bundleObject);
-
-    auto ret = QuickFixUtil::GetBundleManagerProxy();
-    EXPECT_NE(ret, nullptr);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: GetBundleManagerProxy_0300
- * @tc.desc: when setBundleMgrProxyNull_ flag is true, GetBundleManagerProxy returns nullptr even if registered.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixUtilsTest, GetBundleManagerProxy_0300, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    sptr<IRemoteObject> bundleObject = new (std::nothrow) AppExecFwk::BundleMgrService();
-    ASSERT_NE(bundleObject, nullptr);
-    quickFixUtil_->RegisterSystemAbility(BUNDLE_MGR_SERVICE_SYS_ABILITY_ID, bundleObject);
-    QuickFixUtil::setBundleMgrProxyNull_ = true;
-    auto ret = QuickFixUtil::GetBundleManagerProxy();
-    EXPECT_EQ(ret, nullptr);
-    QuickFixUtil::setBundleMgrProxyNull_ = false;
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: GetBundleQuickFixMgrProxy_0100
- * @tc.desc: when bundleMgr is null (flag set), GetBundleQuickFixMgrProxy returns nullptr.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixUtilsTest, GetBundleQuickFixMgrProxy_0100, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    QuickFixUtil::setBundleMgrProxyNull_ = true;
-    auto ret = QuickFixUtil::GetBundleQuickFixMgrProxy();
-    EXPECT_EQ(ret, nullptr);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: GetBundleQuickFixMgrProxy_0200
- * @tc.desc: when bundleMgr is registered, GetBundleQuickFixMgrProxy returns a non-null quick fix manager.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixUtilsTest, GetBundleQuickFixMgrProxy_0200, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    QuickFixUtil::setBundleMgrProxyNull_ = false;
-    sptr<IRemoteObject> bundleObject = new (std::nothrow) AppExecFwk::BundleMgrService();
-    ASSERT_NE(bundleObject, nullptr);
-    quickFixUtil_->RegisterSystemAbility(BUNDLE_MGR_SERVICE_SYS_ABILITY_ID, bundleObject);
-
-    auto ret = QuickFixUtil::GetBundleQuickFixMgrProxy();
-    EXPECT_NE(ret, nullptr);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: GetBundleQuickFixMgrProxy_0300
- * @tc.desc: when setBundleMgrProxyNull_ flag is true, GetBundleQuickFixMgrProxy returns nullptr even if registered.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixUtilsTest, GetBundleQuickFixMgrProxy_0300, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    sptr<IRemoteObject> bundleObject = new (std::nothrow) AppExecFwk::BundleMgrService();
-    ASSERT_NE(bundleObject, nullptr);
-    quickFixUtil_->RegisterSystemAbility(BUNDLE_MGR_SERVICE_SYS_ABILITY_ID, bundleObject);
-    QuickFixUtil::setBundleMgrProxyNull_ = true;
-    auto ret = QuickFixUtil::GetBundleQuickFixMgrProxy();
-    EXPECT_EQ(ret, nullptr);
-    QuickFixUtil::setBundleMgrProxyNull_ = false;
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: RegisterSystemAbility_0100
- * @tc.desc: registering an ability and querying it should return the same object.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixUtilsTest, RegisterSystemAbility_0100, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto obj = sptr<IRemoteObject>(new (std::nothrow) MockQuickFixManagerStub());
-    ASSERT_NE(obj, nullptr);
-    quickFixUtil_->RegisterSystemAbility(CUSTOM_SA_ID_FIRST, obj);
-    EXPECT_EQ(QuickFixUtil::GetRemoteObjectOfSystemAbility(CUSTOM_SA_ID_FIRST), obj);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: RegisterSystemAbility_0200
- * @tc.desc: registering a nullptr object should be stored and queried as nullptr.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixUtilsTest, RegisterSystemAbility_0200, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    quickFixUtil_->RegisterSystemAbility(CUSTOM_SA_ID_FIRST, nullptr);
-    auto ret = QuickFixUtil::GetRemoteObjectOfSystemAbility(CUSTOM_SA_ID_FIRST);
-    EXPECT_EQ(ret, nullptr);
+    EXPECT_EQ(proxy, nullptr);
     TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
 }
 } // namespace AAFwk

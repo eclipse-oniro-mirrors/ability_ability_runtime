@@ -831,6 +831,11 @@ public:
         if (!active_.load()) {
             return;
         }
+        // Exactly-once: local and server death notifications may race; only the first delivers.
+        bool expected = false;
+        if (!disconnectNotified_.compare_exchange_strong(expected, true)) {
+            return;
+        }
         wptr<JsLaunchServiceConnectCallback> weak = this;
         auto asyncTask = [weak, descriptor]() {
             auto self = weak.promote();
@@ -916,6 +921,8 @@ private:
 
     napi_env env_ = nullptr;
     std::atomic_bool active_ = true;
+    // OnDisconnect exactly-once guard.
+    std::atomic_bool disconnectNotified_ = false;
     std::shared_ptr<NativeReference> callbackRef_;
 };
 

@@ -5727,9 +5727,11 @@ int AbilityManagerService::StartUIExtensionAbility(const sptr<SessionInfo> &exte
         return result;
     }
 
-    sptr<IRemoteObject> parentToken = extensionSessionInfo->parentToken;
-    if (parentToken && parentToken != callerToken) {
-        UpdateCallerInfoUtil::GetInstance().UpdateCallerInfoFromToken(abilityRequest.want, parentToken);
+    result = UpdateCallerInfoByParentToken(abilityRequest.want, extensionSessionInfo->parentToken, callerToken);
+    if (result != ERR_OK) {
+        eventInfo->errReason = "parentToken relay is not allowed";
+        SendExtensionReport(*eventInfo, INVALID_CALLER_TOKEN);
+        return result;
     }
 
     result = JudgeAbilityVisibleControl(abilityInfo);
@@ -5772,6 +5774,25 @@ int AbilityManagerService::StartUIExtensionAbility(const sptr<SessionInfo> &exte
         SendExtensionReport(*eventInfo, eventInfo->errCode);
     }
     return eventInfo->errCode;
+}
+
+int32_t AbilityManagerService::UpdateCallerInfoByParentToken(Want &want, const sptr<IRemoteObject> &parentToken,
+    const sptr<IRemoteObject> &callerToken)
+{
+    if (parentToken == nullptr || parentToken == callerToken) {
+        return ERR_OK;
+    }
+    auto verification = PermissionVerification::GetInstance();
+    if (!verification->IsSACall() && !verification->IsSystemAppCall()) {
+        TAG_LOGE(AAFwkTag::UI_EXT, "caller is not allowed to relay parentToken, reject start");
+        return ERR_INVALID_CALLER;
+    }
+    if (Token::GetAbilityRecordByToken(parentToken) == nullptr) {
+        TAG_LOGE(AAFwkTag::UI_EXT, "invalid parentToken, reject start");
+        return ERR_INVALID_CALLER;
+    }
+    UpdateCallerInfoUtil::GetInstance().UpdateCallerInfoFromToken(want, parentToken);
+    return ERR_OK;
 }
 
 int AbilityManagerService::StopExtensionAbility(const Want &want, const sptr<IRemoteObject> &callerToken,

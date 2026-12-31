@@ -723,8 +723,11 @@ int UIAbilityLifecycleManager::AttachAbilityThread(const sptr<IAbilityScheduler>
 {
     HITRACE_METER_NAME(HITRACE_TAG_ABILITY_MANAGER, __PRETTY_FUNCTION__);
     CHECK_TRUE_RETURN_RET(!IsContainsAbility(token), ERR_INVALID_VALUE, "Not in running list");
-    auto abilityRecord = std::static_pointer_cast<UIAbilityRecord>(Token::GetAbilityRecordByToken(token));
-    CHECK_POINTER_AND_RETURN(abilityRecord, ERR_INVALID_VALUE);
+    auto record = Token::GetAbilityRecordByToken(token);
+    CHECK_POINTER_AND_RETURN(record, ERR_INVALID_VALUE);
+    CHECK_TRUE_RETURN_RET(record->GetAbilityRecordType() != AbilityRecordType::UI_ABILITY, ERR_INVALID_VALUE,
+        "Not ui ability record");
+    auto abilityRecord = std::static_pointer_cast<UIAbilityRecord>(record);
     abilityRecord->SetPid(IPCSkeleton::GetCallingPid());
     int32_t processAttachResult = DoProcessAttachment(abilityRecord);
 
@@ -5705,8 +5708,13 @@ int32_t UIAbilityLifecycleManager::RevokeDelegator(sptr<IRemoteObject> token)
         return ERR_INVALID_CONTEXT;
     }
     std::lock_guard<ffrt::mutex> guard(sessionLock_);
-    auto abilityRecord = std::static_pointer_cast<UIAbilityRecord>(Token::GetAbilityRecordByToken(token));
-    CHECK_POINTER_AND_RETURN(abilityRecord, ERR_INVALID_CONTEXT);
+    auto record = Token::GetAbilityRecordByToken(token);
+    CHECK_POINTER_AND_RETURN(record, ERR_INVALID_CONTEXT);
+    if (record->GetAbilityRecordType() != AbilityRecordType::UI_ABILITY) {
+        TAG_LOGE(AAFwkTag::ABILITYMGR, "not ui ability record");
+        return ERR_INVALID_CONTEXT;
+    }
+    auto abilityRecord = std::static_pointer_cast<UIAbilityRecord>(record);
     auto callingTokenId = IPCSkeleton::GetCallingTokenID();
     if (callingTokenId != abilityRecord->GetApplicationInfo().accessTokenId) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "not self");

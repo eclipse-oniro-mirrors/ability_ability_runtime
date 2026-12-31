@@ -1960,6 +1960,35 @@ public:
      */
     int32_t StartTask(const std::string &taskId, const AppExecFwk::AgentTaskOptions &options);
 
+    int32_t CreateAgentTask(const std::string &title, const std::string &description, std::string &localId);
+
+    /**
+     * @brief Activates the agent task with the specified local id; the caller must be
+     *        the creating process.
+     * @param localId Indicates the task id returned by CreateAgentTask.
+     * @return Returns ERR_OK on success; others on failure.
+     */
+    int32_t StartAgentTask(const std::string &localId);
+
+    /**
+     * @brief Finishes the agent task with the specified local id; the caller must be
+     *        the creating process.
+     * @param localId Indicates the task id returned by CreateAgentTask.
+     * @return Returns ERR_OK on success; others on failure.
+     */
+    int32_t FinishAgentTask(const std::string &localId);
+
+    /**
+     * @brief Queries the live state of the agent task with the specified local id;
+     *        the caller must be the foundation process.
+     * @param localId Indicates the task id returned by CreateAgentTask.
+     * @param info Indicates the queried task info (id, creator identity and state),
+     *        written only on success; only SUBMITTED and WORKING are ever reported
+     *        because a terminal record is erased on finish.
+     * @return Returns ERR_OK on success; others on failure.
+     */
+    int32_t GetAgentTaskInfo(const std::string &localId, AppExecFwk::AgentTaskInfo &info);
+
     /**
      * Finish a task. The caller must be the creating system app.
      *

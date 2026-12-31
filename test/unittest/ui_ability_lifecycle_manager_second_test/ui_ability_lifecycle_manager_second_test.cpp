@@ -546,6 +546,24 @@ HWTEST_F(UIAbilityLifecycleManagerSecondTest, RevokeDelegator_009, TestSize.Leve
 }
 
 /**
+ * @tc.name: UIAbilityLifecycleManager_RevokeDelegator_010
+ * @tc.desc: RevokeDelegator with a non-ui ability record token, which should be rejected before
+ *           the static_pointer_cast to UIAbilityRecord
+ * @tc.type: FUNC
+ */
+HWTEST_F(UIAbilityLifecycleManagerSecondTest, RevokeDelegator_010, TestSize.Level1)
+{
+    auto uiAbilityLifecycleManager = std::make_unique<UIAbilityLifecycleManager>();
+    AbilityRequest abilityRequest;
+    abilityRequest.appInfo.accessTokenId = IPCSkeleton::GetCallingTokenID();
+    auto abilityRecord = AbilityRecord::CreateAbilityRecord(abilityRequest);
+    ASSERT_NE(abilityRecord, nullptr);
+    EXPECT_EQ(abilityRecord->GetAbilityRecordType(), AbilityRecordType::BASE_ABILITY);
+    auto ret = uiAbilityLifecycleManager->RevokeDelegator(abilityRecord->GetToken());
+    EXPECT_EQ(ret, ERR_INVALID_CONTEXT);
+}
+
+/**
  * @tc.name: UIAbilityLifecycleManager_AbilityWindowConfigTransactionDone_0100
  * @tc.desc: AbilityWindowConfigTransactionDone
  * @tc.type: FUNC

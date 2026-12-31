@@ -20,7 +20,9 @@
 #include "ui_extension_ability_manager.h"
 #include "common_extension_manager.h"
 #include "ability_manager_errors.h"
+#define private public
 #include "ability_manager_service.h"
+#undef private
 #include "ability_manager_event_subscriber.h"
 #include "auto_startup_info.h"
 #include "ability_start_setting.h"
@@ -30,7 +32,9 @@
 #include "mock_task_handler_wrap.h"
 #include "mock_my_status.h"
 #include "mock_parameters.h"
+#include "mock_sa_call.h"
 #include "start_ability_utils.h"
+#include "extension_record/base_extension_record.h"
 
 using namespace testing;
 using namespace testing::ext;
@@ -46,6 +50,45 @@ namespace {
     const int32_t USER_ID_U100 = 100;
     const int32_t MIN_DUMP_ARGUMENT_NUM = 2;
     const int32_t MAX_APP_CLONE_INDEX_NUM = 10000;
+    constexpr int32_t PARENT_TOKEN_CALLER_ACCESS_TOKEN_ID = 200;
+    constexpr int32_t PARENT_TOKEN_ORIGINAL_CALLER_ACCESS_TOKEN_ID = 300;
+
+    std::shared_ptr<BaseExtensionRecord> MakeParentTokenRecord(int32_t accessTokenId,
+        const std::string &bundleName)
+    {
+        AbilityRequest abilityRequest;
+        abilityRequest.abilityInfo.bundleName = bundleName;
+        abilityRequest.abilityInfo.name = "ParentTokenAbility";
+        abilityRequest.abilityInfo.type = AbilityType::EXTENSION;
+        abilityRequest.abilityInfo.extensionAbilityType = ExtensionAbilityType::UI;
+        abilityRequest.abilityInfo.applicationInfo.bundleName = bundleName;
+        abilityRequest.abilityInfo.applicationInfo.accessTokenId = accessTokenId;
+        abilityRequest.appInfo = abilityRequest.abilityInfo.applicationInfo;
+        abilityRequest.uid = accessTokenId;
+        return BaseExtensionRecord::CreateBaseExtensionRecord(abilityRequest);
+    }
+
+    // Want carrying the caller identity as UpdateCallerInfo writes it before parentToken is handled.
+    Want MakeCallerIdentityWant(int32_t accessTokenId, const std::string &bundleName)
+    {
+        Want want;
+        want.SetParam(Want::PARAM_RESV_CALLER_TOKEN, accessTokenId);
+        want.SetParam(Want::PARAM_RESV_CALLER_UID, accessTokenId);
+        want.SetParam(Want::PARAM_RESV_CALLER_BUNDLE_NAME, bundleName);
+        want.SetParam(Want::PARAM_RESV_CALLER_ABILITY_NAME, std::string("CallerAbility"));
+        return want;
+    }
+
+    // Saves the process self token on construction and restores it on destruction so that
+    // per-test SetSelfTokenID/IsMockSaCall mutations never leak into sibling tests. gtest
+    // ASSERT_* returns from the test body, so RAII restoration still runs.
+    class SelfTokenRestoreGuard {
+    public:
+        SelfTokenRestoreGuard() : saved_(GetSelfTokenID()) {}
+        ~SelfTokenRestoreGuard() { SetSelfTokenID(saved_); }
+    private:
+        uint64_t saved_;
+    };
 }  // namespace
 
 class MockAbilityToken : public IRemoteStub<IAbilityToken> {
@@ -1095,6 +1138,106 @@ HWTEST_F(AbilityManagerServiceTenhtTest, JudgeCallerIsAllowedToUseSystemAPIByTok
     int32_t validUserId = 100;
     int result = abilityMs->CheckCallOtherExtensionPermission(abilityRequest, validUserId);
     EXPECT_NE(result, CHECK_PERMISSION_FAILED);
+}
+
+/**
+ * @tc.name: UpdateCallerInfoByParentToken_001
+ * @tc.desc: A system (SA) caller relays a valid parentToken into the want
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerServiceTenhtTest, UpdateCallerInfoByParentToken_001, TestSize.Level1)
+{
+    SelfTokenRestoreGuard tokenGuard;
+    IsMockSaCall::IsMockSaCallWithPermission();
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs, nullptr);
+    auto originalCallerRecord = MakeParentTokenRecord(PARENT_TOKEN_ORIGINAL_CALLER_ACCESS_TOKEN_ID,
+        "com.test.original");
+    ASSERT_NE(originalCallerRecord, nullptr);
+    auto callerRecord = MakeParentTokenRecord(PARENT_TOKEN_CALLER_ACCESS_TOKEN_ID, "com.test.caller");
+    ASSERT_NE(callerRecord, nullptr);
+    Want want = MakeCallerIdentityWant(PARENT_TOKEN_CALLER_ACCESS_TOKEN_ID, "com.test.caller");
+
+    int32_t ret = abilityMs->UpdateCallerInfoByParentToken(want, originalCallerRecord->GetToken(),
+        callerRecord->GetToken());
+
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(want.GetIntParam(Want::PARAM_RESV_CALLER_TOKEN, 0), PARENT_TOKEN_ORIGINAL_CALLER_ACCESS_TOKEN_ID);
+    EXPECT_EQ(want.GetIntParam(Want::PARAM_RESV_CALLER_UID, 0), PARENT_TOKEN_ORIGINAL_CALLER_ACCESS_TOKEN_ID);
+    EXPECT_EQ(want.GetStringParam(Want::PARAM_RESV_CALLER_BUNDLE_NAME), "com.test.original");
+    EXPECT_EQ(want.GetStringParam(Want::PARAM_RESV_CALLER_ABILITY_NAME), "ParentTokenAbility");
+}
+
+/**
+ * @tc.name: UpdateCallerInfoByParentToken_002
+ * @tc.desc: A parentToken resolving to no ability record is rejected and leaves the want unchanged
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerServiceTenhtTest, UpdateCallerInfoByParentToken_002, TestSize.Level1)
+{
+    SelfTokenRestoreGuard tokenGuard;
+    IsMockSaCall::IsMockSaCallWithPermission();
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs, nullptr);
+    sptr<IRemoteObject> invalidToken = sptr<Token>::MakeSptr(std::weak_ptr<AbilityRecord>());
+    ASSERT_NE(invalidToken, nullptr);
+    auto callerRecord = MakeParentTokenRecord(PARENT_TOKEN_CALLER_ACCESS_TOKEN_ID, "com.test.caller");
+    ASSERT_NE(callerRecord, nullptr);
+    Want want = MakeCallerIdentityWant(PARENT_TOKEN_CALLER_ACCESS_TOKEN_ID, "com.test.caller");
+
+    int32_t ret = abilityMs->UpdateCallerInfoByParentToken(want, invalidToken, callerRecord->GetToken());
+
+    EXPECT_EQ(ret, ERR_INVALID_CALLER);
+    EXPECT_EQ(want.GetIntParam(Want::PARAM_RESV_CALLER_TOKEN, 0), PARENT_TOKEN_CALLER_ACCESS_TOKEN_ID);
+    EXPECT_EQ(want.GetStringParam(Want::PARAM_RESV_CALLER_BUNDLE_NAME), "com.test.caller");
+}
+
+/**
+ * @tc.name: UpdateCallerInfoByParentToken_003
+ * @tc.desc: A non-system caller cannot relay a parentToken and the want keeps the caller identity
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerServiceTenhtTest, UpdateCallerInfoByParentToken_003, TestSize.Level1)
+{
+    SelfTokenRestoreGuard tokenGuard;
+    SetSelfTokenID(0); // neither a native (SA) nor a system HAP token
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs, nullptr);
+    auto originalCallerRecord = MakeParentTokenRecord(PARENT_TOKEN_ORIGINAL_CALLER_ACCESS_TOKEN_ID,
+        "com.test.original");
+    ASSERT_NE(originalCallerRecord, nullptr);
+    auto callerRecord = MakeParentTokenRecord(PARENT_TOKEN_CALLER_ACCESS_TOKEN_ID, "com.test.caller");
+    ASSERT_NE(callerRecord, nullptr);
+    Want want = MakeCallerIdentityWant(PARENT_TOKEN_CALLER_ACCESS_TOKEN_ID, "com.test.caller");
+
+    int32_t ret = abilityMs->UpdateCallerInfoByParentToken(want, originalCallerRecord->GetToken(),
+        callerRecord->GetToken());
+
+    EXPECT_EQ(ret, ERR_INVALID_CALLER);
+    EXPECT_EQ(want.GetIntParam(Want::PARAM_RESV_CALLER_TOKEN, 0), PARENT_TOKEN_CALLER_ACCESS_TOKEN_ID);
+    EXPECT_EQ(want.GetStringParam(Want::PARAM_RESV_CALLER_BUNDLE_NAME), "com.test.caller");
+}
+
+/**
+ * @tc.name: UpdateCallerInfoByParentToken_004
+ * @tc.desc: No identity is relayed without a differing parentToken
+ * @tc.type: FUNC
+ */
+HWTEST_F(AbilityManagerServiceTenhtTest, UpdateCallerInfoByParentToken_004, TestSize.Level1)
+{
+    auto abilityMs = std::make_shared<AbilityManagerService>();
+    ASSERT_NE(abilityMs, nullptr);
+    auto callerRecord = MakeParentTokenRecord(PARENT_TOKEN_CALLER_ACCESS_TOKEN_ID, "com.test.caller");
+    ASSERT_NE(callerRecord, nullptr);
+    sptr<IRemoteObject> callerToken = callerRecord->GetToken();
+
+    Want nullParentWant = MakeCallerIdentityWant(PARENT_TOKEN_CALLER_ACCESS_TOKEN_ID, "com.test.caller");
+    EXPECT_EQ(abilityMs->UpdateCallerInfoByParentToken(nullParentWant, nullptr, callerToken), ERR_OK);
+    EXPECT_EQ(nullParentWant.GetIntParam(Want::PARAM_RESV_CALLER_TOKEN, 0), PARENT_TOKEN_CALLER_ACCESS_TOKEN_ID);
+
+    Want sameParentWant = MakeCallerIdentityWant(PARENT_TOKEN_CALLER_ACCESS_TOKEN_ID, "com.test.caller");
+    EXPECT_EQ(abilityMs->UpdateCallerInfoByParentToken(sameParentWant, callerToken, callerToken), ERR_OK);
+    EXPECT_EQ(sameParentWant.GetIntParam(Want::PARAM_RESV_CALLER_TOKEN, 0), PARENT_TOKEN_CALLER_ACCESS_TOKEN_ID);
 }
 }  // namespace AAFwk
 }  // namespace OHOS

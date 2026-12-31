@@ -16,6 +16,17 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <gtest/gtest.h>
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <dirent.h>
+#include <fcntl.h>
+#include <functional>
+#include <iterator>
+#include <set>
+#include <string>
+#include <unistd.h>
+#include <vector>
 #include "ability_manager_stub_impl_mock.h"
 #include "ability_scheduler.h"
 #include "access_token.h"
@@ -33,6 +44,7 @@
 #include "sandbox_clone_params.h"
 #include "string_wrapper.h"
 #include "token_setproc.h"
+#include "want.h"
 #include "want_params_wrapper.h"
 #include "wm_animation_common.h"
 
@@ -43,6 +55,95 @@ namespace OHOS {
 namespace AAFwk {
 namespace {
 const int USER_ID = 100;
+constexpr const char* FD_KEY = "fdKey";
+constexpr const char* NESTED_KEY = "nested";
+
+int32_t OpenTestFd()
+{
+    return open("/dev/null", O_RDONLY);
+}
+
+std::set<int32_t> ListOpenFds()
+{
+    std::set<int32_t> fds;
+    DIR *dir = opendir("/proc/self/fd");
+    if (dir == nullptr) {
+        return fds;
+    }
+    struct dirent *entry = nullptr;
+    while ((entry = readdir(dir)) != nullptr) {
+        if (!isdigit(static_cast<unsigned char>(entry->d_name[0]))) {
+            continue;
+        }
+        int32_t fd = atoi(entry->d_name);
+        if (fd >= 0) {
+            fds.insert(fd);
+        }
+    }
+    closedir(dir);
+    return fds;
+}
+
+std::vector<int32_t> GetNewlyOpenedFds(const std::set<int32_t> &before, const std::set<int32_t> &after)
+{
+    std::vector<int32_t> diff;
+    std::set_difference(after.begin(), after.end(), before.begin(), before.end(), std::back_inserter(diff));
+    return diff;
+}
+
+std::string JoinFds(const std::vector<int32_t> &fds)
+{
+    std::string text;
+    for (auto fd : fds) {
+        text += std::to_string(fd) + ",";
+    }
+    return text;
+}
+
+WantParams MakeFdWantParams(int32_t fd)
+{
+    WantParams fdMarker;
+    fdMarker.SetParam(TYPE_PROPERTY, String::Box(FD));
+    fdMarker.SetParam(VALUE_PROPERTY, Integer::Box(fd));
+    WantParams params;
+    params.SetParam(FD_KEY, WantParamWrapper::Box(std::move(fdMarker)));
+    return params;
+}
+
+WantParams MakeNestedFdWantParams(int32_t fd)
+{
+    WantParams params;
+    params.SetParam(NESTED_KEY, WantParamWrapper::Box(MakeFdWantParams(fd)));
+    return params;
+}
+
+void WarmUpHilog()
+{
+    TAG_LOGI(AAFwkTag::TEST, "warm up hilog before fd snapshot");
+}
+
+void CheckNoFdLeak(const std::function<void()> &call)
+{
+    WarmUpHilog();
+    auto before = ListOpenFds();
+    call();
+    auto newFds = GetNewlyOpenedFds(before, ListOpenFds());
+    TAG_LOGI(AAFwkTag::TEST, "new fds after stub call: %{public}zu", newFds.size());
+    EXPECT_TRUE(newFds.empty()) << "leaked fds: " << JoinFds(newFds);
+}
+
+bool WriteShareDataDone(MessageParcel &data, const WantParams &params)
+{
+    sptr<IRemoteObject> token = sptr<AppExecFwk::MockAbilityToken>(new (std::nothrow) AppExecFwk::MockAbilityToken());
+    if (token == nullptr) {
+        return false;
+    }
+    bool ret = data.WriteRemoteObject(token);
+    ret = ret && data.WriteInt32(0);
+    ret = ret && data.WriteInt32(1);
+    ret = ret && data.WriteParcelable(&params);
+    return ret;
+}
 }  // namespace
 
 class AbilityManagerStubTest : public testing::Test {
@@ -8116,6 +8217,200 @@ HWTEST_F(AbilityManagerStubTest,
     EXPECT_EQ(res, NO_ERROR);
     EXPECT_EQ(reply.ReadInt32(), ERR_OK);
     TAG_LOGI(AAFwkTag::TEST, "UnregisterWillInsightIntentExecuteCallbackInner_0100 end");
+}
+
+/**
+ * @tc.number: AbilityManagerStub_HandleRequestDialogService_Fd_0100
+ * @tc.name: AbilityManagerStub_HandleRequestDialogService_Fd_0100
+ * @tc.type: FUNC
+ * @tc.desc: The fd carried in the want is closed when the caller token is invalid
+ */
+HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_HandleRequestDialogService_Fd_0100, TestSize.Level1)
+{
+    int32_t fd = OpenTestFd();
+    ASSERT_GE(fd, 0);
+    Want want;
+    want.SetParams(MakeFdWantParams(fd));
+    MessageParcel data;
+    ASSERT_TRUE(data.WriteParcelable(&want));
+    MessageParcel reply;
+    int res = NO_ERROR;
+    CheckNoFdLeak([&]() { res = stub_->HandleRequestDialogService(data, reply); });
+    close(fd);
+    EXPECT_EQ(res, ERR_INVALID_VALUE);
+}
+
+/**
+ * @tc.number: AbilityManagerStub_HandleRequestDialogService_Fd_0200
+ * @tc.name: AbilityManagerStub_HandleRequestDialogService_Fd_0200
+ * @tc.type: FUNC
+ * @tc.desc: The fd carried in the want is closed after RequestDialogService returns
+ */
+HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_HandleRequestDialogService_Fd_0200, TestSize.Level1)
+{
+    int32_t fd = OpenTestFd();
+    ASSERT_GE(fd, 0);
+    Want want;
+    want.SetParams(MakeFdWantParams(fd));
+    sptr<IRemoteObject> token = sptr<AppExecFwk::MockAbilityToken>(new (std::nothrow) AppExecFwk::MockAbilityToken());
+    ASSERT_NE(token, nullptr);
+    MessageParcel data;
+    ASSERT_TRUE(data.WriteParcelable(&want));
+    ASSERT_TRUE(data.WriteRemoteObject(token));
+    MessageParcel reply;
+    EXPECT_CALL(*stub_, RequestDialogService(_, _)).WillOnce(Return(ERR_OK));
+    int res = NO_ERROR;
+    CheckNoFdLeak([&]() { res = stub_->HandleRequestDialogService(data, reply); });
+    close(fd);
+    EXPECT_EQ(res, NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), ERR_OK);
+}
+
+/**
+ * @tc.number: AbilityManagerStub_HandleRequestDialogService_Fd_0300
+ * @tc.name: AbilityManagerStub_HandleRequestDialogService_Fd_0300
+ * @tc.type: FUNC
+ * @tc.desc: The fd nested in a second-level want params is closed after RequestDialogService returns
+ */
+HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_HandleRequestDialogService_Fd_0300, TestSize.Level1)
+{
+    int32_t fd = OpenTestFd();
+    ASSERT_GE(fd, 0);
+    Want want;
+    want.SetParams(MakeNestedFdWantParams(fd));
+    sptr<IRemoteObject> token = sptr<AppExecFwk::MockAbilityToken>(new (std::nothrow) AppExecFwk::MockAbilityToken());
+    ASSERT_NE(token, nullptr);
+    MessageParcel data;
+    ASSERT_TRUE(data.WriteParcelable(&want));
+    ASSERT_TRUE(data.WriteRemoteObject(token));
+    MessageParcel reply;
+    EXPECT_CALL(*stub_, RequestDialogService(_, _)).WillOnce(Return(ERR_OK));
+    int res = NO_ERROR;
+    CheckNoFdLeak([&]() { res = stub_->HandleRequestDialogService(data, reply); });
+    close(fd);
+    EXPECT_EQ(res, NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), ERR_OK);
+}
+
+/**
+ * @tc.number: AbilityManagerStub_ShareDataDoneInner_Fd_0100
+ * @tc.name: AbilityManagerStub_ShareDataDoneInner_Fd_0100
+ * @tc.type: FUNC
+ * @tc.desc: The fd carried in the want params is closed after ShareDataDone returns
+ */
+HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_ShareDataDoneInner_Fd_0100, TestSize.Level1)
+{
+    int32_t fd = OpenTestFd();
+    ASSERT_GE(fd, 0);
+    auto params = MakeFdWantParams(fd);
+    MessageParcel data;
+    ASSERT_TRUE(WriteShareDataDone(data, params));
+    MessageParcel reply;
+    EXPECT_CALL(*stub_, ShareDataDone(_, _, _, _)).WillOnce(Return(ERR_OK));
+    int res = NO_ERROR;
+    CheckNoFdLeak([&]() { res = stub_->ShareDataDoneInner(data, reply); });
+    close(fd);
+    EXPECT_EQ(res, NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), ERR_OK);
+}
+
+/**
+ * @tc.number: AbilityManagerStub_ShareDataDoneInner_Fd_0200
+ * @tc.name: AbilityManagerStub_ShareDataDoneInner_Fd_0200
+ * @tc.type: FUNC
+ * @tc.desc: The fd nested in a second-level want params is closed after ShareDataDone returns
+ */
+HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_ShareDataDoneInner_Fd_0200, TestSize.Level1)
+{
+    int32_t fd = OpenTestFd();
+    ASSERT_GE(fd, 0);
+    auto params = MakeNestedFdWantParams(fd);
+    MessageParcel data;
+    ASSERT_TRUE(WriteShareDataDone(data, params));
+    MessageParcel reply;
+    EXPECT_CALL(*stub_, ShareDataDone(_, _, _, _)).WillOnce(Return(ERR_OK));
+    int res = NO_ERROR;
+    CheckNoFdLeak([&]() { res = stub_->ShareDataDoneInner(data, reply); });
+    close(fd);
+    EXPECT_EQ(res, NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), ERR_OK);
+}
+
+/**
+ * @tc.number: RestartAppInner_Fd_0100
+ * @tc.name: RestartAppInner_Fd_0100
+ * @tc.type: FUNC
+ * @tc.desc: The fd carried in the want is closed after RestartApp returns
+ */
+HWTEST_F(AbilityManagerStubTest, RestartAppInner_Fd_0100, TestSize.Level1)
+{
+    int32_t fd = OpenTestFd();
+    ASSERT_GE(fd, 0);
+    Want want;
+    want.SetParams(MakeFdWantParams(fd));
+    MessageParcel data;
+    ASSERT_TRUE(data.WriteParcelable(&want));
+    ASSERT_TRUE(data.WriteBool(false));
+    MessageParcel reply;
+    EXPECT_CALL(*stub_, RestartApp(_, _)).WillOnce(Return(ERR_OK));
+    int res = NO_ERROR;
+    CheckNoFdLeak([&]() { res = stub_->RestartAppInner(data, reply); });
+    close(fd);
+    EXPECT_EQ(res, NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), ERR_OK);
+}
+
+/**
+ * @tc.number: RestartAppInner_Fd_0200
+ * @tc.name: RestartAppInner_Fd_0200
+ * @tc.type: FUNC
+ * @tc.desc: The fd nested in a second-level want params is closed after RestartApp returns
+ */
+HWTEST_F(AbilityManagerStubTest, RestartAppInner_Fd_0200, TestSize.Level1)
+{
+    int32_t fd = OpenTestFd();
+    ASSERT_GE(fd, 0);
+    Want want;
+    want.SetParams(MakeNestedFdWantParams(fd));
+    MessageParcel data;
+    ASSERT_TRUE(data.WriteParcelable(&want));
+    ASSERT_TRUE(data.WriteBool(false));
+    MessageParcel reply;
+    EXPECT_CALL(*stub_, RestartApp(_, _)).WillOnce(Return(ERR_OK));
+    int res = NO_ERROR;
+    CheckNoFdLeak([&]() { res = stub_->RestartAppInner(data, reply); });
+    close(fd);
+    EXPECT_EQ(res, NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), ERR_OK);
+}
+
+/**
+ * @tc.number: FreeInstallAbilityFromRemoteInner_Fd_0100
+ * @tc.name: FreeInstallAbilityFromRemoteInner_Fd_0100
+ * @tc.type: FUNC
+ * @tc.desc: The fd carried in the want is closed after FreeInstallAbilityFromRemote returns
+ */
+HWTEST_F(AbilityManagerStubTest, FreeInstallAbilityFromRemoteInner_Fd_0100, TestSize.Level1)
+{
+    int32_t fd = OpenTestFd();
+    ASSERT_GE(fd, 0);
+    Want want;
+    want.SetParams(MakeFdWantParams(fd));
+    sptr<AppExecFwk::MockAbilityToken> mockToken(new (std::nothrow) AppExecFwk::MockAbilityToken());
+    ASSERT_NE(mockToken, nullptr);
+    sptr<IRemoteObject> callback = mockToken;
+    MessageParcel data;
+    ASSERT_TRUE(data.WriteParcelable(&want));
+    ASSERT_TRUE(data.WriteRemoteObject(callback));
+    ASSERT_TRUE(data.WriteInt32(DEFAULT_INVAL_VALUE));
+    ASSERT_TRUE(data.WriteInt32(DEFAULT_INVAL_VALUE));
+    MessageParcel reply;
+    EXPECT_CALL(*stub_, FreeInstallAbilityFromRemote(_, _, _, _)).WillOnce(Return(ERR_OK));
+    int res = NO_ERROR;
+    CheckNoFdLeak([&]() { res = stub_->FreeInstallAbilityFromRemoteInner(data, reply); });
+    close(fd);
+    EXPECT_EQ(res, NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), ERR_OK);
 }
 } // namespace AAFwk
 } // namespace OHOS

@@ -15,21 +15,20 @@
 
 #include <gtest/gtest.h>
 
+#include <unistd.h>
+#include <atomic>
+#include <string>
+#include <vector>
+
+#include "bundle_constants.h"
 #include "hilog_tag_wrapper.h"
-#include "if_system_ability_manager.h"
-#include "iservice_registry.h"
+#include "ipc_skeleton.h"
+#include "mock_app_mgr_service.h"
 #include "mock_bundle_manager.h"
-#include "mock_quick_fix_util.h"
-#include "nativetoken_kit.h"
 #include "quick_fix_error_utils.h"
-#define private public
 #include "quick_fix_manager_service.h"
 #include "quick_fix_manager_apply_task.h"
-#undef private
 #include "quick_fix_result_info.h"
-#include "system_ability_definition.h"
-#include "token_setproc.h"
-#include "json_utils.h"
 
 using namespace testing;
 using namespace testing::ext;
@@ -37,6 +36,9 @@ using namespace testing::ext;
 namespace OHOS {
 namespace AAFwk {
 namespace {
+constexpr int32_t TEST_BUNDLE_VERSION_CODE = 10;
+constexpr int32_t TEST_PATCH_VERSION_CODE = 20;
+
 template<typename F>
 static void WaitUntilTaskCalled(const F &f, const std::shared_ptr<AppExecFwk::EventHandler> &handler,
     std::atomic<bool> &taskCalled)
@@ -61,27 +63,6 @@ static void WaitUntilTaskDone(const std::shared_ptr<AppExecFwk::EventHandler> &h
     auto f = [&taskCalled]() { taskCalled.store(true); };
     WaitUntilTaskCalled(f, handler, taskCalled);
 }
-
-static void SetPermission()
-{
-    uint64_t tokenId;
-    const char **perms = new const char *[1];
-    perms[0] = "ohos.permission.RUNNING_STATE_OBSERVER";
-    NativeTokenInfoParams infoInstance = {
-        .dcapsNum = 0,
-        .permsNum = 1,
-        .aclsNum = 0,
-        .dcaps = nullptr,
-        .perms = perms,
-        .acls = nullptr,
-        .aplStr = "system_basic",
-    };
-
-    infoInstance.processName = "SetUpTestCase";
-    tokenId = GetAccessTokenId(&infoInstance);
-    SetSelfTokenID(tokenId);
-    delete[] perms;
-}
 } // namespace
 
 class QuickFixManagerApplyTaskMoreTest : public testing::Test {
@@ -91,879 +72,731 @@ public:
     void SetUp() override;
     void TearDown() override;
 
+    std::shared_ptr<QuickFixManagerApplyTask> CreateTask(
+        const wptr<QuickFixManagerService> &service = wptr<QuickFixManagerService>())
+    {
+        return std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
+            quickFixMs_->eventHandler_, service);
+    }
+
     sptr<QuickFixManagerService> quickFixMs_ = nullptr;
     sptr<AppExecFwk::QuickFixManagerHostImpl> bundleQfMgr_ = nullptr;
-    sptr<AppExecFwk::IAppMgr> appMgr_ = nullptr;
-    std::shared_ptr<QuickFixUtil> quickFixUtil_ = nullptr;
+    sptr<AppExecFwk::MockAppMgrService> appMgr_ = nullptr;
 };
 
-void QuickFixManagerApplyTaskMoreTest::SetUpTestCase(void) {}
+void QuickFixManagerApplyTaskMoreTest::SetUpTestCase(void)
+{}
 
-void QuickFixManagerApplyTaskMoreTest::TearDownTestCase(void) {}
+void QuickFixManagerApplyTaskMoreTest::TearDownTestCase(void)
+{}
 
 void QuickFixManagerApplyTaskMoreTest::SetUp()
 {
     quickFixMs_ = QuickFixManagerService::GetInstance();
     ASSERT_NE(quickFixMs_, nullptr);
-
-    auto ret = quickFixMs_->Init();
-    EXPECT_TRUE(ret);
-    EXPECT_NE(quickFixMs_->eventRunner_, nullptr);
-    EXPECT_NE(quickFixMs_->eventHandler_, nullptr);
-
-    quickFixUtil_ = std::make_shared<QuickFixUtil>();
-    ASSERT_NE(quickFixUtil_, nullptr);
-    sptr<IRemoteObject> bundleObject = new (std::nothrow) AppExecFwk::BundleMgrService();
-    quickFixUtil_->RegisterSystemAbility(BUNDLE_MGR_SERVICE_SYS_ABILITY_ID, bundleObject);
+    quickFixMs_->Stop();
+    ASSERT_TRUE(quickFixMs_->Init());
+    ASSERT_NE(quickFixMs_->eventHandler_, nullptr);
 
     bundleQfMgr_ = new (std::nothrow) AppExecFwk::QuickFixManagerHostImpl();
     ASSERT_NE(bundleQfMgr_, nullptr);
-
-    appMgr_ = QuickFixUtil::GetAppManagerProxy();
+    appMgr_ = new (std::nothrow) AppExecFwk::MockAppMgrService();
     ASSERT_NE(appMgr_, nullptr);
 }
 
-void QuickFixManagerApplyTaskMoreTest::TearDown() {}
+void QuickFixManagerApplyTaskMoreTest::TearDown()
+{
+    if (quickFixMs_ != nullptr) {
+        quickFixMs_->Stop();
+    }
+    QuickFixManagerService::ResetInstance();
+}
 
 /**
- * @tc.name: HandlePatchSwitched_0200
- * @tc.desc: when isRunning_ true and not so-contained, HandlePatchSwitched posts notify load repair patch task.
+ * @tc.name: Run_ForwardsOptionsAndCallerUid_001
+ * @tc.desc: Run forwards all options, the callback and the caller uid, and records caller user id.
  * @tc.type: FUNC
  * @tc.require: issueI5OD2E
  */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, HandlePatchSwitched_0200, TestSize.Level1)
+HWTEST_F(QuickFixManagerApplyTaskMoreTest, Run_ForwardsOptionsAndCallerUid_001, TestSize.Level1)
 {
     TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
+    auto applyTask = CreateTask(quickFixMs_);
     ASSERT_NE(applyTask, nullptr);
+    const std::vector<std::string> quickFixFiles = {"/data/quickfix/test.hqf"};
+    const int32_t expectedCallerUid = IPCSkeleton::GetCallingUid();
+    sptr<AppExecFwk::IQuickFixStatusCallback> capturedCallback = nullptr;
+    applyTask->taskType_ = QuickFixManagerApplyTask::TaskType::QUICK_FIX_REVOKE;
+    applyTask->callerUid_ = -1;
+    applyTask->callerUserId_ = -1;
+    EXPECT_CALL(*bundleQfMgr_, DeployQuickFix(quickFixFiles, _, true, "", true, true, expectedCallerUid))
+        .WillOnce(DoAll(SaveArg<1>(&capturedCallback), Return(0)));
+
+    applyTask->Run(quickFixFiles, true, true, true);
+    WaitUntilTaskDone(quickFixMs_->eventHandler_);
+
+    EXPECT_EQ(applyTask->GetTaskType(), QuickFixManagerApplyTask::TaskType::QUICK_FIX_APPLY);
+    EXPECT_EQ(applyTask->callerUid_, expectedCallerUid);
+    EXPECT_EQ(applyTask->callerUserId_, expectedCallerUid / AppExecFwk::Constants::BASE_USER_RANGE);
+    EXPECT_TRUE(applyTask->isCheckDebugApp_);
+    EXPECT_NE(capturedCallback, nullptr);
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
+}
+
+/**
+ * @tc.name: Run_DeployFailure_RemovesRegisteredTask_002
+ * @tc.desc: a failing DeployQuickFix call removes the task from the service task list.
+ * @tc.type: FUNC
+ * @tc.require: issueI5OD2E
+ */
+HWTEST_F(QuickFixManagerApplyTaskMoreTest, Run_DeployFailure_RemovesRegisteredTask_002, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
+    auto applyTask = CreateTask(quickFixMs_);
+    ASSERT_NE(applyTask, nullptr);
+    ASSERT_TRUE(quickFixMs_->AddApplyTask(applyTask));
+    EXPECT_CALL(*bundleQfMgr_, DeployQuickFix(_, _, false, "", false, false, _)).WillOnce(Return(1));
+
+    applyTask->Run({}, false, false, false);
+    WaitUntilTaskDone(quickFixMs_->eventHandler_);
+
+    EXPECT_TRUE(quickFixMs_->applyTasks_.empty());
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
+}
+
+/**
+ * @tc.name: HandlePatchSwitched_RunningNotSoContained_LoadsPatch_003
+ * @tc.desc: a running task without SO patch requests app manager to load the repair patch.
+ * @tc.type: FUNC
+ * @tc.require: issueI5OD2E
+ */
+HWTEST_F(QuickFixManagerApplyTaskMoreTest, HandlePatchSwitched_RunningNotSoContained_LoadsPatch_003, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
+    auto applyTask = CreateTask();
+    ASSERT_NE(applyTask, nullptr);
+    applyTask->bundleName_ = "com.example.bundle";
     applyTask->isRunning_ = true;
     applyTask->isSoContained_ = false;
+    sptr<AppExecFwk::IQuickFixCallback> notifyCallback = nullptr;
+    EXPECT_CALL(*appMgr_, NotifyLoadRepairPatch("com.example.bundle", _))
+        .WillOnce(DoAll(SaveArg<1>(&notifyCallback), Return(0)));
+    EXPECT_CALL(*bundleQfMgr_, DeleteQuickFix(_, _)).Times(0);
+
     applyTask->HandlePatchSwitched();
     WaitUntilTaskDone(quickFixMs_->eventHandler_);
+
+    EXPECT_NE(notifyCallback, nullptr);
     TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
 }
 
 /**
- * @tc.name: HandlePatchSwitched_0300
- * @tc.desc: when isRunning_ false, HandlePatchSwitched posts delete quick fix task.
+ * @tc.name: HandlePatchSwitched_NotRunning_DeletesPatch_004
+ * @tc.desc: a non-running task deletes the patch instead of loading it.
  * @tc.type: FUNC
  * @tc.require: issueI5OD2E
  */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, HandlePatchSwitched_0300, TestSize.Level1)
+HWTEST_F(QuickFixManagerApplyTaskMoreTest, HandlePatchSwitched_NotRunning_DeletesPatch_004, TestSize.Level1)
 {
     TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
+    auto applyTask = CreateTask();
     ASSERT_NE(applyTask, nullptr);
+    applyTask->bundleName_ = "com.example.bundle";
     applyTask->isRunning_ = false;
-    EXPECT_CALL(*bundleQfMgr_, DeleteQuickFix(_, _)).Times(1);
+    sptr<AppExecFwk::IQuickFixStatusCallback> deleteCallback = nullptr;
+    EXPECT_CALL(*bundleQfMgr_, DeleteQuickFix("com.example.bundle", _))
+        .WillOnce(DoAll(SaveArg<1>(&deleteCallback), Return(0)));
+    EXPECT_CALL(*appMgr_, NotifyLoadRepairPatch(_, _)).Times(0);
+
     applyTask->HandlePatchSwitched();
     WaitUntilTaskDone(quickFixMs_->eventHandler_);
+
+    EXPECT_NE(deleteCallback, nullptr);
     TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
 }
 
 /**
- * @tc.name: HandlePatchDeleted_0200
- * @tc.desc: running, not so-contained, HOT_RELOAD type should post notify hot reload page task.
+ * @tc.name: HandlePatchDeleted_HotReloadRunning_ReloadsPage_005
+ * @tc.desc: a running hot reload patch requests app manager to reload the page.
  * @tc.type: FUNC
  * @tc.require: issueI5OD2E
  */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, HandlePatchDeleted_0200, TestSize.Level1)
+HWTEST_F(QuickFixManagerApplyTaskMoreTest, HandlePatchDeleted_HotReloadRunning_ReloadsPage_005, TestSize.Level1)
 {
     TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
+    auto applyTask = CreateTask();
     ASSERT_NE(applyTask, nullptr);
+    applyTask->bundleName_ = "com.example.bundle";
     applyTask->isRunning_ = true;
     applyTask->isSoContained_ = false;
     applyTask->type_ = AppExecFwk::QuickFixType::HOT_RELOAD;
+    sptr<AppExecFwk::IQuickFixCallback> reloadCallback = nullptr;
+    EXPECT_CALL(*appMgr_, NotifyHotReloadPage("com.example.bundle", _))
+        .WillOnce(DoAll(SaveArg<1>(&reloadCallback), Return(0)));
+
     applyTask->HandlePatchDeleted();
     WaitUntilTaskDone(quickFixMs_->eventHandler_);
+
+    EXPECT_NE(reloadCallback, nullptr);
     TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
 }
 
 /**
- * @tc.name: HandlePatchDeleted_0300
- * @tc.desc: running, not so-contained, PATCH type should notify apply status and remove self.
+ * @tc.name: HandlePatchDeleted_PatchRunning_RemovesTask_006
+ * @tc.desc: a running non-hot-reload patch removes the registered task from the service task list.
  * @tc.type: FUNC
  * @tc.require: issueI5OD2E
  */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, HandlePatchDeleted_0300, TestSize.Level1)
+HWTEST_F(QuickFixManagerApplyTaskMoreTest, HandlePatchDeleted_PatchRunning_RemovesTask_006, TestSize.Level1)
 {
     TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
+    auto applyTask = CreateTask(quickFixMs_);
     ASSERT_NE(applyTask, nullptr);
+    applyTask->bundleName_ = "com.example.bundle";
     applyTask->isRunning_ = true;
     applyTask->isSoContained_ = false;
     applyTask->type_ = AppExecFwk::QuickFixType::PATCH;
-    applyTask->bundleName_ = "testBundle";
+    applyTask->SetBundleNameSnapshot("com.example.bundle");
+    ASSERT_TRUE(quickFixMs_->AddApplyTask(applyTask));
+    EXPECT_CALL(*appMgr_, NotifyHotReloadPage(_, _)).Times(0);
+
     applyTask->HandlePatchDeleted();
-    WaitUntilTaskDone(quickFixMs_->eventHandler_);
+
+    EXPECT_TRUE(quickFixMs_->applyTasks_.empty());
     TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
 }
 
 /**
- * @tc.name: HandlePatchDeleted_0400
- * @tc.desc: not running should notify apply status and remove self.
+ * @tc.name: HandleRevokeQuickFixAppRunning_SoContained_RegistersObserver_007
+ * @tc.desc: a running SO-contained revoke task registers an app state observer for the bundle.
  * @tc.type: FUNC
  * @tc.require: issueI5OD2E
  */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, HandlePatchDeleted_0400, TestSize.Level1)
+HWTEST_F(QuickFixManagerApplyTaskMoreTest,
+    HandleRevokeQuickFixAppRunning_SoContained_RegistersObserver_007, TestSize.Level1)
 {
     TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
+    auto applyTask = CreateTask();
     ASSERT_NE(applyTask, nullptr);
-    applyTask->isRunning_ = false;
-    applyTask->bundleName_ = "testBundle";
-    applyTask->HandlePatchDeleted();
-    WaitUntilTaskDone(quickFixMs_->eventHandler_);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: HandleRevokeQuickFixAppRunning_0300
- * @tc.desc: isSoContained true should register app state observer and post timeout task.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, HandleRevokeQuickFixAppRunning_0300, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    SetPermission();
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
-    ASSERT_NE(applyTask, nullptr);
+    applyTask->bundleName_ = "com.example.bundle";
     applyTask->isSoContained_ = true;
-    applyTask->bundleName_ = "testBundle";
+    sptr<AppExecFwk::IApplicationStateObserver> registeredObserver = nullptr;
+    std::vector<std::string> registeredBundles;
+    EXPECT_CALL(*appMgr_, RegisterApplicationStateObserver(_, _))
+        .WillOnce(DoAll(SaveArg<0>(&registeredObserver), SaveArg<1>(&registeredBundles), Return(0)));
+
     applyTask->HandleRevokeQuickFixAppRunning();
-    WaitUntilTaskDone(quickFixMs_->eventHandler_);
+
+    EXPECT_NE(applyTask->appStateCallback_, nullptr);
+    EXPECT_NE(registeredObserver, nullptr);
+    ASSERT_EQ(registeredBundles.size(), 1U);
+    EXPECT_EQ(registeredBundles[0], "com.example.bundle");
     TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
 }
 
 /**
- * @tc.name: HandleRevokeQuickFixAppRunning_0400
- * @tc.desc: isSoContained false should fall through to HandleRevokeQuickFixAppStop.
+ * @tc.name: HandleRevokeQuickFixAppRunning_NotSoContained_SwitchesOff_008
+ * @tc.desc: a non-SO-contained revoke task requests bundle manager to switch the patch off.
  * @tc.type: FUNC
  * @tc.require: issueI5OD2E
  */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, HandleRevokeQuickFixAppRunning_0400, TestSize.Level1)
+HWTEST_F(QuickFixManagerApplyTaskMoreTest,
+    HandleRevokeQuickFixAppRunning_NotSoContained_SwitchesOff_008, TestSize.Level1)
 {
     TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
+    auto applyTask = CreateTask();
     ASSERT_NE(applyTask, nullptr);
+    applyTask->bundleName_ = "com.example.bundle";
     applyTask->isSoContained_ = false;
-    applyTask->bundleName_ = "testBundle";
-    EXPECT_CALL(*bundleQfMgr_, SwitchQuickFix(_, _, _)).Times(1);
+    sptr<AppExecFwk::IQuickFixStatusCallback> switchCallback = nullptr;
+    EXPECT_CALL(*bundleQfMgr_, SwitchQuickFix("com.example.bundle", false, _))
+        .WillOnce(DoAll(SaveArg<2>(&switchCallback), Return(0)));
+
     applyTask->HandleRevokeQuickFixAppRunning();
-    WaitUntilTaskDone(quickFixMs_->eventHandler_);
+
+    EXPECT_NE(switchCallback, nullptr);
     TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
 }
 
 /**
- * @tc.name: HandleRevokeQuickFixAppStop_0300
- * @tc.desc: null bundleQfMgr should notify bundlemgr invalid and remove self.
+ * @tc.name: HandleRevokeQuickFixAppStop_SwitchFailure_RemovesTask_009
+ * @tc.desc: a failed switch-off returns false and removes the registered revoke task.
  * @tc.type: FUNC
  * @tc.require: issueI5OD2E
  */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, HandleRevokeQuickFixAppStop_0300, TestSize.Level1)
+HWTEST_F(QuickFixManagerApplyTaskMoreTest, HandleRevokeQuickFixAppStop_SwitchFailure_RemovesTask_009, TestSize.Level1)
 {
     TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(nullptr, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
+    auto applyTask = CreateTask(quickFixMs_);
     ASSERT_NE(applyTask, nullptr);
-    applyTask->bundleName_ = "testBundle";
-    applyTask->HandleRevokeQuickFixAppStop();
-    WaitUntilTaskDone(quickFixMs_->eventHandler_);
+    applyTask->bundleName_ = "com.example.bundle";
+    applyTask->SetBundleNameSnapshot("com.example.bundle");
+    ASSERT_TRUE(quickFixMs_->AddApplyTask(applyTask));
+    EXPECT_CALL(*bundleQfMgr_, SwitchQuickFix("com.example.bundle", false, _)).WillOnce(Return(1));
+
+    EXPECT_FALSE(applyTask->HandleRevokeQuickFixAppStop());
+    EXPECT_TRUE(quickFixMs_->applyTasks_.empty());
     TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
 }
 
 /**
- * @tc.name: HandleRevokeQuickFixAppStop_0400
- * @tc.desc: SwitchQuickFix returning non-zero should notify switch failed and remove self.
+ * @tc.name: PostRevokeQuickFixDeleteTask_DeleteFailure_RemovesTask_010
+ * @tc.desc: a failed revoke delete removes the registered revoke task.
  * @tc.type: FUNC
  * @tc.require: issueI5OD2E
  */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, HandleRevokeQuickFixAppStop_0400, TestSize.Level1)
+HWTEST_F(QuickFixManagerApplyTaskMoreTest, PostRevokeQuickFixDeleteTask_DeleteFailure_RemovesTask_010,
+    TestSize.Level1)
 {
     TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
+    auto applyTask = CreateTask(quickFixMs_);
     ASSERT_NE(applyTask, nullptr);
-    applyTask->bundleName_ = "testBundle";
-    ON_CALL(*bundleQfMgr_, SwitchQuickFix(_, _, _)).WillByDefault(Return(1));
-    applyTask->HandleRevokeQuickFixAppStop();
-    WaitUntilTaskDone(quickFixMs_->eventHandler_);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
+    applyTask->bundleName_ = "com.example.bundle";
+    applyTask->SetBundleNameSnapshot("com.example.bundle");
+    ASSERT_TRUE(quickFixMs_->AddApplyTask(applyTask));
+    sptr<AppExecFwk::IQuickFixStatusCallback> deleteCallback = nullptr;
+    EXPECT_CALL(*bundleQfMgr_, DeleteQuickFix("com.example.bundle", _))
+        .WillOnce(DoAll(SaveArg<1>(&deleteCallback), Return(1)));
 
-/**
- * @tc.name: PostRevokeQuickFixDeleteTask_0200
- * @tc.desc: null bundleQfMgr should notify bundlemgr invalid and remove self.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, PostRevokeQuickFixDeleteTask_0200, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(nullptr, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
-    ASSERT_NE(applyTask, nullptr);
-    applyTask->bundleName_ = "testBundle";
     applyTask->PostRevokeQuickFixDeleteTask();
+
+    EXPECT_NE(deleteCallback, nullptr);
+    EXPECT_TRUE(quickFixMs_->applyTasks_.empty());
     TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
 }
 
 /**
- * @tc.name: PostRevokeQuickFixDeleteTask_0300
- * @tc.desc: DeleteQuickFix returning non-zero should notify delete failed and remove self.
+ * @tc.name: PostRevokeQuickFixNotifyUnloadPatchTask_Failure_RemovesTask_011
+ * @tc.desc: a failed app-manager unload request removes the registered revoke task.
  * @tc.type: FUNC
  * @tc.require: issueI5OD2E
  */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, PostRevokeQuickFixDeleteTask_0300, TestSize.Level1)
+HWTEST_F(QuickFixManagerApplyTaskMoreTest,
+    PostRevokeQuickFixNotifyUnloadPatchTask_Failure_RemovesTask_011, TestSize.Level1)
 {
     TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
+    auto applyTask = CreateTask(quickFixMs_);
     ASSERT_NE(applyTask, nullptr);
-    applyTask->bundleName_ = "testBundle";
-    ON_CALL(*bundleQfMgr_, DeleteQuickFix(_, _)).WillByDefault(Return(1));
-    applyTask->PostRevokeQuickFixDeleteTask();
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
+    applyTask->bundleName_ = "com.example.bundle";
+    applyTask->SetBundleNameSnapshot("com.example.bundle");
+    ASSERT_TRUE(quickFixMs_->AddApplyTask(applyTask));
+    sptr<AppExecFwk::IQuickFixCallback> unloadCallback = nullptr;
+    EXPECT_CALL(*appMgr_, NotifyUnLoadRepairPatch("com.example.bundle", _))
+        .WillOnce(DoAll(SaveArg<1>(&unloadCallback), Return(1)));
 
-/**
- * @tc.name: PostRevokeQuickFixNotifyUnloadPatchTask_0200
- * @tc.desc: null appMgr should notify appmgr invalid and remove self.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, PostRevokeQuickFixNotifyUnloadPatchTask_0200, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, nullptr,
-        quickFixMs_->eventHandler_, quickFixMs_);
-    ASSERT_NE(applyTask, nullptr);
-    applyTask->bundleName_ = "testBundle";
     applyTask->PostRevokeQuickFixNotifyUnloadPatchTask();
+
+    EXPECT_NE(unloadCallback, nullptr);
+    EXPECT_TRUE(quickFixMs_->applyTasks_.empty());
     TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
 }
 
 /**
- * @tc.name: HandleRevokePatchSwitched_0200
- * @tc.desc: not running should post revoke delete task which calls DeleteQuickFix.
+ * @tc.name: PostSwitchQuickFixTask_SwitchFailure_RemovesTask_012
+ * @tc.desc: a failed enable-switch request removes the registered apply task.
  * @tc.type: FUNC
  * @tc.require: issueI5OD2E
  */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, HandleRevokePatchSwitched_0200, TestSize.Level1)
+HWTEST_F(QuickFixManagerApplyTaskMoreTest, PostSwitchQuickFixTask_SwitchFailure_RemovesTask_012, TestSize.Level1)
 {
     TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
+    auto applyTask = CreateTask(quickFixMs_);
     ASSERT_NE(applyTask, nullptr);
-    applyTask->bundleName_ = "testBundle";
-    EXPECT_CALL(*bundleQfMgr_, DeleteQuickFix(_, _)).Times(1);
-    applyTask->HandleRevokePatchSwitched();
-    WaitUntilTaskDone(quickFixMs_->eventHandler_);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
+    applyTask->bundleName_ = "com.example.bundle";
+    applyTask->SetBundleNameSnapshot("com.example.bundle");
+    ASSERT_TRUE(quickFixMs_->AddApplyTask(applyTask));
+    sptr<AppExecFwk::IQuickFixStatusCallback> switchCallback = nullptr;
+    EXPECT_CALL(*bundleQfMgr_, SwitchQuickFix("com.example.bundle", true, _))
+        .WillOnce(DoAll(SaveArg<2>(&switchCallback), Return(1)));
 
-/**
- * @tc.name: HandleRevokePatchDeleted_0200
- * @tc.desc: revoke patch deleted should notify apply status OK and remove self.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, HandleRevokePatchDeleted_0200, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
-    ASSERT_NE(applyTask, nullptr);
-    applyTask->bundleName_ = "testBundle";
-    applyTask->taskType_ = QuickFixManagerApplyTask::TaskType::QUICK_FIX_REVOKE;
-    applyTask->HandleRevokePatchDeleted();
-    WaitUntilTaskDone(quickFixMs_->eventHandler_);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: PostDeployQuickFixTask_0300
- * @tc.desc: null bundleQfMgr should notify bundlemgr invalid and remove self.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, PostDeployQuickFixTask_0300, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(nullptr, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
-    ASSERT_NE(applyTask, nullptr);
-    std::vector<std::string> files;
-    applyTask->PostDeployQuickFixTask(files, false, false, false);
-    WaitUntilTaskDone(quickFixMs_->eventHandler_);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: PostDeployQuickFixTask_0400
- * @tc.desc: DeployQuickFix returning non-zero should notify deploy failed and remove self.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, PostDeployQuickFixTask_0400, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
-    ASSERT_NE(applyTask, nullptr);
-    ON_CALL(*bundleQfMgr_, DeployQuickFix(_, _, _, _, _, _, _)).WillByDefault(Return(1));
-    std::vector<std::string> files;
-    applyTask->PostDeployQuickFixTask(files, false, false, false);
-    WaitUntilTaskDone(quickFixMs_->eventHandler_);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: PostSwitchQuickFixTask_0300
- * @tc.desc: null bundleQfMgr should notify bundlemgr invalid and remove self.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, PostSwitchQuickFixTask_0300, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(nullptr, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
-    ASSERT_NE(applyTask, nullptr);
-    applyTask->bundleName_ = "testBundle";
     applyTask->PostSwitchQuickFixTask();
     WaitUntilTaskDone(quickFixMs_->eventHandler_);
+
+    EXPECT_NE(switchCallback, nullptr);
+    EXPECT_TRUE(quickFixMs_->applyTasks_.empty());
     TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
 }
 
 /**
- * @tc.name: PostSwitchQuickFixTask_0400
- * @tc.desc: SwitchQuickFix returning non-zero should notify switch failed and remove self.
+ * @tc.name: PostDeleteQuickFixTask_DeleteFailure_RemovesTask_013
+ * @tc.desc: a failed delete request removes the registered apply task.
  * @tc.type: FUNC
  * @tc.require: issueI5OD2E
  */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, PostSwitchQuickFixTask_0400, TestSize.Level1)
+HWTEST_F(QuickFixManagerApplyTaskMoreTest, PostDeleteQuickFixTask_DeleteFailure_RemovesTask_013, TestSize.Level1)
 {
     TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
+    auto applyTask = CreateTask(quickFixMs_);
     ASSERT_NE(applyTask, nullptr);
-    applyTask->bundleName_ = "testBundle";
-    ON_CALL(*bundleQfMgr_, SwitchQuickFix(_, _, _)).WillByDefault(Return(1));
-    applyTask->PostSwitchQuickFixTask();
-    WaitUntilTaskDone(quickFixMs_->eventHandler_);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
+    applyTask->bundleName_ = "com.example.bundle";
+    applyTask->SetBundleNameSnapshot("com.example.bundle");
+    ASSERT_TRUE(quickFixMs_->AddApplyTask(applyTask));
+    sptr<AppExecFwk::IQuickFixStatusCallback> deleteCallback = nullptr;
+    EXPECT_CALL(*bundleQfMgr_, DeleteQuickFix("com.example.bundle", _))
+        .WillOnce(DoAll(SaveArg<1>(&deleteCallback), Return(1)));
 
-/**
- * @tc.name: PostDeleteQuickFixTask_0300
- * @tc.desc: null bundleQfMgr should notify bundlemgr invalid and remove self.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, PostDeleteQuickFixTask_0300, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(nullptr, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
-    ASSERT_NE(applyTask, nullptr);
-    applyTask->bundleName_ = "testBundle";
     applyTask->PostDeleteQuickFixTask();
     WaitUntilTaskDone(quickFixMs_->eventHandler_);
+
+    EXPECT_NE(deleteCallback, nullptr);
+    EXPECT_TRUE(quickFixMs_->applyTasks_.empty());
     TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
 }
 
 /**
- * @tc.name: PostDeleteQuickFixTask_0400
- * @tc.desc: DeleteQuickFix returning non-zero should notify delete failed and remove self.
+ * @tc.name: PostNotifyLoadRepairPatchTask_AppMgrFailure_RemovesTask_014
+ * @tc.desc: a failed app-manager load request removes the registered apply task.
  * @tc.type: FUNC
  * @tc.require: issueI5OD2E
  */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, PostDeleteQuickFixTask_0400, TestSize.Level1)
+HWTEST_F(QuickFixManagerApplyTaskMoreTest, PostNotifyLoadRepairPatchTask_AppMgrFailure_RemovesTask_014,
+    TestSize.Level1)
 {
     TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
+    auto applyTask = CreateTask(quickFixMs_);
     ASSERT_NE(applyTask, nullptr);
-    applyTask->bundleName_ = "testBundle";
-    ON_CALL(*bundleQfMgr_, DeleteQuickFix(_, _)).WillByDefault(Return(1));
-    applyTask->PostDeleteQuickFixTask();
-    WaitUntilTaskDone(quickFixMs_->eventHandler_);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
+    applyTask->bundleName_ = "com.example.bundle";
+    applyTask->SetBundleNameSnapshot("com.example.bundle");
+    ASSERT_TRUE(quickFixMs_->AddApplyTask(applyTask));
+    EXPECT_CALL(*appMgr_, NotifyLoadRepairPatch("com.example.bundle", _)).WillOnce(Return(1));
 
-/**
- * @tc.name: PostTimeOutTask_0300
- * @tc.desc: post timeout task then remove it should clear the pending timeout task without crash.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, PostTimeOutTask_0300, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
-    ASSERT_NE(applyTask, nullptr);
-    applyTask->PostTimeOutTask();
-    applyTask->RemoveTimeoutTask();
-    EXPECT_NE(quickFixMs_->eventHandler_, nullptr);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: NotifyApplyStatus_0500
- * @tc.desc: apply task with valid bundleName and OK code should publish common event without crash.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, NotifyApplyStatus_0500, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
-    ASSERT_NE(applyTask, nullptr);
-    applyTask->bundleName_ = "testBundle";
-    applyTask->bundleVersionCode_ = 1;
-    applyTask->patchVersionCode_ = 100;
-    applyTask->taskType_ = QuickFixManagerApplyTask::TaskType::QUICK_FIX_APPLY;
-    applyTask->NotifyApplyStatus(QUICK_FIX_OK);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: NotifyApplyStatus_0600
- * @tc.desc: revoke task with valid bundleName should publish revoke result common event.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, NotifyApplyStatus_0600, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
-    ASSERT_NE(applyTask, nullptr);
-    applyTask->bundleName_ = "testBundle";
-    applyTask->taskType_ = QuickFixManagerApplyTask::TaskType::QUICK_FIX_REVOKE;
-    applyTask->NotifyApplyStatus(QUICK_FIX_OK);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: NotifyApplyStatus_0700
- * @tc.desc: apply task with empty bundleName should still publish common event.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, NotifyApplyStatus_0700, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
-    ASSERT_NE(applyTask, nullptr);
-    applyTask->bundleName_ = "";
-    applyTask->taskType_ = QuickFixManagerApplyTask::TaskType::QUICK_FIX_APPLY;
-    applyTask->NotifyApplyStatus(QUICK_FIX_OK);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: NotifyApplyStatus_0800
- * @tc.desc: revoke task with deploy-failed code should publish revoke result.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, NotifyApplyStatus_0800, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
-    ASSERT_NE(applyTask, nullptr);
-    applyTask->bundleName_ = "testBundle";
-    applyTask->taskType_ = QuickFixManagerApplyTask::TaskType::QUICK_FIX_REVOKE;
-    applyTask->NotifyApplyStatus(QUICK_FIX_DEPLOY_FAILED);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: NotifyApplyStatus_0900
- * @tc.desc: apply task with process-timeout code should publish apply result.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, NotifyApplyStatus_0900, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
-    ASSERT_NE(applyTask, nullptr);
-    applyTask->bundleName_ = "testBundle";
-    applyTask->taskType_ = QuickFixManagerApplyTask::TaskType::QUICK_FIX_APPLY;
-    applyTask->NotifyApplyStatus(QUICK_FIX_PROCESS_TIMEOUT);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: Run_0200
- * @tc.desc: Run should set taskType to APPLY.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, Run_0200, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
-    ASSERT_NE(applyTask, nullptr);
-    EXPECT_CALL(*bundleQfMgr_, DeployQuickFix(_, _, _, _, _, _, _)).Times(1);
-    std::vector<std::string> files;
-    applyTask->Run(files);
-    WaitUntilTaskDone(quickFixMs_->eventHandler_);
-    EXPECT_EQ(applyTask->taskType_, QuickFixManagerApplyTask::TaskType::QUICK_FIX_APPLY);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: RunRevoke_0200
- * @tc.desc: RunRevoke should set taskType to REVOKE.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, RunRevoke_0200, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
-    ASSERT_NE(applyTask, nullptr);
-    applyTask->RunRevoke();
-    WaitUntilTaskDone(quickFixMs_->eventHandler_);
-    EXPECT_EQ(applyTask->taskType_, QuickFixManagerApplyTask::TaskType::QUICK_FIX_REVOKE);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: ExtractQuickFixDataFromJson_1200
- * @tc.desc: empty json object should return false due to missing bundleName.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, ExtractQuickFixDataFromJson_1200, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
-    ASSERT_NE(applyTask, nullptr);
-    nlohmann::json json = nlohmann::json::object();
-    EXPECT_FALSE(applyTask->ExtractQuickFixDataFromJson(json));
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: ExtractQuickFixDataFromJson_1300
- * @tc.desc: json with only bundleName should return false due to missing bundleVersionCode.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, ExtractQuickFixDataFromJson_1300, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
-    ASSERT_NE(applyTask, nullptr);
-    nlohmann::json json;
-    json["bundleName"] = "com.example.bundle";
-    EXPECT_FALSE(applyTask->ExtractQuickFixDataFromJson(json));
-    EXPECT_EQ(applyTask->bundleName_, "com.example.bundle");
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: ExtractQuickFixDataFromJson_1400
- * @tc.desc: json with empty bundleName string should return true and set bundleName empty.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, ExtractQuickFixDataFromJson_1400, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
-    ASSERT_NE(applyTask, nullptr);
-    nlohmann::json json;
-    json["bundleName"] = "";
-    json["bundleVersionCode"] = 1;
-    json["patchVersionCode"] = 1;
-    json["isSoContained"] = false;
-    json["type"] = 0;
-    EXPECT_TRUE(applyTask->ExtractQuickFixDataFromJson(json));
-    EXPECT_EQ(applyTask->bundleName_, "");
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: ExtractQuickFixDataFromJson_1500
- * @tc.desc: json with negative type value should return true and cast to QuickFixType.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, ExtractQuickFixDataFromJson_1500, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
-    ASSERT_NE(applyTask, nullptr);
-    nlohmann::json json;
-    json["bundleName"] = "com.example.bundle";
-    json["bundleVersionCode"] = 10;
-    json["patchVersionCode"] = 20;
-    json["isSoContained"] = true;
-    json["type"] = -1;
-    EXPECT_TRUE(applyTask->ExtractQuickFixDataFromJson(json));
-    EXPECT_EQ(applyTask->isSoContained_, true);
-    EXPECT_EQ(static_cast<int32_t>(applyTask->type_), -1);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: SetQuickFixInfo_0500
- * @tc.desc: valid result with bundleName and PATCH type should return true and populate fields.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, SetQuickFixInfo_0500, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
-    ASSERT_NE(applyTask, nullptr);
-    auto result = std::make_shared<AppExecFwk::DeployQuickFixResult>();
-    result->bundleName = "com.example.bundle";
-    result->type = AppExecFwk::QuickFixType::PATCH;
-    EXPECT_TRUE(applyTask->SetQuickFixInfo(result));
-    EXPECT_EQ(applyTask->bundleName_, "com.example.bundle");
-    EXPECT_EQ(applyTask->type_, AppExecFwk::QuickFixType::PATCH);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: SetQuickFixInfo_0600
- * @tc.desc: valid result with HOT_RELOAD type should return true and set type field.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, SetQuickFixInfo_0600, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
-    ASSERT_NE(applyTask, nullptr);
-    auto result = std::make_shared<AppExecFwk::DeployQuickFixResult>();
-    result->bundleName = "com.example.bundle";
-    result->type = AppExecFwk::QuickFixType::HOT_RELOAD;
-    bool res = applyTask->SetQuickFixInfo(result);
-    ASSERT_TRUE(res);
-    EXPECT_EQ(applyTask->type_, AppExecFwk::QuickFixType::HOT_RELOAD);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: GetRunningState_0200
- * @tc.desc: null appMgr should return false.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, GetRunningState_0200, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, nullptr,
-        quickFixMs_->eventHandler_, quickFixMs_);
-    ASSERT_NE(applyTask, nullptr);
-    EXPECT_FALSE(applyTask->GetRunningState());
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: GetRunningState_0300
- * @tc.desc: valid appMgr with default mock return should return false.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, GetRunningState_0300, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
-    ASSERT_NE(applyTask, nullptr);
-    applyTask->bundleName_ = "testBundle";
-    EXPECT_FALSE(applyTask->GetRunningState());
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: InitRevokeTask_0200
- * @tc.desc: InitRevokeTask should set bundleName and isSoContained.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, InitRevokeTask_0200, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
-    ASSERT_NE(applyTask, nullptr);
-    applyTask->InitRevokeTask("revokeBundle", true);
-    EXPECT_EQ(applyTask->GetBundleName(), "revokeBundle");
-    EXPECT_EQ(applyTask->isSoContained_, true);
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: RemoveTimeoutTask_0300
- * @tc.desc: remove timeout task with valid handler should complete without crash.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, RemoveTimeoutTask_0300, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
-    ASSERT_NE(applyTask, nullptr);
-    applyTask->RemoveTimeoutTask();
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: RegAppStateObserver_0300
- * @tc.desc: valid appMgr with permission should register observer and set appStateCallback.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, RegAppStateObserver_0300, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    SetPermission();
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
-    ASSERT_NE(applyTask, nullptr);
-    applyTask->bundleName_ = "testBundle";
-    applyTask->RegAppStateObserver();
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: UnregAppStateObserver_0300
- * @tc.desc: null appStateCallback should early-return without crash.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, UnregAppStateObserver_0300, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
-    ASSERT_NE(applyTask, nullptr);
-    applyTask->appStateCallback_ = nullptr;
-    applyTask->UnregAppStateObserver();
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
-}
-
-/**
- * @tc.name: PostNotifyLoadRepairPatchTask_0300
- * @tc.desc: valid handler should post load repair patch task without crash.
- * @tc.type: FUNC
- * @tc.require: issueI5OD2E
- */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, PostNotifyLoadRepairPatchTask_0300, TestSize.Level1)
-{
-    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
-    ASSERT_NE(applyTask, nullptr);
-    applyTask->bundleName_ = "testBundle";
     applyTask->PostNotifyLoadRepairPatchTask();
     WaitUntilTaskDone(quickFixMs_->eventHandler_);
+
+    EXPECT_TRUE(quickFixMs_->applyTasks_.empty());
     TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
 }
 
 /**
- * @tc.name: PostNotifyUnloadRepairPatchTask_0300
- * @tc.desc: valid handler should post unload repair patch task without crash.
+ * @tc.name: PostNotifyUnloadRepairPatchTask_AppMgrFailure_RemovesTask_015
+ * @tc.desc: a failed app-manager unload request removes the registered apply task.
  * @tc.type: FUNC
  * @tc.require: issueI5OD2E
  */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, PostNotifyUnloadRepairPatchTask_0300, TestSize.Level1)
+HWTEST_F(QuickFixManagerApplyTaskMoreTest, PostNotifyUnloadRepairPatchTask_AppMgrFailure_RemovesTask_015,
+    TestSize.Level1)
 {
     TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
+    auto applyTask = CreateTask(quickFixMs_);
     ASSERT_NE(applyTask, nullptr);
-    applyTask->bundleName_ = "testBundle";
+    applyTask->bundleName_ = "com.example.bundle";
+    applyTask->SetBundleNameSnapshot("com.example.bundle");
+    ASSERT_TRUE(quickFixMs_->AddApplyTask(applyTask));
+    EXPECT_CALL(*appMgr_, NotifyUnLoadRepairPatch("com.example.bundle", _)).WillOnce(Return(1));
+
     applyTask->PostNotifyUnloadRepairPatchTask();
     WaitUntilTaskDone(quickFixMs_->eventHandler_);
+
+    EXPECT_TRUE(quickFixMs_->applyTasks_.empty());
     TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
 }
 
 /**
- * @tc.name: PostNotifyHotReloadPageTask_0300
- * @tc.desc: valid handler should post hot reload page task without crash.
+ * @tc.name: PostNotifyHotReloadPageTask_AppMgrFailure_RemovesTask_016
+ * @tc.desc: a failed app-manager reload request removes the registered apply task.
  * @tc.type: FUNC
  * @tc.require: issueI5OD2E
  */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, PostNotifyHotReloadPageTask_0300, TestSize.Level1)
+HWTEST_F(QuickFixManagerApplyTaskMoreTest, PostNotifyHotReloadPageTask_AppMgrFailure_RemovesTask_016,
+    TestSize.Level1)
 {
     TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
+    auto applyTask = CreateTask(quickFixMs_);
     ASSERT_NE(applyTask, nullptr);
-    applyTask->bundleName_ = "testBundle";
+    applyTask->bundleName_ = "com.example.bundle";
+    applyTask->SetBundleNameSnapshot("com.example.bundle");
+    ASSERT_TRUE(quickFixMs_->AddApplyTask(applyTask));
+    EXPECT_CALL(*appMgr_, NotifyHotReloadPage("com.example.bundle", _)).WillOnce(Return(1));
+
     applyTask->PostNotifyHotReloadPageTask();
     WaitUntilTaskDone(quickFixMs_->eventHandler_);
+
+    EXPECT_TRUE(quickFixMs_->applyTasks_.empty());
     TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
 }
 
 /**
- * @tc.name: PostRevokeQuickFixTask_0300
- * @tc.desc: valid handler with revoke taskType should post revoke task without crash.
+ * @tc.name: GetRunningState_DelegatesToAppMgr_017
+ * @tc.desc: GetRunningState returns the app manager running state for the task bundle.
  * @tc.type: FUNC
  * @tc.require: issueI5OD2E
  */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, PostRevokeQuickFixTask_0300, TestSize.Level1)
+HWTEST_F(QuickFixManagerApplyTaskMoreTest, GetRunningState_DelegatesToAppMgr_017, TestSize.Level1)
 {
     TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
+    auto applyTask = CreateTask();
     ASSERT_NE(applyTask, nullptr);
-    applyTask->bundleName_ = "testBundle";
-    applyTask->taskType_ = QuickFixManagerApplyTask::TaskType::QUICK_FIX_REVOKE;
-    applyTask->PostRevokeQuickFixTask();
-    WaitUntilTaskDone(quickFixMs_->eventHandler_);
+    applyTask->bundleName_ = "com.example.bundle";
+    EXPECT_CALL(*appMgr_, GetAppRunningStateByBundleName("com.example.bundle"))
+        .WillOnce(Return(true))
+        .WillOnce(Return(false));
+
+    EXPECT_TRUE(applyTask->GetRunningState());
+    EXPECT_FALSE(applyTask->GetRunningState());
     TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
 }
 
 /**
- * @tc.name: PostRevokeQuickFixProcessDiedTask_0200
- * @tc.desc: valid handler should post process died task without crash.
+ * @tc.name: RegAppStateObserver_Failure_KeepsCallbackNull_018
+ * @tc.desc: a failed observer registration leaves no callback and removes the registered task.
  * @tc.type: FUNC
  * @tc.require: issueI5OD2E
  */
-HWTEST_F(QuickFixManagerApplyTaskMoreTest, PostRevokeQuickFixProcessDiedTask_0200, TestSize.Level1)
+HWTEST_F(QuickFixManagerApplyTaskMoreTest, RegAppStateObserver_Failure_KeepsCallbackNull_018, TestSize.Level1)
 {
     TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
-    auto applyTask = std::make_shared<QuickFixManagerApplyTask>(bundleQfMgr_, appMgr_,
-        quickFixMs_->eventHandler_, quickFixMs_);
+    auto applyTask = CreateTask(quickFixMs_);
     ASSERT_NE(applyTask, nullptr);
-    applyTask->bundleName_ = "testBundle";
-    applyTask->PostRevokeQuickFixProcessDiedTask();
+    applyTask->bundleName_ = "com.example.bundle";
+    applyTask->SetBundleNameSnapshot("com.example.bundle");
+    ASSERT_TRUE(quickFixMs_->AddApplyTask(applyTask));
+    EXPECT_CALL(*appMgr_, RegisterApplicationStateObserver(_, _)).WillOnce(Return(1));
+
+    applyTask->RegAppStateObserver();
+
+    EXPECT_EQ(applyTask->appStateCallback_, nullptr);
+    EXPECT_TRUE(quickFixMs_->applyTasks_.empty());
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
+}
+
+/**
+ * @tc.name: UnregAppStateObserver_Success_UnregistersCapturedObserver_019
+ * @tc.desc: unregistering uses the observer created by a successful registration.
+ * @tc.type: FUNC
+ * @tc.require: issueI5OD2E
+ */
+HWTEST_F(QuickFixManagerApplyTaskMoreTest,
+    UnregAppStateObserver_Success_UnregistersCapturedObserver_019, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
+    auto applyTask = CreateTask();
+    ASSERT_NE(applyTask, nullptr);
+    applyTask->bundleName_ = "com.example.bundle";
+    sptr<AppExecFwk::IApplicationStateObserver> registeredObserver = nullptr;
+    EXPECT_CALL(*appMgr_, RegisterApplicationStateObserver(_, _))
+        .WillOnce(DoAll(SaveArg<0>(&registeredObserver), Return(0)));
+    applyTask->RegAppStateObserver();
+    ASSERT_NE(registeredObserver, nullptr);
+
+    sptr<AppExecFwk::IApplicationStateObserver> unregisteredObserver = nullptr;
+    EXPECT_CALL(*appMgr_, UnregisterApplicationStateObserver(_))
+        .WillOnce(DoAll(SaveArg<0>(&unregisteredObserver), Return(0)));
+
+    applyTask->UnregAppStateObserver();
+
+    EXPECT_EQ(unregisteredObserver, registeredObserver);
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
+}
+
+/**
+ * @tc.name: HandlePatchDeployed_RunningSoContained_RegistersObserver_020
+ * @tc.desc: a running SO-contained task registers an app state observer instead of switching the patch.
+ * @tc.type: FUNC
+ * @tc.require: issueI5OD2E
+ */
+HWTEST_F(QuickFixManagerApplyTaskMoreTest,
+    HandlePatchDeployed_RunningSoContained_RegistersObserver_020, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
+    wptr<QuickFixManagerService> noService = nullptr;
+    auto applyTask = CreateTask(noService);
+    ASSERT_NE(applyTask, nullptr);
+    applyTask->bundleName_ = "com.example.bundle";
+    applyTask->isSoContained_ = true;
+    sptr<AppExecFwk::IApplicationStateObserver> registeredObserver = nullptr;
+    std::vector<std::string> registeredBundles;
+    EXPECT_CALL(*appMgr_, GetAppRunningStateByBundleName("com.example.bundle")).WillOnce(Return(true));
+    EXPECT_CALL(*appMgr_, RegisterApplicationStateObserver(_, _))
+        .WillOnce(DoAll(SaveArg<0>(&registeredObserver), SaveArg<1>(&registeredBundles), Return(0)));
+    EXPECT_CALL(*bundleQfMgr_, SwitchQuickFix(_, _, _)).Times(0);
+
+    applyTask->HandlePatchDeployed();
+
+    EXPECT_NE(applyTask->appStateCallback_, nullptr);
+    EXPECT_NE(registeredObserver, nullptr);
+    ASSERT_EQ(registeredBundles.size(), 1U);
+    EXPECT_EQ(registeredBundles[0], "com.example.bundle");
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
+}
+
+/**
+ * @tc.name: OnPatchDeployed_Success_FlowsToSwitch_021
+ * @tc.desc: a successful deploy callback parses the result and posts the enable-switch task.
+ * @tc.type: FUNC
+ * @tc.require: issueI5OD2E
+ */
+HWTEST_F(QuickFixManagerApplyTaskMoreTest, OnPatchDeployed_Success_FlowsToSwitch_021, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
+    auto applyTask = CreateTask(quickFixMs_);
+    ASSERT_NE(applyTask, nullptr);
+    sptr<AppExecFwk::IQuickFixStatusCallback> statusCallback = nullptr;
+    EXPECT_CALL(*bundleQfMgr_, DeployQuickFix(_, _, false, "", false, false, _))
+        .WillOnce(DoAll(SaveArg<1>(&statusCallback), Return(0)));
+    applyTask->Run({});
     WaitUntilTaskDone(quickFixMs_->eventHandler_);
+    ASSERT_NE(statusCallback, nullptr);
+
+    auto result = std::make_shared<AppExecFwk::DeployQuickFixResult>();
+    result->resultCode = 0;
+    result->bundleName = "com.example.bundle";
+    result->bundleVersionCode = TEST_BUNDLE_VERSION_CODE;
+    result->patchVersionCode = TEST_PATCH_VERSION_CODE;
+    result->isSoContained = false;
+    result->type = AppExecFwk::QuickFixType::PATCH;
+    result->moduleNames = {"entry"};
+    EXPECT_CALL(*appMgr_, GetAppRunningStateByBundleName("com.example.bundle")).WillOnce(Return(false));
+    EXPECT_CALL(*bundleQfMgr_, SwitchQuickFix("com.example.bundle", true, _)).WillOnce(Return(0));
+
+    statusCallback->OnPatchDeployed(result);
+    WaitUntilTaskDone(quickFixMs_->eventHandler_);
+
+    EXPECT_EQ(applyTask->GetBundleName(), "com.example.bundle");
+    EXPECT_EQ(applyTask->GetBundleNameSnapshot(), "com.example.bundle");
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
+}
+
+/**
+ * @tc.name: OnPatchDeployed_NullResult_RemovesRegisteredTask_022
+ * @tc.desc: a null deploy callback result removes the registered task without switching the patch.
+ * @tc.type: FUNC
+ * @tc.require: issueI5OD2E
+ */
+HWTEST_F(QuickFixManagerApplyTaskMoreTest, OnPatchDeployed_NullResult_RemovesRegisteredTask_022,
+    TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
+    auto applyTask = CreateTask(quickFixMs_);
+    ASSERT_NE(applyTask, nullptr);
+    ASSERT_TRUE(quickFixMs_->AddApplyTask(applyTask));
+    sptr<AppExecFwk::IQuickFixStatusCallback> statusCallback = nullptr;
+    EXPECT_CALL(*bundleQfMgr_, DeployQuickFix(_, _, false, "", false, false, _))
+        .WillOnce(DoAll(SaveArg<1>(&statusCallback), Return(0)));
+    applyTask->Run({});
+    WaitUntilTaskDone(quickFixMs_->eventHandler_);
+    ASSERT_NE(statusCallback, nullptr);
+    EXPECT_CALL(*bundleQfMgr_, SwitchQuickFix(_, _, _)).Times(0);
+
+    statusCallback->OnPatchDeployed(nullptr);
+
+    EXPECT_TRUE(quickFixMs_->applyTasks_.empty());
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
+}
+
+/**
+ * @tc.name: OnPatchSwitched_Failure_RemovesRegisteredTask_023
+ * @tc.desc: a non-zero switch callback result removes the registered task without deleting the patch.
+ * @tc.type: FUNC
+ * @tc.require: issueI5OD2E
+ */
+HWTEST_F(QuickFixManagerApplyTaskMoreTest, OnPatchSwitched_Failure_RemovesRegisteredTask_023, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
+    auto applyTask = CreateTask(quickFixMs_);
+    ASSERT_NE(applyTask, nullptr);
+    applyTask->bundleName_ = "com.example.bundle";
+    applyTask->SetBundleNameSnapshot("com.example.bundle");
+    ASSERT_TRUE(quickFixMs_->AddApplyTask(applyTask));
+    sptr<AppExecFwk::IQuickFixStatusCallback> statusCallback = nullptr;
+    EXPECT_CALL(*bundleQfMgr_, SwitchQuickFix("com.example.bundle", true, _))
+        .WillOnce(DoAll(SaveArg<2>(&statusCallback), Return(0)));
+    applyTask->PostSwitchQuickFixTask();
+    WaitUntilTaskDone(quickFixMs_->eventHandler_);
+    ASSERT_NE(statusCallback, nullptr);
+    EXPECT_CALL(*bundleQfMgr_, DeleteQuickFix(_, _)).Times(0);
+
+    auto result = std::make_shared<AppExecFwk::SwitchQuickFixResult>();
+    result->resultCode = 1;
+    result->bundleName = "com.example.bundle";
+    statusCallback->OnPatchSwitched(result);
+
+    EXPECT_TRUE(quickFixMs_->applyTasks_.empty());
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
+}
+
+/**
+ * @tc.name: OnLoadPatchDone_Success_FlowsToDelete_024
+ * @tc.desc: a successful load-patch callback posts the delete task for the same bundle.
+ * @tc.type: FUNC
+ * @tc.require: issueI5OD2E
+ */
+HWTEST_F(QuickFixManagerApplyTaskMoreTest, OnLoadPatchDone_Success_FlowsToDelete_024, TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
+    auto applyTask = CreateTask();
+    ASSERT_NE(applyTask, nullptr);
+    applyTask->bundleName_ = "com.example.bundle";
+    sptr<AppExecFwk::IQuickFixCallback> notifyCallback = nullptr;
+    EXPECT_CALL(*appMgr_, NotifyLoadRepairPatch("com.example.bundle", _))
+        .WillOnce(DoAll(SaveArg<1>(&notifyCallback), Return(0)));
+    sptr<AppExecFwk::IQuickFixStatusCallback> deleteCallback = nullptr;
+    EXPECT_CALL(*bundleQfMgr_, DeleteQuickFix("com.example.bundle", _))
+        .WillOnce(DoAll(SaveArg<1>(&deleteCallback), Return(0)));
+    applyTask->PostNotifyLoadRepairPatchTask();
+    WaitUntilTaskDone(quickFixMs_->eventHandler_);
+    ASSERT_NE(notifyCallback, nullptr);
+
+    notifyCallback->OnLoadPatchDone(0, 0);
+    WaitUntilTaskDone(quickFixMs_->eventHandler_);
+
+    EXPECT_NE(deleteCallback, nullptr);
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
+}
+
+/**
+ * @tc.name: OnLoadPatchDone_Failure_RemovesRegisteredTask_025
+ * @tc.desc: a failed load-patch callback removes the registered task without deleting the patch.
+ * @tc.type: FUNC
+ * @tc.require: issueI5OD2E
+ */
+HWTEST_F(QuickFixManagerApplyTaskMoreTest, OnLoadPatchDone_Failure_RemovesRegisteredTask_025,
+    TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
+    auto applyTask = CreateTask(quickFixMs_);
+    ASSERT_NE(applyTask, nullptr);
+    applyTask->bundleName_ = "com.example.bundle";
+    applyTask->SetBundleNameSnapshot("com.example.bundle");
+    ASSERT_TRUE(quickFixMs_->AddApplyTask(applyTask));
+    sptr<AppExecFwk::IQuickFixCallback> notifyCallback = nullptr;
+    EXPECT_CALL(*appMgr_, NotifyLoadRepairPatch("com.example.bundle", _))
+        .WillOnce(DoAll(SaveArg<1>(&notifyCallback), Return(0)));
+    applyTask->PostNotifyLoadRepairPatchTask();
+    WaitUntilTaskDone(quickFixMs_->eventHandler_);
+    ASSERT_NE(notifyCallback, nullptr);
+    EXPECT_CALL(*bundleQfMgr_, DeleteQuickFix(_, _)).Times(0);
+
+    notifyCallback->OnLoadPatchDone(1, 0);
+
+    EXPECT_TRUE(quickFixMs_->applyTasks_.empty());
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
+}
+
+/**
+ * @tc.name: OnReloadPageDone_RemovesRegisteredTask_026
+ * @tc.desc: a reload-page callback completion removes the registered task from the service.
+ * @tc.type: FUNC
+ * @tc.require: issueI5OD2E
+ */
+HWTEST_F(QuickFixManagerApplyTaskMoreTest, OnReloadPageDone_RemovesRegisteredTask_026,
+    TestSize.Level1)
+{
+    TAG_LOGI(AAFwkTag::TEST, "%{public}s start.", __func__);
+    auto applyTask = CreateTask(quickFixMs_);
+    ASSERT_NE(applyTask, nullptr);
+    applyTask->bundleName_ = "com.example.bundle";
+    applyTask->SetBundleNameSnapshot("com.example.bundle");
+    ASSERT_TRUE(quickFixMs_->AddApplyTask(applyTask));
+    sptr<AppExecFwk::IQuickFixCallback> notifyCallback = nullptr;
+    EXPECT_CALL(*appMgr_, NotifyHotReloadPage("com.example.bundle", _))
+        .WillOnce(DoAll(SaveArg<1>(&notifyCallback), Return(0)));
+    applyTask->PostNotifyHotReloadPageTask();
+    WaitUntilTaskDone(quickFixMs_->eventHandler_);
+    ASSERT_NE(notifyCallback, nullptr);
+
+    notifyCallback->OnReloadPageDone(0, 0);
+
+    EXPECT_TRUE(quickFixMs_->applyTasks_.empty());
     TAG_LOGI(AAFwkTag::TEST, "%{public}s end.", __func__);
 }
 } // namespace AAFwk

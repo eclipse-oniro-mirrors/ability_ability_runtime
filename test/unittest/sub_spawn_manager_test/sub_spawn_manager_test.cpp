@@ -38,6 +38,9 @@ using namespace OHOS::AppExecFwk;
 // IsSupportSubSpawn result for eligibility cases.
 void SetSubSpawnSupported(bool supported);
 
+// Test hook implemented in appspawn_stub.cpp: controls the stubbed fork result.
+void SetStubForkResultPid(int pid);
+
 class SubSpawnManagerTest : public ::testing::Test {
 public:
     static void SetUpTestCase() {}
@@ -46,6 +49,7 @@ public:
     void TearDown()
     {
         SetSubSpawnSupported(true);
+        SetStubForkResultPid(-1);
     }
 };
 
@@ -1123,4 +1127,87 @@ HWTEST_F(SubSpawnManagerTest, SubSpawnMockDeathRecipient_001, TestSize.Level1)
         observer), ERR_OK);
     EXPECT_EQ(DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->UnregisterSubSpawnStateObserver(
         observer), ERR_OK);
+}
+
+/**
+ * @tc.name: StartChildViaSubSpawn_005
+ * @tc.desc: SubSpawn stays alive below the consecutive-failure threshold and is killed at it
+ */
+HWTEST_F(SubSpawnManagerTest, StartChildViaSubSpawn_005, TestSize.Level1)
+{
+    CleanupMaps();
+    const int32_t uid = 20010;
+    auto record = MakeReadyRecord(uid, "com.test.threshold");
+    ASSERT_NE(record, nullptr);
+    InsertRecord(uid, record);
+
+    sptr<MockSubSpawnStateObserver> observer = sptr<MockSubSpawnStateObserver>::MakeSptr();
+    ASSERT_NE(observer, nullptr);
+    ASSERT_EQ(DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->RegisterSubSpawnStateObserver(
+        observer), ERR_OK);
+
+    AppSpawnStartMsg startMsg;
+    startMsg.procName = "com.test.threshold:child";
+    auto spawnClient = std::make_shared<AppSpawnClient>();
+    auto &mgr = SubSpawnManager::GetInstance();
+    // Connect succeeds but the fork itself fails: the only failure site that
+    // counts, because local client allocation failures are not subspawn's fault.
+    SetStubForkResultPid(0);
+    for (int i = 0; i < 4; ++i) {
+        EXPECT_EQ(mgr.StartChildViaSubSpawn(uid, startMsg, spawnClient), -1);
+    }
+    EXPECT_TRUE(mgr.subSpawnMap_.find(uid) != mgr.subSpawnMap_.end());
+    EXPECT_EQ(record->GetForkFailures(), 4);
+    EXPECT_TRUE(observer->GetEvents().empty());
+
+    // The fifth consecutive failure reaches the threshold: the subspawn is
+    // killed proactively, the record is recycled and observers see "died".
+    EXPECT_EQ(mgr.StartChildViaSubSpawn(uid, startMsg, spawnClient), -1);
+    EXPECT_TRUE(mgr.subSpawnMap_.find(uid) == mgr.subSpawnMap_.end());
+    EXPECT_TRUE(mgr.pidToRecordMap_.find(5000) == mgr.pidToRecordMap_.end());
+    ASSERT_TRUE(observer->WaitForEventCount(1, std::chrono::seconds(2)));
+    EXPECT_EQ(observer->GetEvents(), (std::vector<std::string> {"died"}));
+
+    ASSERT_EQ(DelayedSingleton<SubSpawnStateObserverManager>::GetInstance()->UnregisterSubSpawnStateObserver(
+        observer), ERR_OK);
+    CleanupMaps();
+}
+
+/**
+ * @tc.name: StartChildViaSubSpawn_006
+ * @tc.desc: A successful fork resets the consecutive-failure counter
+ */
+HWTEST_F(SubSpawnManagerTest, StartChildViaSubSpawn_006, TestSize.Level1)
+{
+    CleanupMaps();
+    const int32_t uid = 20011;
+    auto record = MakeReadyRecord(uid, "com.test.reset");
+    ASSERT_NE(record, nullptr);
+    InsertRecord(uid, record);
+
+    AppSpawnStartMsg startMsg;
+    startMsg.procName = "com.test.reset:child";
+    auto spawnClient = std::make_shared<AppSpawnClient>();
+    auto &mgr = SubSpawnManager::GetInstance();
+
+    // Connect succeeds but the fork itself fails (SendMsg site).
+    SetStubForkResultPid(0);
+    EXPECT_EQ(mgr.StartChildViaSubSpawn(uid, startMsg, spawnClient), -1);
+    EXPECT_EQ(record->GetForkFailures(), 1);
+
+    // A successful fork resets the counter.
+    SetStubForkResultPid(9000);
+    EXPECT_EQ(mgr.StartChildViaSubSpawn(uid, startMsg, spawnClient), 9000);
+    EXPECT_EQ(record->GetForkFailures(), 0);
+
+    // Failures after a success start counting from zero again.
+    SetStubForkResultPid(0);
+    for (int i = 0; i < 4; ++i) {
+        EXPECT_EQ(mgr.StartChildViaSubSpawn(uid, startMsg, spawnClient), -1);
+    }
+    EXPECT_EQ(record->GetForkFailures(), 4);
+    EXPECT_TRUE(mgr.subSpawnMap_.find(uid) != mgr.subSpawnMap_.end());
+
+    SetStubForkResultPid(-1);
+    CleanupMaps();
 }

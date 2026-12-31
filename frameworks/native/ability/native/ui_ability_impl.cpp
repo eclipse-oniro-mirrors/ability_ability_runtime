@@ -992,9 +992,14 @@ void UIAbilityImpl::ExecuteInsightIntentBackgroundByColdBoot(const Want &want,
                 TAG_LOGE(AAFwkTag::INTENT, "null ability impl");
                 return;
             }
-            abilityImpl->Background();
-            abilityImpl->ExecuteInsightIntentDone(intentId, result);
-            abilityImpl->AbilityTransactionCallback(AAFwk::ABILITY_STATE_BACKGROUND_NEW);
+            if (abilityImpl->lifecycleState_ == AAFwk::ABILITY_STATE_INITIAL
+                || abilityImpl->lifecycleState_ == AAFwk::ABILITY_STATE_STARTED_NEW) {
+                abilityImpl->Background();
+                abilityImpl->ExecuteInsightIntentDone(intentId, result);
+                abilityImpl->AbilityTransactionCallback(AAFwk::ABILITY_STATE_BACKGROUND_NEW);
+            } else {
+                abilityImpl->ExecuteInsightIntentDone(intentId, result);
+            }
         };
     callback->Push(asyncCallback);
 
