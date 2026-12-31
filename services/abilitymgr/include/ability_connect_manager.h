@@ -754,6 +754,27 @@ private:
     void RemoveConnectionRecordFromMap(std::shared_ptr<ConnectionRecord> connect);
 
     /**
+     * RollbackConnectRegistration. Rollback the connect registration state created by
+     * ConnectAbilityLocked itself when ReportXiaoYiToRSSIfNeeded fails after the registration.
+     * Lock contract: caller must hold serialMutex_ before calling. Only removes the state
+     * registered by the current connect flow: connect record in connect map (with connection
+     * count and death recipient), connect record in service record's connect list, and the
+     * service record newly created by the current flow. Does not notify the connect caller:
+     * the caller has already received the error code via the API return value.
+     * Note: the rollback domain relies on the report failure gate being limited to SERVICE
+     * extension (see ReportXiaoYiToRSSIfNeeded); if the gate is extended to other extension
+     * types, review this function together with the windowExtensionMap_ registration.
+     *
+     * @param abilityRequest, the ability request of the current connect flow.
+     * @param connectRecord, the connect record created by the current connect flow.
+     * @param targetService, the target service record of the current connect flow.
+     * @param isLoadedAbility, whether the service record was loaded before the current flow.
+     */
+    void RollbackConnectRegistration(const AbilityRequest &abilityRequest,
+        const std::shared_ptr<ConnectionRecord> &connectRecord,
+        const std::shared_ptr<BaseExtensionRecord> &targetService, bool isLoadedAbility);
+
+    /**
     * GetOrCreateServiceRecord.
     *
     * @param abilityRequest, Special want for service type's ability.

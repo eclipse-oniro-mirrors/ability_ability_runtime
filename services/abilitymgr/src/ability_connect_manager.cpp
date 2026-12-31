@@ -476,6 +476,7 @@ int AbilityConnectManager::ConnectAbilityLocked(const AbilityRequest &abilityReq
     auto &abilityInfo = abilityRequest.abilityInfo;
     ret = ReportXiaoYiToRSSIfNeeded(abilityInfo);
     if (ret != ERR_OK) {
+        RollbackConnectRegistration(abilityRequest, connectRecord, targetService, isLoadedAbility);
         return ret;
     }
     ConnectAbilityLockedInner(isLoadedAbility, targetService, abilityRequest, connectRecord);
@@ -2395,6 +2396,28 @@ void AbilityConnectManager::RemoveServiceAbility(const std::shared_ptr<BaseExten
         abilityRecord->GetURI().c_str());
     std::lock_guard lock(serviceMapMutex_);
     terminatingExtensionList_.remove(abilityRecord);
+}
+
+void AbilityConnectManager::RollbackConnectRegistration(const AbilityRequest &abilityRequest,
+    const std::shared_ptr<ConnectionRecord> &connectRecord,
+    const std::shared_ptr<BaseExtensionRecord> &targetService, bool isLoadedAbility)
+{
+    // Caller must hold serialMutex_; roll back only the state registered by the current
+    // connect flow, and never notify the connect caller (error already returned by API).
+    CHECK_POINTER(connectRecord);
+    RemoveConnectionRecordFromMap(connectRecord);
+    if (targetService == nullptr) {
+        return;
+    }
+    targetService->RemoveConnectRecordFromList(connectRecord);
+    if (!isLoadedAbility) {
+        // The service record was newly created by the current connect flow and never loaded.
+        // RemoveServiceFromMapSafe also notifies the running timeout monitor registered when
+        // the record was created.
+        RemoveServiceFromMapSafe(GetServiceKey(abilityRequest));
+    }
+    TAG_LOGI(AAFwkTag::EXT, "rollback connect registration, recordId:%{public}d",
+        connectRecord->GetRecordId());
 }
 
 void AbilityConnectManager::AddConnectDeathRecipient(sptr<IRemoteObject> connectObject)
