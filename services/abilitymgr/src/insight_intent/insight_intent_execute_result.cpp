@@ -597,5 +597,32 @@ std::shared_ptr<WantParams> InsightIntentExecuteResult::BuildFunctionResult() co
     }
     return resultParams;
 }
+
+void InsightIntentExecuteResult::AdoptAllLegacyFd(AAFwk::FdTraversalMode mode)
+{
+    if (result != nullptr) {
+        result->AdoptAllLegacyFd(mode);
+    }
+    for (const auto &queryResult : queryResults) {
+        if (queryResult != nullptr) {
+            queryResult->AdoptAllLegacyFd(mode);
+        }
+    }
+    if (interactionInfo == nullptr || interactionInfo->interactionUI == nullptr) {
+        return;
+    }
+    auto interactionUI = interactionInfo->interactionUI;
+    if (interactionUI->interactionUIType == INTERACTION_UI_TYPE_MODAL_UIEXTENSION) {
+        auto modalUI = std::static_pointer_cast<InteractionModalUIExtension>(interactionUI);
+        if (modalUI != nullptr && modalUI->parameters != nullptr) {
+            modalUI->parameters->AdoptAllLegacyFd(mode);
+        }
+    } else if (interactionUI->interactionUIType == INTERACTION_UI_TYPE_TEXT) {
+        auto textUI = std::static_pointer_cast<InteractionText>(interactionUI);
+        if (textUI != nullptr && textUI->parameters != nullptr) {
+            textUI->parameters->AdoptAllLegacyFd(mode);
+        }
+    }
+}
 } // namespace AppExecFwk
 } // namespace OHOS
