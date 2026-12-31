@@ -543,6 +543,8 @@ int32_t GetUserLockedBundleList(int32_t userId, std::unordered_set<std::string> 
     MOCK_METHOD6(QuerySkillType, int32_t(const std::string &, const std::string &,
         const std::string &, int32_t, uint32_t, int32_t &));
     MOCK_METHOD5(BackToCallerAbilityWithResult, int(const sptr<IRemoteObject> &, int, const Want &, int64_t, bool));
+    MOCK_METHOD2(RequestAssertFaultDialog, int32_t(const sptr<IRemoteObject> &callback,
+        const AAFwk::WantParams &wantParams));
 
     void SanitizeWantParamsForTest(Want &want)
     {

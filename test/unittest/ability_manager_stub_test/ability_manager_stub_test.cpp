@@ -13,6 +13,8 @@
  * limitations under the License.
  */
 
+#include <fcntl.h>
+#include <unistd.h>
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <cctype>
@@ -4159,6 +4161,136 @@ HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_RequestAssertFaultDialogInne
     MessageParcel reply;
     auto res = stub_->RequestAssertFaultDialogInner(data, reply);
     EXPECT_EQ(res, ERR_NULL_OBJECT);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: RequestAssertFaultDialogInner
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService RequestAssertFaultDialogInner
+ * EnvConditions: NA
+ * CaseDescription: Verify the RequestAssertFaultDialogInner forwards the callback and wantParams to
+ * the service method, then writes the service result to the reply.
+ */
+HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_RequestAssertFaultDialogInner_002, TestSize.Level1)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    auto callback = sptr<AppExecFwk::MockAbilityToken>::MakeSptr();
+    ASSERT_NE(callback, nullptr);
+    WantParams wantParams;
+    wantParams.SetParam("assertFaultDialogDetail", String::Box(std::string("assertDetailValue")));
+    ASSERT_TRUE(data.WriteRemoteObject(callback));
+    ASSERT_TRUE(data.WriteParcelable(&wantParams));
+
+    sptr<IRemoteObject> callbackArg;
+    WantParams wantParamsArg;
+    EXPECT_CALL(*stub_, RequestAssertFaultDialog(_, _))
+        .Times(1)
+        .WillOnce(DoAll(SaveArg<0>(&callbackArg), SaveArg<1>(&wantParamsArg), Return(ERR_OK)));
+    auto res = stub_->RequestAssertFaultDialogInner(data, reply);
+    EXPECT_EQ(res, NO_ERROR);
+    EXPECT_EQ(callbackArg.GetRefPtr(), callback.GetRefPtr());
+    EXPECT_EQ(wantParamsArg.GetStringParam("assertFaultDialogDetail"), "assertDetailValue");
+    EXPECT_EQ(reply.ReadInt32(), ERR_OK);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: RequestAssertFaultDialogInner
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService RequestAssertFaultDialogInner
+ * EnvConditions: NA
+ * CaseDescription: Verify the RequestAssertFaultDialogInner writes the service error code to the
+ * reply and still returns NO_ERROR.
+ */
+HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_RequestAssertFaultDialogInner_003, TestSize.Level1)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    auto callback = sptr<AppExecFwk::MockAbilityToken>::MakeSptr();
+    ASSERT_NE(callback, nullptr);
+    WantParams wantParams;
+    ASSERT_TRUE(data.WriteRemoteObject(callback));
+    ASSERT_TRUE(data.WriteParcelable(&wantParams));
+    EXPECT_CALL(*stub_, RequestAssertFaultDialog(_, _))
+        .Times(1)
+        .WillOnce(Return(ERR_INVALID_VALUE));
+    auto res = stub_->RequestAssertFaultDialogInner(data, reply);
+    EXPECT_EQ(res, NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), ERR_INVALID_VALUE);
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: RequestAssertFaultDialogInner
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService RequestAssertFaultDialogInner
+ * EnvConditions: NA
+ * CaseDescription: Verify the RequestAssertFaultDialogInner keeps wantParams data intact when a
+ * nested legacy fd param is adopted before the service method is called.
+ */
+HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_RequestAssertFaultDialogInner_004, TestSize.Level1)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    auto callback = sptr<AppExecFwk::MockAbilityToken>::MakeSptr();
+    ASSERT_NE(callback, nullptr);
+    int32_t testFd = open("/dev/null", O_RDONLY);
+    ASSERT_GE(testFd, 0);
+    WantParams fdValue;
+    fdValue.SetParam("type", String::Box(std::string("FD")));
+    fdValue.SetParam("value", Integer::Box(testFd));
+    WantParams nested;
+    nested.SetParam("innerFd", WantParamWrapper::Box(fdValue));
+    WantParams wantParams;
+    wantParams.SetParam("outer", WantParamWrapper::Box(nested));
+    wantParams.SetParam("assertFaultDialogDetail", String::Box(std::string("assertDetailValue")));
+    ASSERT_TRUE(data.WriteRemoteObject(callback));
+    ASSERT_TRUE(data.WriteParcelable(&wantParams));
+
+    WantParams wantParamsArg;
+    EXPECT_CALL(*stub_, RequestAssertFaultDialog(_, _))
+        .Times(1)
+        .WillOnce(DoAll(SaveArg<1>(&wantParamsArg), Return(ERR_OK)));
+    auto res = stub_->RequestAssertFaultDialogInner(data, reply);
+    EXPECT_EQ(res, NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), ERR_OK);
+    EXPECT_EQ(wantParamsArg.GetStringParam("assertFaultDialogDetail"), "assertDetailValue");
+    EXPECT_NE(wantParamsArg.GetParam("outer"), nullptr);
+    // The stub may take over the fd during adoption, so close it only if it is still open.
+    if (fcntl(testFd, F_GETFD) != -1) {
+        close(testFd);
+    }
+}
+
+/*
+ * Feature: AbilityManagerService
+ * Function: RequestAssertFaultDialogInner
+ * SubFunction: NA
+ * FunctionPoints: AbilityManagerService RequestAssertFaultDialogInner
+ * EnvConditions: NA
+ * CaseDescription: Verify the OnRemoteRequest dispatches REQUEST_ASSERT_FAULT_DIALOG to the
+ * RequestAssertFaultDialogInner handler.
+ */
+HWTEST_F(AbilityManagerStubTest, AbilityManagerStub_RequestAssertFaultDialogInner_005, TestSize.Level1)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option;
+    WriteInterfaceToken(data);
+    auto callback = sptr<AppExecFwk::MockAbilityToken>::MakeSptr();
+    ASSERT_NE(callback, nullptr);
+    WantParams wantParams;
+    ASSERT_TRUE(data.WriteRemoteObject(callback));
+    ASSERT_TRUE(data.WriteParcelable(&wantParams));
+    EXPECT_CALL(*stub_, RequestAssertFaultDialog(_, _))
+        .Times(1)
+        .WillOnce(Return(ERR_OK));
+    auto res = stub_->OnRemoteRequest(
+        static_cast<uint32_t>(AbilityManagerInterfaceCode::REQUEST_ASSERT_FAULT_DIALOG), data, reply, option);
+    EXPECT_EQ(res, NO_ERROR);
+    EXPECT_EQ(reply.ReadInt32(), ERR_OK);
 }
 
 /*

@@ -5253,6 +5253,7 @@ int32_t AbilityManagerStub::RequestAssertFaultDialogInner(MessageParcel &data, M
         TAG_LOGE(AAFwkTag::ABILITYMGR, "null wantParams");
         return ERR_NULL_OBJECT;
     }
+    wantParams->AdoptAllLegacyFd(FdTraversalMode::RECURSIVE);
     auto result = RequestAssertFaultDialog(callback, *wantParams);
     if (!reply.WriteInt32(result)) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "write result fail");
