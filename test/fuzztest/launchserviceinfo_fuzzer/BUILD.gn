@@ -29,6 +29,7 @@ ohos_fuzztest("LaunchServiceInfoFuzzTest") {
     "${ability_runtime_innerkits_path}/app_manager/include",
     "${ability_runtime_innerkits_path}/app_manager/include/appmgr",
     "${ability_runtime_innerkits_path}/daemon_service_manager/include",
+    "${ability_runtime_services_path}/common/include",
   ]
 
   cflags = [

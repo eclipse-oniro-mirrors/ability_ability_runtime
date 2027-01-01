@@ -1409,6 +1409,15 @@ private:
     int32_t PublishLaunchService(sptr<IRemoteObject> scheduler) override;
     int32_t OnLaunchServiceStubReady(sptr<IRemoteObject> stub) override;
 
+    int32_t RegisterLaunchServiceConnectionObserver(
+        sptr<AbilityRuntime::ILaunchServiceConnectionObserver> observer) override;
+    int32_t UnregisterLaunchServiceConnectionObserver(
+        sptr<AbilityRuntime::ILaunchServiceConnectionObserver> observer) override;
+    int32_t GetLaunchServiceConnectionData(
+        std::vector<AbilityRuntime::LaunchServiceConnectionData> &datas) override;
+    int32_t GetAllRunningLaunchServiceProcesses(
+        std::vector<AbilityRuntime::LaunchServiceProcessStateData> &processes) override;
+
     enum DumpIpcKey {
         KEY_DUMP_IPC_START = 0,
         KEY_DUMP_IPC_STOP,

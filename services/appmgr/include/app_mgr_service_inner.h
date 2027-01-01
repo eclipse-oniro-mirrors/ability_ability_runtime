@@ -84,6 +84,7 @@
 #include "kill_process_config.h"
 #include "launch_service_info.h"
 #include "launch_service_observer.h"
+#include "launch_service_connection_observer.h"
 #include "process_memory_state.h"
 #include "process_options.h"
 #include "process_util.h"
@@ -1997,9 +1998,20 @@ public:
         const sptr<AbilityRuntime::ILaunchServiceObserver> &observer, int32_t callerUid);
     int32_t UnregisterLaunchServiceObserver(const sptr<AbilityRuntime::ILaunchServiceObserver> &observer);
 
+    int32_t RegisterLaunchServiceConnectionObserver(
+        sptr<AbilityRuntime::ILaunchServiceConnectionObserver> observer, int32_t callerUid);
+    int32_t UnregisterLaunchServiceConnectionObserver(
+        sptr<AbilityRuntime::ILaunchServiceConnectionObserver> observer);
+    void GetLaunchServiceConnectionDatas(std::vector<AbilityRuntime::LaunchServiceConnectionData> &datas);
+    int32_t GetAllRunningLaunchServiceProcesses(
+        std::vector<AbilityRuntime::LaunchServiceProcessStateData> &processes);
+
+    void StartLaunchServicesOnUserUnlock(int32_t userId);
+    void StopUserLaunchServices(int32_t userId);
+
     int32_t ConnectLaunchService(const AbilityRuntime::LaunchServiceDescriptor &descriptor,
-        sptr<IRemoteObject> callback, int32_t callerUid);
-    int32_t DisconnectLaunchService(sptr<IRemoteObject> callback, int32_t callerUid);
+        sptr<IRemoteObject> callback, int32_t callerUid, int32_t callerPid);
+    int32_t DisconnectLaunchService(sptr<IRemoteObject> callback, int32_t callerUid, uint32_t callerTokenId);
     int32_t PublishLaunchService(sptr<IRemoteObject> scheduler, int32_t callerPid);
     int32_t OnLaunchServiceStubReady(sptr<IRemoteObject> stub, int32_t callerPid);
 
@@ -2633,6 +2645,7 @@ private:
     void GetMultiInstanceInfo(const std::shared_ptr<AppRunningRecord> &appRecord,
         RunningMultiAppInfo &info);
 #endif //SUPPORT_CHILD_PROCESS
+    void SubscribeUserEvent();
     void SubscribeScreenOffEvent();
     void UnSubscribeScreenOffEvent();
     int32_t RestartExitKeepAliveProcess(const std::vector<ExitResidentProcessInfo> &exitProcessInfos);
@@ -2755,6 +2768,8 @@ private:
     std::shared_ptr<AppPreloader> appPreloader_;
     std::shared_ptr<MultiUserConfigurationMgr> multiUserConfigurationMgr_;
     std::shared_ptr<AppExecFwk::AppMgrEventSubscriber> screenOffSubscriber_;
+    std::shared_ptr<AppExecFwk::AppMgrUserEventSubscriber> userEventSubscriber_;
+    std::mutex userEventSubscriberMutex_;
 
     sptr<IStartSpecifiedAbilityResponse> startSpecifiedAbilityResponse_;
     sptr<IAbilityDebugResponse> abilityDebugResponse_;

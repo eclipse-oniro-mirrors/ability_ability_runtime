@@ -33,7 +33,10 @@
 
 #define private public
 #include "launch_service_connect_manager.h"
+#include "launch_service_connection_observer_manager.h"
 #undef private
+#include "launch_service_connection_observer.h"
+#include "launch_service_connection_data.h"
 
 using namespace testing::ext;
 
@@ -128,6 +131,31 @@ public:
     sptr<IRemoteObject> remote;
 };
 
+// Local connection observer stub: the manager invokes typed calls directly in-process.
+class ConnectionObserverRemoteMock : public IRemoteStub<AbilityRuntime::ILaunchServiceConnectionObserver> {
+public:
+    ConnectionObserverRemoteMock() = default;
+    ~ConnectionObserverRemoteMock() override = default;
+    void OnLaunchServiceConnected(const AbilityRuntime::LaunchServiceConnectionData &data) override
+    {
+        lastConnected = data;
+        ++onConnectedCalls;
+        signal_.Notify();
+    }
+    void OnLaunchServiceDisconnected(const AbilityRuntime::LaunchServiceConnectionData &data) override
+    {
+        lastDisconnected = data;
+        ++onDisconnectedCalls;
+        signal_.Notify();
+    }
+
+    Signal signal_;
+    std::atomic<int> onConnectedCalls{ 0 };
+    std::atomic<int> onDisconnectedCalls{ 0 };
+    AbilityRuntime::LaunchServiceConnectionData lastConnected;
+    AbilityRuntime::LaunchServiceConnectionData lastDisconnected;
+};
+
 // Records timeout task submissions without scheduling them. The task map is only touched
 // from the test thread because this handler never executes anything.
 class RecordingTaskHandler : public AAFwk::TaskHandlerWrap {
@@ -212,7 +240,8 @@ public:
         descriptor.serviceName = key.serviceName;
         descriptor.userId = key.userId;
         descriptor.appIndex = key.appIndex;
-        EXPECT_EQ(manager_.Connect(key, descriptor, callback), ERR_OK);
+        LaunchServiceConnectionInfo info;
+        EXPECT_EQ(manager_.Connect(key, descriptor, callback, info), ERR_OK);
     }
 };
 
@@ -224,7 +253,8 @@ public:
 HWTEST_F(LaunchServiceConnectManagerTest, ConnectManager_Connect_001, TestSize.Level1)
 {
     AbilityRuntime::LaunchServiceDescriptor descriptor;
-    EXPECT_EQ(manager_.Connect(key_, descriptor, nullptr), ERR_INVALID_VALUE);
+    LaunchServiceConnectionInfo info;
+    EXPECT_EQ(manager_.Connect(key_, descriptor, nullptr, info), ERR_INVALID_VALUE);
     std::lock_guard<std::mutex> lock(manager_.mutex_);
     EXPECT_TRUE(manager_.serviceRecords_.empty());
 }
@@ -286,7 +316,8 @@ HWTEST_F(LaunchServiceConnectManagerTest, ConnectManager_Connect_004, TestSize.L
     ASSERT_NE(callback, nullptr);
     ConnectDirect(key_, callback);
     AbilityRuntime::LaunchServiceDescriptor descriptor;
-    EXPECT_EQ(manager_.Connect(key_, descriptor, callback), ERR_OK);
+    LaunchServiceConnectionInfo info;
+    EXPECT_EQ(manager_.Connect(key_, descriptor, callback, info), ERR_OK);
     std::lock_guard<std::mutex> lock(manager_.mutex_);
     EXPECT_EQ(manager_.serviceRecords_.at(key_).connections.size(), 1u);
 }
@@ -592,14 +623,14 @@ HWTEST_F(LaunchServiceConnectManagerTest, ConnectManager_Disconnect_001, TestSiz
 
 /**
  * @tc.name: ConnectManager_Disconnect_002
- * @tc.desc: Disconnecting an unknown callback succeeds without side effects.
+ * @tc.desc: Disconnecting an unknown callback reports CONNECTION_NOT_EXIST without side effects.
  * @tc.type: FUNC
  */
 HWTEST_F(LaunchServiceConnectManagerTest, ConnectManager_Disconnect_002, TestSize.Level1)
 {
     auto callback = sptr<ConnectionCallbackRemoteMock>::MakeSptr();
     ASSERT_NE(callback, nullptr);
-    EXPECT_EQ(manager_.Disconnect(callback), ERR_OK);
+    EXPECT_EQ(manager_.Disconnect(callback), AAFwk::CONNECTION_NOT_EXIST);
     std::lock_guard<std::mutex> lock(manager_.mutex_);
     EXPECT_TRUE(manager_.serviceRecords_.empty());
 }
@@ -990,5 +1021,61 @@ HWTEST_F(LaunchServiceConnectManagerTest, LaunchServiceKey_001, TestSize.Level1)
         EXPECT_TRUE(base < variant || variant < base);
     }
 }
+
+/**
+ * @tc.name: ConnectManager_OnCallbackDied_003
+ * @tc.desc: A dead caller notifies connection observers even without a client callback.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceConnectManagerTest, ConnectManager_OnCallbackDied_003, TestSize.Level1)
+{
+    auto &observerManager = LaunchServiceConnectionObserverManager::GetInstance();
+    auto observer = sptr<ConnectionObserverRemoteMock>::MakeSptr();
+    ASSERT_NE(observer, nullptr);
+    ASSERT_EQ(observerManager.RegisterObserver(observer, 2000100), ERR_OK);
+
+    auto scheduler = sptr<SchedulerRemoteMock>::MakeSptr();
+    ASSERT_NE(scheduler, nullptr);
+    ASSERT_EQ(manager_.OnServicePublished(key_, scheduler), ERR_OK);
+    auto callback = sptr<ConnectionCallbackRemoteMock>::MakeSptr();
+    ASSERT_NE(callback, nullptr);
+    ConnectDirect(key_, callback);
+    ASSERT_TRUE(scheduler->signal_.WaitFor(1));
+    sptr<IPCObjectStub> daemonStub = sptr<IPCObjectStub>::MakeSptr();
+    ASSERT_NE(daemonStub, nullptr);
+    ASSERT_EQ(manager_.OnStubReady(key_, daemonStub), ERR_OK);
+    ASSERT_TRUE(callback->signal_.WaitFor(1));
+    // The observer sees the connection established.
+    ASSERT_TRUE(observer->signal_.WaitFor(1));
+    EXPECT_EQ(observer->onConnectedCalls.load(), 1);
+
+    manager_.OnCallbackDied(key_, callback);
+    // Death cleanup does not notify the dead client, but observers see the disconnect.
+    EXPECT_EQ(callback->onDisconnectCalls.load(), 0);
+    ASSERT_TRUE(observer->signal_.WaitFor(2));
+    EXPECT_EQ(observer->onDisconnectedCalls.load(), 1);
+    EXPECT_EQ(observer->lastDisconnected.serviceName, key_.serviceName);
+    observerManager.UnregisterObserver(observer);
+    std::lock_guard<std::mutex> lock(manager_.mutex_);
+    EXPECT_EQ(manager_.serviceRecords_.count(key_), 1u);
+    EXPECT_TRUE(manager_.serviceRecords_.at(key_).connections.empty());
+}
+
+/**
+ * @tc.name: ConnectManager_Disconnect_Unknown_001
+ * @tc.desc: Disconnecting an unknown callback reports CONNECTION_NOT_EXIST without notifications.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LaunchServiceConnectManagerTest, ConnectManager_Disconnect_Unknown_001, TestSize.Level1)
+{
+    auto callback = sptr<ConnectionCallbackRemoteMock>::MakeSptr();
+    ASSERT_NE(callback, nullptr);
+    EXPECT_EQ(manager_.Disconnect(callback), AAFwk::CONNECTION_NOT_EXIST);
+    EXPECT_EQ(callback->onDisconnectCalls.load(), 0);
+    EXPECT_EQ(callback->onFailedCalls.load(), 0);
+    std::lock_guard<std::mutex> lock(manager_.mutex_);
+    EXPECT_TRUE(manager_.serviceRecords_.empty());
+}
+
 } // namespace AppExecFwk
 } // namespace OHOS

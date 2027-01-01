@@ -437,6 +437,13 @@ public:
     virtual void SetEnableStartProcessFlagByUserId(int32_t userId, bool enableStartProcess) {}
 
     /**
+     * Stop agent launch service processes of the user.
+     * @param userId the user id.
+     * @return
+     */
+    virtual void StopUserLaunchServices(int32_t userId) {}
+
+    /**
      * Get bundleName by pid.
      *
      * @param pid process id.
@@ -718,6 +725,7 @@ public:
         REGISTER_TASK_STATE_CALLBACK,
         NOTIFY_GAME_PRELAUNCH_FOREGROUND,
         UPDATE_TASK_ATTRIBUTION_FOR_ABILITY,
+        STOP_USER_LAUNCH_SERVICES,
         // Add enumeration values above
         END
     };

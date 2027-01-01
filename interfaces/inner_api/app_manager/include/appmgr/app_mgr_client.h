@@ -955,6 +955,11 @@ public:
      * @param enableStartProcess True to allow, false to forbid process starting.
      */
     void SetEnableStartProcessFlagByUserId(int32_t userId, bool enableStartProcess);
+    /**
+     * Stop agent launch service processes of the user.
+     * @param userId the user id.
+     */
+    void StopUserLaunchServices(int32_t userId);
 
     /**
      * Resolve a pid to its bundle name and uid.

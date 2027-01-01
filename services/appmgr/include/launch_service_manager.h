@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "bundle_mgr_helper.h"
+#include "launch_service_connection_observer.h"
 #include "launch_service_info.h"
 #include "launch_service_key.h"
 #include "launch_service_observer.h"
@@ -49,7 +50,8 @@ public:
     int32_t GetLaunchServiceInformation(const AbilityRuntime::LaunchServiceDescriptor &descriptor,
         AbilityRuntime::LaunchServiceInformation &information, int32_t callerUid);
     int32_t GetAllRegisteredInformation(
-        std::vector<AbilityRuntime::LaunchServiceInformation> &informations, int32_t userId, int32_t callerUserId);
+        std::vector<AbilityRuntime::LaunchServiceInformation> &informations, int32_t userId,
+        int32_t callerUserId);
     void SetLaunchServicesEnabled(const std::string &bundleName, int32_t userId, int32_t appIndex,
         const std::vector<uint8_t> &token, bool enable, int32_t callerUid, std::function<void(int32_t)> completion);
 
@@ -58,14 +60,24 @@ public:
     int32_t UnregisterLaunchServiceObserver(const sptr<AbilityRuntime::ILaunchServiceObserver> &observer);
 
     int32_t ConnectLaunchService(const AbilityRuntime::LaunchServiceDescriptor &descriptor,
-        sptr<IRemoteObject> callback, int32_t callerUid);
-    int32_t DisconnectLaunchService(sptr<IRemoteObject> callback, int32_t callerUid);
+        sptr<IRemoteObject> callback, int32_t callerUid, int32_t callerPid);
+    int32_t DisconnectLaunchService(sptr<IRemoteObject> callback, int32_t callerUid, uint32_t callerTokenId);
     int32_t PublishLaunchService(sptr<IRemoteObject> scheduler, int32_t callerPid);
     int32_t OnLaunchServiceStubReady(sptr<IRemoteObject> stub, int32_t callerPid);
 
-    void StartLaunchServices(const std::string &bundleName, int32_t userId, int32_t appIndex);
+    int32_t RegisterLaunchServiceConnectionObserver(
+        sptr<AbilityRuntime::ILaunchServiceConnectionObserver> observer, int32_t callerUid);
+    int32_t UnregisterLaunchServiceConnectionObserver(
+        sptr<AbilityRuntime::ILaunchServiceConnectionObserver> observer);
+    void GetLaunchServiceConnectionDatas(std::vector<AbilityRuntime::LaunchServiceConnectionData> &datas);
+    int32_t GetAllRunningLaunchServiceProcesses(
+        std::vector<AbilityRuntime::LaunchServiceProcessStateData> &processes);
+
+    void StartLaunchServices(const std::string &bundleName, int32_t userId, int32_t appIndex, bool runAtLoadOnly,
+        LaunchServiceType type);
+    void StartLaunchServicesOnUserUnlock(int32_t userId);
+    void StopLaunchServicesByUser(int32_t userId, LaunchServiceType type);
     void HandleLaunchServiceProcessDied(int32_t pid);
-    void TearDownLaunchService(const LaunchServiceKey &key, int32_t pid);
     void HandleLaunchServiceUninstallOrUpgrade(const std::string &bundleName, int32_t uid, bool isUpgrade);
     void HandleLaunchServiceUpgradeEnd(int32_t uid);
 
@@ -86,8 +98,9 @@ private:
         const std::shared_ptr<AAFwk::TaskHandle> restartTask = nullptr);
     int32_t StartLaunchServiceLocked(const LaunchServiceKey &key, const LaunchService &service,
         const std::shared_ptr<AAFwk::TaskHandle> restartTask = nullptr);
-    int32_t StopLaunchService(const LaunchServiceKey &key, bool allowRestart = true);
-    int32_t SpawnDaemonProcess(const AbilityRuntime::LaunchServiceDescriptor &descriptor, int32_t &pid, int32_t &uid);
+    int32_t StopLaunchService(const LaunchServiceKey &key, int32_t callerUid = -1, bool allowRestart = true);
+    int32_t SpawnDaemonProcess(const AbilityRuntime::LaunchServiceDescriptor &descriptor, int32_t &pid, int32_t &uid,
+        LaunchServiceType type);
     void PrepareDaemonStartMsg(const std::shared_ptr<AppMgrServiceInner> &appMgrServiceInner,
         const std::shared_ptr<BundleMgrHelper> &bundleMgrHelper, const BundleInfo &bundleInfo,
         AppSpawnStartMsg &startMsg);
@@ -95,8 +108,10 @@ private:
         const std::shared_ptr<AppMgrServiceInner> &appMgrServiceInner, AppSpawnStartMsg &startMsg, int32_t &pid);
     void NotifyLaunchServiceStateChanged(
         const AbilityRuntime::LaunchServiceDescriptor &descriptor, AbilityRuntime::LaunchServiceState state);
-    void NotifyLaunchServiceProcessStateChanged(
-        const LaunchServiceKey &key, int32_t pid, AbilityRuntime::LaunchServiceProcessState state);
+    void TearDownLaunchService(const LaunchServiceKey &key, int32_t pid,
+        const LaunchServiceRuntimeRecord &record);
+    void NotifyLaunchServiceProcessStateChanged(const LaunchServiceKey &key, int32_t pid,
+        AbilityRuntime::LaunchServiceProcessState state, const LaunchServiceRuntimeRecord &record);
     void StopLaunchServices(const std::string &bundleName, int32_t userId, int32_t appIndex);
     void UnregisterLaunchServicesByUid(int32_t uid);
     void CleanupLaunchServicesByUid(int32_t uid);

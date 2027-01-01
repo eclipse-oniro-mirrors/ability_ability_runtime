@@ -24,6 +24,7 @@
 #include "common_event_data.h"
 #include "common_event_subscribe_info.h"
 #include "common_event_subscriber.h"
+#include "common_event_support.h"
 #include "event_report.h"
 
 namespace OHOS {
@@ -49,6 +50,25 @@ public:
 
 private:
     std::function<void()> callback_;
+};
+
+// User lifecycle events for launch services; the event's userId is carried in data.GetCode().
+class AppMgrUserEventSubscriber : public EventFwk::CommonEventSubscriber {
+public:
+    enum class UserEvent {
+        USER_UNLOCKED,
+    };
+    using UserEventCallback = std::function<void(int32_t userId, UserEvent event)>;
+
+    AppMgrUserEventSubscriber(
+        const EventFwk::CommonEventSubscribeInfo &subscribeInfo, const UserEventCallback &callback);
+
+    ~AppMgrUserEventSubscriber() override = default;
+
+    void OnReceiveEvent(const EventFwk::CommonEventData &data) override;
+
+private:
+    UserEventCallback callback_;
 };
 
 class AppMgrEventUtil {

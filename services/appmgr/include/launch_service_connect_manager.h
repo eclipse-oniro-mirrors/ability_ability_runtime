@@ -19,9 +19,11 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 #include "launch_service_info.h"
 #include "iremote_object.h"
+#include "launch_service_connection_data.h"
 #include "launch_service_key.h"
 #include "launch_service_service_record.h"
 #include "nocopyable.h"
@@ -29,6 +31,14 @@
 
 namespace OHOS {
 namespace AppExecFwk {
+// Caller identity and target process identity supplied by LaunchServiceManager for Connect.
+struct LaunchServiceConnectionInfo {
+    int32_t callerPid = -1;
+    int32_t callerUid = -1;
+    int32_t pid = -1;
+    int32_t uid = -1;
+    AbilityRuntime::LaunchServiceType type = AbilityRuntime::LaunchServiceType::DAEMON;
+};
 // Server-side connection bookkeeping for launch service IPC. Each LaunchServiceKey maps to a
 // ServiceRecord holding the daemon scheduler (published via PublishLaunchService) and the daemon
 // service stub (obtained asynchronously via the OnClientConnect/OnLaunchServiceStubReady flow),
@@ -40,6 +50,8 @@ namespace AppExecFwk {
 // launchServiceRuntimeRecords_ and only performs connection state transitions plus timeout
 // handling. The task handler used for connect timeouts is supplied by LaunchServiceManager
 // (which obtains it from AppMgrServiceInner).
+//
+// Lock ownership (P5-1.10): self-guarding container; observer IPC dispatch happens outside mutex_.
 class LaunchServiceConnectManager {
 public:
     static LaunchServiceConnectManager &GetInstance();
@@ -47,12 +59,14 @@ public:
     void SetTaskHandler(std::shared_ptr<AAFwk::TaskHandlerWrap> taskHandler);
 
     int32_t Connect(const LaunchServiceKey &key, const AbilityRuntime::LaunchServiceDescriptor &descriptor,
-        sptr<IRemoteObject> callback);
+        sptr<IRemoteObject> callback, const LaunchServiceConnectionInfo &info);
     int32_t OnServicePublished(const LaunchServiceKey &key, sptr<IRemoteObject> scheduler);
     int32_t OnStubReady(const LaunchServiceKey &key, sptr<IRemoteObject> stub);
     int32_t Disconnect(sptr<IRemoteObject> callback);
     void RemoveService(const LaunchServiceKey &key);
     void OnCallbackDied(const LaunchServiceKey &key, sptr<IRemoteObject> callback);
+    void GetConnectionData(std::vector<AbilityRuntime::LaunchServiceConnectionData> &datas);
+    int32_t GetConnectionType(sptr<IRemoteObject> callback, AbilityRuntime::LaunchServiceType &type);
 
 private:
     LaunchServiceConnectManager() = default;
@@ -60,15 +74,16 @@ private:
     DISALLOW_COPY_AND_MOVE(LaunchServiceConnectManager);
 
     bool RemoveConnectionFromRecord(LaunchServiceServiceRecord &record, sptr<IRemoteObject> callback,
-        const std::string &serviceName, bool notifyClient);
+        const LaunchServiceKey &key, bool notifyClient,
+        std::vector<AbilityRuntime::LaunchServiceConnectionData> &disconnectedEvents);
     void NotifySchedulerClientDisconnect(LaunchServiceServiceRecord &record, const std::string &serviceName);
     void PostConnectTimeoutTask(const LaunchServiceKey &key);
     void PostPublishTimeoutTask(const LaunchServiceKey &key);
     void HandleConnectTimeout(const LaunchServiceKey &key);
     void HandlePublishTimeout(const LaunchServiceKey &key);
     int32_t HandleStubNull(LaunchServiceServiceRecord &record, const LaunchServiceKey &key);
-    int32_t HandleStubReady(
-        LaunchServiceServiceRecord &record, sptr<IRemoteObject> stub, const LaunchServiceKey &key);
+    int32_t HandleStubReady(LaunchServiceServiceRecord &record, sptr<IRemoteObject> stub,
+        const LaunchServiceKey &key, std::vector<AbilityRuntime::LaunchServiceConnectionData> &connectedEvents);
     void FailConnectingConnections(LaunchServiceServiceRecord &record, int32_t failCode,
         const std::string &serviceName);
     void CancelConnectTimeoutTask(const LaunchServiceKey &key);

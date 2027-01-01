@@ -387,6 +387,8 @@ public:
 
     virtual void SetEnableStartProcessFlagByUserId(int32_t userId, bool enableStartProcess) override;
 
+    virtual void StopUserLaunchServices(int32_t userId) override;
+
     virtual int32_t GetBundleNameByPid(const int pid, std::string &bundleName, int32_t &uid) override;
 
     /**

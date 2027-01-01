@@ -34,6 +34,12 @@ enum class LaunchServiceProcessState : int32_t {
     TERMINATED = 1,
 };
 
+enum class LaunchServiceType : int32_t {
+    UNSPECIFIED = -1,
+    DAEMON = 0,
+    AGENT = 1,
+};
+
 struct LaunchServiceDescriptor : public Parcelable {
     LaunchServiceDescriptor() = default;
     LaunchServiceDescriptor(const std::string &bundle, const std::string &module, const std::string &service,
@@ -57,6 +63,7 @@ struct LaunchServiceInformation : public Parcelable {
     LaunchServiceDescriptor descriptor;
     LaunchServiceState state = LaunchServiceState::NOT_REGISTERED;
     int32_t pid = 0;
+    LaunchServiceType type = LaunchServiceType::DAEMON;
 
     bool ReadFromParcel(Parcel &parcel);
     bool Marshalling(Parcel &parcel) const override;
@@ -66,6 +73,7 @@ struct LaunchServiceInformation : public Parcelable {
 struct LaunchServiceStateData : public Parcelable {
     LaunchServiceDescriptor descriptor;
     LaunchServiceState state = LaunchServiceState::NOT_REGISTERED;
+    LaunchServiceType type = LaunchServiceType::DAEMON;
 
     bool ReadFromParcel(Parcel &parcel);
     bool Marshalling(Parcel &parcel) const override;
@@ -75,7 +83,12 @@ struct LaunchServiceStateData : public Parcelable {
 struct LaunchServiceProcessStateData : public Parcelable {
     LaunchServiceDescriptor descriptor;
     int32_t pid = 0;
+    int32_t uid = -1;
     LaunchServiceProcessState state = LaunchServiceProcessState::CREATED;
+    // Extended fields for inner observers (RSS / memory management); the JS layer only converts type.
+    bool keepAlive = false;
+    std::string processName;
+    LaunchServiceType type = LaunchServiceType::DAEMON;
 
     bool ReadFromParcel(Parcel &parcel);
     bool Marshalling(Parcel &parcel) const override;

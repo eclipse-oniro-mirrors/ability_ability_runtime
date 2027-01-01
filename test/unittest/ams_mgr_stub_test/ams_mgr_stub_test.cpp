@@ -899,5 +899,47 @@ HWTEST_F(AmsMgrStubTest, HandleUpdateTaskAttributionForAbility_001, TestSize.Lev
     EXPECT_EQ(result, NO_ERROR);
     EXPECT_EQ(reply.ReadInt32(), ERR_OK);
 }
+
+/**
+ * @tc.name: HandleStopUserLaunchServices_001
+ * @tc.desc: STOP_USER_LAUNCH_SERVICES dispatches the user id to the scheduler implementation.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AmsMgrStubTest, HandleStopUserLaunchServices_001, TestSize.Level1)
+{
+    EXPECT_NE(mockAmsMgrScheduler_, nullptr);
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option;
+    WriteInterfaceToken(data);
+    const int32_t logoutUserId = 100;
+    data.WriteInt32(logoutUserId);
+
+    EXPECT_CALL(*mockAmsMgrScheduler_, StopUserLaunchServices(logoutUserId)).Times(1);
+    auto result = mockAmsMgrScheduler_->OnRemoteRequest(
+        static_cast<uint32_t>(IAmsMgr::Message::STOP_USER_LAUNCH_SERVICES), data, reply, option);
+    EXPECT_EQ(result, NO_ERROR);
+}
+
+/**
+ * @tc.name: HandleStopUserLaunchServices_002
+ * @tc.desc: STOP_USER_LAUNCH_SERVICES with a mismatched interface token is rejected.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AmsMgrStubTest, HandleStopUserLaunchServices_002, TestSize.Level1)
+{
+    EXPECT_NE(mockAmsMgrScheduler_, nullptr);
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option;
+    data.WriteInterfaceToken(u"ohos.appexecfwk.IDescriptorMismatch");
+    const int32_t logoutUserId = 100;
+    data.WriteInt32(logoutUserId);
+
+    EXPECT_CALL(*mockAmsMgrScheduler_, StopUserLaunchServices(_)).Times(0);
+    auto result = mockAmsMgrScheduler_->OnRemoteRequest(
+        static_cast<uint32_t>(IAmsMgr::Message::STOP_USER_LAUNCH_SERVICES), data, reply, option);
+    EXPECT_EQ(result, ERR_INVALID_STATE);
+}
 }  // namespace AppExecFwk
 }  // namespace OHOS

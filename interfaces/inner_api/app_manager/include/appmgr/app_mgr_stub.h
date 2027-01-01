@@ -262,6 +262,10 @@ private:
     int32_t HandleDisconnectLaunchService(MessageParcel &data, MessageParcel &reply);
     int32_t HandlePublishLaunchService(MessageParcel &data, MessageParcel &reply);
     int32_t HandleOnLaunchServiceStubReady(MessageParcel &data, MessageParcel &reply);
+    int32_t HandleRegisterLaunchServiceConnectionObserver(MessageParcel &data, MessageParcel &reply);
+    int32_t HandleUnregisterLaunchServiceConnectionObserver(MessageParcel &data, MessageParcel &reply);
+    int32_t HandleGetLaunchServiceConnectionData(MessageParcel &data, MessageParcel &reply);
+    int32_t HandleGetAllRunningLaunchServiceProcesses(MessageParcel &data, MessageParcel &reply);
     int32_t HandleStartTask(MessageParcel &data, MessageParcel &reply);
     int32_t HandleCreateAgentTask(MessageParcel &data, MessageParcel &reply);
     int32_t HandleStartAgentTask(MessageParcel &data, MessageParcel &reply);

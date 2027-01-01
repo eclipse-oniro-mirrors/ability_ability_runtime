@@ -31,6 +31,9 @@ struct LaunchServiceServiceRecord {
     sptr<IRemoteObject> stub; // null = daemon service stub not obtained yet
     sptr<IRemoteObject> scheduler; // daemon-side ILaunchServiceScheduler remote object
     std::vector<LaunchServiceConnectionRecord> connections;
+    int32_t pid = -1;
+    int32_t uid = -1;
+    AbilityRuntime::LaunchServiceType type = AbilityRuntime::LaunchServiceType::DAEMON;
 };
 } // namespace AppExecFwk
 } // namespace OHOS

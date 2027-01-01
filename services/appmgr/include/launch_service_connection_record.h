@@ -47,6 +47,8 @@ struct LaunchServiceConnectionRecord {
     AbilityRuntime::LaunchServiceDescriptor descriptor;
     LaunchServiceConnectState state = LaunchServiceConnectState::CONNECTING;
     sptr<LaunchServiceCallbackDeathRecipient> deathRecipient;
+    int32_t callerPid = -1;
+    int32_t callerUid = -1;
 
     void NotifyOnConnect(sptr<IRemoteObject> remote);
     void NotifyOnDisconnect();

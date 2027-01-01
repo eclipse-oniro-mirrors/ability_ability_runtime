@@ -37,6 +37,7 @@ public:
     MOCK_METHOD1(KillProcessByAbilityToken, void(const sptr<IRemoteObject>& token));
     MOCK_METHOD3(KillProcessesByUserId, void(int32_t userId, bool isNeedSendAppSpawnMsg,
         sptr<AAFwk::IUserCallback> callback));
+    MOCK_METHOD1(StopUserLaunchServices, void(int32_t userId));
     MOCK_METHOD4(KillProcessWithAccount, int(const std::string&, const int, const bool clearPageStack, int32_t));
     MOCK_METHOD4(KillProcessWithAccountSafely,
         int32_t(const std::string&, const int, const bool clearPageStack, int32_t));

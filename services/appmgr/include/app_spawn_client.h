@@ -90,6 +90,7 @@ struct AppSpawnStartMsg {
     int32_t childProcessType = CHILD_PROCESS_TYPE_NOT_CHILD;
 #endif // SUPPORT_CHILD_PROCESS
     int32_t hostProcessUid = 0; // host process uid, only use for nwebspawn.
+    int32_t launchServiceType = 0; // 0: daemon, 1: agent, same values as LaunchServiceType
     int32_t templatePid = -1;
     int32_t imagePid = -1;
     uint64_t checkpointId = 0;
@@ -134,6 +135,7 @@ struct StartFlags {
     static const int DLP_MANAGER_READ_ONLY = 38;
     static const int CLOUD_FILE_SYNC_ENABLED = 39;
     static const int APP_FLAGS_DEBUGSERVER = 44;
+    static const int APP_FLAGS_LAUNCH_SERVICE_AGENT = 51;
 };
 
 struct CreateStartMsgParam {

@@ -313,9 +313,6 @@ int32_t AppSpawnClient::SetStartFlags(const AppSpawnStartMsg &startMsg, AppSpawn
 {
     int32_t ret = 0;
     uint64_t startFlagTmp = startMsg.flags;
-    if (startMsg.code == MSG_SPAWN_SERVICE_BIN) {
-        startFlagTmp |= (1ULL << APP_FLAGS_DAEMON_BIN);
-    }
     int flagIndex = 0;
     while (startFlagTmp > 0) {
         if (startFlagTmp & START_FLAG_TEST_NUM) {

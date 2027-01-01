@@ -577,6 +577,7 @@ void AppMgrServiceInner::Init()
     AppNativeSpawnManager::GetInstance().InitNativeSpawnMsgPipe(appRunningManager_);
     AppHybridSpawnManager::GetInstance().InitHybridSpawnMsgPipe(weak_from_this());
     AppPidFdManager::GetInstance().Init(weak_from_this(), taskHandler_);
+    SubscribeUserEvent();
 #ifdef ABILITY_CLOUD_PUSH_ENABLE
     ffrt::submit([]() {
         AAFwk::AbilityCloudPushManager::GetInstance().InitParam();
@@ -6021,10 +6022,16 @@ void AppMgrServiceInner::SetAppPermissionInfo(const BundleInfo &bundleInfo, AppS
     startMsg.allowInternet = allowInternet;
     startMsg.gids = std::move(gids);
     if (startMsg.code == MSG_SPAWN_SERVICE_BIN) {
+        if (startMsg.launchServiceType == static_cast<int32_t>(LaunchServiceType::AGENT)) {
+            // Agent follows the normal process launch path; the agent flag is the only difference.
+            startMsg.flags |= (1ULL << StartFlags::APP_FLAGS_LAUNCH_SERVICE_AGENT);
+        } else {
+            startMsg.appUid = bundleInfo.uid;
+            startMsg.flags |= (1ULL << APP_FLAGS_DAEMON_BIN);
+        }
         if (std::find(startMsg.gids.begin(), startMsg.gids.end(), bundleInfo.gid) == startMsg.gids.end()) {
             startMsg.gids.emplace_back(bundleInfo.gid);
         }
-        startMsg.appUid = bundleInfo.uid;
     }
     startMsg.flags |= hasAccessBundleDirReq ? APP_ACCESS_BUNDLE_DIR : 0;
     tempJitAllow = std::any_of(bundleInfo.reqPermissions.begin(), bundleInfo.reqPermissions.end(),
@@ -10820,6 +10827,44 @@ void AppMgrServiceInner::ApplicationTerminatedSendProcessEvent(const std::shared
     SendProcessExitEvent(appRecord);
 }
 
+void AppMgrServiceInner::SubscribeUserEvent()
+{
+    TAG_LOGD(AAFwkTag::APPMGR, "called");
+    std::lock_guard<std::mutex> lock(userEventSubscriberMutex_);
+    if (userEventSubscriber_ != nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "don't repeat subscribe user event.");
+        return;
+    }
+    EventFwk::MatchingSkills matchingSkills;
+    matchingSkills.AddEvent(EventFwk::CommonEventSupport::COMMON_EVENT_USER_UNLOCKED);
+    EventFwk::CommonEventSubscribeInfo subscribeInfo(matchingSkills);
+    subscribeInfo.SetThreadMode(EventFwk::CommonEventSubscribeInfo::COMMON);
+    auto callback = [innerServiceWeak = weak_from_this()](
+                        int32_t userId, AppExecFwk::AppMgrUserEventSubscriber::UserEvent event) {
+        auto innerService = innerServiceWeak.lock();
+        CHECK_POINTER_AND_RETURN_LOG(innerService, "on user event");
+        // The common event thread only posts work to the launch service task queue.
+        auto task = [innerService, userId, event]() {
+            switch (event) {
+                case AppExecFwk::AppMgrUserEventSubscriber::UserEvent::USER_UNLOCKED:
+                    innerService->StartLaunchServicesOnUserUnlock(userId);
+                    break;
+                default:
+                    break;
+            }
+        };
+        auto launchServiceTaskHandler = innerService->GetLaunchServiceTaskHandler();
+        CHECK_POINTER_AND_RETURN_LOG(launchServiceTaskHandler, "on user event, launch service handler");
+        launchServiceTaskHandler->SubmitTask(task, "LaunchServiceUserEvent");
+    };
+    userEventSubscriber_ = std::make_shared<AppExecFwk::AppMgrUserEventSubscriber>(subscribeInfo, callback);
+    bool subResult = EventFwk::CommonEventManager::SubscribeCommonEvent(userEventSubscriber_);
+    if (!subResult) {
+        TAG_LOGE(AAFwkTag::APPMGR, "subscribe user event failed");
+        userEventSubscriber_ = nullptr;
+    }
+}
+
 void AppMgrServiceInner::SubscribeScreenOffEvent()
 {
     TAG_LOGD(AAFwkTag::APPMGR, "called");
@@ -13867,7 +13912,9 @@ void AppMgrServiceInner::SetLaunchServicesEnabled(const std::string &bundleName,
 void AppMgrServiceInner::StartLaunchServicesAfterBoot()
 {
     std::call_once(launchServicesBootFlag_, [this]() {
-        GetLaunchServiceManager()->StartLaunchServices("", Constants::ALL_USERID, Constants::INITIAL_APP_INDEX);
+        // Boot start covers daemon services only; agents start on user first unlock.
+        GetLaunchServiceManager()->StartLaunchServices("", Constants::ALL_USERID, Constants::INITIAL_APP_INDEX,
+            true, LaunchServiceType::DAEMON);
     });
 }
 
@@ -13883,15 +13930,50 @@ int32_t AppMgrServiceInner::UnregisterLaunchServiceObserver(
     return GetLaunchServiceManager()->UnregisterLaunchServiceObserver(observer);
 }
 
-int32_t AppMgrServiceInner::ConnectLaunchService(const AbilityRuntime::LaunchServiceDescriptor &descriptor,
-    sptr<IRemoteObject> callback, int32_t callerUid)
+int32_t AppMgrServiceInner::RegisterLaunchServiceConnectionObserver(
+    sptr<AbilityRuntime::ILaunchServiceConnectionObserver> observer, int32_t callerUid)
 {
-    return GetLaunchServiceManager()->ConnectLaunchService(descriptor, callback, callerUid);
+    return GetLaunchServiceManager()->RegisterLaunchServiceConnectionObserver(observer, callerUid);
 }
 
-int32_t AppMgrServiceInner::DisconnectLaunchService(sptr<IRemoteObject> callback, int32_t callerUid)
+int32_t AppMgrServiceInner::UnregisterLaunchServiceConnectionObserver(
+    sptr<AbilityRuntime::ILaunchServiceConnectionObserver> observer)
 {
-    return GetLaunchServiceManager()->DisconnectLaunchService(callback, callerUid);
+    return GetLaunchServiceManager()->UnregisterLaunchServiceConnectionObserver(observer);
+}
+
+void AppMgrServiceInner::GetLaunchServiceConnectionDatas(
+    std::vector<AbilityRuntime::LaunchServiceConnectionData> &datas)
+{
+    GetLaunchServiceManager()->GetLaunchServiceConnectionDatas(datas);
+}
+
+int32_t AppMgrServiceInner::GetAllRunningLaunchServiceProcesses(
+    std::vector<AbilityRuntime::LaunchServiceProcessStateData> &processes)
+{
+    return GetLaunchServiceManager()->GetAllRunningLaunchServiceProcesses(processes);
+}
+
+void AppMgrServiceInner::StartLaunchServicesOnUserUnlock(int32_t userId)
+{
+    GetLaunchServiceManager()->StartLaunchServicesOnUserUnlock(userId);
+}
+
+void AppMgrServiceInner::StopUserLaunchServices(int32_t userId)
+{
+    GetLaunchServiceManager()->StopLaunchServicesByUser(userId, LaunchServiceType::AGENT);
+}
+
+int32_t AppMgrServiceInner::ConnectLaunchService(const AbilityRuntime::LaunchServiceDescriptor &descriptor,
+    sptr<IRemoteObject> callback, int32_t callerUid, int32_t callerPid)
+{
+    return GetLaunchServiceManager()->ConnectLaunchService(descriptor, callback, callerUid, callerPid);
+}
+
+int32_t AppMgrServiceInner::DisconnectLaunchService(
+    sptr<IRemoteObject> callback, int32_t callerUid, uint32_t callerTokenId)
+{
+    return GetLaunchServiceManager()->DisconnectLaunchService(callback, callerUid, callerTokenId);
 }
 
 int32_t AppMgrServiceInner::PublishLaunchService(sptr<IRemoteObject> scheduler, int32_t callerPid)

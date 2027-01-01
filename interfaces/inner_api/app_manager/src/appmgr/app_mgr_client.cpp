@@ -1330,6 +1330,19 @@ void AppMgrClient::SetEnableStartProcessFlagByUserId(int32_t userId, bool enable
     amsService->SetEnableStartProcessFlagByUserId(userId, enableStartProcess);
 }
 
+void AppMgrClient::StopUserLaunchServices(int32_t userId)
+{
+    sptr<IAppMgr> service = iface_cast<IAppMgr>(mgrHolder_->GetRemoteObject());
+    if (service == nullptr) {
+        return;
+    }
+    sptr<IAmsMgr> amsService = service->GetAmsMgr();
+    if (amsService == nullptr) {
+        return;
+    }
+    amsService->StopUserLaunchServices(userId);
+}
+
 int32_t AppMgrClient::GetBundleNameByPid(const int pid, std::string &bundleName, int32_t &uid)
 {
     sptr<IAppMgr> service = iface_cast<IAppMgr>(mgrHolder_->GetRemoteObject());

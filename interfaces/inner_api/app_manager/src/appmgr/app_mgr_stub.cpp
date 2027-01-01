@@ -39,6 +39,7 @@
 #include "iremote_object.h"
 #include "launch_service_info.h"
 #include "launch_service_observer.h"
+#include "launch_service_connection_observer.h"
 #include "mem_dump_callback_interface.h"
 #include "memory_level_info.h"
 #include "running_process_info.h"
@@ -568,6 +569,14 @@ int32_t AppMgrStub::OnRemoteRequestLaunchService(uint32_t code, MessageParcel &d
             return HandlePublishLaunchService(data, reply);
         case static_cast<uint32_t>(AppMgrInterfaceCode::ON_LAUNCH_SERVICE_STUB_READY):
             return HandleOnLaunchServiceStubReady(data, reply);
+        case static_cast<uint32_t>(AppMgrInterfaceCode::REGISTER_LAUNCH_SERVICE_CONNECTION_OBSERVER):
+            return HandleRegisterLaunchServiceConnectionObserver(data, reply);
+        case static_cast<uint32_t>(AppMgrInterfaceCode::UNREGISTER_LAUNCH_SERVICE_CONNECTION_OBSERVER):
+            return HandleUnregisterLaunchServiceConnectionObserver(data, reply);
+        case static_cast<uint32_t>(AppMgrInterfaceCode::GET_LAUNCH_SERVICE_CONNECTION_DATA):
+            return HandleGetLaunchServiceConnectionData(data, reply);
+        case static_cast<uint32_t>(AppMgrInterfaceCode::GET_ALL_RUNNING_LAUNCH_SERVICE_PROCESSES):
+            return HandleGetAllRunningLaunchServiceProcesses(data, reply);
     }
     return INVALID_FD;
 }
@@ -980,6 +989,74 @@ int32_t AppMgrStub::HandleOnLaunchServiceStubReady(MessageParcel &data, MessageP
         }
     }
     return HandleDaemonResult(reply, OnLaunchServiceStubReady(stub));
+}
+
+int32_t AppMgrStub::HandleRegisterLaunchServiceConnectionObserver(MessageParcel &data, MessageParcel &reply)
+{
+    auto observer = iface_cast<AbilityRuntime::ILaunchServiceConnectionObserver>(data.ReadRemoteObject());
+    if (observer == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "register launch service connection observer null");
+        return ERR_INVALID_VALUE;
+    }
+    if (!reply.WriteInt32(RegisterLaunchServiceConnectionObserver(observer))) {
+        return ERR_INVALID_VALUE;
+    }
+    return NO_ERROR;
+}
+
+int32_t AppMgrStub::HandleUnregisterLaunchServiceConnectionObserver(MessageParcel &data, MessageParcel &reply)
+{
+    auto observer = iface_cast<AbilityRuntime::ILaunchServiceConnectionObserver>(data.ReadRemoteObject());
+    if (observer == nullptr) {
+        TAG_LOGE(AAFwkTag::APPMGR, "unregister launch service connection observer null");
+        return ERR_INVALID_VALUE;
+    }
+    if (!reply.WriteInt32(UnregisterLaunchServiceConnectionObserver(observer))) {
+        return ERR_INVALID_VALUE;
+    }
+    return NO_ERROR;
+}
+
+int32_t AppMgrStub::HandleGetLaunchServiceConnectionData(MessageParcel &data, MessageParcel &reply)
+{
+    std::vector<AbilityRuntime::LaunchServiceConnectionData> datas;
+    int32_t result = GetLaunchServiceConnectionData(datas);
+    if (!reply.WriteInt32(result)) {
+        return ERR_INVALID_VALUE;
+    }
+    if (result != ERR_OK) {
+        return NO_ERROR;
+    }
+    if (!reply.WriteInt32(static_cast<int32_t>(datas.size()))) {
+        return ERR_INVALID_VALUE;
+    }
+    for (const auto &connectionData : datas) {
+        if (!reply.WriteParcelable(&connectionData)) {
+            return ERR_INVALID_VALUE;
+        }
+    }
+    return NO_ERROR;
+}
+
+int32_t AppMgrStub::HandleGetAllRunningLaunchServiceProcesses(MessageParcel &data, MessageParcel &reply)
+{
+    std::vector<AbilityRuntime::LaunchServiceProcessStateData> processes;
+    int32_t result = GetAllRunningLaunchServiceProcesses(processes);
+    if (!reply.WriteInt32(result)) {
+        return ERR_INVALID_VALUE;
+    }
+    if (result != ERR_OK) {
+        return NO_ERROR;
+    }
+    if (!reply.WriteInt32(static_cast<int32_t>(processes.size()))) {
+        return ERR_INVALID_VALUE;
+    }
+    for (const auto &processStateData : processes) {
+        if (!reply.WriteParcelable(&processStateData)) {
+            return ERR_INVALID_VALUE;
+        }
+    }
+    return NO_ERROR;
 }
 
 int32_t AppMgrStub::HandleGetAllRunningProcesses(MessageParcel &data, MessageParcel &reply)

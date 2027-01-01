@@ -30,6 +30,7 @@
 #include "iremote_object.h"
 #include "launch_service_info.h"
 #include "launch_service_observer.h"
+#include "launch_service_connection_observer.h"
 #include "parcel_util.h"
 
 namespace OHOS {
@@ -3719,6 +3720,118 @@ int32_t AppMgrProxy::OnLaunchServiceStubReady(sptr<IRemoteObject> stub)
         return ret;
     }
     return reply.ReadInt32();
+}
+
+int32_t AppMgrProxy::RegisterLaunchServiceConnectionObserver(
+    sptr<AbilityRuntime::ILaunchServiceConnectionObserver> observer)
+{
+    if (observer == nullptr || observer->AsObject() == nullptr) {
+        return ERR_INVALID_VALUE;
+    }
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option(MessageOption::TF_SYNC);
+    if (!WriteInterfaceToken(data) || !data.WriteRemoteObject(observer->AsObject())) {
+        TAG_LOGE(AAFwkTag::APPMGR, "write launch service connection observer failed.");
+        return ERR_INVALID_VALUE;
+    }
+    auto ret = SendRequest(AppMgrInterfaceCode::REGISTER_LAUNCH_SERVICE_CONNECTION_OBSERVER, data, reply, option);
+    if (ret != NO_ERROR) {
+        TAG_LOGE(AAFwkTag::APPMGR, "register launch service connection observer failed: %{public}d", ret);
+        return ret;
+    }
+    return reply.ReadInt32();
+}
+
+int32_t AppMgrProxy::UnregisterLaunchServiceConnectionObserver(
+    sptr<AbilityRuntime::ILaunchServiceConnectionObserver> observer)
+{
+    if (observer == nullptr || observer->AsObject() == nullptr) {
+        return ERR_INVALID_VALUE;
+    }
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option(MessageOption::TF_SYNC);
+    if (!WriteInterfaceToken(data) || !data.WriteRemoteObject(observer->AsObject())) {
+        TAG_LOGE(AAFwkTag::APPMGR, "write launch service connection observer failed.");
+        return ERR_INVALID_VALUE;
+    }
+    auto ret = SendRequest(AppMgrInterfaceCode::UNREGISTER_LAUNCH_SERVICE_CONNECTION_OBSERVER, data, reply, option);
+    if (ret != NO_ERROR) {
+        TAG_LOGE(AAFwkTag::APPMGR, "unregister launch service connection observer failed: %{public}d", ret);
+        return ret;
+    }
+    return reply.ReadInt32();
+}
+
+int32_t AppMgrProxy::GetLaunchServiceConnectionData(
+    std::vector<AbilityRuntime::LaunchServiceConnectionData> &datas)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option;
+    if (!WriteInterfaceToken(data)) {
+        return IPC_PROXY_ERR;
+    }
+    int32_t ret = SendRequest(AppMgrInterfaceCode::GET_LAUNCH_SERVICE_CONNECTION_DATA, data, reply, option);
+    if (ret != NO_ERROR) {
+        return ret;
+    }
+    ret = reply.ReadInt32();
+    if (ret != ERR_OK) {
+        return ret;
+    }
+    int32_t count = reply.ReadInt32();
+    if (count < 0 || count > CYCLE_LIMIT) {
+        return ERR_INVALID_VALUE;
+    }
+    std::vector<AbilityRuntime::LaunchServiceConnectionData> result;
+    result.reserve(static_cast<size_t>(count));
+    for (int32_t index = 0; index < count; ++index) {
+        std::unique_ptr<AbilityRuntime::LaunchServiceConnectionData> item(
+            reply.ReadParcelable<AbilityRuntime::LaunchServiceConnectionData>());
+        if (item == nullptr) {
+            return ERR_INVALID_VALUE;
+        }
+        result.emplace_back(std::move(*item));
+    }
+    datas = std::move(result);
+    return ERR_OK;
+}
+
+int32_t AppMgrProxy::GetAllRunningLaunchServiceProcesses(
+    std::vector<AbilityRuntime::LaunchServiceProcessStateData> &processes)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option;
+    if (!WriteInterfaceToken(data)) {
+        return IPC_PROXY_ERR;
+    }
+    int32_t ret = SendRequest(AppMgrInterfaceCode::GET_ALL_RUNNING_LAUNCH_SERVICE_PROCESSES, data, reply, option);
+    if (ret != NO_ERROR) {
+        return ret;
+    }
+    ret = reply.ReadInt32();
+    if (ret != ERR_OK) {
+        return ret;
+    }
+    int32_t count = reply.ReadInt32();
+    if (count < 0 || count > CYCLE_LIMIT) {
+        return ERR_INVALID_VALUE;
+    }
+    std::vector<AbilityRuntime::LaunchServiceProcessStateData> result;
+    result.reserve(static_cast<size_t>(count));
+    for (int32_t index = 0; index < count; ++index) {
+        std::unique_ptr<AbilityRuntime::LaunchServiceProcessStateData> item(
+            reply.ReadParcelable<AbilityRuntime::LaunchServiceProcessStateData>());
+        if (item == nullptr) {
+            return ERR_INVALID_VALUE;
+        }
+        result.emplace_back(std::move(*item));
+    }
+    processes = std::move(result);
+    return ERR_OK;
 }
 
 int32_t AppMgrProxy::StartTask(const std::string &taskId, const AppExecFwk::AgentTaskOptions &options)

@@ -21,6 +21,7 @@
 #include "ability_manager_errors.h"
 #include "hilog_tag_wrapper.h"
 #include "launch_service_connection.h"
+#include "launch_service_connection_observer_manager.h"
 
 namespace OHOS {
 namespace AppExecFwk {
@@ -47,6 +48,50 @@ bool HasConnectingConnection(const LaunchServiceServiceRecord &record)
             return conn.state == LaunchServiceConnectState::CONNECTING;
         });
 }
+
+AbilityRuntime::LaunchServiceConnectionData MakeConnectionData(
+    const LaunchServiceKey &key, const LaunchServiceServiceRecord &record,
+    const LaunchServiceConnectionRecord &conn)
+{
+    AbilityRuntime::LaunchServiceConnectionData data;
+    data.pid = record.pid;
+    data.uid = record.uid;
+    data.callerPid = conn.callerPid;
+    data.callerUid = conn.callerUid;
+    data.type = record.type;
+    data.bundleName = key.bundleName;
+    data.moduleName = key.moduleName;
+    data.serviceName = key.serviceName;
+    return data;
+}
+
+void CollectDisconnectedEvent(const LaunchServiceServiceRecord &record, LaunchServiceConnectionRecord &connection,
+    const LaunchServiceKey &key, bool notifyClient,
+    std::vector<AbilityRuntime::LaunchServiceConnectionData> &disconnectedEvents)
+{
+    if (connection.state != LaunchServiceConnectState::CONNECTED) {
+        return;
+    }
+    if (notifyClient) {
+        connection.NotifyOnDisconnect();
+    }
+    disconnectedEvents.push_back(MakeConnectionData(key, record, connection));
+}
+
+// Must be called without holding LaunchServiceConnectManager::mutex_ (IPC fan-out).
+void NotifyConnected(const std::vector<AbilityRuntime::LaunchServiceConnectionData> &events)
+{
+    for (const auto &event : events) {
+        LaunchServiceConnectionObserverManager::GetInstance().NotifyConnectionConnected(event);
+    }
+}
+
+void NotifyDisconnected(const std::vector<AbilityRuntime::LaunchServiceConnectionData> &events)
+{
+    for (const auto &event : events) {
+        LaunchServiceConnectionObserverManager::GetInstance().NotifyConnectionDisconnected(event);
+    }
+}
 } // namespace
 
 LaunchServiceConnectManager &LaunchServiceConnectManager::GetInstance()
@@ -62,15 +107,20 @@ void LaunchServiceConnectManager::SetTaskHandler(std::shared_ptr<AAFwk::TaskHand
 }
 
 int32_t LaunchServiceConnectManager::Connect(const LaunchServiceKey &key,
-    const AbilityRuntime::LaunchServiceDescriptor &descriptor, sptr<IRemoteObject> callback)
+    const AbilityRuntime::LaunchServiceDescriptor &descriptor, sptr<IRemoteObject> callback,
+    const LaunchServiceConnectionInfo &info)
 {
     if (callback == nullptr) {
         TAG_LOGE(AAFwkTag::APPMGR, "Connect invalid callback");
         return ERR_INVALID_VALUE;
     }
+    std::vector<AbilityRuntime::LaunchServiceConnectionData> connectedEvents;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         auto &record = serviceRecords_[key];
+        record.pid = info.pid;
+        record.uid = info.uid;
+        record.type = info.type;
         for (const auto &conn : record.connections) {
             if (conn.callback == callback) {
                 TAG_LOGI(AAFwkTag::APPMGR, "Connect duplicate, svc:%{public}s", key.serviceName.c_str());
@@ -80,6 +130,8 @@ int32_t LaunchServiceConnectManager::Connect(const LaunchServiceKey &key,
         LaunchServiceConnectionRecord conn;
         conn.callback = callback;
         conn.descriptor = descriptor;
+        conn.callerPid = info.callerPid;
+        conn.callerUid = info.callerUid;
         conn.deathRecipient = new LaunchServiceCallbackDeathRecipient(key, callback);
         if (conn.deathRecipient != nullptr) {
             callback->AddDeathRecipient(conn.deathRecipient);
@@ -89,6 +141,7 @@ int32_t LaunchServiceConnectManager::Connect(const LaunchServiceKey &key,
             record.connections.push_back(std::move(conn));
             TAG_LOGI(AAFwkTag::APPMGR, "Connect hit cached stub, svc:%{public}s", key.serviceName.c_str());
             record.connections.back().NotifyOnConnect(record.stub);
+            connectedEvents.push_back(MakeConnectionData(key, record, record.connections.back()));
         } else {
             bool needClientConnect = record.scheduler != nullptr && !HasConnectingConnection(record);
             conn.state = LaunchServiceConnectState::CONNECTING;
@@ -113,6 +166,7 @@ int32_t LaunchServiceConnectManager::Connect(const LaunchServiceKey &key,
             }
         }
     }
+    NotifyConnected(connectedEvents);
     return ERR_OK;
 }
 
@@ -151,21 +205,27 @@ int32_t LaunchServiceConnectManager::OnServicePublished(const LaunchServiceKey &
 
 int32_t LaunchServiceConnectManager::OnStubReady(const LaunchServiceKey &key, sptr<IRemoteObject> stub)
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-    auto it = serviceRecords_.find(key);
-    if (it == serviceRecords_.end()) {
-        TAG_LOGW(AAFwkTag::APPMGR, "OnStubReady record not found, service:%{public}s", key.serviceName.c_str());
-        return AAFwk::ERR_LAUNCH_SERVICE_NOT_RUNNING;
+    std::vector<AbilityRuntime::LaunchServiceConnectionData> connectedEvents;
+    int32_t result = ERR_OK;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto it = serviceRecords_.find(key);
+        if (it == serviceRecords_.end()) {
+            TAG_LOGW(AAFwkTag::APPMGR, "OnStubReady record not found, service:%{public}s", key.serviceName.c_str());
+            return AAFwk::ERR_LAUNCH_SERVICE_NOT_RUNNING;
+        }
+        auto &record = it->second;
+        if (stub == nullptr) {
+            return HandleStubNull(record, key);
+        }
+        if (record.stub != nullptr) {
+            TAG_LOGW(AAFwkTag::APPMGR, "stub already ready, service:%{public}s", key.serviceName.c_str());
+            return ERR_OK;
+        }
+        result = HandleStubReady(record, stub, key, connectedEvents);
     }
-    auto &record = it->second;
-    if (stub == nullptr) {
-        return HandleStubNull(record, key);
-    }
-    if (record.stub != nullptr) {
-        TAG_LOGW(AAFwkTag::APPMGR, "stub already ready, service:%{public}s", key.serviceName.c_str());
-        return ERR_OK;
-    }
-    return HandleStubReady(record, stub, key);
+    NotifyConnected(connectedEvents);
+    return result;
 }
 
 int32_t LaunchServiceConnectManager::HandleStubNull(
@@ -199,8 +259,8 @@ void LaunchServiceConnectManager::FailConnectingConnections(
     }
 }
 
-int32_t LaunchServiceConnectManager::HandleStubReady(
-    LaunchServiceServiceRecord &record, sptr<IRemoteObject> stub, const LaunchServiceKey &key)
+int32_t LaunchServiceConnectManager::HandleStubReady(LaunchServiceServiceRecord &record, sptr<IRemoteObject> stub,
+    const LaunchServiceKey &key, std::vector<AbilityRuntime::LaunchServiceConnectionData> &connectedEvents)
 {
     if (!HasConnectingConnection(record)) {
         TAG_LOGW(AAFwkTag::APPMGR, "StubReady late, no connecting conns, discard, svc:%{public}s",
@@ -213,6 +273,7 @@ int32_t LaunchServiceConnectManager::HandleStubReady(
         if (conn.state == LaunchServiceConnectState::CONNECTING) {
             conn.state = LaunchServiceConnectState::CONNECTED;
             conn.NotifyOnConnect(stub);
+            connectedEvents.push_back(MakeConnectionData(key, record, conn));
         }
     }
     TAG_LOGI(AAFwkTag::APPMGR, "StubReady, svc:%{public}s", key.serviceName.c_str());
@@ -226,46 +287,93 @@ int32_t LaunchServiceConnectManager::Disconnect(sptr<IRemoteObject> callback)
         TAG_LOGE(AAFwkTag::APPMGR, "Disconnect invalid callback");
         return ERR_INVALID_VALUE;
     }
-    std::lock_guard<std::mutex> lock(mutex_);
-    for (auto it = serviceRecords_.begin(); it != serviceRecords_.end();) {
-        auto &record = it->second;
-        RemoveConnectionFromRecord(record, callback, it->first.serviceName, true);
-        if (record.connections.empty()) {
-            CancelAllTimeoutTasks(it->first);
-            if (record.scheduler == nullptr && record.stub == nullptr) {
-                it = serviceRecords_.erase(it);
+    std::vector<AbilityRuntime::LaunchServiceConnectionData> disconnectedEvents;
+    bool removed = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (auto it = serviceRecords_.begin(); it != serviceRecords_.end();) {
+            auto &record = it->second;
+            removed = RemoveConnectionFromRecord(record, callback, it->first, true, disconnectedEvents) || removed;
+            if (record.connections.empty()) {
+                CancelAllTimeoutTasks(it->first);
+                if (record.scheduler == nullptr && record.stub == nullptr) {
+                    it = serviceRecords_.erase(it);
+                } else {
+                    ++it;
+                }
             } else {
                 ++it;
             }
-        } else {
-            ++it;
         }
     }
+    if (!removed) {
+        TAG_LOGW(AAFwkTag::APPMGR, "Disconnect connection not exist");
+        return AAFwk::CONNECTION_NOT_EXIST;
+    }
+    NotifyDisconnected(disconnectedEvents);
     return ERR_OK;
 }
 
 void LaunchServiceConnectManager::RemoveService(const LaunchServiceKey &key)
 {
+    std::vector<AbilityRuntime::LaunchServiceConnectionData> disconnectedEvents;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto it = serviceRecords_.find(key);
+        if (it == serviceRecords_.end()) {
+            TAG_LOGW(AAFwkTag::APPMGR, "RemoveService not found, service:%{public}s", key.serviceName.c_str());
+            return;
+        }
+        TAG_LOGI(AAFwkTag::APPMGR, "RemoveService, svc:%{public}s, %{public}zu conns",
+            key.serviceName.c_str(), it->second.connections.size());
+        for (auto &conn : it->second.connections) {
+            if (conn.deathRecipient != nullptr && conn.callback != nullptr) {
+                conn.callback->RemoveDeathRecipient(conn.deathRecipient);
+            }
+            if (conn.state == LaunchServiceConnectState::CONNECTING) {
+                conn.NotifyOnFailed(AAFwk::ERR_LAUNCH_SERVICE_NOT_FOUND);
+            } else {
+                conn.NotifyOnDisconnect();
+                disconnectedEvents.push_back(MakeConnectionData(key, it->second, conn));
+            }
+        }
+        serviceRecords_.erase(it);
+        CancelAllTimeoutTasks(key);
+    }
+    NotifyDisconnected(disconnectedEvents);
+}
+
+void LaunchServiceConnectManager::GetConnectionData(
+    std::vector<AbilityRuntime::LaunchServiceConnectionData> &datas)
+{
     std::lock_guard<std::mutex> lock(mutex_);
-    auto it = serviceRecords_.find(key);
-    if (it == serviceRecords_.end()) {
-        TAG_LOGW(AAFwkTag::APPMGR, "RemoveService not found, service:%{public}s", key.serviceName.c_str());
-        return;
-    }
-    TAG_LOGI(AAFwkTag::APPMGR, "RemoveService, svc:%{public}s, %{public}zu conns",
-        key.serviceName.c_str(), it->second.connections.size());
-    for (auto &conn : it->second.connections) {
-        if (conn.deathRecipient != nullptr && conn.callback != nullptr) {
-            conn.callback->RemoveDeathRecipient(conn.deathRecipient);
-        }
-        if (conn.state == LaunchServiceConnectState::CONNECTING) {
-            conn.NotifyOnFailed(AAFwk::ERR_LAUNCH_SERVICE_NOT_FOUND);
-        } else {
-            conn.NotifyOnDisconnect();
+    for (const auto &item : serviceRecords_) {
+        const auto &record = item.second;
+        for (const auto &conn : record.connections) {
+            if (conn.state != LaunchServiceConnectState::CONNECTED) {
+                continue;
+            }
+            datas.push_back(MakeConnectionData(item.first, record, conn));
         }
     }
-    serviceRecords_.erase(it);
-    CancelAllTimeoutTasks(key);
+}
+
+int32_t LaunchServiceConnectManager::GetConnectionType(
+    sptr<IRemoteObject> callback, AbilityRuntime::LaunchServiceType &type)
+{
+    if (callback == nullptr) {
+        return AAFwk::CONNECTION_NOT_EXIST;
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (const auto &item : serviceRecords_) {
+        for (const auto &conn : item.second.connections) {
+            if (conn.callback == callback) {
+                type = item.second.type;
+                return ERR_OK;
+            }
+        }
+    }
+    return AAFwk::CONNECTION_NOT_EXIST;
 }
 
 void LaunchServiceConnectManager::HandleConnectTimeout(const LaunchServiceKey &key)
@@ -302,49 +410,52 @@ void LaunchServiceConnectManager::OnCallbackDied(const LaunchServiceKey &key, sp
         return;
     }
     TAG_LOGI(AAFwkTag::APPMGR, "Cb died, svc:%{public}s", key.serviceName.c_str());
-    std::lock_guard<std::mutex> lock(mutex_);
-    auto it = serviceRecords_.find(key);
-    if (it == serviceRecords_.end()) {
-        return;
-    }
-    RemoveConnectionFromRecord(it->second, callback, key.serviceName, false);
-    if (it->second.connections.empty()) {
-        CancelAllTimeoutTasks(key);
-        if (it->second.scheduler == nullptr && it->second.stub == nullptr) {
-            serviceRecords_.erase(it);
+    std::vector<AbilityRuntime::LaunchServiceConnectionData> disconnectedEvents;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto it = serviceRecords_.find(key);
+        if (it == serviceRecords_.end()) {
+            return;
         }
-    } else if (!HasConnectingConnection(it->second)) {
-        CancelAllTimeoutTasks(key);
+        RemoveConnectionFromRecord(it->second, callback, key, false, disconnectedEvents);
+        if (it->second.connections.empty()) {
+            CancelAllTimeoutTasks(key);
+            if (it->second.scheduler == nullptr && it->second.stub == nullptr) {
+                serviceRecords_.erase(it);
+            }
+        } else if (!HasConnectingConnection(it->second)) {
+            CancelAllTimeoutTasks(key);
+        }
     }
+    NotifyDisconnected(disconnectedEvents);
 }
 
 bool LaunchServiceConnectManager::RemoveConnectionFromRecord(
-    LaunchServiceServiceRecord &record, sptr<IRemoteObject> callback, const std::string &serviceName,
-    bool notifyClient)
+    LaunchServiceServiceRecord &record, sptr<IRemoteObject> callback, const LaunchServiceKey &key,
+    bool notifyClient, std::vector<AbilityRuntime::LaunchServiceConnectionData> &disconnectedEvents)
 {
     bool removed = false;
     for (auto connIt = record.connections.begin(); connIt != record.connections.end();) {
-        if (connIt->callback == callback) {
-            if (notifyClient && connIt->state == LaunchServiceConnectState::CONNECTED) {
-                connIt->NotifyOnDisconnect();
-            }
-            if (connIt->deathRecipient != nullptr) {
-                callback->RemoveDeathRecipient(connIt->deathRecipient);
-            }
-            connIt = record.connections.erase(connIt);
-            removed = true;
-        } else {
+        if (connIt->callback != callback) {
             ++connIt;
+            continue;
         }
+        CollectDisconnectedEvent(record, *connIt, key, notifyClient, disconnectedEvents);
+        if (connIt->deathRecipient != nullptr) {
+            callback->RemoveDeathRecipient(connIt->deathRecipient);
+        }
+        connIt = record.connections.erase(connIt);
+        removed = true;
     }
-    if (removed) {
-        TAG_LOGD(AAFwkTag::APPMGR, "Remove conn, svc:%{public}s, %{public}zu left",
-            serviceName.c_str(), record.connections.size());
+    if (!removed) {
+        return false;
     }
-    if (removed && record.connections.empty() && record.scheduler != nullptr) {
-        NotifySchedulerClientDisconnect(record, serviceName);
+    TAG_LOGD(AAFwkTag::APPMGR, "Remove conn, svc:%{public}s, %{public}zu left",
+        key.serviceName.c_str(), record.connections.size());
+    if (record.connections.empty() && record.scheduler != nullptr) {
+        NotifySchedulerClientDisconnect(record, key.serviceName);
     }
-    return removed;
+    return true;
 }
 
 void LaunchServiceConnectManager::NotifySchedulerClientDisconnect(
