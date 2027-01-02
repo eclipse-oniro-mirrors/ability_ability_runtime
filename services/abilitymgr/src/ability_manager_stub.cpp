@@ -6741,6 +6741,7 @@ int32_t AbilityManagerStub::AttributeSameConnectionRecordTaskIDInner(MessageParc
         TAG_LOGE(AAFwkTag::ABILITYMGR, "AttributeTaskForA2AReusedConnectionRecord null want");
         return ERR_INVALID_VALUE;
     }
+    want->AdoptAllLegacyFd(AAFwk::FdTraversalMode::RECURSIVE);
     sptr<IAbilityConnection> connect = iface_cast<IAbilityConnection>(data.ReadRemoteObject());
     if (connect == nullptr) {
         TAG_LOGE(AAFwkTag::ABILITYMGR, "AttributeTaskForA2AReusedConnectionRecord null connect");

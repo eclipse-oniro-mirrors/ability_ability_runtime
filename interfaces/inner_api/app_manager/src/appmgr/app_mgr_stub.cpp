@@ -627,6 +627,7 @@ int32_t AppMgrStub::HandleMakeImage(MessageParcel &data, MessageParcel &reply)
         TAG_LOGE(AAFwkTag::APPMGR, "want is nullptr");
         return ERR_INVALID_VALUE;
     }
+    want->AdoptAllLegacyFd(AAFwk::FdTraversalMode::RECURSIVE);
     int32_t userId = data.ReadInt32();
     int32_t preloadMode = data.ReadInt32();
     int32_t appIndex = data.ReadInt32();
@@ -2925,6 +2926,7 @@ int32_t AppMgrStub::HandleIsSpecifiedModuleLoaded(MessageParcel &data, MessagePa
         TAG_LOGE(AAFwkTag::APPMGR, "want is nullptr");
         return ERR_INVALID_VALUE;
     }
+    want->AdoptAllLegacyFd(AAFwk::FdTraversalMode::RECURSIVE);
     std::unique_ptr<AbilityInfo> abilityInfo(data.ReadParcelable<AbilityInfo>());
     if (abilityInfo == nullptr) {
         TAG_LOGE(AAFwkTag::APPMGR, "abilityInfo is nullptr");
@@ -3101,6 +3103,7 @@ int32_t AppMgrStub::HandlePreloadExtension(MessageParcel &data, MessageParcel &r
         TAG_LOGE(AAFwkTag::APPMGR, "want is nullptr");
         return ERR_INVALID_VALUE;
     }
+    want->AdoptAllLegacyFd(AAFwk::FdTraversalMode::RECURSIVE);
     int32_t appIndex = data.ReadInt32();
     int32_t userId = data.ReadInt32();
     auto result = PreloadExtension(*want, appIndex, userId);
